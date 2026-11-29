@@ -590,6 +590,25 @@ def test_the_materials_that_showed_a_graphs_outputs_are_those_naming_textures_in
     assert state3d._materials_linked(SAVED, '/elsewhere/16.0/mine_resources') == []  # another state file's folder
 
 
+def test_a_state_unlinked_names_no_texture_of_its_folder_and_keeps_the_rest_byte_for_byte() -> None:
+    # REVIEW.md HLP-332, measured 2026-11-28: Designer's View Outputs In 3D View feeds the channels a graph's outputs
+    # map to and leaves the others as an earlier graph fed them; a load of the state with the parameters naming those
+    # textures left out holds each as a material at rest does
+    folder = '/elsewhere/16.0/user_view3d_settings_resources'
+    named = re.compile(r'[/\\]user_view3d_settings_resources[/\\]')
+    unlinked = state3d._state_unlinked(TWO_MATERIALS, folder)
+    assert state3d._materials_linked(unlinked, folder) == []
+    kept = [line for line in TWO_MATERIALS.splitlines() if not named.search(line)]
+    assert unlinked.splitlines() == kept and len(kept) < len(TWO_MATERIALS.splitlines())
+    assert '<panorama>' in unlinked and 'panorama_map.hdr' in unlinked  # the environment's map, Designer's own
+    assert state3d._state_unlinked(SAVED, '/elsewhere/16.0/mine_resources') == SAVED  # another state file's folder
+    on_windows = SAVED.replace(
+        '/tmp/home/Library/Application Support/Adobe/Adobe Substance 3D Designer/16.0/user_view3d_settings_resources/',
+        'C:\\Users\\u\\AppData\\Roaming\\Adobe\\Adobe Substance 3D Designer\\16.0\\user_view3d_settings_resources\\',
+    )
+    assert on_windows != SAVED and not named.search(state3d._state_unlinked(on_windows, folder))
+
+
 def test_the_file_is_written_and_read_byte_for_byte_also_as_windows_writes_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

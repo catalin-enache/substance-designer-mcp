@@ -67,7 +67,8 @@ checks, but for the moves (below):
 - Save writes the textures of a graph whose outputs are on the mesh into `<the file's stem>_resources/` beside it
   (_state_resources); with no graph's outputs there, no folder. Each material showing them names a texture there in its
   parameters (_materials_linked), on the project's OBJ with the outputs on `first` alone and on both (facts' check of
-  graph= on mesh files); a probe saw each name its own (`first_baseColor.png`). A material's
+  graph= on mesh files); a probe saw each name its own (`first_baseColor.png`). Those parameters left out
+  (_state_unlinked), a load holds the material's channels as a material at rest does (scene3d.py). A material's
   `override_existing_material` doesn't tell it, as a probe measured (2026-11-27): false for `first` once its Override
   Material was turned off, its textures still named, and true for Default with no outputs, the Plane loaded over the
   OBJ's state.
@@ -301,12 +302,25 @@ def _materials_linked(content: str, folder: str) -> list[str]:
     """The names of the materials of the state file `content` that showed a graph's outputs as it was saved, in the
     file's order: those whose parameters name a texture in the textures' folder `folder` beside it (_state_resources).
     A Save names a texture of each such material there, also with its Override Material off (the module docstring)."""
-    inside = r'\(file\)\([^)]*[/\\]%s[/\\]' % re.escape(os.path.basename(folder))
+    inside = _naming(folder)
     linked = []
     for m in re.finditer(_IN_MATERIAL % r'[^<]*' + '</material>', content, re.S):  # each material's entry
         name = _material_name(m.group(0)) if re.search(inside, m.group(0)) else None
         linked += [name] if name is not None else []
     return linked
+
+
+def _state_unlinked(content: str, folder: str) -> str:
+    """The state file `content` with each element naming a texture of the textures' folder `folder` left out, the
+    rest byte for byte: a material's parameters naming a graph's output (_materials_linked). Loaded, each material
+    holds those channels as a material at rest does (the module docstring; REVIEW.md HLP-332)."""
+    return re.sub(r'\s*<(\w+)>[^<]*%s[^<]*</\1>' % _naming(folder), '', content)
+
+
+def _naming(folder: str) -> str:
+    """The pattern of a value naming a texture of the textures' folder `folder` (_state_resources), as a Save writes
+    it in a material's parameters: `(file)(<the folder's path>/default_baseColor.png)`, `/` or `\\` between."""
+    return r'\(file\)\([^)<]*[/\\]%s[/\\]' % re.escape(os.path.basename(folder))
 
 
 def _material_name(entry: str) -> str | None:

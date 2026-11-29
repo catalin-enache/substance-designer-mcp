@@ -27,13 +27,20 @@ from test_all_tools.common import (
     text,
     until_job_running,
 )
-from test_all_tools.editor_panels_and_fit import popups, rasterizer, window_states
+from test_all_tools.editor_panels_and_fit import engine_runs, popups, rasterizer, window_states
+from test_all_tools.editor_panels_and_fit.panel_shots import shots_around_an_edit, slow_colour, slow_in_editor
 from test_all_tools.editor_panels_and_fit.preparations import (
     CHECKER_OPS,
+    NO_CHANNEL_OPS,
+    SLOW_BLUE,
+    SLOW_GREEN,
+    SLOW_RED,
     VIEW3D_ADDED,
     VIEW3D_EMPTY,
     VIEW3D_GRAPH,
+    VIEW3D_NO_CHANNEL,
     VIEW3D_PLAIN,
+    VIEW3D_SLOW,
 )
 from test_all_tools.editor_panels_and_fit.printed import (
     Printed,
@@ -486,48 +493,122 @@ async def check_the_3d_views_menus_have_the_meshes_and_views(ctx: Ctx) -> None:
     check('designer facts', "the 3D view's menus have its meshes and views", 'MISSING=[]' in t, t.strip()[-300:])
 
 
+# what the 3D shot says of a render identical to the one before its set-up: the view redrew after the set-up
+# (designer_helpers/shot3d.py, REDRAWN), or it may not have drawn it (STALE)
+REDRAWN_SAID = 'though the 3D view redrew after it'
+STALE_SAID = 'The 3D view may not have been drawn'
+
+
+# the set-ups whose change VIEW3D_PLAIN doesn't show, its one colour black and glossy (a Uniform Color's default into
+# the base colour and the roughness): what, its values, and the example the shot's line keeps of it. A tiling changes
+# nothing on a material with no pattern (REVIEW.md HLP-202); UsdPreviewSurface over OpenPBR Surface, Designer's
+# default, rendered such a material identically (2026-11-27)
+IDENTICAL_SET_UPS: tuple[tuple[str, ToolArgs, str], ...] = (
+    ('a tiling', {'tiling': 2.0}, 'a tiling changes nothing on a material with no pattern'),
+    (
+        'UsdPreviewSurface over OpenPBR Surface',
+        {'shader_model': 'UsdPreviewSurface'},
+        'UsdPreviewSurface may render a material as OpenPBR Surface does',
+    ),
+)
+# a 3D shot with the set-up SET_UP, its render deleted, the 3D view's sample count read at each paint by a spy of the
+# snippet's own (designer_helpers/frames3d.py, _samples), and each render marked among them: printed after the shot's
+# own lines, the counts read from the render before the set-up to the one after it (COUNTS), and whether those two
+# renders are identical (SAME)
+COUNTED_SHOT = dedent("""
+    import os, tempfile
+    mw = _main_window()
+    dock = _3d_dock(mw)
+    viewport = _viewport(dock)
+    labels = viewport.findChildren(QtWidgets.QLabel)
+    keep = [mw, dock, viewport] + labels
+    read, renders = [], []  # the count read at each paint, and 'render' at each render; the renders
+    spy = _event_signal(viewport, ('Paint',), lambda kind: read.append(_samples([label.text() for label in labels])))
+    _real_3d_render = _3d_render
+    def _3d_render(mw):  # the shot's: it looks the name up as it renders
+        renders.append(_real_3d_render(mw))
+        read.append('render')
+        return renders[-1]
+    out = os.path.join(tempfile.mkdtemp(prefix='mcp_selftest_'), 'shot.png')
+    try:
+        shoot_3d(out, **SET_UP)
+    finally:
+        viewport.removeEventFilter(spy)
+        if os.path.exists(out):
+            os.remove(out)
+        os.rmdir(os.path.dirname(out))
+    marks = [i for i, seen in enumerate(read) if seen == 'render']
+    print('COUNTS=%r' % (read[marks[0] + 1:marks[1]] if len(marks) > 1 else None))
+    print('SAME=%r' % (len(renders) > 1 and renders[0] == renders[1]))""")
+
+
+def _counts_said(seen: Printed) -> str:
+    """COUNTED_SHOT's counts in short, for a check's detail, which is cut at 150 characters (REVIEW.md TST-334): a
+    load's restart holds at 1 while the camera glides, over dozens of paints."""
+    if not (is_counts(seen) and seen):
+        return 'counts %r' % (seen,)
+    lowest = min((n for n in seen if n is not None), default=None)
+    return '%d paints, the first %r, the lowest %r, the last %r' % (len(seen), seen[0], lowest, seen[-1])
+
+
 # the user's own 3D view made a Plane seen from the top, by Designer's menus as the user would make it: Scene > Plane,
 # Camera > Top, then Frame, Designer's window on screen for the camera's turn
-async def check_a_tiling_on_a_material_with_no_pattern_is_said_to_change_nothing(ctx: Ctx) -> None:
-    """The user's own view a Plane from the Top, VIEW3D_PLAIN in the editor and so its outputs on the mesh (one colour,
-    built by the preparation): the render at tiling 2 is the render at tiling 1 (designer facts), and the 3D shot's
-    line on a render identical after a set-up names that case (designer_helpers/shot3d.py, STALE; REVIEW.md HLP-202:
-    it said only that the view may not have been drawn). A shot at tiling 2 comes first, its put-back loading the
-    user's view once: after a view set through the menus, the first load changed one pixel by one grey level, so that
-    shot's render wasn't identical (measured 2026-11-26; a second load changed none). In a Designer the self-test
-    started."""
+async def check_a_set_up_a_plain_material_cant_show_is_said_to_change_nothing(ctx: Ctx) -> None:
+    """The user's own view a Plane from the Top, VIEW3D_PLAIN in the editor and so its outputs on the mesh (built by
+    the preparation), then each of IDENTICAL_SET_UPS shot over it, as the 3D shot puts Designer's window on screen:
+    - designer facts: its load restarts the 3D view's sample count, which is back at 8 by the render
+      (designer_helpers/frames3d.py, _Frames.drew), and the render is identical to the one before it. The view showed
+      no pattern before (REVIEW.md TST-556: VIEW3D_PLAIN's outputs reached the mesh) and OpenPBR Surface;
+    - the shot's line on that render says the view redrew and keeps that example (designer_helpers/shot3d.py,
+      REDRAWN).
+      REVIEW.md HLP-202: it said only that the view may not have been drawn, which the shot says now only when the
+      view didn't draw (STALE; check_a_render_that_didnt_follow_a_set_up_is_said).
+    Each set-up through shoot_3d, the helper the tool calls, with a spy of the check's own on the view's paints
+    (COUNTED_SHOT). A shot at tiling 2 comes first, its put-back loading the user's view once: after a view set through
+    the menus, the first load changed one pixel by one grey level, so that shot's render wasn't identical (measured
+    2026-11-26; a second load changed none). In a Designer the self-test started."""
     c = ctx.c
-    fact = 'a tiling changes nothing a material with no pattern shows'
-    name = 'a render identical after a tiling is said to be one on a material with no pattern'
+    facts = [
+        'on screen, %s restarts the 3D view, which renders it identically' % what for what, _, _ in IDENTICAL_SET_UPS
+    ]
+    names = [
+        'a render identical after %s, the 3D view redrawn, is said to show nothing' % what
+        for what, _, _ in IDENTICAL_SET_UPS
+    ]
     if ctx.was_running:
-        skip('designer facts', fact, USERS_3D_VIEW)
-        skip('screenshot_designer', name, USERS_3D_VIEW)
+        for fact, name in zip(facts, names, strict=True):
+            skip('designer facts', fact, USERS_3D_VIEW)
+            skip('screenshot_designer', name, USERS_3D_VIEW)
         return
     await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % None})
     await prepared_call(c, 'open_graph', {'graph': VIEW3D_PLAIN})  # built by the preparation: its outputs on the mesh
-    await c('screenshot_designer', {**THREE_D, 'tiling': 2.0})  # the user's view loaded once (the docstring)
-    before = await c('screenshot_designer', THREE_D)
-    after = await c('screenshot_designer', {**THREE_D, 'tiling': 2.0})
-    if not (is_image(before) and is_image(after)):
-        check('designer facts', fact, False, 'a shot failed (below)')
-        check('screenshot_designer', name, False, 'a shot failed (below)')
-        say_failed(fact, before, after)
-        return
-    seen_before = grey(before)
-    apart = difference(seen_before, grey(after))
-    plain = transitions(seen_before)  # no pattern: VIEW3D_PLAIN's outputs reached the mesh (REVIEW.md TST-556)
-    check(
-        'designer facts',
-        fact,
-        apart == 0 and plain <= 2,
-        'the renders at tiling 1 and 2: %.2f grey levels apart; %d dark-light changes at tiling 1' % (apart, plain),
-    )
-    check(
-        'screenshot_designer',
-        name,
-        'a tiling changes nothing on a material with no pattern' in text(after),
-        text(after).strip()[-160:],
-    )
+    shown = text(await c('screenshot_designer', {'panel': '3d', 'as_text': True}))
+    first = await c('screenshot_designer', {**THREE_D, 'tiling': 2.0})  # the user's view loaded once (the docstring)
+    # no pattern at tiling 2, where the checker shows twice as many changes (REVIEW.md TST-556)
+    plain = transitions(grey(first)) if is_image(first) else None
+    if plain is None:
+        say_failed("the shot loading the user's view", first)
+    openpbr = 'shader_model: OpenPBR Surface' in shown
+    for fact, name, (_, set_up, case) in zip(facts, names, IDENTICAL_SET_UPS, strict=True):
+        t = text(
+            await c('execute_designer_code', {'code': ctx.helper_source + 'SET_UP = %r\n' % set_up + COUNTED_SHOT})
+        )
+        counts, same = read_value(t, 'COUNTS'), read_value(t, 'SAME')
+        held = _restarted(counts, 8) and same is True and plain is not None and plain <= 2 and openpbr
+        check(
+            'designer facts',
+            fact,
+            held,
+            '%s; identical %r; %r dark-light changes before; OpenPBR Surface %r'
+            % (_counts_said(counts), same, plain, openpbr),
+        )
+        said = ' / '.join(line for line in t.splitlines() if line.startswith('3D render: '))
+        redrawn = REDRAWN_SAID in said and case in said and STALE_SAID not in said
+        check('screenshot_designer', name, redrawn, said[-160:])
+        # the shot's last lines, an error's cause among them: a check's detail is cut at 150 characters (REVIEW.md
+        # TST-334, TST-1029)
+        if not (held and redrawn):
+            print('      the shot: %s' % ' / '.join(t.strip().splitlines()[-3:]))
 
 
 # a 3D shot of graph %r with the Explorer taken as hidden, then one failing once after the set-up's load, each saved to
@@ -1074,7 +1155,8 @@ def _changed_by_its_second_paint(events: Printed) -> bool:
 
 
 def _restarted(seen: Printed, rest: Printed) -> bool:
-    """FRAMES' counts read after a change: `rest`, the count at rest, then a restart (below 8), then back to it."""
+    """FRAMES' or COUNTED_SHOT's counts read after a change: `rest`, the count at rest, then a restart (below 8), then
+    back to it."""
     return (
         is_counts(seen)
         and len(seen) >= 3
@@ -1168,6 +1250,450 @@ async def check_the_3d_views_frames_say_when_it_has_drawn(ctx: Ctx) -> None:
         and 'HIDDEN_PAINTS=0' in said,  # REVIEW.md TST-429: a paint after a pan's ask fell in no slice
         '(hidden, the events after each pan) %r; paints over the stretch: %r'
         % (hidden_asks, read_value(said, 'HIDDEN_PAINTS')),
+    )
+
+
+async def check_designers_engine_says_when_an_edits_render_is_done(ctx: Ctx) -> None:
+    """What screenshot_designer('3d') waits on after an edit (designer_helpers/engine.py; ROADMAP item 83), on
+    VIEW3D_SLOW, whose run after an edit takes seconds, its outputs on a Plane from the Top, Designer's window on screen
+    as the 3D shot puts it:
+    - the status bar's progress label says the engine computes, read as the job right after the edit's begins, and
+      is empty when the wait for it ends; the restart and the renders below show that emptying was the run's end;
+    - the 3D view's count restarts once, before the run's end, and settles after it (_Frames.settled);
+    - a render while the engine computes is identical to the one before the edit, and one once the run ended and the
+      view settled to one of Designer at rest after.
+    The edit is the colour's, from red to green. In a Designer the self-test started."""
+    c = ctx.c
+    facts = (
+        "the status bar's progress label says Designer's engine computes as the job after an edit begins, and is "
+        'empty when its wait ends',
+        "the 3D view restarts once for an edit, before the engine's run ends, and settles after it",
+        "a 3D render while Designer's engine computes is the one from before the edit, and one after its run the "
+        'edited one',
+    )
+    if ctx.was_running:
+        for fact in facts:
+            skip('designer facts', fact, USERS_3D_VIEW)
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))  # red already, as built: no run
+    renders = {name: os.path.join(ctx.scratch, 'engine_%s.png' % name) for name in ('before', 'busy', 'done', 'after')}
+    rest = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest(renders['before'])}))
+    edit = await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+    t = text(
+        await c(
+            'execute_designer_code',
+            {'code': ctx.helper_source + engine_runs.edit_run(renders['busy'], renders['done'])},
+        )
+    )
+    after = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest(renders['after'])}))
+    at_once, labels = read_value(t, 'AT_ONCE'), read_value(t, 'LABELS')
+    ended = read_value(t, 'IDLE') is True and isinstance(labels, list) and labels[-1:] == ['']
+    check(
+        'designer facts',
+        facts[0],
+        not edit.is_error and isinstance(at_once, str) and at_once != '' and ended,
+        'at once %r; the labels %r; at rest before %r, after %r'
+        % (at_once, labels, read_value(rest, 'IDLE'), read_value(after, 'IDLE')),
+    )
+    counts, end = read_value(t, 'COUNTS'), read_value(t, 'END')
+    check(
+        'designer facts',
+        facts[1],
+        engine_runs.restarts(counts, end) == (1, 0) and read_value(t, 'SETTLED') is True,
+        '(restarts before the end, after it) %r; settled %r; %s'
+        % (engine_runs.restarts(counts, end), read_value(t, 'SETTLED'), _counts_said(counts)),
+    )
+    saved = all(os.path.exists(path) for path in renders.values())
+
+    def same(a: str, b: str) -> bool:
+        return saved and difference(grey_file(renders[a]), grey_file(renders[b])) == 0
+
+    busy_is_before, done_is_after, before_is_after = (
+        same('busy', 'before'),
+        same('done', 'after'),
+        same('before', 'after'),
+    )
+    check(
+        'designer facts',
+        facts[2],
+        busy_is_before and done_is_after and not before_is_after,
+        'identical (computing, before) %r, (after its run, at rest after) %r, (before, at rest after) %r'
+        % (busy_is_before, done_is_after, before_is_after),
+    )
+    if not saved:  # a snippet's error: its last lines, as a check's detail is cut at 150 characters (REVIEW.md TST-334)
+        print('      the run: %s' % ' / '.join((t + after).strip().splitlines()[-3:]))
+
+
+# what the 3D shot says after a wait for Designer's render (designer_helpers/shot3d.py, COMPUTED)
+COMPUTED_SAID = "3D render: waited for Designer's render: Designer was computing"
+
+
+def _check_edited(
+    name: str, before: CallToolResult, shot: CallToolResult, oracle: CallToolResult, said: str, least: float = 2.0
+) -> None:
+    """Checks `shot`, taken right after edits: identical to `oracle`, a shot of Designer at rest after them, different
+    from `before`, a shot from before them, by more than `least` grey levels, and saying `said`, the line of its wait
+    for Designer's render, whose prefix (up to its first ': ') picks its lines."""
+    if not all(is_image(r) for r in (before, shot, oracle)):
+        check('screenshot_designer', name, False, 'a shot failed (below)')
+        say_failed(name, before, shot, oracle)
+        return
+    edited, changed = difference(grey(shot), grey(oracle)), difference(grey(before), grey(oracle))
+    prefix = said[: said.index(': ') + 2]
+    lines = ' / '.join(line for line in text(shot).splitlines() if line.startswith(prefix))
+    check(
+        'screenshot_designer',
+        name,
+        edited == 0 and changed > least and said in lines,
+        'differs from a shot at rest after by %.2f grey levels, the edits changed it by %.2f | %s'
+        % (edited, changed, lines[-60:]),
+    )
+
+
+async def check_a_3d_shot_right_after_an_edit_shows_the_edited_material(ctx: Ctx) -> None:
+    """A plain screenshot_designer('3d') right after an apply_edits on VIEW3D_SLOW, whose run takes seconds, shows the
+    edited material: identical to a shot of Designer at rest after (the oracle, Designer waited for by the engine fact's
+    own reading), and different from the shot before the edit. It says it waited. ROADMAP item 83: it showed the
+    material from before the edit, the 3D view redrawn a moment later
+    (check_designers_engine_says_when_an_edits_render_is_done). Designer at rest is hidden here, so the shot waits with
+    it off screen, then shows it (shot3d.py). In a Designer the self-test started."""
+    c = ctx.c
+    name = "3d, nothing set up, right after an edit: the edited material, once Designer's engine computed it"
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_3D_VIEW)
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    before = await c('screenshot_designer', THREE_D)
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))
+    shot = await c('screenshot_designer', THREE_D)  # right after the edit's reply
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    oracle = await c('screenshot_designer', THREE_D)
+    _check_edited(name, before, shot, oracle, COMPUTED_SAID)
+
+
+async def check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> None:
+    """A plain 3D shot through shoot_3d, the helper the tool calls, with Designer at rest: it reads Designer's engine
+    idle as it begins, and waits for no run of it, saying nothing of one (designer_helpers/shot3d.py; the user's
+    choice, 2026-11-28: an idle engine adds nothing). Each read of the engine recorded by a spy (engine_runs.idle_shot). In a
+    Designer the self-test started."""
+    c = ctx.c
+    name = '3d with Designer at rest: its engine read idle, no wait for it'
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_3D_VIEW)
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    shot = os.path.join(ctx.scratch, 'engine_idle_shot.png')
+    t = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.idle_shot(shot)}))
+    read = read_value(t, 'READ')
+    check(
+        'screenshot_designer',
+        name,
+        read == [False] and COMPUTED_SAID not in t,
+        'reads %r | %s' % (read, t.strip()[-100:]),
+    )
+
+
+USERS_2D_VIEW = "it would change the 2D view of the user's Designer"
+GPU, RASTERIZER = 'GPU Pathtracer', 'Rasterizer'  # two of the 3D view's renderers, as its Renderer menu lists them
+# what a 2D, graph or window shot says after a wait for Designer's render (designer_helpers/screenshots.py,
+# COMPUTED_SHOT)
+COMPUTED_SHOT_SAID = "Shot: waited for Designer's render: Designer was computing"
+TWO_D: dict[str, str | int] = {'panel': '2d', 'max_size': 700}
+
+
+async def check_designers_2d_view_shows_an_edits_image_once_the_2d_shots_wait_ended(ctx: Ctx) -> None:
+    """What screenshot_designer('2d') waits on after an edit (designer_helpers/screenshots.py), on VIEW3D_SLOW opened in
+    the editor, whose base colour output the 2D view then shows, and whose run after an edit takes seconds. Designer
+    stays hidden, as the self-test keeps it: the 2D shot leaves its window as it is.
+    - a grab of the 2D View panel as the job right after the edit begins is the image from before the edit, Designer's
+      engine computing;
+    - a grab once the 2D shot's own wait ended (designer_helpers/screenshots.py, _computed_shown: the engine's run,
+      then LATE_CHANGES for the panels' changes after it), is the edited image, identical to one at rest after.
+    The edit is the colour's, from red to green. In a Designer the self-test started."""
+    c = ctx.c
+    facts = (
+        "a 2D view grab as the job after an edit begins is the image from before the edit, Designer's engine computing",
+        "a 2D view grab once the 2D shot's wait ended, the engine's run then LATE_CHANGES, is the edited image",
+    )
+    if ctx.was_running:
+        for fact in facts:
+            skip('designer facts', fact, USERS_2D_VIEW)
+        return
+    images = {
+        name: os.path.join(ctx.scratch, 'engine_2d_%s.png' % name) for name in ('before', 'busy', 'done', 'after')
+    }
+    async with slow_in_editor(ctx):
+        await c('apply_edits', slow_colour(ctx, SLOW_RED))  # red already, as the 3D checks leave it: no run
+        await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest_2d(images['before'])})
+        edit = await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+        code = ctx.helper_source + engine_runs.at_rest_2d(images['done'], busy=images['busy'])
+        t = text(await c('execute_designer_code', {'code': code}))
+        await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest_2d(images['after'])})
+    saved = all(os.path.exists(path) for path in images.values())
+
+    def same(a: str, b: str) -> bool:
+        return saved and difference(grey_file(images[a]), grey_file(images[b])) == 0
+
+    at_once = read_value(t, 'AT_ONCE')
+    busy_is_before, before_is_after = same('busy', 'before'), same('before', 'after')
+    check(
+        'designer facts',
+        facts[0],
+        not edit.is_error and isinstance(at_once, str) and at_once != '' and busy_is_before and not before_is_after,
+        'at once %r; identical (as the job began, before) %r, (before, at rest after) %r'
+        % (at_once, busy_is_before, before_is_after),
+    )
+    done_is_after = same('done', 'after')
+    check(
+        'designer facts',
+        facts[1],
+        read_value(t, 'IDLE') is True and done_is_after,
+        'the run ended %r; identical (once the wait ended, at rest after) %r' % (read_value(t, 'IDLE'), done_is_after),
+    )
+    if not saved:  # a snippet's error: its last lines, as a check's detail is cut at 150 characters (REVIEW.md TST-334)
+        print('      the run: %s' % ' / '.join(t.strip().splitlines()[-3:]))
+
+
+async def check_a_2d_shot_right_after_an_edit_shows_the_edited_image(ctx: Ctx) -> None:
+    """A screenshot_designer('2d') right after an apply_edits on VIEW3D_SLOW, opened in the editor, whose run takes
+    seconds, shows the edited image: identical to a 2D shot of Designer at rest after (the oracle, Designer waited for
+    by engine_runs.at_rest_2d, the tool's own wait, _computed_shown), and different from the shot before the edit. It says
+    it waited. Without the wait, it showed the image from before the edit
+    (check_designers_2d_view_shows_an_edits_image_once_the_2d_shots_wait_ended). In a Designer the self-test started."""
+    name = "2d right after an edit: the edited image, once Designer's engine computed it and the 2D view showed it"
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_2D_VIEW)
+        return
+    # green already, as the 2D fact leaves it: no run before the edit
+    _check_edited(name, *await shots_around_an_edit(ctx, TWO_D, SLOW_GREEN, SLOW_RED), COMPUTED_SHOT_SAID)
+
+
+# a window shot, the status bar left out: its memory figure changes as it likes (designer_helpers/screenshots.py)
+WINDOW_SHOT: ToolArgs = {'panel': 'window', 'max_size': 700, 'crop': [0.0, 0.0, 1.0, 0.95]}
+GRAPH_SHOT: ToolArgs = {'panel': 'graph', 'max_size': 700}
+
+
+async def check_a_window_shot_right_after_an_edit_shows_the_edited_window(ctx: Ctx) -> None:
+    """A screenshot_designer('window') right after an apply_edits on VIEW3D_SLOW, opened in the editor, shows the window
+    as edited, its 2D view and node thumbnails included: identical to a window shot at rest after, and different from
+    the shot before. It says it waited. Without the wait, it showed the window as it was before the edit
+    (designer_helpers/screenshots.py). In a Designer the self-test started."""
+    name = "window right after an edit: the window edited, once Designer's engine computed it"
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_2D_VIEW)
+        return
+    # red already, as the 2D shot's check leaves it: no run before the edit
+    shots = await shots_around_an_edit(ctx, WINDOW_SHOT, SLOW_RED, SLOW_GREEN)
+    _check_edited(name, *shots, COMPUTED_SHOT_SAID)
+
+
+async def check_a_graph_shot_right_after_an_edit_shows_the_edited_thumbnails(ctx: Ctx) -> None:
+    """A screenshot_designer('graph') right after an apply_edits on VIEW3D_SLOW, opened in the editor, shows its nodes'
+    thumbnails edited: identical to a graph shot at rest after, and different from the shot before. It says it waited.
+    Without the wait, the thumbnails were half recomputed (designer_helpers/screenshots.py). In a Designer the self-test
+    started."""
+    name = "graph right after an edit: the thumbnails edited, once Designer's engine computed them"
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_2D_VIEW)
+        return
+    # green already, as the window shot's check leaves it: no run before the edit
+    shots = await shots_around_an_edit(ctx, GRAPH_SHOT, SLOW_GREEN, SLOW_RED)
+    # the thumbnails are a small part of the view, which the panel's size sets: 2.80 to 2.82 grey levels measured, the
+    # shot whole or scaled down to 700 px alike; two shots of one state measured 0.00 (REVIEW.md TST-1059)
+    _check_edited(name, *shots, COMPUTED_SHOT_SAID, least=0.0)
+
+
+async def check_a_2d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> None:
+    """A 2D shot through save_screenshot, the helper the tool calls, with Designer at rest: it reads Designer's engine
+    idle as it begins, and waits for no run of it, saying nothing of one (designer_helpers/screenshots.py). Each read of
+    the engine recorded by a spy (engine_runs.idle_shot). In a Designer the self-test started, whose 2D View panel is
+    shown."""
+    c = ctx.c
+    name = '2d with Designer at rest: its engine read idle, no wait for it'
+    if ctx.was_running:
+        skip('screenshot_designer', name, "the user's Designer may have its 2D View panel closed")
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.LABEL_IDLE})
+    shot = os.path.join(ctx.scratch, 'engine_idle_2d.png')
+    t = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.idle_shot(shot, '2d')}))
+    read = read_value(t, 'READ')
+    check(
+        'screenshot_designer',
+        name,
+        read == [False] and COMPUTED_SHOT_SAID not in t and os.path.exists(shot),
+        'reads %r | %s' % (read, t.strip()[-100:]),
+    )
+
+
+async def check_designers_engine_empties_its_label_between_the_passes_of_two_edits(ctx: Ctx) -> None:
+    """What the engine's wait waits through after edits made back to back (designer_helpers/engine.py; REVIEW.md
+    HLP-338), on VIEW3D_SLOW: the second edit cuts the first's run short, the progress label empties for a few ms, then
+    the next pass begins ("Cooking..."), and the label empties for good at that pass's end. Once Designer's main thread
+    has handled the events it had after an emptying (waits._drained, the engine's wait), the label is busy again at the
+    gap and empty at the end: what tells them apart, where a marker posted to Designer's event queue didn't (engine.py).
+    The label read on its LayoutRequest (engine_runs.GAPS), not polled: a poll every 100 ms missed the gap. The graph's
+    outputs are on the 3D view, so that Designer computes it. The edits are the colour's, red to green to blue. In a
+    Designer the self-test started."""
+    c = ctx.c
+    fact = (
+        "two edits back to back empty the progress label between the first's run, cut short, and the next pass, which "
+        "says 'Cooking...' by the time Designer has handled its events; at the run's end it is empty then"
+    )
+    if ctx.was_running:
+        skip('designer facts', fact, USERS_3D_VIEW)
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))  # red already, as the panel shots' checks leave it: no run
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.LABEL_IDLE})
+    await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+    await c('apply_edits', slow_colour(ctx, SLOW_BLUE))
+    t = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.GAPS}))
+    labels, drained = read_value(t, 'LABELS'), read_value(t, 'DRAINED')
+    # cut short, then 'Cooking...', and empty for good at the end
+    cut = (
+        isinstance(labels, list)
+        and '' in labels[:-1]
+        and labels[labels.index('') + 1] == 'Cooking...'
+        and labels[-1:] == ['']
+    )
+    # busy again at each gap once Designer had handled its events (GAPS stops at the first empty), and empty then at
+    # the end
+    told = isinstance(drained, list) and len(drained) >= 2 and drained[-1] == ''
+    check(
+        'designer facts',
+        fact,
+        cut and told,
+        'once Designer had handled its events after each emptying %r; the labels %r' % (drained, labels),
+    )
+
+
+async def check_a_3d_shot_right_after_two_edits_shows_the_last_edits_material(ctx: Ctx) -> None:
+    """A plain screenshot_designer('3d') right after two apply_edits back to back on VIEW3D_SLOW shows the last edit's
+    material: identical to a shot of Designer at rest after, and different from the shot before the edits. It says it
+    waited. REVIEW.md HLP-338: its wait ended in the gap between the first edit's run, cut short, and the next pass
+    (check_designers_engine_empties_its_label_between_the_passes_of_two_edits), and the render showed the material
+    from before the last edit. In a Designer the self-test started."""
+    c = ctx.c
+    name = "3d right after two edits back to back: the last edit's material, once Designer's engine computed it"
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_3D_VIEW)
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_BLUE))  # blue already, as the gap fact leaves it: no run
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    before = await c('screenshot_designer', THREE_D)
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))
+    await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+    shot = await c('screenshot_designer', THREE_D)  # right after the second edit's reply
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    oracle = await c('screenshot_designer', THREE_D)
+    _check_edited(name, before, shot, oracle, COMPUTED_SAID)
+
+
+async def check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_pathtracer_draws(
+    ctx: Ctx,
+) -> None:
+    """A 2D shot through save_screenshot, the helper screenshot_designer('2d') calls, right after an apply_edits on
+    VIEW3D_SLOW, its outputs on the 3D view, the GPU Pathtracer set and Designer's window transparent in front
+    (window_states' way). The checks:
+    - the 3D view's title ends with the GPU Pathtracer once it is set;
+    - the shot says it waited for Designer's render;
+    - each run of Designer's events its wait made was limited to at most the user's 1 s (engine.DRAIN_CAP), each
+      drain's limit recorded by a spy (engine_runs.drained_shot);
+    - the title ends with the Rasterizer once the renderer is set back to it, for the checks after.
+    The case the cap is for: REVIEW.md HLP-343. macOS only, in a Designer the self-test started."""
+    c = ctx.c
+    name = "2d right after an edit, the GPU Pathtracer drawing on screen: its wait ends with Designer's run"
+    if ctx.was_running or sys.platform != 'darwin':
+        skip('screenshot_designer', name, USERS_3D_VIEW if ctx.was_running else 'macOS only')
+        return
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))  # off the green the two-edit check leaves: a run, waited for
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.LABEL_IDLE})
+    renderer, t = '', ''
+    try:
+        renderer = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.set_renderer(GPU)}))
+        await c('execute_designer_code', {'code': ctx.helper_source + window_states.put('transparent in front')})
+        await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+        shot = os.path.join(ctx.scratch, 'engine_gpu_2d.png')
+        t = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.drained_shot(shot)}))
+    finally:
+        await at_rest(c, ctx.helper_source)
+        back = text(
+            await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.set_renderer(RASTERIZER)})
+        )
+        await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.LABEL_IDLE})
+    drains = read_value(t, 'DRAINS')
+    capped = isinstance(drains, list) and drains != [] and all(isinstance(d, float) and d <= 1.0 for d in drains)
+    # each title as the renderer's snippet printed it, never a name in an error (REVIEW.md TST-1072)
+    set_to, set_back = read_value(renderer, 'RENDERER'), read_value(back, 'RENDERER')
+    gpu = isinstance(set_to, str) and set_to.endswith(' - ' + GPU)
+    rasterizer = isinstance(set_back, str) and set_back.endswith(' - ' + RASTERIZER)  # set back, for the checks after
+    check(
+        'screenshot_designer',
+        name,
+        COMPUTED_SHOT_SAID in t and capped and gpu and rasterizer,
+        'drains (limits) %r | %s | %s, then %s' % (drains, t.strip()[-60:], renderer.strip()[-30:], back.strip()[-20:]),
+    )
+
+
+async def check_a_3d_shot_after_an_edit_the_view_doesnt_show_waits_for_no_restart(ctx: Ctx) -> None:
+    """A 3D shot's wait for Designer's run (shot3d._computed, shoot_3d's first step), then a render, right after an
+    apply_edits on VIEW3D_SLOW open in the editor, the 3D view showing VIEW3D_PLAIN's outputs: Designer computes the
+    edit, and the view doesn't restart (frames3d.py, measured). Designer's window is put on screen by the check,
+    transparent in front (window_states' way), and left so: shoot_3d's look would make it opaque, in front of the
+    user's windows (REVIEW.md TST-1082). The checks:
+    - the wait says it waited for Designer's render;
+    - its wait for the run made a wait on the view's frames, and each such wait ended before its limit with the view
+      on screen, each recorded by a spy (engine_runs.computed_shot). REVIEW.md HLP-345: a wait for a restart since
+      the shot began ran its whole NO_RESTART. Off screen, the wait ends at once, so the case would go untested
+      (REVIEW.md TST-1080);
+    - its render is identical to one of Designer at rest after, the window left as it is (engine_runs.at_rest);
+    - Designer's window is still transparent and click-through after the render and after that one.
+    macOS only, in a Designer the self-test started."""
+    c = ctx.c
+    name = "3d right after an edit the 3D view doesn't show, Designer on screen: no wait for a restart after the run"
+    if ctx.was_running or sys.platform != 'darwin':
+        skip('screenshot_designer', name, USERS_3D_VIEW if ctx.was_running else 'macOS only')
+        return
+    shot, rest = (os.path.join(ctx.scratch, 'engine_unseen_%s.png' % n) for n in ('shot', 'rest'))
+    async with slow_in_editor(ctx):
+        await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_PLAIN})
+        await c('apply_edits', slow_colour(ctx, SLOW_BLUE))  # off the green the GPU check leaves: a run
+        await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.LABEL_IDLE})
+        try:
+            await c('execute_designer_code', {'code': ctx.helper_source + window_states.put('transparent in front')})
+            await c('apply_edits', slow_colour(ctx, SLOW_RED))
+            t = text(await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.computed_shot(shot)}))
+            during = text(await c('execute_designer_code', {'code': ctx.helper_source + window_states.read()}))
+            await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest(rest, put=False)})
+            after = text(await c('execute_designer_code', {'code': ctx.helper_source + window_states.read()}))
+        finally:
+            await at_rest(c, ctx.helper_source)  # hidden again before the editor's graph is opened back
+    # the view back on VIEW3D_SLOW, as the checks before this one left it; not after a failed hide (at_rest raises
+    # then), as its 3D look would make the window opaque in front of the user's windows (REVIEW.md TST-1088)
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    # Designer's window as the check put it, transparent and click-through, after the shot and after the oracle: never
+    # opaque in front of the user's windows (REVIEW.md TST-1082)
+    looks = [window_states.states(s).get('STATE', {}) for s in (during, after)]
+    shown = [(look.get('opacity'), look.get('through')) for look in looks]
+    transparent = all(look == ('0', 'True') for look in shown)
+    waits = read_value(t, 'WAITS')
+    # each wait (limit, came, off screen): came, the view on screen
+    came = (
+        isinstance(waits, list) and waits != [] and all(isinstance(w, tuple) and w[1:] == (True, False) for w in waits)
+    )
+    saved = os.path.exists(shot) and os.path.exists(rest)
+    edited = difference(grey_file(shot), grey_file(rest)) if saved else float('nan')
+    check(
+        'screenshot_designer',
+        name,
+        COMPUTED_SAID in t and came and edited == 0 and transparent,
+        'window (opacity, through) after the shot, the oracle %r; waits (limit, came, off screen) %r; %.2f grey levels '
+        'from a render at rest after | %s' % (shown, waits, edited, t.strip()[-60:]),
     )
 
 
@@ -1320,6 +1846,28 @@ async def check_a_click_goes_through_designers_window_once_transparent_and_click
         "a click on Designer's window reaches it opaque or transparent, the window under it once also click-through",
         window_states.nothing_in_front(t) and seen == 'opaque=main transparent=main through=cover',
         seen + tries_said(t, tried),
+    )
+
+
+async def check_a_cover_wider_than_the_screen_keeps_its_width_and_covers_designers_window(ctx: Ctx) -> None:
+    """A cover the checks make wider than the visible frame of the screen Designer's window is on: macOS says
+    Designer's window covered, and the cover has the left edge and the width asked once it does (designer facts:
+    window_states.py's docstring; REVIEW.md TST-1066: read before, a change after wasn't seen). macOS only, in a
+    Designer the self-test started."""
+    what = "a cover wider than the screen keeps the width asked, and covers Designer's window"
+    if ctx.was_running or sys.platform != 'darwin':
+        skip('designer facts', what, "it would move the user's Designer window" if ctx.was_running else 'macOS only')
+        return
+    try:
+        t = text(await ctx.c('execute_designer_code', {'code': ctx.helper_source + window_states.wide()}))
+    finally:
+        await at_rest(ctx.c, ctx.helper_source)
+    m = re.search(r'WIDE asked=(\S+) got=(\S+) covered=(\S+)', t)
+    check(
+        'designer facts',
+        what,
+        m is not None and m.group(1) == m.group(2) and m.group(3) == 'True',
+        m.group(0) if m else (t.strip().splitlines() or ['?'])[-1],
     )
 
 
@@ -1956,10 +2504,12 @@ STALE_SET_UPS = (
 
 async def check_a_render_that_didnt_follow_a_set_up_is_said(ctx: Ctx) -> None:
     """A render identical to the one before a pan, an exposure change or a shader model change is said, after its
-    retakes (designer_helpers/shot3d.py, STALE; REVIEW.md SRV-146): with Designer's window minimized and left so, the
-    render is the view's last frame (covered, it was drawn in some Designers launch_designer opened: REVIEW.md
-    TST-433). On screen the change changes the render, and nothing is said: Designer's QImage compares pixels. macOS
-    only (the window minimized through _MacWindow), in a Designer the self-test started."""
+    retakes, to be of a view that may not have been drawn (designer_helpers/shot3d.py, STALE; REVIEW.md SRV-146): with
+    Designer's window minimized and left so, the render is the view's last frame (covered, it was drawn in some
+    Designers launch_designer opened: REVIEW.md TST-433). Off screen the view never drew the change, so the shot says
+    STALE, not that the view redrew (REDRAWN). On screen the change changes the render, and nothing is said: Designer's
+    QImage compares pixels. macOS only (the window minimized through _MacWindow), in a Designer the self-test
+    started."""
     c = ctx.c
     if ctx.was_running or sys.platform != 'darwin':
         for what, _, _, _ in STALE_SET_UPS:
@@ -1980,7 +2530,8 @@ async def check_a_render_that_didnt_follow_a_set_up_is_said(ctx: Ctx) -> None:
             off = text(await c('execute_designer_code', {'code': code}))
         finally:
             await at_rest(c, ctx.helper_source)
-        said_on, said_off = ('3D render: identical' in t for t in (on, off))
+        said_on = '3D render: identical' in on
+        said_off = STALE_SAID in off and REDRAWN_SAID not in off
         check(
             'screenshot_designer',
             "3d: a render that didn't follow %s is said; one that did isn't" % what,
@@ -2502,8 +3053,11 @@ async def check_the_3d_views_scene_menu_checks_the_mesh_shown(ctx: Ctx) -> None:
 
 async def check_the_3d_view_refuses_what_it_cant_show(ctx: Ctx) -> None:
     """A mesh, view or shader model the 3D view's menus don't have, an environment map Designer doesn't have, and a
-    graph with one output (Designer would ask which channel to show it in), are refused before anything changes, so
-    these run in the user's Designer too."""
+    graph whose one output has no usage, which names the channel Designer shows it in, are refused before anything
+    changes, so these run in the user's Designer too; the last names the usages every shader model's channels take
+    (designer_helpers/view3d.py). In a Designer the self-test started, a graph whose one output's usage, diffuse, no
+    channel takes is refused once Designer's menu of the channels listed them, the menu closed, naming the usages they
+    take, and the view put back."""
     c = ctx.c
     t = text(await c('screenshot_designer', {**THREE_D, 'mesh': 'Teapot'}))
     check('screenshot_designer', 'an unknown mesh is refused, naming the meshes', 'Teapot' in t and 'Torus' in t, t)
@@ -2526,9 +3080,27 @@ async def check_the_3d_view_refuses_what_it_cant_show(ctx: Ctx) -> None:
     t = text(await c('screenshot_designer', {**THREE_D, 'graph': TEST_GRAPH}))  # its one output (preparations.py)
     check(
         'screenshot_designer',
-        'a graph with one output is refused: Designer would ask which channel',
-        'one output' in t and 'preview_node' in t,
+        "a graph whose one output has no usage is refused, naming the usages every shader model's channels take",
+        'one output, with no usage' in t and 'baseColor' in t and 'metallic (metalness)' in t and 'setting:' not in t,
         t,
+    )
+    name = 'a graph whose one output no channel takes is refused once Designer listed them, naming their usages'
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_3D_VIEW)
+        return
+    await prepared_call(c, 'create_graph', {'name': VIEW3D_NO_CHANNEL, 'size_log2': 4})
+    await prepared_call(c, 'apply_edits', {'graph': VIEW3D_NO_CHANNEL, 'ops': NO_CHANNEL_OPS})
+    t = text(await c('screenshot_designer', {**THREE_D, 'graph': VIEW3D_NO_CHANNEL}))
+    after = text(await c('screenshot_designer', {**THREE_D, 'as_text': True}))  # no menu left open: Designer answers
+    check(
+        'screenshot_designer',
+        name,
+        'of usage diffuse, has no channel' in t
+        and 'baseColor' in t
+        and '3D view: put back as it was' in t
+        and 'putting the 3D view back failed' not in t
+        and 'mesh:' in after,
+        '%s | %s' % (t.strip()[-300:], after.strip()[-100:]),
     )
 
 
@@ -2931,14 +3503,27 @@ async def run(ctx: Ctx) -> None:
         await check_a_set_up_shot_on_a_view_following_a_graph_leaves_override_material_off(ctx)
         await check_graph_finds_its_row_in_a_collapsed_package(ctx)
         await check_a_set_up_checks_what_it_needs_first_and_says_what_it_set(ctx)
-        await check_a_tiling_on_a_material_with_no_pattern_is_said_to_change_nothing(ctx)  # on its plain graph
+        await check_a_set_up_a_plain_material_cant_show_is_said_to_change_nothing(ctx)  # on its plain graph
         await check_values_a_3d_set_up_finds_shown_already_take_no_wait(ctx)
         await check_a_material_the_mesh_doesnt_use_doesnt_stop_tiling(ctx)
         await check_the_environment_turns_brightens_and_changes_the_light(ctx)
         await check_a_3d_shot_setting_the_light_renders_the_view_once_it_settled(ctx)
         await check_an_abort_putting_a_shots_window_back_still_hides_designer_again(ctx)
         await check_the_3d_views_frames_say_when_it_has_drawn(ctx)
+        await check_designers_engine_says_when_an_edits_render_is_done(ctx)
+        await check_a_3d_shot_right_after_an_edit_shows_the_edited_material(ctx)
+        await check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx)
+        await check_designers_2d_view_shows_an_edits_image_once_the_2d_shots_wait_ended(ctx)
+        await check_a_2d_shot_right_after_an_edit_shows_the_edited_image(ctx)
+        await check_a_window_shot_right_after_an_edit_shows_the_edited_window(ctx)
+        await check_a_graph_shot_right_after_an_edit_shows_the_edited_thumbnails(ctx)
+        await check_a_2d_shot_with_designer_idle_waits_for_no_render(ctx)
+        await check_designers_engine_empties_its_label_between_the_passes_of_two_edits(ctx)
+        await check_a_3d_shot_right_after_two_edits_shows_the_last_edits_material(ctx)
+        await check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_pathtracer_draws(ctx)
+        await check_a_3d_shot_after_an_edit_the_view_doesnt_show_waits_for_no_restart(ctx)
         await check_a_hidden_designers_window_is_brought_in_front_for_a_3d_shot_once_its_unhide_took(ctx)
+        await check_a_cover_wider_than_the_screen_keeps_its_width_and_covers_designers_window(ctx)
         await check_appkits_notifications_come_once_designers_window_changed(ctx)
         await check_a_watch_of_the_3d_views_frames_dropped_without_close_goes_at_once(ctx)
         await check_a_3d_shots_window_shown_again_mid_accumulation_waits_for_the_count_at_rest(ctx)

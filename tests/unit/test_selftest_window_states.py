@@ -264,6 +264,21 @@ def test_the_ways_off_the_users_screen_are_set_up_behind_every_window() -> None:
     assert at == sorted(at), 'shown transparent, placed, then made opaque'
 
 
+def test_the_wide_cover_is_sized_on_the_screen_designers_window_is_on() -> None:
+    # REVIEW.md TST-1067: the primary screen's frame, with Designer's window on another display, made a cover that isn't
+    # over it, and the fact failed for a reason not its own
+    states = fresh('editor_panels_and_fit.window_states')
+    assert 'primaryScreen' not in states._WIDE
+    assert '.screen().availableGeometry()' in states._WIDE
+
+
+def test_the_wide_covers_frame_is_read_once_macos_says_designers_window_covered() -> None:
+    # REVIEW.md TST-1066: read before the wait, a change of the frame after it wasn't seen. Measured, macOS moves the
+    # cover's top and height into the screen's visible frame a moment after it shows, keeping its left edge and width
+    states = fresh('editor_panels_and_fit.window_states')
+    assert states._WIDE.index('until(mac.covered') < states._WIDE.index('.frameGeometry()')
+
+
 def test_the_window_goes_back_to_rest_hidden_never_shown_on_the_way() -> None:
     states = fresh('editor_panels_and_fit.window_states')
     clear = states._CLEAR

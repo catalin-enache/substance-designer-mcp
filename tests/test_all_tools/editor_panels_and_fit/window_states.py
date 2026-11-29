@@ -21,6 +21,16 @@ Designer's comes in front of the user's windows (the user's report, 2026-11-15: 
 Designer's windows, unhidden or un-minimized, and a window of its own just shown came up near the front (2026-11-15),
 so they are made transparent first, put in their place, then made opaque (to_back, window).
 
+macOS shrinks a window it shows to the screen's visible frame, the area below the menu bar and above the Dock. A cover
+so shrunk over a maximized Designer window got that window's frame, and macOS didn't say the window covered
+(2026-11-29). So each window the checks make gets its geometry again once shown: with `place`, once it is on screen,
+without, right after show(). Over a maximized Designer window, both kinds kept the left edge and the width asked, read
+right after window() returned and once macOS said Designer's window covered (40 of 40, 20 of each). A moment after it
+showed, macOS moved the cover's top and height into the visible frame, which is the maximized window's (18 of 20 read
+once covered), and still said Designer's window covered (20 of 20). Measured by a probe, 2026-11-29 (REVIEW.md
+TST-1066). The self-test's check_a_cover_wider_than_the_screen_keeps_its_width_and_covers_designers_window re-measures
+a cover with `place`.
+
 The ways IN_FRONT bring opaque windows in front of the user's, as what they set up needs; the checks using them run
 together, after the others (editor_panels_and_fit/checks.py, run):
 - 'on screen': Designer's window in front of every window;
@@ -120,6 +130,7 @@ _WINDOW = (
                 raise RuntimeError("the window %s made wasn't on screen: left transparent, not placed" % name)
             next_to(shown._window, *place)
             made.setWindowOpacity(1.0)
+        made.setGeometry(geometry)  # again once shown, as macOS shrank it to the visible frame (the module docstring)
         return made
     def close_made(name):
         # the window the checks made as sys.mcp_selftest_<name>, if any, closed and forgotten: the clear closes what is left
@@ -559,6 +570,19 @@ AGAIN = "Designer's window: brought in front again"
 # what a shot says each time a look put its window on screen again: shot3d.py's BROUGHT and QT_RESTORED, their second
 # wording (REVIEW.md TST-684)
 LOOKED = re.compile(r"^Designer's window: (shown again|brought in front again|un-minimized again)", re.M)
+# a cover wider than the visible frame of the screen Designer's window is on (REVIEW.md TST-1067: it was the primary
+# screen's), made by window() as the covers are, right in front of Designer's window, which the covered way put behind
+# every window: whether macOS then says Designer's window covered, and the left edge and width asked and got once it
+# does (WIDE ...)
+_WIDE = dedent("""
+    asked = mw.window().screen().availableGeometry().adjusted(-50, -50, 50, 50)
+    close_made('cover')
+    made = window(asked, 'cover', place=(1, mac.number()))
+    covered = until(mac.covered, names=OFF_SCREEN)
+    got = made.frameGeometry()  # once covered: macOS moves the top and the height a moment after (the module docstring)
+    print('WIDE asked=%d,%d got=%d,%d covered=%s' % (asked.left(), asked.width(), got.left(), got.width(), covered))
+""")
+
 # AppKit's notifications that wake the 3D shot's waits and the self-test's (designer_helpers/mac_window.py's UNHIDDEN,
 # OFF_SCREEN, UNMINIMIZED and HIDDEN), made to come in turn, from rest (Designer hidden) at the start, its windows
 # transparent and click-through, as the shot makes them. For each, whether what the waits look at had changed as the
@@ -706,6 +730,13 @@ def notified() -> str:
     Designer is left hidden, its windows transparent: at_rest puts them back, as without_others_in_front does after
     each try."""
     return _WINDOW + _NOTIFIED
+
+
+def wide() -> str:
+    """Puts Designer's window covered, then covers it with a window wider than the screen's visible frame; prints the
+    left edge and width asked and got, and whether macOS says Designer's window covered (WIDE asked=... got=...
+    covered=...). The windows made stay for at_rest."""
+    return put('covered') + _WIDE
 
 
 def put_and_drag(way: str, pixels: int) -> str:

@@ -3,6 +3,7 @@
 import ast
 import base64
 import contextlib
+import json
 import os
 import pathlib
 import re
@@ -31,7 +32,7 @@ from test_all_tools.common import (
     skip,
     text,
 )
-from test_all_tools.facts import mesh_renders, state_camera, state_file
+from test_all_tools.facts import channel_menus, mesh_renders, state_camera, state_file
 from test_all_tools.facts.blend_cases import (
     COLOURS,
     DESTINATION,
@@ -48,7 +49,7 @@ from test_all_tools.facts.blend_cases import (
     image,
     listed,
 )
-from test_all_tools.facts.preparations import PATTERN_GRAPH, STATE_GRAPH
+from test_all_tools.facts.preparations import METAL_GRAPH, ONE_GRAPH, PATTERN_GRAPH, STATE_GRAPH, TWO_GRAPH
 from test_all_tools.facts.state_file import imported, in_designer
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
@@ -1152,6 +1153,295 @@ async def check_graph_puts_its_outputs_on_every_material_of_a_mesh_file(ctx: Ctx
     )
 
 
+# the shader models measured, as the Materials menu names them, and how many channels Designer's menu lists of each
+CHANNELS_MEASURED = {'AdobeStandardMaterial': 40, 'OpenPBR Surface': 45, 'UsdPreviewSurface': 14}
+CHANNEL_MENU_NAME = 'materialSelectionMenu'
+PANORAMA = 'Latitude/Longitude Panorama'
+
+
+def listed_menus(t: str) -> list[dict[str, object]]:
+    """Each menu channel_menus.LISTED printed in `t`: its shader model, name, entries, and the usages of
+    view3d.EVERY_MODEL its channels left without one ('missing')."""
+    menus: list[object] = [json.loads(line[len('MENU=') :]) for line in t.splitlines() if line.startswith('MENU=')]
+    return [menu for menu in menus if isinstance(menu, dict)]
+
+
+def flat_channels(menu: dict[str, object]) -> list[str] | None:
+    """The channels of a menu channel_menus.LISTED printed, when it lists them as Designer's flat menu does: entries
+    with no submenu, then a separator, then the panorama. None otherwise."""
+    rows = menu.get('entries')
+    if not isinstance(rows, list) or len(rows) < 3:
+        return None
+    *channels, separator, panorama = rows
+    flat = all(isinstance(r, list) and len(r) == 3 and not r[1] and r[2] is None for r in channels)
+    if not flat or separator[1] is not True or panorama[:2] != [PANORAMA, False]:
+        return None
+    return [str(r[0]) for r in channels]
+
+
+async def check_designers_channel_menu_lists_the_materials_channels_flat_or_per_material(ctx: Ctx) -> None:
+    """The Explorer's View Outputs In 3D View on a graph of one output: Designer asks which channel shows it in a menu of
+    the name its menu of a mesh's materials has, `materialSelectionMenu` (designer_helpers/view3d.py,
+    channel_menus.py). On one material, under each shader model, it lists the model's channels, then a separator, then
+    "Latitude/Longitude Panorama", and the shot's reading of them finds a channel for each usage of
+    view3d.EVERY_MODEL. On the project's OBJ, of two materials, it lists each material as a submenu of its channels."""
+    flat = "Designer asks a one-output graph's channel in materialSelectionMenu: each model's channels, then a panorama"
+    nested = 'on a mesh of several materials, its menu of the channels lists each material, a submenu of its channels'
+    if skipped_in_users(ctx, flat, nested):
+        return
+    async with state_file.kept(ctx) as kept:
+        models = list(CHANNELS_MEASURED)
+        t = await in_designer(ctx, channel_menus.LISTED % (ONE_GRAPH, models))
+        said = await imported(
+            ctx, kept.path, state3d._state_edited(kept.base, {'mesh': state3d._mesh_id(state_file.OBJ)})
+        )
+        on_obj = await in_designer(ctx, channel_menus.LISTED % (ONE_GRAPH, [None]))
+    menus = listed_menus(t)
+    got = [(m.get('model'), m.get('name'), len(flat_channels(m) or []), m.get('missing')) for m in menus]
+    check(
+        'designer facts',
+        flat,
+        got == [(model, CHANNEL_MENU_NAME, count, []) for model, count in CHANNELS_MEASURED.items()],
+        '; '.join('%s: %s, %d channels, none for %s' % row for row in got) or ' '.join(t.split())[-300:],
+    )
+    obj = listed_menus(on_obj)
+    menu = obj[0] if len(obj) == 1 else {}  # the one menu Designer opened after the Explorer's
+    rows = menu.get('entries')
+    materials = [r for r in rows if isinstance(r, list) and isinstance(r[2], list)] if isinstance(rows, list) else []
+    check(
+        'designer facts',
+        nested,
+        ended_with(said, OBJ_MATERIALS)
+        and menu.get('name') == CHANNEL_MENU_NAME
+        and [r[0] for r in materials] == OBJ_MATERIALS
+        and isinstance(rows, list)
+        and [r[:2] for r in rows[len(materials) :]] == [['', True], [PANORAMA, False]]
+        and all('Base Color' in r[2] and PANORAMA not in r[2] for r in materials),
+        'the load %s; %s' % (said, ' '.join(on_obj.split())[-400:]),
+    )
+
+
+async def check_opening_a_one_output_graph_shows_its_output_in_its_usages_channel_with_no_menu(ctx: Ctx) -> None:
+    """ONE_GRAPH opened in the editor, from the base, Designer's "View outputs in 3D view when opening a graph"
+    preference at its default: Designer opens no menu asking the channel, and a Save holds the output in `baseColor`
+    alone, its usage's channel (designer_helpers/view3d.py; REVIEW.md HLP-334). A menu opening there would hold the
+    job, and with it the bridge: nothing closes it on `open_graph`; here the snippet's watcher does. The editor is back
+    on the category's graph after."""
+    fact = "a one-output graph opened in the editor goes in its usage's channel, with no menu asking it"
+    if skipped_in_users(ctx, fact):
+        return
+    saved = os.path.join(ctx.scratch, 'state_one_output_opened.sbsscn')
+    async with state_file.kept(ctx) as kept:
+        # a view no graph's outputs feed: the base loaded with none named
+        state3d._state_write(kept.path, state3d._state_unlinked(kept.base, state3d._state_resources(kept.path)))
+        try:
+            t = await in_designer(ctx, channel_menus.OPENED % (ONE_GRAPH, saved))
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    held = channel_menus.textures(saved)
+    check(
+        'designer facts',
+        fact,
+        state_file.printed(t, 'MENUS') == '[]' and held.get('Default') == {'baseColor': 'default_baseColor.png'},
+        'the menus opened %s; the Save %s | %s' % (state_file.printed(t, 'MENUS'), held, ' '.join(t.split())[-200:]),
+    )
+
+
+async def check_designers_mapping_by_usage_feeds_each_channel_its_usages_alias(ctx: Ctx) -> None:
+    """A graph of several outputs, each of one usage of a pair of view3d.CHANNEL_ALIASES, put on the mesh through the
+    Explorer, Designer mapping them by usage: a Save holds each output's texture in the channel of its usage and in the
+    channel of its alias, for the first usage of each pair and, in a graph of its own, for the second. So the shot picks
+    a one-output graph's channel by the usage or its alias (designer_helpers/view3d.py, _channel_entry)."""
+    fact = "Designer's mapping by usage feeds each output to the channel of its usage and of its alias"
+    if skipped_in_users(ctx, fact):
+        return
+    parsed: object = json.loads(state_file.printed(await in_designer(ctx, channel_menus.ALIASES), 'ALIASES') or '[]')
+    # each [usage, alias] pair printed; a malformed one is left out, which the verdict's count of 16 says
+    pairs = [
+        (str(p[0]), str(p[1]))
+        for p in (parsed if isinstance(parsed, list) else [])
+        if isinstance(p, list) and len(p) == 2
+    ]
+    sides = {'mcp_selftest_aliases_first': [a for a, _ in pairs], 'mcp_selftest_aliases_second': [b for _, b in pairs]}
+    for name, usages in sides.items():
+        await ctx.c('create_graph', {'name': name, 'size_log2': 4})
+        await ctx.c('apply_edits', {'graph': name, 'ops': channel_menus.alias_ops(usages)})
+    saved = {name: os.path.join(ctx.scratch, 'state_%s.sbsscn' % name) for name in sides}
+    async with state_file.kept(ctx) as kept:
+        for name in sides:
+            state3d._state_write(kept.path, kept.base)
+            await in_designer(ctx, channel_menus.APPLIED_COMPUTED % name)
+            shutil.copyfile(kept.path, saved[name])
+    wrong = []
+    for name, usages in sides.items():
+        held = next(iter(channel_menus.textures(saved[name]).values()), {})
+        for usage, (a, b) in zip(usages, pairs, strict=True):
+            texture = '_%s.png' % usage
+            if not (held.get(a, '').endswith(texture) and held.get(b, '').endswith(texture)):
+                wrong.append('%s: %s %s, %s %s' % (usage, a, held.get(a), b, held.get(b)))
+    check(
+        'designer facts', fact, len(pairs) == 16 and not wrong, '%d pairs; %s' % (len(pairs), '; '.join(wrong)[-400:])
+    )
+
+
+# the one-output check's cases: on the user's view, the same output in a graph of two, on the OBJ, the OBJ relinked
+OneOutputCase = Literal['one', 'two', 'obj', 'relink']
+
+
+async def check_graph_shows_a_one_output_graph_in_the_channel_its_usage_names(ctx: Ctx) -> None:
+    """screenshot_designer('3d', graph=<a graph of one output, base colour>) answers Designer's menu of the channels with
+    Base Color, the menus transparent and click-through, and says so; a Save at the render holds the output in that
+    channel alone, and the render is the one Designer's own mapping of the same output gives, the same gradient beside a
+    white opacity in a graph of two (designer_helpers/view3d.py; ROADMAP item 79). On the project's OBJ, of two
+    materials, it answers each material's submenu, once per material (the user, 2026-11-27, "Every material"). Then the
+    user's view showing the graph's output on `first` alone, the editor on the graph: a shot with an orbit relinks it on
+    `first` alone after its load and after its put-back's (designer_helpers/scene3d.py)."""
+    names: dict[OneOutputCase, str] = {
+        'one': "screenshot_designer('3d', graph=<one output>) shows it in the channel its usage names, said",
+        'two': "screenshot_designer('3d', graph=<one output>) renders as Designer's own mapping of that output",
+        'obj': "screenshot_designer('3d', mesh=<an OBJ of two materials>, graph=<one output>) shows it on both",
+        'relink': "screenshot_designer('3d', orbit=...) on an OBJ showing a one-output graph on one material relinks it",
+    }
+    if skipped_in_users(ctx, shots=list(names.values())):
+        return
+    options: dict[OneOutputCase, ToolArgs] = {
+        'one': {'graph': ONE_GRAPH},
+        'two': {'graph': TWO_GRAPH},
+        'obj': {'mesh': state_file.OBJ, 'graph': ONE_GRAPH},
+        'relink': {'orbit': [30.0, 0.0]},
+    }
+    copies = {case: os.path.join(ctx.scratch, 'state_one_output_%s.sbsscn' % case) for case in options}
+    shots = {case: os.path.join(ctx.scratch, 'one_output_%s.png' % case) for case in options}
+    printed: dict[OneOutputCase, str] = {}
+    async with state_file.kept(ctx) as kept:
+        for case in ('one', 'two', 'obj'):
+            looked = state_file.MENU_LOOKS if case != 'two' else ''  # the menus' looks of 'one' and 'obj' are read
+            code = looked + state_file.SET_UP_THEN_SAVED % (copies[case], shots[case], options[case])
+            printed[case] = await in_designer(ctx, code)
+        obj = state3d._state_edited(kept.base, {'mesh': state3d._mesh_id(state_file.OBJ)})
+        said = await imported(ctx, kept.path, obj)
+        try:
+            # the user's view, then the shot, then a Save after its put-back, in one call
+            shot = state_file.SET_UP_THEN_SAVED % (copies['relink'], shots['relink'], options['relink'])
+            applied = state_file.APPLIED % (ONE_GRAPH, ['first'])
+            printed['relink'] = await in_designer(ctx, applied + shot + '\n_sf_save()')
+            after = channel_menus.textures(kept.path)
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    held = {case: channel_menus.textures(path) for case, path in copies.items()}
+    base_colour = {'baseColor': 'default_baseColor.png'}
+    looks: dict[OneOutputCase, list[tuple[str, str]]] = {
+        case: re.findall(r'^MENU (\S+) (.*)$', printed.get(case, ''), re.M) for case in ('one', 'obj')
+    }
+    faded = 'opacity=0 through=True'
+    check(
+        'screenshot_designer',
+        names['one'],
+        held['one'].get('Default') == base_colour
+        and "graph %s's output as Base Color" % ONE_GRAPH in printed['one']
+        and looks['one'] == [('explorer', faded), (CHANNEL_MENU_NAME, faded)],
+        'at the render %s; the menus %s | %s' % (held['one'], looks['one'], ' '.join(printed['one'].split())[-250:]),
+    )
+    apart = mesh_renders.apart(shots['one'], shots['two'])  # NaN unless both were rendered (REVIEW.md TST-1044)
+    check(
+        'screenshot_designer',
+        names['two'],
+        apart < 0.5 and held['two'].get('Default', {}).keys() == {'baseColor', 'opacity'},
+        '%.2f grey levels apart; the two outputs at the render %s' % (apart, held['two']),
+    )
+    on_obj = {name: held['obj'].get(name) for name in OBJ_MATERIALS}
+    saved_obj = state_file.saved_materials(copies['obj'])  # each found, overridden (REVIEW.md TST-1044)
+    check(
+        'screenshot_designer',
+        names['obj'],
+        on_obj == {'first': {'baseColor': 'first_baseColor.png'}, 'second': {'baseColor': 'second_baseColor.png'}}
+        and looks['obj'] == [('explorer', faded), (CHANNEL_MENU_NAME, faded), ('submenu', faded)] * 2
+        and all(k in saved_obj and saved_obj[k].overridden for k in OBJ_MATERIALS),
+        'at the render %s; the menus %s | %s' % (on_obj, looks['obj'], ' '.join(printed['obj'].split())[-250:]),
+    )
+    alone = {'first': {'baseColor': 'first_baseColor.png'}, 'second': {}}
+    check(
+        'screenshot_designer',
+        names['relink'],
+        ended_with(said, OBJ_MATERIALS)
+        and state_file.printed(printed['relink'], 'APPLIED') == 'True'
+        and all({k: m.get(k) for k in alone} == alone for m in (held['relink'], after))
+        and 'no longer follows' not in printed['relink'],
+        'the load %s; at the render %s; after %s | %s'
+        % (said, held['relink'], after, ' '.join(printed['relink'].split())[-300:]),
+    )
+
+
+async def check_graph_clears_the_channels_an_earlier_graph_fed_and_puts_them_back(ctx: Ctx) -> None:
+    """REVIEW.md HLP-332: Designer's View Outputs In 3D View feeds the channels a graph's outputs map to and leaves the
+    others as an earlier graph fed them. The user's view showing METAL_GRAPH's grey and white metallic, the editor on
+    it: screenshot_designer('3d', graph=STATE_GRAPH) shows STATE_GRAPH's outputs alone, a Save at the render holding
+    the channels a shot of it from the base holds, its render the same; then the user's view is back, METAL_GRAPH's
+    channels and its render with it. The designer fact behind it: a load of the user's state with no material naming a
+    texture of the textures' folder (state3d._state_unlinked) renders as the base, no graph's outputs on the mesh
+    (designer_helpers/scene3d.py, the graph step)."""
+    fact = 'a load of a state whose materials name no texture clears the channels a graph fed (REVIEW.md HLP-332)'
+    shot = "screenshot_designer('3d', graph=...) shows the graph's channels alone, then puts the user's view back"
+    if skipped_in_users(ctx, fact, shots=[shot]):
+        return
+
+    def at(name: str, suffix: str) -> str:
+        return os.path.join(ctx.scratch, 'hlp332_%s.%s' % (name, suffix))
+
+    def shot_then_saved(name: str) -> str:
+        return channel_menus.SHOT_THEN_SAVED % (at(name, 'png'), at(name, 'sbsscn'))
+
+    async with state_file.kept(ctx) as kept:
+        clean = state_file.SET_UP_THEN_SAVED % (at('clean', 'sbsscn'), at('clean', 'png'), {'graph': STATE_GRAPH})
+        clean_t = await in_designer(ctx, 'shoot_3d(%r)\n' % at('base', 'png') + clean)
+        try:
+            await in_designer(ctx, state_file.APPLIED % (METAL_GRAPH, []) + shot_then_saved('user'))
+            over = state_file.SET_UP_THEN_SAVED % (at('over', 'sbsscn'), at('over', 'png'), {'graph': STATE_GRAPH})
+            over_t = await in_designer(ctx, over)
+            await in_designer(ctx, shot_then_saved('after'))
+            user = state3d._state_text(at('user', 'sbsscn')) if os.path.isfile(at('user', 'sbsscn')) else ''
+            state3d._state_write(kept.path, state3d._state_unlinked(user, state3d._state_resources(kept.path)))
+            await in_designer(ctx, '_sf_load()\n' + shot_then_saved('cleared'))
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    held = {name: channel_menus.textures(at(name, 'sbsscn')) for name in ('clean', 'user', 'over', 'after', 'cleared')}
+
+    # each two renders apart, NaN unless both were rendered (REVIEW.md TST-1044)
+    pairs = (('cleared', 'base'), ('user', 'base'), ('over', 'clean'), ('after', 'user'))
+    apart = {pair: mesh_renders.apart(at(pair[0], 'png'), at(pair[1], 'png')) for pair in pairs}
+    metal = {'baseColor', 'metallic', 'metalness'}
+    check(
+        'designer facts',
+        fact,
+        held['user'].get('Default', {}).keys() == metal
+        and held['cleared'].get('Default') == {}
+        and apart['cleared', 'base'] < 0.5
+        and apart['user', 'base'] > 1,
+        'the user %s, cleared %s; cleared %.2f from the base, the user %.2f'
+        % (held['user'], held['cleared'], apart['cleared', 'base'], apart['user', 'base']),
+    )
+    check(
+        'screenshot_designer',
+        shot,
+        held['over'] == held['clean']
+        and held['clean'].get('Default', {}).keys() == {'baseColor', 'roughness', 'specularRoughness'}
+        and apart['over', 'clean'] < 0.5
+        and held['after'].get('Default', {}).keys() == metal
+        and apart['after', 'user'] < 0.5
+        and '3D view: put back as it was' in over_t,
+        "at the render %s, from the base %s, %.2f apart; after %s, %.2f from the user's view | %s | %s"
+        % (
+            held['over'],
+            held['clean'],
+            apart['over', 'clean'],
+            held['after'],
+            apart['after', 'user'],
+            ' '.join(over_t.split())[-250:],
+            ' '.join(clean_t.split())[-120:],
+        ),
+    )
+
+
 # the Plane-over-OBJ check's cases: a Scene menu's mesh shot over the OBJ's view, then a stale one (REVIEW.md TST-1023)
 OverObjCase = Literal['over', 'stale']
 
@@ -1277,9 +1567,7 @@ async def check_a_tiling_or_a_shader_model_on_a_material_with_override_off_rende
     for case, options in given.items():
         default = state_file.saved_materials(copies[case]).get('default')
         plane = state_file.saved_fields(copies[case], ['mesh'])  # the Plane shown, its load's own wait settled or not
-        apart = (
-            mesh_renders.apart(shots[case], plain) if all(map(os.path.isfile, (shots[case], plain))) else float('nan')
-        )
+        apart = mesh_renders.apart(shots[case], plain)
         said = ' / '.join(line for line in printed[case].splitlines() if line.startswith('3D view'))[-300:]
         tiled = case == 'tiling'
         wanted = 'float(%g)' % OVERRIDE_TILING if tiled else state3d.SHADER_MODELS[str(options['shader_model'])]
@@ -1676,9 +1964,9 @@ async def check_designers_frame_gives_the_view_tables_poses(ctx: Ctx) -> None:
 
 
 async def check_after_a_load_the_3d_view_follows_the_graph_once_another_graph_and_it_are_opened(ctx: Ctx) -> None:
-    """A graph opened puts its outputs on the mesh, Save writing their textures. A load leaves them; a Save after it
-    writes none and deletes their folder, until another graph, then that one, are opened (state_file.py; REVIEW.md
-    TST-901, TST-909)."""
+    """A graph opened puts its outputs on the mesh, Save writing their textures. A load leaves them. A Save after it
+    writes no texture files, though the materials still name them, and deletes their folder, until another graph,
+    then that one, are opened (state_file.py; REVIEW.md TST-901, TST-909)."""
     F = 'designer facts'
     what = 'after a load the 3D view follows the graph again once another graph, then it, are opened'
     if skipped_in_users(ctx, what):
@@ -2360,6 +2648,11 @@ async def run(ctx: Ctx) -> None:
     await check_a_material_setting_on_a_mesh_file_of_several_materials_is_refused(ctx)
     await check_a_tiling_on_a_mesh_file_over_another_ones_view_is_set_in_its_own_material(ctx)
     await check_graph_puts_its_outputs_on_every_material_of_a_mesh_file(ctx)
+    await check_designers_channel_menu_lists_the_materials_channels_flat_or_per_material(ctx)
+    await check_opening_a_one_output_graph_shows_its_output_in_its_usages_channel_with_no_menu(ctx)
+    await check_designers_mapping_by_usage_feeds_each_channel_its_usages_alias(ctx)
+    await check_graph_shows_a_one_output_graph_in_the_channel_its_usage_names(ctx)
+    await check_graph_clears_the_channels_an_earlier_graph_fed_and_puts_them_back(ctx)
     await check_a_scene_menus_mesh_shot_over_a_mesh_files_view_takes_the_material_settings_in_its_own(ctx)
     await check_a_tiling_or_a_shader_model_on_a_material_with_override_off_renders_it_overridden(ctx)
     await check_a_mesh_file_that_doesnt_import_is_said_so(ctx)

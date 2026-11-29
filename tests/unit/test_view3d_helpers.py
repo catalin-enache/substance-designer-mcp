@@ -1,10 +1,10 @@
 """The helpers' side of screenshot_designer('3d', ...) (designer_helpers/view3d.py and scene3d.py), with sd and
 PySide6 faked: what is checked before anything changes, what an error says was set, the graph's row found before its
-context menu opens there, what the timers do while that menu runs, Designer's menu of a mesh's materials answered,
-and the set-up through the 3D view's state file: the camera, the mesh, the tiling, the environment and the shader
-model written in its loads and put back with the user's view, a mesh file of the user's own framed by Designer's Frame
-first, the backup, and the relinks; and the 3D view as text. The live self-test checks the 3D
-view itself (editor_panels_and_fit, facts)."""
+context menu opens there, what the timers do while that menu runs, Designer's menus of a mesh's materials and of a
+material's channels answered, and the set-up through the 3D view's state file: the camera, the mesh, the tiling, the
+environment and the shader model written in its loads and put back with the user's view, a mesh file of the user's own
+framed by Designer's Frame first, the backup, the relinks and the channels an earlier graph fed cleared; and the 3D
+view as text. The live self-test checks the 3D view itself (editor_panels_and_fit, facts)."""
 
 import math
 import os
@@ -23,6 +23,7 @@ import pytest
 import designer_helpers
 from conftest import (
     FIXTURES,
+    FakeOutput,
     View3dOptions,
     held_by,
     held_overridden,
@@ -142,8 +143,11 @@ def test_a_point_that_isnt_on_the_graphs_row_is_refused(
         helpers._row_point(_tree(row, under, inside), row, 'g')
 
 
+SEPARATOR = '---'  # a Menu's entry given so is a separator
+
+
 class Menu:
-    """The Explorer's context menu. `closed_as_faded`: something else closes it as the fade makes it transparent, before
+    """The Explorer's context menu, its entries `texts` (SEPARATOR: a separator). `closed_as_faded`: something else closes it as the fade makes it transparent, before
     its action is picked (the live check does so: popups.closed_early). `on_trigger` runs as an action is triggered,
     as Designer's menu of the mesh's materials runs its own loop then (_asks)."""
 
@@ -169,10 +173,11 @@ class Menu:
 
         self._actions = [
             SimpleNamespace(
-                text=lambda t=t: t,
+                text=lambda t=t: '' if t == SEPARATOR else t,
                 isEnabled=lambda t=t: t not in disabled,
-                isSeparator=lambda: False,
+                isSeparator=lambda t=t: t == SEPARATOR,
                 trigger=lambda t=t: trigger(t),
+                menu=lambda: None,
             )
             for t in texts
         ]
@@ -208,13 +213,16 @@ VIEW = 'View Outputs In 3D View'
 class Materials(Menu):
     """Designer's menu of the mesh's materials, `materialSelectionMenu`, which View Outputs In 3D View opens as it runs on
     a mesh of several: an entry per material. A key event sent to it (Return, the tests check) picks the entry made
-    active and closes it, as measured (REVIEW.md HLP-312); `stuck`: it picks nothing and stays open."""
+    active and closes it, as measured (REVIEW.md HLP-312); `stuck`: it picks nothing and stays open. The menu's
+    opacity as each key event came is recorded in `opacities_at_key` (_outputs_applied): made transparent before its
+    pick (REVIEW.md TST-1040)."""
 
     def __init__(self, *names: str, stuck: bool = False) -> None:
         super().__init__(*names)
         self.stuck = stuck
         self.active: SimpleNamespace | None = None
         self.picked: list[str] = []  # the entries picked
+        self.opacities_at_key: list[float | None] = []  # what setWindowOpacity had set as each key event came
 
     def objectName(self) -> str:
         return 'materialSelectionMenu'
@@ -226,6 +234,65 @@ class Materials(Menu):
         if not self.stuck and self.active is not None:
             self.picked.append(self.active.text())
             self.closed = True
+
+
+PANORAMA = 'Latitude/Longitude Panorama'  # Designer's menu of the channels' last entry (view3d.PANORAMA)
+
+
+class Channels(Materials):
+    """Designer's menu of a material's channels, which View Outputs In 3D View opens as it runs on a graph of one output:
+    `materialSelectionMenu` on a mesh of one material, listing the shader model's channels, then a separator and
+    PANORAMA (measured 2026-11-28); with `submenu`, a material's submenu of Nested on a mesh of several, with no object
+    name, listing the channels alone (measured: facts' check of the menu). Return picks the entry made active and
+    closes it, and the Nested menu it is a submenu of; `stuck`: it picks nothing."""
+
+    def __init__(self, *channels: str, stuck: bool = False, submenu: bool = False) -> None:
+        super().__init__(*channels, *(() if submenu else (SEPARATOR, PANORAMA)), stuck=stuck)
+        self.submenu = submenu
+        self.parent: Menu | None = None  # the Nested menu it is a submenu of
+
+    def objectName(self) -> str:
+        return '' if self.submenu else super().objectName()
+
+    def key(self) -> None:
+        super().key()
+        if self.closed and self.parent is not None:
+            self.parent.closed = True
+
+
+class Wrapper:
+    """Another Python wrapper of a menu: what a QAction's menu() gave of a material's submenu, the menu
+    activePopupWidget() gives once it opened, but not the same Python object (measured 2026-11-28: one C++ pointer)."""
+
+    def __init__(self, menu: Menu) -> None:
+        self._menu = menu
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._menu, name)
+
+
+class Nested(Materials):
+    """Designer's `materialSelectionMenu` for a graph of one output on a mesh of several materials: each material a
+    submenu of its channels (Channels, `submenu`), then a separator and PANORAMA (measured 2026-11-28); an entry's
+    menu() gives its submenu's Wrapper. Return on a material opens its submenu, by `opens`, this menu staying open; on another entry
+    it picks it, as Materials does."""
+
+    def __init__(self, submenus: dict[str, Channels]) -> None:
+        super().__init__(*submenus, SEPARATOR, PANORAMA)
+        self.submenus = submenus
+        for action, name in zip(self._actions, [*submenus, SEPARATOR, PANORAMA], strict=True):
+            action.menu = lambda name=name: Wrapper(self.submenus[name]) if name in self.submenus else None
+        self.opens: Callable[[Menu], None] = lambda menu: None
+        self.opened: list[str] = []  # the materials whose submenu Return opened
+
+    def key(self) -> None:
+        submenu = self.submenus.get(self.active.text()) if self.active is not None else None
+        if submenu is None:
+            super().key()
+            return
+        self.opened.append(cast(SimpleNamespace, self.active).text())
+        submenu.parent = self
+        self.opens(submenu)
 
 
 def test_the_pick_looks_again_until_the_menu_opens_then_triggers_the_action(helpers: types.ModuleType) -> None:
@@ -395,10 +462,12 @@ def _outputs_applied(
     aborted_start: int | None = None,
     timers: list[Timer] | None = None,
     materials: Sequence[str] = (),
-) -> None:
+    usages: Sequence[str] | None = None,
+) -> str | None:
     """_apply_outputs on a faked Explorer, each menu's run being `send_event(timers)`; the timers it makes go in
     `timers`, two a try (the look, the guard), the one numbered `aborted_start` raising as it starts. `materials` are
-    the materials the outputs go on when Designer asks which."""
+    the materials the outputs go on when Designer asks which. The graph has two outputs, or one of `usages` when given.
+    Returns what _apply_outputs returns: the channel a one-output graph's output went to."""
     made: list[Timer] = [] if timers is None else timers
 
     def new_timer(parent: 'QtCore.QObject | None' = None) -> Timer:
@@ -407,8 +476,9 @@ def _outputs_applied(
 
     def sent(
         to: object, event: object
-    ) -> None:  # the context menu's event to the tree, or a key to a menu of materials
+    ) -> None:  # the context menu's event to the tree, or a key to a menu of materials, its opacity then recorded
         if isinstance(to, Materials):
+            to.opacities_at_key.append(to.opacity)
             to.key()
         else:
             send_event(made)
@@ -418,8 +488,9 @@ def _outputs_applied(
     qt('QtWidgets').QApplication.activePopupWidget.return_value = None
     vars(helpers)['_row_point'] = lambda tree, row, graph: 'the point'
     tree = SimpleNamespace(selectionModel=lambda: SimpleNamespace(selectedRows=lambda: [Index()]), viewport=mock.Mock())
-    graph = SimpleNamespace(getIdentifier=lambda: 'g')
-    helpers._apply_outputs(tree, graph, [], materials)
+    outputs = [FakeOutput('baseColor'), FakeOutput('roughness')] if usages is None else [FakeOutput(*usages)]
+    graph = SimpleNamespace(getIdentifier=lambda: 'g', getOutputNodes=lambda: outputs)
+    return cast(str | None, helpers._apply_outputs(tree, graph, [], materials))
 
 
 def _menus(*menus: 'Menu | None') -> None:
@@ -444,6 +515,43 @@ def _asking(timers: list[Timer], *tries: tuple[Menu, Menu]) -> None:
 
     for explorers, _ in tries:
         explorers.on_trigger = loop
+
+
+def _in_designer(timers: list[Timer], *tries: tuple[Menu, Menu]) -> Callable[[list[Timer]], None]:
+    """Each try's popups as Designer opens them, the top one open the active popup: the try's Explorer menu as its
+    event is sent (the send_event returned), then once its action is triggered, Designer's menu asking the material or
+    the channel, and a Nested menu's submenu as Return opens it. The action's own loop runs the try's look each time
+    it was started again, as a single-shot timer started again fires there."""
+    popups: list[Menu] = []
+    qt('QtWidgets').QMenu = Menu
+    qt('QtWidgets').QApplication.activePopupWidget.side_effect = lambda: next(
+        (menu for menu in reversed(popups) if menu.isVisible()), None
+    )
+    left = list(tries)
+
+    def loop() -> None:
+        for _ in range(10):  # a look started again more often fails the test: the timers' checks
+            if not timers[-2].active:
+                return
+            timers[-2].active = False
+            timers[-2].run()
+
+    def asks(menu: Menu) -> Callable[[], None]:
+        def opened() -> None:
+            popups.append(menu)
+            if isinstance(menu, Nested):
+                menu.opens = popups.append
+            loop()
+
+        return opened
+
+    def send_event(made: list[Timer]) -> None:
+        explorers, second = left.pop(0)
+        explorers.on_trigger = asks(second)
+        popups.append(explorers)
+        made[-2].run()
+
+    return send_event
 
 
 def _looked(timers: list[Timer]) -> None:
@@ -624,7 +732,7 @@ def test_designers_menu_of_the_materials_is_made_transparent_as_it_opens_then_ge
     through = (qt('QtCore').Qt.WindowType.WindowTransparentForInput, True)
     assert materials.opacities == [0.0] and materials.flags == ([through] if platform == 'darwin' else [])
     assert materials.native == (['hold', 'look 1 False', 'let go'] if platform == 'darwin' else [])
-    assert materials.picked == ['only']
+    assert materials.picked == ['only'] and materials.opacities_at_key == [0.0]  # transparent as it was picked
 
 
 def test_designers_menu_of_the_materials_closed_with_none_picked_is_said_and_closed(helpers: types.ModuleType) -> None:
@@ -674,6 +782,148 @@ def test_another_menu_opening_as_the_action_runs_is_left_to_the_guard(helpers: t
     _asking(timers, (Menu(VIEW), other))
     _outputs_applied(helpers, _looked, timers=timers)
     assert other.triggered == [] and not other.closed and other.opacities == [0.0]
+
+
+CHANNELS = ('Ambient Occlusion', 'Base Color', 'Metalness', 'Normal', 'Specular Roughness')  # some of OpenPBR's
+
+
+def test_a_one_output_graphs_menu_of_the_channels_is_answered_with_the_one_its_usage_names(
+    helpers: types.ModuleType,
+) -> None:
+    # ROADMAP item 79, measured 2026-11-28: on a graph of one output Designer asks which channel shows it, in a menu
+    # named as its menu of the materials is; the entry made active, then a Return, picks it
+    timers: list[Timer] = []
+    channels = Channels(*CHANNELS)
+    send_event = _in_designer(timers, (Menu(VIEW), channels))
+    assert _outputs_applied(helpers, send_event, timers=timers, usages=['baseColor']) == 'Base Color'
+    assert channels.picked == ['Base Color'] and channels.closed
+    assert len(timers) == 2 and not any(timer.active for timer in timers)  # one try, the look stopped
+
+
+@pytest.mark.parametrize(
+    'usages, entries, entry',
+    [
+        (['baseColor'], CHANNELS, 'Base Color'),
+        (['BASECOLOR'], ('&Base Color',), '&Base Color'),  # case, spaces and & dropped
+        (['roughness'], CHANNELS, 'Specular Roughness'),  # its alias, Designer's own mapping's (CHANNEL_ALIASES)
+        (['metalness'], ('Metallic', 'Roughness'), 'Metallic'),  # the alias the other way
+        (['roughness'], ('Roughness', 'Specular Roughness'), 'Roughness'),  # its own name before its alias's
+        (['diffuse', 'normal'], CHANNELS, 'Normal'),  # an output of two usages: the first a channel takes
+        (['diffuse'], CHANNELS, None),
+        ([], CHANNELS, None),
+    ],
+    ids=['by name', 'case', 'alias', 'alias back', 'name first', 'two usages', 'none', 'no usage'],
+)
+def test_the_channel_is_the_entry_named_after_the_usage_or_its_alias(
+    helpers: types.ModuleType, usages: list[str], entries: tuple[str, ...], entry: str | None
+) -> None:
+    assert helpers._channel_entry(entries, usages) == entry
+
+
+def test_the_aliases_are_the_pairs_designers_mapping_feeds_one_channel_from(helpers: types.ModuleType) -> None:
+    # measured once, 2026-11-28, in a probe, the same under the three shader models; facts' check of the mapping reads
+    # it under the mesh's own model. Designer's OpenPBR template gives its outputs both usages of each pair
+    pairs = helpers.CHANNEL_ALIASES
+    assert len(pairs) == 16 and len({u.lower() for pair in pairs for u in pair}) == 32
+    assert ('metallic', 'metalness') in pairs and ('roughness', 'specularRoughness') in pairs
+
+
+def test_a_usage_no_channel_takes_is_refused_the_menu_closed_naming_the_usages_its_channels_take(
+    helpers: types.ModuleType,
+) -> None:
+    # the user's choice (2026-11-28, "Refuse, naming them"): each channel's usage, and its alias
+    timers: list[Timer] = []
+    channels = Channels(*CHANNELS)
+    send_event = _in_designer(timers, (Menu(VIEW), channels))
+    with pytest.raises(
+        RuntimeError,
+        match=r"^graph g's one output, of usage diffuse, has no channel in the mesh's material: its shader model's "
+        r'channels take ambientOcclusion, baseColor, metalness \(metallic\), normal and specularRoughness \(roughness\)$',
+    ):
+        _outputs_applied(helpers, send_event, timers=timers, usages=['diffuse'])
+    assert channels.closed and channels.picked == [] and not any(timer.active for timer in timers)
+
+
+def test_designers_menu_of_the_channels_closed_with_none_picked_is_said_and_closed(helpers: types.ModuleType) -> None:
+    # left open, it would hold the job until the guard closed it
+    timers: list[Timer] = []
+    channels = Channels(*CHANNELS, stuck=True)
+    send_event = _in_designer(timers, (Menu(VIEW), channels))
+    with pytest.raises(
+        RuntimeError,
+        match=r"^the Explorer's menu for graph g had 'View Outputs In 3D View' picked, then Designer's menu of the "
+        r"material's 5 channels closed with none picked$",
+    ):
+        _outputs_applied(helpers, send_event, timers=timers, usages=['baseColor'])
+    assert channels.closed and channels.picked == []
+
+
+def _nested(*materials: str) -> Nested:
+    """Designer's menu of a one-output graph's channels on a mesh of `materials`: each a submenu of CHANNELS."""
+    return Nested({name: Channels(*CHANNELS, submenu=True) for name in materials})
+
+
+def test_on_a_mesh_of_several_materials_each_materials_submenu_of_channels_is_answered_once_per_material(
+    helpers: types.ModuleType,
+) -> None:
+    # measured 2026-11-28: Return on a material opens its submenu; the channel picked there puts the output on that
+    # material alone, the picks adding up. The user's choice (2026-11-27, "Every material")
+    timers: list[Timer] = []
+    tries = [(Menu(VIEW), _nested('first', 'second')) for _ in range(2)]
+    send_event = _in_designer(timers, *tries)
+    assert _outputs_applied(helpers, send_event, timers=timers, usages=['baseColor']) == 'Base Color'
+    assert [nested.opened for _, nested in tries] == [['first'], ['second']]
+    picked = [{name: sub.picked for name, sub in nested.submenus.items()} for _, nested in tries]
+    assert picked == [{'first': ['Base Color'], 'second': []}, {'first': [], 'second': ['Base Color']}]
+    assert all(nested.closed for _, nested in tries) and not any(timer.active for timer in timers)
+
+
+def test_a_relink_answers_the_submenus_of_the_materials_given(helpers: types.ModuleType) -> None:
+    # the materials that showed the outputs in the base (scene3d.py), as for a graph of several outputs
+    timers: list[Timer] = []
+    tries = [(Menu(VIEW), _nested('first', 'second'))]
+    send_event = _in_designer(timers, *tries)
+    _outputs_applied(helpers, send_event, timers=timers, materials=['second'], usages=['baseColor'])
+    assert tries[0][1].opened == ['second'] and tries[0][1].submenus['second'].picked == ['Base Color']
+
+
+def test_a_materials_submenu_with_no_channel_for_the_usage_is_refused_and_both_menus_closed(
+    helpers: types.ModuleType,
+) -> None:
+    timers: list[Timer] = []
+    nested = _nested('first', 'second')
+    send_event = _in_designer(timers, (Menu(VIEW), nested))
+    with pytest.raises(RuntimeError, match=r"^graph g's one output, of usage diffuse, has no channel"):
+        _outputs_applied(helpers, send_event, timers=timers, usages=['diffuse'])
+    assert nested.closed and nested.submenus['first'].closed and not any(timer.active for timer in timers)
+
+
+@pytest.mark.parametrize('platform', ['darwin', 'win32'])
+def test_designers_menus_of_the_channels_are_made_transparent_as_they_open_then_get_their_look_back(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    # as the Explorer's (REVIEW.md HLP-134, HLP-146; the user's choice: DECISIONS.md): the menu of one material's
+    # channels, and on several materials the menu of the materials and each submenu
+    monkeypatch.setattr(sys, 'platform', platform)
+    timers: list[Timer] = []
+    flat, nested = Channels(*CHANNELS), _nested('only')
+    _outputs_applied(helpers, _in_designer(timers, (Menu(VIEW), flat)), timers=timers, usages=['baseColor'])
+    _outputs_applied(helpers, _in_designer(timers, (Menu(VIEW), nested)), timers=timers, usages=['baseColor'])
+    through = (qt('QtCore').Qt.WindowType.WindowTransparentForInput, True)
+    for menu in (flat, nested, nested.submenus['only']):
+        assert menu.opacities == [0.0] and menu.flags == ([through] if platform == 'darwin' else [])
+        assert menu.native == (['hold', 'look 1 False', 'let go'] if platform == 'darwin' else [])
+        assert menu.opacities_at_key == [0.0]  # transparent before its pick (REVIEW.md TST-1040)
+
+
+def test_a_graph_of_several_outputs_takes_designers_menu_for_its_materials(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-312: the menu of one name asks the material then, its entries no submenus (measured 2026-11-28 on
+    # the OBJ: its two materials alone, no panorama); nothing said of a channel
+    timers: list[Timer] = []
+    tries = [(Menu(VIEW), Materials('first', 'second')) for _ in range(2)]
+    send_event = _in_designer(timers, *tries)
+    assert _outputs_applied(helpers, send_event, timers=timers) is None
+    assert [materials.picked for _, materials in tries] == [['first'], ['second']]
 
 
 @pytest.mark.parametrize(
@@ -811,6 +1061,7 @@ OPENPBR, USD_MODEL = 'usd::ND_open_pbr_surface_surfaceshader', 'usd::UsdPreviewS
 # where Frame looks at the project's test OBJ, and from how far, in the docked viewport (measured 2026-11-27)
 FRAMED = ((0.0, 500.0, 0.0), 1809.924)
 FAR = 1e-8 * FRAMED[1]  # how far a camera so far away, as written and read back, is from the one written: alike()
+CLEARED = 'the channels of the graph shown before cleared'  # graph='s step before its outputs (scene3d.CLEARED)
 
 
 def on_screen(*args: object, **kwargs: object) -> NoReturn:
@@ -819,16 +1070,17 @@ def on_screen(*args: object, **kwargs: object) -> NoReturn:
 
 
 class Graph:
-    """A compositing graph, faked: its identifier and its outputs. It stands for SDSBSCompGraph, as the editor's."""
+    """A compositing graph, faked: its identifier and its outputs, each of `usages` (none: an output with no usage).
+    It stands for SDSBSCompGraph, as the editor's."""
 
-    def __init__(self, name: str, outputs: int = 2) -> None:
-        self.name, self.outputs = name, outputs
+    def __init__(self, name: str, outputs: int = 2, usages: Sequence[str] = ('baseColor',)) -> None:
+        self.name, self.outputs, self.usages = name, outputs, usages
 
     def getIdentifier(self) -> str:
         return self.name
 
-    def getOutputNodes(self) -> list[object]:
-        return [object()] * self.outputs
+    def getOutputNodes(self) -> list[FakeOutput]:
+        return [FakeOutput(*self.usages)] * self.outputs
 
     def compute(self) -> None:
         pass
@@ -836,8 +1088,9 @@ class Graph:
 
 class Designer:
     """The set-up's Designer, faked: its panels (`hidden` ones not visible), the 3D view's menus (each path looked up
-    and each triggered recorded), its environment maps (MAPS), the graph `graph=` names with `outputs` outputs, the
-    editor's graph `editor`, with `editor_outputs`, and its 3D viewport, `viewport` [width, height]. Its state file: a
+    and each triggered recorded), its environment maps (MAPS), the graph `graph=` names with `outputs` outputs, each
+    of `usages`, the editor's graph `editor`, with `editor_outputs`, and its 3D viewport, `viewport` [width, height].
+    Its state file: a
     Save writes `state` (the fixture by default) to the default state file, or to `saves_to` (the Default State File
     Designer started with, set since), with a texture in the folder beside it while the view shows a graph's outputs
     (`linked`). Reset Scene raises `load_error` at the load it names (from 1), as Designer would; else Designer loads
@@ -852,9 +1105,10 @@ class Designer:
     ends, its materials never listed in use, while `unimportable`. Its 3D panel's title is
     `title`. A graph's outputs applied link it again,
     and turn each material's Override Material on, as the Explorer's View Outputs In 3D View does (REVIEW.md HLP-291,
-    measured). The AOV shown is `aov`, and each material's Override Material `overridden`, by the material's name:
-    the Materials menu lists those on first (measured 2026-11-27). `applied` records the materials each application
-    was given."""
+    measured), a one-output graph's as Base Color. A one-output graph of a usage no channel of CHANNELS takes is
+    refused as Designer's menu of them would be (view3d.NO_CHANNEL). The AOV shown is `aov`, and each material's
+    Override Material `overridden`, by the material's name: the Materials menu lists those on first (measured
+    2026-11-27). `applied` records the materials each application was given."""
 
     def __init__(
         self,
@@ -863,6 +1117,7 @@ class Designer:
         outputs: int = 2,
         editor_outputs: int = 2,
         linked: bool = True,
+        usages: Sequence[str] = ('baseColor',),
         viewport: tuple[int, int] = (400, 300),
     ) -> None:
         self.events: list[Event] = []  # ('lookup' or 'trigger', the menu path or step)
@@ -923,11 +1178,15 @@ class Designer:
 
         def apply_outputs(
             tree: 'QtWidgets.QTreeView', g: Graph, keep: list['Kept'], materials: Sequence[str] = ()
-        ) -> None:
+        ) -> str | None:
+            if g.outputs == 1 and helpers._channel_entry(CHANNELS, g.usages) is None:  # as Designer's menu of CHANNELS
+                said = helpers._usages_said(helpers._channel_usages(CHANNELS))
+                raise RuntimeError(helpers.NO_CHANNEL % (g.getIdentifier(), ', '.join(g.usages), said))
             self.events.append(('trigger', ('outputs', g.getIdentifier())))
             self.applied.append(materials)
             self.linked = True
             self.overridden = dict.fromkeys(self.overridden, True)
+            return 'Base Color' if g.outputs == 1 else None  # the channel a one-output graph's output went to
 
         vars(helpers)['_apply_outputs'] = apply_outputs
 
@@ -946,7 +1205,7 @@ class Designer:
                 return frames
 
         vars(helpers)['_Frames'] = Watching
-        vars(helpers)['find_graph'] = lambda name: Graph(name, outputs)
+        vars(helpers)['find_graph'] = lambda name: Graph(name, outputs, usages)
         frames.events_ran = self._loaded
 
     def _scene_checked(self, bar: 'QtWidgets.QMenuBar', keep: list['Kept']) -> set[str]:
@@ -1060,16 +1319,49 @@ def set_up(
 
 
 @pytest.mark.parametrize(
-    'outputs, said', [(1, 'graph g has one output: Designer would ask'), (0, 'graph g has no outputs to show')]
+    'outputs, said', [(1, 'graph g has one output, with no usage: '), (0, 'graph g has no outputs to show')]
 )
-def test_a_graph_with_fewer_than_two_outputs_is_refused_before_the_panels_are_looked_at(
+def test_a_graph_with_no_outputs_or_one_with_no_usage_is_refused_before_the_panels_are_looked_at(
     helpers: types.ModuleType, outputs: int, said: str
 ) -> None:
-    # REVIEW.md TST-318: the refusal doesn't hang on the 3D View being visible; HLP-110: no outputs said plainly
-    designer = Designer(helpers, hidden=('3d',), outputs=outputs)
+    # REVIEW.md TST-318: the refusal doesn't hang on the 3D View being visible; HLP-110: no outputs said plainly. One
+    # output with no usage: no channel is named after it (the user, 2026-11-28: "before anything changes where
+    # possible")
+    designer = Designer(helpers, hidden=('3d',), outputs=outputs, usages=())
     with pytest.raises(RuntimeError, match=said):
         set_up(helpers, 'g', 'Plane')
     assert designer.order == [] and designer.triggered() == []
+
+
+def test_a_one_output_with_no_usage_is_refused_naming_the_usages_every_shader_models_channels_take(
+    helpers: types.ModuleType,
+) -> None:
+    # the user's choice (2026-11-28, "Refuse, naming them"), each with its alias (CHANNEL_ALIASES): measured, each
+    # model's channels take them (facts' check of Designer's menu of the channels)
+    Designer(helpers, outputs=1, usages=())
+    with pytest.raises(RuntimeError) as refused:
+        set_up(helpers, 'g')
+    assert str(refused.value) == (
+        'graph g has one output, with no usage: Designer would ask which channel of the material shows it, and the '
+        "shot picks the one named after the output's usage. Every shader model has a channel for ambientOcclusion, "
+        'baseColor, coatRoughness, coatWeight (coatOpacity), emissive (emissionColor), IOR (specularIOR), metallic '
+        '(metalness), normal, opacity, roughness (specularRoughness) and specularColor (specularEdgeColor); '
+        "apply_edits' set op gives the output a usage"
+    )
+
+
+def test_a_one_output_graphs_output_goes_on_the_mesh_and_the_set_up_says_its_channel(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ROADMAP item 79: the channel its usage names (view3d._channel_entry), said; the view naming no texture, nothing
+    # cleared first (REVIEW.md HLP-332)
+    designer = Designer(helpers, outputs=1)
+    designer.state = helpers._state_unlinked(SAVED, designer.resources(designer.path))
+    set_up(helpers, 'g')
+    assert ('trigger', ('outputs', 'g')) in designer.set_up()
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(('3D view', '3D view, '))]
+    assert "3D view, setting: graph g's output on the mesh" in lines
+    assert "3D view: graph g's output as Base Color" in lines
 
 
 def test_graph_is_refused_before_anything_changes_with_the_explorer_hidden(helpers: types.ModuleType) -> None:
@@ -1348,7 +1640,7 @@ def test_a_mesh_shown_already_is_neither_loaded_again_nor_waited_for(
     'options, said',
     [
         ({'mesh': 'Sphere'}, 'Sphere'),
-        ({'graph': 'g'}, "graph g's outputs on the mesh"),
+        ({'graph': 'g'}, CLEARED),  # REVIEW.md HLP-332: its load first
         ({'view': 'Top'}, 'view Top, framed'),
         ({'tiling': 2.0}, 'tiling 2'),
         ({'environment': 'studio'}, 'environment studio'),
@@ -1365,6 +1657,15 @@ def test_a_wait_failing_after_a_steps_change_says_it_was_set(
     with pytest.raises(RuntimeError) as raised:
         set_up(helpers, **options)
     assert str(raised.value).startswith('the view took no frame;') and said in str(raised.value), raised.value
+
+
+def test_a_wait_failing_after_a_graphs_outputs_says_they_were_set(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-200, on a view naming no texture: no load first (HLP-332)
+    designer = Designer(helpers)
+    designer.state = helpers._state_unlinked(SAVED, designer.resources(designer.path))
+    designer.frames.settle_error = 'the view took no frame'
+    with pytest.raises(RuntimeError, match=r"^the view took no frame; the 3D view was already set: graph g's outputs"):
+        set_up(helpers, graph='g')
 
 
 def test_an_abort_after_a_change_says_what_was_set_and_goes_on(
@@ -1417,7 +1718,8 @@ def test_an_abort_in_the_last_wait_says_each_step_begun(
         # through the state file: the load's end, then the camera's glide (scene3d.py). The view showed a graph's
         # outputs, so after a load, the editor's graph's are put on the mesh again
         ({'mesh': 'Sphere'}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
-        ({'graph': 'g'}, [('outputs', 'g'), 'settled']),
+        # the channels the view showed cleared first, by a load (REVIEW.md HLP-332)
+        ({'graph': 'g'}, [RESET, 'loaded', 'settled', ('outputs', 'g'), 'settled']),
         ({'view': 'Top'}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'orbit': [90.0, 0.0]}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'zoom': 2}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
@@ -1445,7 +1747,10 @@ UNSETTLED = " (the 3D view hadn't settled within 3 s after it)"
         ({'view': 'Top'}, [], [False], 'view Top, framed' + UNSETTLED),
         ({'mesh': 'Sphere'}, [False], [], 'Sphere' + UNSETTLED),
         # REVIEW.md TST-673: the other steps, each its own wait
-        ({'graph': 'g'}, [False], [], "graph g's outputs on the mesh" + UNSETTLED),
+        # after the channels of the graph shown before are cleared, their load settled (REVIEW.md HLP-332)
+        ({'graph': 'g'}, [True, False], [], "%s, graph g's outputs on the mesh" % CLEARED + UNSETTLED),
+        # that load unsettled (REVIEW.md TST-1041)
+        ({'graph': 'g'}, [False], [], CLEARED + UNSETTLED + ", graph g's outputs on the mesh"),
         ({'tiling': 2.0}, [False], [], 'tiling 2' + UNSETTLED),
         (
             {'environment': 'studio', 'environment_rotation': 90.0},
@@ -1459,6 +1764,7 @@ UNSETTLED = " (the 3D view hadn't settled within 3 s after it)"
         "the load's end",
         'a mesh',
         "a graph's outputs",
+        "the load clearing a graph's channels",
         'the tiling',
         'the environment',
     ],
@@ -1785,21 +2091,28 @@ def test_a_view_that_showed_a_graphs_outputs_shows_the_editors_graphs_after_each
     'editor, said',
     [
         (
-            Graph('one', 1),
-            # REVIEW.md HLP-290: its advice, opening another graph then the editor's, dropped: untested for one output
-            'the graph it showed: graph one in the editor has one output: Designer would ask which channel of the'
-            ' material to show it in',
+            Graph('one', 1, usages=()),
+            # no channel is named after it (view3d._channel_entry); the relink keeps the Explorer's path (the lead,
+            # 2026-11-28)
+            'the graph it showed: graph one in the editor has one output, with no usage, which names the channel it'
+            ' shows in',
+        ),
+        (
+            Graph('one', 1, usages=('diffuse',)),
+            # REVIEW.md TST-1050: refused once Designer's menu listed the channels (view3d.NO_CHANNEL), and said
+            "the graph it showed: graph one in the editor: graph one's one output, of usage diffuse, has no channel in"
+            " the mesh's material: its shader model's channels take ambientOcclusion, baseColor, metalness (metallic),"
+            ' normal and specularRoughness (roughness)',
         ),
         (None, 'the graph it showed: no graph is open in the editor'),
         # REVIEW.md HLP-282, measured: the Explorer's menu takes it with no error and puts nothing on the mesh
         (Graph('empty', 0), 'the graph it showed: graph empty in the editor has no outputs to show'),
     ],
-    ids=['one output', 'no graph', 'no outputs'],
+    ids=['one output with no usage', 'one output no channel takes', 'no graph', 'no outputs'],
 )
 def test_a_view_whose_graph_cant_be_relinked_is_said_to_follow_it_no_longer(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], editor: Graph | None, said: str
 ) -> None:
-    # REVIEW.md: a one-output graph's Explorer menu asks a channel of 47; a Return with none active did nothing (1 try)
     designer = Designer(helpers)
     designer.editor = editor
     set_up(helpers, orbit=[30.0, 0.0])
@@ -1811,6 +2124,18 @@ def test_a_view_whose_graph_cant_be_relinked_is_said_to_follow_it_no_longer(
     assert [path for path in designer.triggered() if path[0] == 'outputs'] == []
 
 
+def test_an_editors_graph_of_one_output_is_relinked_after_each_load(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ROADMAP item 79: through Designer's menu of the channels, as graph= puts it (the lead, 2026-11-28: the relink
+    # puts a one-output graph back too)
+    designer = Designer(helpers)
+    designer.editor = Graph('one', 1)
+    set_up(helpers, orbit=[30.0, 0.0])
+    assert [path for path in designer.triggered() if path[0] == 'outputs'] == [('outputs', 'one')] * 2
+    assert 'no longer follows' not in capsys.readouterr().out
+
+
 def test_a_relink_puts_the_outputs_back_on_the_materials_that_showed_them(helpers: types.ModuleType, mine: str) -> None:
     # REVIEW.md HLP-312: on a mesh of several materials Designer asks which material; the base's Save names the
     # textures of each that showed a graph's outputs (state3d._materials_linked; measured 2026-11-27)
@@ -1820,6 +2145,52 @@ def test_a_relink_puts_the_outputs_back_on_the_materials_that_showed_them(helper
     designer.mesh = None
     set_up(helpers, orbit=[30.0, 0.0])
     assert designer.applied == [['first'], ['first']]  # the set-up's relink, then the put-back's
+
+
+def test_graph_clears_the_channels_an_earlier_graph_fed_in_a_load_before_its_outputs(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-332, measured 2026-11-28: View Outputs In 3D View leaves the channels the graph's outputs don't feed
+    # as an earlier graph fed them; a load of the state naming none of its textures clears them. The put-back loads the
+    # user's view, its textures named
+    designer = Designer(helpers)
+    set_up(helpers, 'g')
+    steps = [path for path in designer.triggered() if path in (RESET, ('outputs', 'g'))]
+    assert steps == [RESET, ('outputs', 'g'), RESET]
+    said = "3D view: %s, graph g's outputs on the mesh" % CLEARED
+    assert said in capsys.readouterr().out.splitlines()
+    folder = designer.resources(designer.path)
+    assert designer.loads == [helpers._state_unlinked(SAVED, folder), SAVED]
+    assert helpers._materials_linked(SAVED, folder) == ['Default']  # the fixture names textures: something cleared
+
+
+def test_graph_on_a_view_naming_no_texture_takes_no_load_before_its_outputs(helpers: types.ModuleType) -> None:
+    designer = Designer(helpers)
+    designer.state = helpers._state_unlinked(SAVED, designer.resources(designer.path))
+    set_up(helpers, 'g')
+    assert [path for path in designer.set_up() if path == ('trigger', RESET)] == []
+    assert designer.loads == [designer.state]  # the put-back's alone
+
+
+def test_graph_clears_the_earlier_graphs_channels_in_the_load_the_set_up_makes_anyway(
+    helpers: types.ModuleType,
+) -> None:
+    # one load, the camera's, not two
+    designer = Designer(helpers)
+    set_up(helpers, 'g', orbit=[30.0, 0.0])
+    assert [path for kind, path in designer.set_up() if kind == 'trigger' and path == RESET] == [RESET]
+    folder = designer.resources(designer.path)
+    assert helpers._materials_linked(designer.loads[0], folder) == []
+    assert helpers._state_fields(designer.loads[0], ['camera']) != helpers._state_fields(SAVED, ['camera'])
+
+
+def test_a_set_up_without_graph_loads_the_users_state_its_textures_named(helpers: types.ModuleType) -> None:
+    # REVIEW.md TST-1046: only graph= clears an earlier graph's channels; a set-up without graph= loads the textures
+    # the user's state names (scene3d.py)
+    designer = Designer(helpers)
+    set_up(helpers, orbit=[30.0, 0.0])
+    folder = designer.resources(designer.path)
+    assert [helpers._materials_linked(load, folder) for load in designer.loads] == [['Default'], ['Default']]
 
 
 def test_graphs_outputs_go_on_every_material(helpers: types.ModuleType) -> None:
@@ -2125,9 +2496,10 @@ def test_a_relink_with_the_explorer_hidden_is_said_to_follow_the_graph_no_longer
 
 
 def test_a_relink_that_didnt_run_isnt_waited_for(helpers: types.ModuleType) -> None:
-    # REVIEW.md HLP-269: nothing changed, so no restart to wait for (scene3d.py)
+    # REVIEW.md HLP-269: nothing changed, so no restart to wait for (scene3d.py); one output with no usage isn't
+    # relinked
     designer = Designer(helpers)
-    designer.editor = Graph('one', 1)
+    designer.editor = Graph('one', 1, usages=())
     set_up(helpers, orbit=[30.0, 0.0])
     assert designer.steps(designer.set_up()) == [SAVE, RESET, 'loaded', 'settled']
 

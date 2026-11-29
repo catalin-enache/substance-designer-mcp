@@ -36,7 +36,12 @@ A call with set-up options (_SetUp.applied):
 5. Puts a graph's outputs on the mesh: `graph`'s, on every material of a mesh of several (the user, 2026-11-27); or
    after a load the editor's graph's, when the view showed a graph's, on the materials that showed them in the base
    (state3d._materials_linked; on another mesh, every one: view3d._materials_wanted). `graph`'s leave Override
-   Material on, as the Explorer's menu turns it: the call asked for those outputs.
+   Material on, as the Explorer's menu turns it: the call asked for those outputs. Before `graph`'s, the state loaded
+   names no texture of a graph (state3d._state_unlinked): the set-up's own loads leave them out, and with none, a load
+   of the base with them left out comes first (CLEARED). So the channels `graph`'s outputs don't feed show as a
+   material at rest holds them, not as an earlier graph fed them (below; REVIEW.md HLP-332). A relink clears none:
+   the loads before it name the textures of the user's state. A graph of one output goes in the channel its usage
+   names (view3d.py), which is said.
 Then the shot renders. After it, a view the call changed gets the base back, the shot's look first as before each
 step: written, loaded, then relinked as in 5, a failure of the look said on the put-back's own line. Last, the backup
 is put back. An error runs these too. After an abort only the backup is put back, and the view can stay as the call
@@ -72,14 +77,21 @@ What it relies on:
 - Each load glides the camera from Designer's default pose to the file's, about 0.5 s, or jumps there. The view's
   sample count holds at its restart while the camera moves, and rises once it stops: waited for to the count at rest
   (_Frames.settled), 8 of 8 loads ended at the file's pose.
-- After a load the view no longer follows the graph: a Save then writes no textures and deletes their folder. The
-  Explorer's "View Outputs In 3D View" puts a graph's outputs on the mesh again (view3d.py), the material's shader
-  model kept (2026-11-27, facts' check of the models). The graph the view showed
-  can't be told, so the editor's graph is relinked. On a mesh of several materials, on those that showed outputs in
-  the base: the ones whose textures its Save named, as the file's `override_existing_material` doesn't tell them
-  (state3d.py; facts' check of graph= on mesh files, its relink). A graph with one output makes Designer ask which of the material's
-  47 channels to show it in. A Return with no channel active did nothing (1 try), so such a graph isn't relinked, and
-  the result says so.
+- After a load the view no longer follows the graph: a Save then writes no texture files, though the materials still
+  name them, and deletes their folder (facts/state_file.py). The Explorer's "View Outputs In 3D View" puts a graph's
+  outputs on the mesh again (view3d.py), the material's shader model kept (2026-11-27, facts' check of the models).
+  The graph the view showed can't be told, so the editor's graph is relinked. On a mesh of several materials, on those
+  that showed outputs in the base: the ones whose textures its Save named, as the file's `override_existing_material` doesn't tell them
+  (state3d.py; facts' check of graph= on mesh files, its relink). A graph of one output is relinked through Designer's
+  menu of the channels (view3d.py). One whose output has no usage, or a usage no channel takes, isn't, and the result
+  says so.
+- The Explorer's View Outputs In 3D View feeds the channels a graph's outputs map to, and leaves every other channel
+  of the material as an earlier graph fed it: after a graph of grey and a white metallic, a graph of base colour and
+  roughness left `metalness` and `metallic` on the first graph's texture, its render 3.1 grey levels from the same
+  graph's on a material at rest (a probe, 2026-11-28; REVIEW.md HLP-332). A load of the state with each parameter naming a
+  texture of the textures' folder left out holds those channels as a material at rest does. A Save then names none,
+  and the render is the base's. The put-back's load of the user's state, the editor's graph relinked after it, gave
+  the user's view back where the editor's graph was the one the view showed (facts' check of the channels cleared).
 - A load set the shader model of the material the mesh uses as follows (probes on the Plane and on a one-material
   OBJ, 2026-11-27, and a runner's on the Rounded Cube and the Plane; REVIEW.md HLP-316):
   - Default, the material of a mesh of the Scene menu's, only with the file holding it overridden
@@ -184,6 +196,7 @@ from .state3d import (
     _state_resources,
     _state_said,
     _state_text,
+    _state_unlinked,
     _state_write,
 )
 from .view3d import (
@@ -196,6 +209,7 @@ from .view3d import (
     _materials_used,
     _menu_action,
     _set_up_checked,
+    _single_usages,
 )
 
 SAVE = 'Save Current State As Default'
@@ -218,6 +232,7 @@ SHOWN_ON = 'Override Material on in %s, to show its %s'
 OWN_SAID: dict[StateField, str] = {'tiling': 'tiling', 'shader': 'shader model'}  # each field of the material, said
 MARKS = re.compile(r'( \((overridden|unused)\))+$')  # what the Materials menu adds after a material's name
 SAID = '3D view: '
+CLEARED = 'the channels of the graph shown before cleared'  # graph='s step before its outputs (REVIEW.md HLP-332)
 
 
 def _version_folder() -> str:
@@ -441,12 +456,11 @@ def _relinked(tree: QtWidgets.QTreeView | None, keep: list[Kept], materials: Seq
     if not isinstance(g, SDSBSCompGraph):
         why = 'no graph is open in the editor'
     # the Explorer's menu takes a graph with no outputs, and puts nothing on the mesh (HLP-282)
-    elif not (outputs := len(g.getOutputNodes())):
+    elif not len(g.getOutputNodes()):
         why = 'graph %s in the editor has no outputs to show' % g.getIdentifier()
-    elif outputs == 1:
-        why = (
-            'graph %s in the editor has one output: Designer would ask which channel of the material to show it in'
-            % g.getIdentifier()
+    elif _single_usages(g) == []:  # no channel is named after it (view3d.NO_USAGE)
+        why = 'graph %s in the editor has one output, with no usage, which names the channel it shows in' % (
+            g.getIdentifier()
         )
     elif tree is None:
         why = "graph %s in the editor: the Explorer panel isn't visible (Windows > Explorer)" % g.getIdentifier()
@@ -564,6 +578,7 @@ def _3d_set_up(
     camera = view is not None or any(turn) or any(move) or bool(zoom)
     folder = _version_folder()
     path, aside = _state_default_path(folder), os.path.join(folder, STATE_BACKUP)
+    textures = _state_resources(path)  # the folder of the textures a Save writes beside the file
     mw = _main_window()
     keep: list[Kept] = [mw]
     dock = _3d_dock(mw)  # refused unless it has its menu bar
@@ -625,6 +640,7 @@ def _3d_set_up(
         touched = False  # the session's view changed: the base loaded back after
         base, linked, aov = '', False, None  # the user's state, whether it showed a graph's outputs, and its AOV
         showed: list[str] = []  # the materials that showed them (state3d._materials_linked)
+        current = ''  # the state the view shows: the base, then each loaded
         overridden: dict[str, bool] = {}  # each material's Override Material, as the user had it, by its name
         turned_on: list[str] = []  # the materials whose Override Material the set-up turned on (SHOWN_ON)
 
@@ -649,9 +665,11 @@ def _3d_set_up(
             shows the user's AOV again and sets each material's Override Material back as rendered() gives it: a load
             puts the AOV back to Beauty, and turns Override Material on. The wait returns whether the view settled after the
             load and after each of these."""
+            nonlocal current
             listed = _mesh_listed(content)  # REVIEW.md HLP-283, HLP-287
             _state_write(path, content)
             loaded = _state_load(bar, keep, watched, listed)
+            current = content
 
             def wait() -> bool:
                 settled = loaded()
@@ -754,7 +772,7 @@ def _3d_set_up(
             print(SAID + leftover)
         try:
             try:
-                base = _state_saved(bar, keep, path)
+                base = current = _state_saved(bar, keep, path)
                 linked = os.path.isdir(_state_resources(path))  # Save writes textures only for a graph on the mesh
                 showed = _materials_linked(base, _state_resources(path))
                 held = _state_fields(base, reads)  # a file lacking a field read is refused before anything changes
@@ -790,8 +808,10 @@ def _3d_set_up(
                 ok = True  # the mesh imported; with none, nothing to frame or to put outputs on (REVIEW.md HLP-299)
                 if said:
                     step = begin(', '.join(said), changed)
-                    # one shown already restarts nothing, and the wait would run to its limit (REVIEW.md HLP-195)
-                    content = written(base, changes) if changes else ''
+                    # one shown already restarts nothing, and the wait would run to its limit (REVIEW.md HLP-195). With
+                    # `graph`, the channels an earlier graph fed left out: its outputs alone show (REVIEW.md HLP-332)
+                    loaded_from = _state_unlinked(base, textures) if g is not None else base
+                    content = written(loaded_from, changes) if changes else ''
                     loaded = loading(content) if content else None
                     # before its wait: an error there says the step was set (REVIEW.md HLP-200); for a mesh file's first
                     # load, what it sets, the rest once framed (REVIEW.md TST-988)
@@ -804,11 +824,20 @@ def _3d_set_up(
                         done[-1] = step
                     done[-1] += _unsettled(load_settled, watched, ok)
                 if g is not None and ok:  # with no mesh, its outputs aren't said to be on it (REVIEW.md HLP-307)
-                    step = begin("graph %s's outputs on the mesh" % g.getIdentifier())
+                    # the channels an earlier graph fed, which the outputs leave as they are, cleared by a load, unless
+                    # the set-up's own load cleared them (above; REVIEW.md HLP-332)
+                    clean = _state_unlinked(current, textures)
+                    if clean != current:
+                        step = begin(CLEARED)
+                        cleared = loading(clean)
+                        done.append(step)  # before its wait (REVIEW.md HLP-200)
+                        done[-1] += _unsettled(cleared(), watched)
+                    named = "graph %s's output" % g.getIdentifier()
+                    step = begin(named + ('' if _single_usages(g) is not None else 's') + ' on the mesh')
                     with _Waiting(watched) as waiting:
                         g.compute()  # its outputs ready for the mesh
-                        _apply_outputs(cast(QtWidgets.QTreeView, tree), g, keep)  # found above, as g was given
-                        done.append(step)  # before its wait (REVIEW.md HLP-200)
+                        channel = _apply_outputs(cast(QtWidgets.QTreeView, tree), g, keep)  # found above, as g was
+                        done.append(step if channel is None else '%s as %s' % (named, channel))  # before its wait
                     done[-1] += _unsettled(waiting.settled, watched)
                 # after the load: the shot shows the outputs, not their textures' copies
                 elif changed and linked and ok:

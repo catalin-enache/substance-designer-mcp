@@ -1,7 +1,8 @@
 """The 3D view's frames, read from its overlay's sample count at each paint (designer_helpers/frames3d.py; REVIEW.md
 HLP-148): when a change shows, when the view has settled, when Designer shown again needed no new frames. And the
-shot's waits: on the view's callbacks, polled every 100 ms only where none comes, never a fixed time (`.claude/rules/waits.md`). The
-live self-test re-measures the counts (editor_panels_and_fit's frames fact)."""
+shot's waits: on the view's callbacks, polled every 100 ms only where none comes, never a fixed time but the user's
+exceptions in `.claude/rules/waits.md`. The live self-test re-measures the counts (editor_panels_and_fit's frames
+fact)."""
 
 import os
 import re
@@ -14,6 +15,7 @@ from unittest import mock
 
 import pytest
 
+from conftest import no_wait
 from designer_helpers import HERE
 
 if TYPE_CHECKING:  # for the checker only: the types the faked helpers take; PySide6 is faked at run time
@@ -29,6 +31,12 @@ def _counted(frames: '_Frames') -> '_Counts':
     """The counts `frames` read, once a count showed."""
     assert frames._counts is not None
     return frames._counts
+
+
+def _painted(frames: '_Frames', *counts: int) -> None:
+    """Paints of `frames`' view reading `counts`, as its spy records them, once a count showed."""
+    _counted(frames).seen.extend(counts)
+    frames._painted += len(counts)
 
 
 def counts(helpers: types.ModuleType, *seen: int | None) -> '_Counts':
@@ -189,11 +197,20 @@ def _source(part: str) -> str:
         return f.read()
 
 
+def _function(part: str, name: str) -> str:
+    """The text of the function `name` of the helpers' part `part`, up to the next one of the module's."""
+    text = _source(part)
+    start = text.index('\ndef %s(' % name)
+    end = text.find('\ndef ', start + 1)
+    return text[start : end if end >= 0 else len(text)]
+
+
 def test_the_3d_shot_waits_on_the_view_not_a_fixed_time() -> None:
     # REVIEW.md HLP-148: 0.5 s after the window came on screen, 0.5 to 1.0 s after each step, 0.2 s after each drag
     # and wheel step, 0.5 s before each retake, whatever the view did meanwhile. `.claude/rules/waits.md`: callbacks first, then a
     # poll every 100 ms where none exists, never a time measured here
-    for part in ('shot3d', 'view3d', 'scene3d', 'frames3d'):  # REVIEW.md TST-922: the set-up's steps, scene3d's
+    # REVIEW.md TST-922: the set-up's steps, scene3d's; the wait for Designer's engine as a shot begins, engine's
+    for part in ('shot3d', 'view3d', 'scene3d', 'frames3d', 'engine'):
         text = _source(part)
         assert not re.findall(r'_settle\(\s*(?!0\.1\b)[\w.]+\s*\)', text), (
             part
@@ -207,8 +224,7 @@ def test_the_3d_shot_waits_on_the_view_not_a_fixed_time() -> None:
 
 
 def test_a_wait_is_woken_by_its_callbacks_and_looks_every_100_ms_otherwise(helpers: types.ModuleType) -> None:
-    text = _source('waits')
-    body = text[text.index('def _until') :]
+    body = _function('waits', '_until')
     assert helpers.TICK == 100
     for needed in ('QEventLoop', '.exec(', '.connect(', 'start(TICK)', 'start(int(limit * 1000))'):
         assert needed in body, needed
@@ -237,10 +253,41 @@ def test_a_wait_runs_no_python_in_a_slot(helpers: types.ModuleType) -> None:
     # abort landing in it is raised again at the finally's first line, which skipped the disconnects, and `look` stayed
     # connected to the clipboard's dataChanged until Designer restarted. Connected to the loop's own quit, every one,
     # the state looked at in the wait's frame, an abort lands there and the finally runs whole
-    text = _source('waits')
-    body = text[text.index('def _until') :]
+    body = _function('waits', '_until')
     assert re.findall(r'\.connect\(([\w.]+)\)', body) == ['loop.quit'] * 3
     assert 'while not state() and end.isActive():' in body
+
+
+def test_a_drain_runs_designers_events_until_its_main_thread_would_wait_for_more(helpers: types.ModuleType) -> None:
+    # the engine's wait reads the label once Designer has handled the events it had (engine.py): at a gap between two
+    # passes, the next one had begun by the event dispatcher's first aboutToBlock, measured, at a run's end not. One
+    # run of the loop, ended by that signal or by the limit, each on the loop's own quit, so no Python runs in a slot
+    # (REVIEW.md HLP-150); both disconnected after, an abort landing in the loop too
+    qt = cast(mock.MagicMock, sys.modules['PySide6']).QtCore  # the one MagicMock every PySide6 module is (conftest)
+    loop = qt.QEventLoop.return_value
+    blocking = qt.QAbstractEventDispatcher.instance.return_value.aboutToBlock
+    limit = qt.QTimer.return_value
+
+    def runs() -> int:
+        # the limit set and both ends connected by the time the loop runs (REVIEW.md TST-1076: a timer started after it
+        # would leave the drain unbounded where nothing else ends it, as under the GPU Pathtracer, HLP-343)
+        limit.start.assert_called_once_with(2500)
+        limit.timeout.connect.assert_called_once_with(loop.quit)
+        blocking.connect.assert_called_once_with(loop.quit)
+        return 0
+
+    loop.exec.side_effect = runs
+    helpers._drained(2.5)
+    assert loop.exec.call_count == 1
+    blocking.connect.assert_called_once_with(loop.quit)
+    blocking.disconnect.assert_called_once_with(loop.quit)
+    limit.timeout.connect.assert_called_once_with(loop.quit)
+    limit.start.assert_called_once_with(2500)
+    limit.stop.assert_called_once_with()
+    loop.exec.side_effect = KeyboardInterrupt  # an abort, raised in the loop's frame
+    with pytest.raises(KeyboardInterrupt):
+        helpers._drained(1.0)
+    assert blocking.disconnect.call_count == 2 and limit.stop.call_count == 2
 
 
 def test_no_wait_ends_on_a_quiet_spell() -> None:
@@ -274,15 +321,12 @@ def test_with_no_count_shown_renders_are_compared_between_polls_never_in_a_wait(
         findChildren=lambda kind: [label], removeEventFilter=lambda spy: None, windowHandle=lambda: window
     )
 
-    def until(state: Callable[[], bool], limit: float, signals: Sequence[str] = ()) -> NoReturn:
-        raise AssertionError('a wait')
-
     def render() -> str:
         done.append('render')
         return next(renders)
 
     vars(helpers)['_event_signal'] = lambda watched, kinds, seen=None: SimpleNamespace(fired='its signal')
-    vars(helpers)['_until'] = until
+    vars(helpers)['_until'] = no_wait
     vars(helpers)['_settle'] = lambda seconds: done.append('poll %g' % seconds)
     frames = _frames(helpers, viewport, render)
     frames.settled(frames.mark())
@@ -456,8 +500,7 @@ def test_a_step_restarting_the_view_twice_waits_for_the_count_back_after_the_las
     since = frames.mark()  # before the step, as the set-up takes it
     # what the step's waits read: its first restart counted back, then its last restart
     read = [8, 1, 2, 3, 4, 5, 6, 7, 8, 8, 1]
-    _counted(frames).seen.extend(read)
-    frames._painted += len(read)
+    _painted(frames, *read)
     frames.settled(since)
     assert _counted(frames).seen[len(read) :] == [2, 3, 4, 5, 6, 7, 8], 'the last move counted back, to the target'
     assert limits == [helpers.NO_RESTART, helpers.SETTLE_LIMIT]
@@ -469,6 +512,52 @@ def test_a_step_waits_for_its_restart_then_for_the_count_back(helpers: types.Mod
     frames.settled(frames.mark())
     assert limits == [helpers.NO_RESTART, helpers.SETTLE_LIMIT]
     assert _counted(frames).settled(0)
+
+
+BACK_AT_8 = [8, 1, 2, 3, 4, 5, 6, 7, 8]  # a load's paints on screen: the count before it, its restart, then back
+
+
+@pytest.mark.parametrize(
+    'exposed, shows, before, since, drew',
+    [
+        (True, 'Samples: 8', [], BACK_AT_8, True),
+        (True, 'Samples: 8', [], BACK_AT_8 + BACK_AT_8[1:], True),  # a load, then the relink of the editor's graph
+        (False, 'Samples: 8', [], BACK_AT_8, False),  # off screen, where the waits end on an UpdateRequest
+        (True, 'Samples: 8', [], [8, 8], False),  # no restart
+        (True, 'Samples: 8', [], [8, 1, 2, 3], False),  # not back at 8
+        (True, 'Samples: 8', BACK_AT_8, [8, 8], False),  # restarted before the mark only
+        (True, 'Samples: 4', [], [4, 1, 2, 3, 4], False),  # the Rasterizer's Samples at 4
+        (True, 'Samples: 1', [], [1, 1, 1], False),  # its accumulation antialiasing off
+    ],
+    ids=[
+        'restarted and back',
+        'restarted twice and back',
+        'off screen',
+        'no restart',
+        'not back',
+        'before the mark',
+        'held at 4',
+        'antialiasing off',
+    ],
+)
+def test_the_view_drew_a_change_once_on_screen_its_count_restarted_and_came_back(
+    helpers: types.ModuleType, exposed: bool, shows: str, before: list[int], since: list[int], drew: bool
+) -> None:
+    # the user's choice (2026-11-28, "New line, no retake"): a render identical to the one before a set-up the view
+    # drew isn't stale, and shoot_3d says so (shot3d.REDRAWN). Read from the paints counted since the mark: no wait
+    frames, _ = _frames_counting(helpers, exposed, [], shows)
+    _painted(frames, *before)
+    mark = frames.mark()  # as shoot_3d takes it, after the render before the set-up
+    _painted(frames, *since)
+    vars(helpers)['_until'] = no_wait
+    assert frames.drew(mark) is drew
+
+
+def test_with_no_count_shown_the_view_isnt_said_to_have_drawn(helpers: types.ModuleType) -> None:
+    # Display > Samples off: nothing tells a change drawn from none, so the shot retakes and says STALE as before
+    frames, _ = _frames_counting(helpers, True, [], 'Render Time: 0.09 s')
+    vars(helpers)['_until'] = no_wait
+    assert frames.drew(frames.mark()) is False
 
 
 @pytest.mark.parametrize(
@@ -520,14 +609,12 @@ def test_a_look_that_ended_at_its_limit_is_recorded_until_a_step_restarts_the_vi
     # before a step whose own wait then settled the view
     frames, _ = _frames_counting(helpers, True, coming, shows='Samples: 3')  # left lower off screen
     since = frames.mark()
-    _counted(frames).seen.append(3)
-    frames._painted += 1
+    _painted(frames, 3)
     frames.shown(since)
     if step is not None:
         since = frames.mark()
         if restarted:  # a paint reading a count below the one before: the view restarted
-            _counted(frames).seen.append(1)
-            frames._painted += 1
+            _painted(frames, 1)
         getattr(frames, step)(since)
     assert frames.undrawn is undrawn
 
@@ -552,9 +639,7 @@ def test_a_look_that_ended_at_its_limit_isnt_said_once_the_view_drew_what_change
     frames.shown(since)
     assert frames.undrawn  # no paint yet: the look ended at its limit
     frames._asked += asked
-    for count in after:
-        _counted(frames).seen.append(count)
-        frames._painted += 1
+    _painted(frames, *after)
     assert frames.undrawn is undrawn
 
 
@@ -570,7 +655,66 @@ def test_with_no_count_shown_a_steps_renders_compared_end_the_looks_record(
     assert (frames.undrawn, len(compared)) == (False, 2)
 
 
+COMPUTED = "3D render: waited for Designer's render: Designer was computing as the shot began"
+# Designer's engine: a run, waited for to its end
+RUN_ENDED = SimpleNamespace(busy=lambda: True, idle=lambda limit: True)
+
+
+@pytest.mark.parametrize(
+    'exposed, shows, coming, said',
+    [
+        (True, 'Samples: 8', [], ''),
+        (True, 'Samples: 3', _paints(4, 5, 6, 7, 8), ''),
+        (True, 'Samples: 3', [('Off', None)], ''),
+        (False, 'Samples: 3', [], ''),
+        (True, 'Samples: 4', [], " (the 3D view hadn't settled within 3 s after it%s)" % (BELOW % (4, ''))),
+    ],
+    ids=['at rest', 'counting back', 'gone off screen', 'off screen', 'held below 8'],
+)
+def test_after_designers_run_the_shot_waits_on_the_paints_for_the_view_at_rest(
+    helpers: types.ModuleType, exposed: bool, shows: str, coming: Sequence[Event], said: str
+) -> None:
+    # REVIEW.md HLP-345, measured (the module docstring): on screen, the run restarts the view before its end and the
+    # count is back at 8 soon after, none restarting after the end. The shot waited NO_RESTART for a restart since it
+    # began, its whole 1 s when the restart came before, or never, for an edit the view doesn't show. It waits on the
+    # paints for the count at rest instead, at once when the view is at rest already, SETTLE_LIMIT as the net: held
+    # below 8 there, the shot says so. Off screen, or gone off, it ends at once: the look putting the window on screen
+    # waits instead
+    frames, limits = _frames_counting(helpers, exposed, coming, shows)
+    assert helpers._computed(RUN_ENDED, frames, 30.0) == COMPUTED + said
+    assert limits == [helpers.SETTLE_LIMIT]
+
+
+def test_after_designers_run_with_no_count_shown_the_shot_waits_for_two_renders_alike(
+    helpers: types.ModuleType,
+) -> None:
+    # as where a count shows: no change waited for first, which a step's comparison waits NO_RESTART for (HLP-345), and
+    # an end as the view goes off screen (REVIEW.md TST-1086: an end that never comes waits its NO_RESTART off screen)
+    frames, _ = _frames_counting(helpers, True, [], shows='')
+    compared = _comparing(frames)
+    helpers._computed(RUN_ENDED, frames, 30.0)
+    assert compared == [(frames.off_screen, False)]
+
+
+@pytest.mark.parametrize(
+    'exposed, coming, came, waits',
+    [(True, [], False, 1), (True, _paints(8), True, 1), (False, [], False, 0)],
+    ids=['no frame comes', 'a frame comes', 'off screen'],
+)
+def test_a_retake_waits_for_the_views_next_frame_at_most_no_restart(
+    helpers: types.ModuleType, exposed: bool, coming: Sequence[Event], came: bool, waits: int
+) -> None:
+    # the retakes' wait (shot3d.RETAKES): NO_RESTART, the user's choice (2026-11-29: "Keep 1 s, list them";
+    # .claude/rules/waits.md; REVIEW.md TST-1084). Off screen, where the view draws none, it waits for nothing
+    frames, limits = _frames_counting(helpers, exposed, coming)
+    assert frames.next_frame() is came
+    assert limits == [helpers.NO_RESTART] * waits
+
+
 def test_a_step_that_restarts_nothing_waits_no_further(helpers: types.ModuleType) -> None:
+    # NO_RESTART, a time, as nothing says at once that a step changed nothing: the user's choice (2026-11-29: "Keep 1 s,
+    # list them"; .claude/rules/waits.md; REVIEW.md TST-1078)
+    assert helpers.NO_RESTART == 1.0
     frames, limits = _frames_counting(helpers, True, [])
     frames.settled(frames.mark())
     assert limits == [helpers.NO_RESTART]

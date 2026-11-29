@@ -37,8 +37,8 @@ What the checks re-measure, as measured on macOS in Designers an agent started (
   camera has stopped (frames3d.py, `_Counts.moved`), and a Save then holds the file's camera. A load whose camera is
   the session's leaves it where it is.
 - After a load, the view no longer follows the graph. The load leaves the folder of the textures a Save wrote before;
-  a Save then writes none, and deletes the folder. Opening another graph, then that one, puts its outputs on the mesh
-  again.
+  a Save then writes no texture files, though the materials still name them, and deletes the folder (a runner's probe,
+  2026-11-28). Opening another graph, then that one, puts its outputs on the mesh again.
 - A load puts the 3D view's AOV back to Beauty. With the GPU Pathtracer set, the file saved with the Rasterizer, it
   keeps the session's renderer and Displacement toggle.
 - A load turns the material's Materials > Override Material on, though the file holds it off
@@ -179,6 +179,14 @@ STATE = dedent("""
         submenu.aboutToShow.emit()
         _process_events()
         return submenu.actions(), keep
+
+
+    def _sf_model(frames, model):
+        # the shader model `model` picked in the Materials menu for the material the mesh uses, waited for on the watch
+        # `frames`
+        entries, keep = _sf_material()
+        with _Waiting(frames):
+            next(a for a in entries if a.text() == model).trigger()
 
 
     def _sf_used():
@@ -418,9 +426,7 @@ MODELS_PICKED = dedent("""
     print('MODELS=%%r' %% ([a.text() for a in _sf_entries if a.isCheckable() and a.text() != OVERRIDE],))
     with _sf_on_screen() as (_frames, _screen):
         for _model, _picked, _after_relink in %r:
-            _sf_entries, _sf_keep = _sf_material()
-            with _Waiting(_frames):
-                next(a for a in _sf_entries if a.text() == _model).trigger()
+            _sf_model(_frames, _model)
             shutil.copyfile(_sf_save(), _picked)
             _screen.again()
             with _Waiting(_frames):
@@ -834,6 +840,9 @@ class Material(NamedTuple):
     overridden: bool  # its Materials > Override Material, override_existing_material
     tiling: str  # its ___usd___tiling's text
     shader: str  # its shader model, the name of its definition in the renderer plugin's list
+    textures: dict[
+        str, str
+    ]  # each parameter naming a texture there, to the texture's file name (default_baseColor.png)
 
 
 def saved_materials(path: str) -> dict[str, Material]:
@@ -854,27 +863,38 @@ def materials(content: str) -> dict[str, Material]:
         material = entry.find('material')
         if material is None:  # the list's size
             continue
-        values = [value.text or '' for value in material.findall('parameters/*')]
+        values = {value.tag: value.text or '' for value in material.findall('parameters/*')}
+        textures = {tag: text.rsplit('/', 1)[-1].rstrip(')]') for tag, text in values.items() if folder in text}
         found[entry.findtext('material_instance_id', '')] = Material(
             material.findtext('name', ''),
-            any(folder in value for value in values),
+            bool(textures),
             material.findtext('override_existing_material') == 'true',
             material.findtext('parameters/___usd___tiling', ''),
             shaders.get(entry.findtext('material_instance_id', ''), ''),
+            textures,
         )
     return found
 
 
-# a 3D shot's look of each menu it picks in, as macOS sees its window as the pick begins: the menu's object name (the
-# Explorer's has none), then its opacity and whether clicks go through it (MENU <name> opacity=... through=...)
+# a 3D shot's look of each menu it picks in, as macOS sees its window as the pick begins: the menu's object name, or
+# `explorer` for the Explorer's, and `submenu` for a material's submenu of channels, which have none; then its opacity
+# and whether clicks go through it (MENU <name> opacity=... through=...)
 MENU_LOOKS = dedent("""
+    def _sf_look(menu, name):
+        _sf_seen = _MacWindow(menu)
+        _sf_seen_look = _sf_seen.appearance(_sf_seen.windows(False)[0])
+        print('MENU %s opacity=%g through=%s' % ((menu.objectName() or name,) + tuple(_sf_seen_look)))
     _sf_real_pick = _MenuPick.pick
     def _sf_pick(self, menu):
         if menu is not None and menu is not self.before and menu.isVisible():
-            _sf_seen = _MacWindow(menu)
-            _sf_look = _sf_seen.appearance(_sf_seen.windows(False)[0])
-            print('MENU %s opacity=%g through=%s' % ((menu.objectName() or 'explorer',) + tuple(_sf_look)))
+            _sf_look(menu, 'explorer')
         return _sf_real_pick(self, menu)
+    _sf_real_channel = _MenuPick._answer_channel
+    def _sf_channel(self, menu):
+        if not menu.objectName() and menu.isVisible():
+            _sf_look(menu, 'submenu')
+        return _sf_real_channel(self, menu)
+    _MenuPick._answer_channel = _sf_channel
     _MenuPick.pick = _sf_pick
 """)
 # the editor on the graph %r, so that a set-up relinks it after its load; then, Designer's window on screen, its

@@ -421,8 +421,8 @@ python client/sd_run.py --cancel              # abort the running script
   Designer's own Save has written the session's state to the file it started with. Designer doesn't tell which graph's
   outputs the view showed, so after the shot it shows those of the graph open in the editor, on the materials that
   showed outputs. Putting them back selects
-  that graph in the Explorer, expanding its package, and turns the Parameters panel to it. A graph with a single output
-  isn't put back on the view, and the shot says so. A mesh file of yours is read where it is.
+  that graph in the Explorer, expanding its package, and turns the Parameters panel to it. A graph whose single output
+  has no usage, or a usage no channel takes, isn't put back on the view, and the shot says so. A mesh file of yours is read where it is.
 - The 3D view draws only while Designer's window is on screen. So on macOS, when Designer's window is minimized,
   covered by other windows or hidden, a 3D screenshot brings it in front for the shot, fully transparent, and puts it
   back where it was afterwards. While it is transparent, your clicks go to the window under it. If you switch to

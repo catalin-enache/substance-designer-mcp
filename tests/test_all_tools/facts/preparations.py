@@ -5,8 +5,9 @@ parameter set and one driven by the graph input `floor` (what the save round tri
 function graph), and the graph has a default parent size (embed_and_parent_size puts it back: create_graph's graph has
 none, which setDefaultParentSize refuses), overridable at 512 px. The graph is open in the editor, so the 3D view
 shows it. In a Designer the self-test started, the state file checks' graph, left closed: two outputs of one colour,
-base colour and roughness (STATE_GRAPH); and one of a gradient's two outputs, a pattern a tiling shows on the mesh
-(PATTERN_GRAPH)."""
+base colour and roughness (STATE_GRAPH); one of a gradient's two outputs, a pattern a tiling shows on the mesh
+(PATTERN_GRAPH); that gradient in one output, base colour (ONE_GRAPH), and as base colour beside a white opacity
+(TWO_GRAPH); and grey beside a white metallic (METAL_GRAPH)."""
 
 import os
 
@@ -33,6 +34,49 @@ PATTERN_GRAPH = 'mcp_selftest_pattern'  # a gradient's outputs on the mesh, whos
 PATTERN_OPS: Ops = [
     {'op': 'add', 'definition': 'gradient_linear_1', 'ref': 'n', 'position': [-300, 0]},
     *STATE_OPS[1:],
+]
+
+# a gradient in one output, base colour: Designer asks which channel of the material shows it (designer_helpers/view3d.py)
+ONE_GRAPH = 'mcp_selftest_one_output'
+ONE_OPS: Ops = PATTERN_OPS[:3]
+# the same gradient as base colour, and white as opacity, which a material holds at rest: two outputs, which Designer
+# maps by usage, its own way of showing that output
+TWO_GRAPH = 'mcp_selftest_two_outputs'
+TWO_OPS: Ops = [
+    *ONE_OPS,
+    {'op': 'add', 'definition': 'uniform', 'ref': 'w', 'position': [-300, 150], 'params': {'outputcolor': [1] * 4}},
+    {
+        'op': 'add',
+        'definition': 'output',
+        'ref': 'p',
+        'usage': 'opacity',
+        'identifier': 'opacity',
+        'position': [0, 150],
+    },
+    {'op': 'connect', 'from': 'w', 'to': 'p', 'input': 'inputNodeOutput'},
+]
+# grey as base colour and white as metallic: a channel STATE_GRAPH's outputs don't feed (REVIEW.md HLP-332)
+METAL_GRAPH = 'mcp_selftest_metal'
+METAL_OPS: Ops = [
+    {
+        'op': 'add',
+        'definition': 'uniform',
+        'ref': 'g',
+        'position': [-300, 0],
+        'params': {'outputcolor': [0.5, 0.5, 0.5, 1]},
+    },
+    {'op': 'add', 'definition': 'output', 'ref': 'o', 'usage': 'baseColor', 'identifier': 'basecolor'},
+    {'op': 'connect', 'from': 'g', 'to': 'o', 'input': 'inputNodeOutput'},
+    {'op': 'add', 'definition': 'uniform', 'ref': 'w', 'position': [-300, 150], 'params': {'outputcolor': [1] * 4}},
+    {
+        'op': 'add',
+        'definition': 'output',
+        'ref': 'm',
+        'usage': 'metallic',
+        'identifier': 'metallic',
+        'position': [0, 150],
+    },
+    {'op': 'connect', 'from': 'w', 'to': 'm', 'input': 'inputNodeOutput'},
 ]
 
 
@@ -82,3 +126,6 @@ async def prepare(ctx: Ctx) -> None:
         await prepared_call(c, 'apply_edits', {'graph': STATE_GRAPH, 'ops': STATE_OPS})
         await prepared_call(c, 'create_graph', {'name': PATTERN_GRAPH, 'size_log2': 8})
         await prepared_call(c, 'apply_edits', {'graph': PATTERN_GRAPH, 'ops': PATTERN_OPS})
+        for name, ops in ((ONE_GRAPH, ONE_OPS), (TWO_GRAPH, TWO_OPS), (METAL_GRAPH, METAL_OPS)):
+            await prepared_call(c, 'create_graph', {'name': name, 'size_log2': 8})
+            await prepared_call(c, 'apply_edits', {'graph': name, 'ops': ops})

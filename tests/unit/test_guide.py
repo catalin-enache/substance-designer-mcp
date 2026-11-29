@@ -1103,7 +1103,9 @@ def test_the_wait_rule_names_its_exceptions() -> None:
     # (WAKE_DELAY_MS, the plugin), by its DECISIONS.md entry's title, which
     # test_every_pointer_names_a_section_its_file_has finds. The 300 ms before an older plugin's quit closes Designer's
     # windows, where no reply callback exists (REVIEW.md SRV-151). The settles of the self-test's window-state facts,
-    # which time macOS's covered state on purpose (REVIEW.md TST-412). test_waits.py's STAYS lists the waits themselves
+    # which time macOS's covered state on purpose (REVIEW.md TST-412). The user, 2026-11-29, four more: LATE_CHANGES,
+    # DRAIN_CAP, NO_RESTART and the retakes' wait for a frame (REVIEW.md TST-1078). test_waits.py's STAYS lists the
+    # waits themselves
     waits = flat(rule('waits.md'))
     for said in (
         '**The exceptions the user chose** (the user, 2026-11-20):',
@@ -1113,8 +1115,14 @@ def test_the_wait_rule_names_its_exceptions() -> None:
         '(`mcp_server/designer_helpers/quit.py`; REVIEW.md SRV-151)',
         "the 0.5 s and 1 s the self-test's click and window-under facts wait after a window is shown or its look is set",
         '(`tests/test_all_tools/editor_panels_and_fit/window_states.py`; REVIEW.md TST-412)',
+        'LATE_CHANGES, the 2 s a shot of the 2D view, the graph or the window lets Designer run its events',
+        'The user chose the 2 s on 2026-11-29',
+        'DRAIN_CAP, a limit of 1 s, checked between events,',
+        "NO_RESTART, the 1 s a step of the 3D view's set-up waits for the view to restart",
+        "the 1 s each retake of an identical 3D render waits for the view's next frame",
     ):
         assert said in waits, said
+    assert waits.count('The user chose it on 2026-11-29') == 3, 'DRAIN_CAP, NO_RESTART and the retakes'
 
 
 def _paragraphs(text: str) -> list[str]:

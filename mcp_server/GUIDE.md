@@ -576,6 +576,9 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
   measured: `designer_helpers/view3d.py`, `scene3d.py` and `state3d.py`. `as_text` reads the view without a render, from
   that file and from the 3D view's menus and title (how: `scene3d.py`, `_3d_shown`). How to tell when the view has drawn
   a change (its paints and its overlay's sample count), instead of waiting a fixed time: `designer_helpers/frames3d.py`.
+  How to tell when Designer's engine has computed an edit (the status bar's progress label), which a shot of the 3D
+  view, the 2D view, the graph or the window waits for: `designer_helpers/engine.py`; those panels meanwhile:
+  `designer_helpers/screenshots.py`.
 - Dock titles change with content, so find panels by object name: `areaA_` explorer, `areaB_` graph, `areaC_`
   parameters, `areaD_` 3D view, `areaE_` 2D view, `areaF_` console (hidden by default; Windows > Console), `areaG_`
   library.

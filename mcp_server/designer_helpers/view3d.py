@@ -13,10 +13,11 @@ tiling, the environment and the shader model go through the view's state file (s
   view when opening a graph"), so outputs added to the graph open in the editor don't until it switches again. The
   Explorer's "View Outputs In 3D View" does, but only from its context menu: the action triggered by itself does
   nothing. So the graph is selected in the Explorer (setExplorerSelection, which the user sees, and which expands a
-  collapsed package), the menu opened on its row with a QContextMenuEvent, and a timer picks the action while the
-  menu runs, as soon as the menu shows: the action is there, enabled, at the first look (three menus, 2 to 6 ms after
-  the event; 2026-11-15). A graph with one output makes Designer ask which channel to show it in, a second menu: such
-  a graph is refused first.
+  collapsed package), the menu opened on its row with a QContextMenuEvent, and a timer picks the action while the menu
+  runs, as soon as the menu shows: the action is there, enabled, at the first look (three menus, 2 to 6 ms after the
+  event; 2026-11-15). A graph of one output makes Designer ask which channel of the material shows it, a menu of its
+  own (below). Opened in the editor instead, a graph of one output goes, on a mesh of one material, in the channel its
+  usage names, with no menu asking it (facts' check, the preference at its default; REVIEW.md HLP-334).
 - That menu is a new QMenu each time, with no parent, deleted once closed: nothing can be connected to it before it
   opens. It shows above every app's windows, also while the 3D shot keeps Designer's own transparent: picked after
   100 ms, it was on screen for 240 ms; made transparent by a timer at 0 ms as it opens, for 0, 9 and 0 ms (three
@@ -49,6 +50,25 @@ tiling, the environment and the shader model go through the view's state file (s
   + 1 times, then Return picked it, and that `.trigger()` on an entry, or the menu closed, picked none (2026-11-27).
   Facts' checks of graph= on the project's OBJ and the Samba FBX check the menu's look and the outputs on each
   material.
+- A graph of one output makes Designer ask which channel of the material shows it, in a QMenu of the same name,
+  MATERIAL_MENU, opening as the action runs (measured 2026-11-28; ROADMAP item 79). On a mesh of one material it lists
+  the channels of the material's shader model, then a separator, then PANORAMA, which put the output on the environment
+  in a probe (measured once, 2026-11-28): 45 channels under OpenPBR Surface, 40 under AdobeStandardMaterial and 14 under
+  UsdPreviewSurface. On a mesh of several it lists each material, a submenu of its channels, then the separator and
+  PANORAMA. The menu of the materials a graph of several outputs gets lists no PANORAMA. So the shot tells the two menus
+  apart by the graph (_MenuPick's `usages`). The entry made active, then Return, picks a channel. On a material, Return
+  opens its submenu, the menu staying open. The submenu, then the active popup, with no object name, is made transparent
+  and answered at once: the look can't tell it later, as a later activePopupWidget() gave another Python wrapper of it
+  than the one taken as it opened, and so did the action's menu() (a probe, 2026-11-28). The channel picked there puts
+  the output on that material alone, the picks adding up: the Explorer's menu is opened once per material, as for the
+  materials. Each channel is named after a usage, spaced out ('Base Color' for baseColor). Designer's own mapping of a
+  graph of several outputs feeds each channel the output of its usage, or of that usage's alias (CHANNEL_ALIASES: the
+  same under the three models in a probe, measured once, 2026-11-28; facts' check reads them under the mesh's own
+  model), so the shot picks the channel _channel_entry names. A pick renders as Designer's own mapping of the same
+  output does. A graph whose one output has no usage is refused before anything changes, naming the usages every model's
+  channels take (EVERY_MODEL); one whose usage no channel listed takes is refused once the menu listed them
+  (NO_CHANNEL). Facts' checks re-measure the menus under each model and on the project's OBJ, the aliases, and the
+  render.
 - The Materials menu lists each material of the view, one Materials > Add added as "(unused)": the material the mesh
   uses is the one not so marked (_material_checked). An earlier mesh file's are listed so too, after a load of another
   (a probe, 2026-11-28; REVIEW.md HLP-322). While a load of a mesh file imports it, the menu lists none in
@@ -72,6 +92,7 @@ from .core import (
     _menu,
     _qt_app,
     _ui_mgr,
+    _usage_names,
     cast,
     find_graph,
     os,
@@ -87,10 +108,59 @@ VIEWS = tuple(VIEW_DIRECTIONS)  # its Camera menu's views
 VIEW_OUTPUTS = 'View Outputs In 3D View'
 MENU_GUARD = 5000  # ms the Explorer's context menu may stay open
 MENU_TRIES = 3  # times the Explorer's context menu is opened when something closes it before its action is picked
-MATERIAL_MENU = (
-    'materialSelectionMenu'  # the object name of Designer's menu asking which material (the module docstring)
-)
+# the object name of Designer's menu asking which material, or which channel for a graph of one output (the module
+# docstring)
+MATERIAL_MENU = 'materialSelectionMenu'
 SETTING = '3D view, setting: '  # a step said before its change (scene3d._3d_set_up); the server collects these
+# the last entry of Designer's menu of the channels, after a separator: it put the output on the environment, not on a
+# channel of the material, in a probe (the module docstring), so it is never picked
+PANORAMA = 'Latitude/Longitude Panorama'
+# the pairs of usages Designer's own mapping of a graph's outputs feeds one channel from (the module docstring; Designer's
+# OpenPBR template gives its outputs both of a pair): an output of either shows in the channel named after the other too
+CHANNEL_ALIASES = (
+    ('IOR', 'specularIOR'),
+    ('absorptionColor', 'transmissionColor'),
+    ('absorptionDistance', 'transmissionDepth'),
+    ('anisotropyLevel', 'specularRoughnessAnisotropy'),
+    ('coatWeight', 'coatOpacity'),
+    ('emissive', 'emissionColor'),
+    ('sheenColor', 'fuzzColor'),
+    ('sheenOpacity', 'fuzzWeight'),
+    ('sheenRoughness', 'fuzzRoughness'),
+    ('metallic', 'metalness'),
+    ('roughness', 'specularRoughness'),
+    ('scatteringColor', 'subsurfaceColor'),
+    ('scatteringDistance', 'subsurfaceRadius'),
+    ('scatteringDistanceScale', 'subsurfaceRadiusScale'),
+    ('specularColor', 'specularEdgeColor'),
+    ('translucency', 'subsurfaceWeight'),
+)
+# the usages each shader model's channels take, by name or by alias (measured 2026-11-28): what a graph's one output is
+# told to take when it has none
+EVERY_MODEL = (
+    'ambientOcclusion',
+    'baseColor',
+    'coatRoughness',
+    'coatWeight',
+    'emissive',
+    'IOR',
+    'metallic',
+    'normal',
+    'opacity',
+    'roughness',
+    'specularColor',
+)
+# a graph whose one output has no usage, then EVERY_MODEL said (_usages_said): refused before anything changes (the
+# user, 2026-11-28: "Refuse, naming them", "before anything changes where possible")
+NO_USAGE = (
+    'graph %s has one output, with no usage: Designer would ask which channel of the material shows it, and the shot '
+    "picks the one named after the output's usage. Every shader model has a channel for %s; apply_edits' set op gives "
+    'the output a usage'
+)
+# a graph whose one output's usages, then its channels' usages (_usages_said): refused once Designer listed them
+NO_CHANNEL = (
+    "graph %s's one output, of usage %s, has no channel in the mesh's material: its shader model's channels take %s"
+)
 
 
 def _menu_action(bar: QtWidgets.QMenuBar, keep: list[Kept], *path: str) -> QtGui.QAction:
@@ -136,6 +206,65 @@ def _material_checked(bar: QtWidgets.QMenuBar, keep: list[Kept]) -> None:
         raise RuntimeError(MATERIALS_USED % (len(names), ' (%s)' % ', '.join(names) if names else ''))
 
 
+def _usage_key(name: str) -> str:
+    """A usage or an entry of Designer's menu of the channels as they are compared: `&` and spaces dropped, in lower
+    case ('&Base Color' and 'baseColor' give 'basecolor')."""
+    return name.replace('&', '').replace(' ', '').lower()
+
+
+def _alias(usage: str) -> str | None:
+    """The usage Designer's mapping pairs `usage` with (CHANNEL_ALIASES), as it is spelled there; None for none."""
+    key = _usage_key(usage)
+    for first, second in CHANNEL_ALIASES:
+        if _usage_key(first) == key:
+            return second
+        if _usage_key(second) == key:
+            return first
+    return None
+
+
+def _channel_entry(entries: Sequence[str], usages: Sequence[str]) -> str | None:
+    """The entry of Designer's channels `entries` (_MenuPick.channels) that shows an output of `usages`: for the first usage
+    that has one, the entry named after it, else after its alias (_usage_key, _alias). None when no entry is."""
+    by_key = {_usage_key(entry): entry for entry in entries}
+    for usage in usages:
+        for name in (usage, _alias(usage)):
+            if name is not None and _usage_key(name) in by_key:
+                return by_key[_usage_key(name)]
+    return None
+
+
+def _channel_usages(entries: Sequence[str]) -> list[str]:
+    """The usages Designer's channels `entries` (_MenuPick.channels) take, one an entry, as Designer spells them: its words
+    joined, the first in lower case unless it is in capitals ('Base Color' gives baseColor, 'IOR' gives IOR)."""
+    usages = []
+    for entry in entries:
+        words = entry.replace('&', '').split()
+        first = words[0] if words[0].isupper() else words[0][:1].lower() + words[0][1:]
+        usages.append(first + ''.join(words[1:]))
+    return usages
+
+
+def _entries(menu: QtWidgets.QMenu) -> dict[str, QtGui.QAction]:
+    """A menu's entries by their text, its separators left out."""
+    return {action.text(): action for action in menu.actions() if not action.isSeparator()}
+
+
+def _usages_said(usages: Sequence[str]) -> str:
+    """`usages` said in a list, each with its alias in brackets: 'baseColor, metallic (metalness) and normal'."""
+    said = [usage if (alias := _alias(usage)) is None else '%s (%s)' % (usage, alias) for usage in usages]
+    return ' and '.join([', '.join(said[:-1]), said[-1]] if len(said) > 1 else said)
+
+
+def _single_usages(graph: SDSBSCompGraph) -> list[str] | None:
+    """The usages of `graph`'s output when it has one, which name the channel Designer is asked to show it in (the
+    module docstring); none for an output with no usage. None for a graph of several outputs, or none."""
+    outputs = list(graph.getOutputNodes())
+    if len(outputs) != 1:
+        return None
+    return _usage_names(outputs[0].getAnnotationPropertyValueFromId('usages'))
+
+
 def _row_point(tree: QtWidgets.QTreeView, row: QtCore.QModelIndex, graph: str) -> QtCore.QPoint:
     """The middle of the graph's `row` in the Explorer's tree, scrolled into view. Refused unless the row is there under
     that point: the context menu opens for whatever row lies there, and would apply another graph."""
@@ -149,17 +278,26 @@ def _row_point(tree: QtWidgets.QTreeView, row: QtCore.QModelIndex, graph: str) -
 
 class _MenuPick:
     """What _menu_once's look does in one try, while the Explorer's context menu runs, and what went wrong, said
-    after. `before` is the popup open before the menu, maybe the user's: never taken for it. Designer's menu asking
-    which material (MATERIAL_MENU), opening as the action runs, gets the first of `materials` it lists that isn't in
-    `done` picked (_materials_wanted)."""
+    after. `before` is the popup open before the menu, maybe the user's: never taken for it. Designer's menu opening as
+    the action runs (MATERIAL_MENU) asks which material for a graph of several outputs: the first of `materials` it
+    lists that isn't in `done` is picked (_materials_wanted). For a graph of one output, of `usages`, it asks which
+    channel: on a mesh of one material it lists them, and the one _channel_entry names is picked; on a mesh of several
+    it lists each material, a submenu of its channels, and the material is picked so, then the channel in its submenu
+    as it opens (the module docstring)."""
 
     def __init__(
-        self, action: str, before: QtWidgets.QWidget | None, materials: Sequence[str] = (), done: Sequence[str] = ()
+        self,
+        action: str,
+        before: QtWidgets.QWidget | None,
+        materials: Sequence[str] = (),
+        done: Sequence[str] = (),
+        usages: Sequence[str] | None = None,
     ) -> None:
         self.action = action
         self.before = before
         self.materials = materials
         self.done = done
+        self.usages = usages  # the one output's, or None for a graph of several outputs
         self.menus = 0  # menus pick found open
         self.disabled = False  # the action found disabled
         self.picked = False  # the action triggered in one
@@ -171,12 +309,14 @@ class _MenuPick:
         self.listed: list[str] | None = None  # the materials Designer's menu listed, once it asked which
         self.material: str | None = None  # the one picked there
         self.more = False  # whether a material wanted is left after that one
+        self.channels: list[str] | None = None  # the channels Designer's menu listed, once it asked which
+        self.channel: str | None = None  # the one picked there
 
     def pick(self, menu: QtWidgets.QMenu | None) -> bool:
         """In the menu opened since, trigger the action if enabled and close the menu, even when the trigger raises
         (an abort: the module docstring): True. A menu closed already by something else is left: True too. Designer's
-        menu asking which material, once the Explorer's was looked in, is answered (_answer): True. No such menu yet
-        (None, or `before`), or another menu opening as the action runs, which the guard closes: False."""
+        menu asking which material or channel, once the Explorer's was looked in, is answered (_answer): True. No such
+        menu yet (None, or `before`), or another menu opening as the action runs, which the guard closes: False."""
         if menu is None or menu is self.before:
             return False
         if self.menus:  # the Explorer's looked in: a menu opening as the action runs
@@ -204,22 +344,59 @@ class _MenuPick:
     def _answer(self, menu: QtWidgets.QMenu) -> None:
         """In Designer's menu of the mesh's materials, the first wanted that isn't done made active, then picked by a
         Return key event sent to the menu (the module docstring). The menu is closed when that didn't close it, so that
-        it doesn't hold the job."""
-        entries = {action.text(): action for action in menu.actions() if not action.isSeparator()}
-        self.listed = list(entries)
+        it doesn't hold the job. For a graph of one output, a menu of no submenus lists the channels of a mesh of one
+        material, answered so (_answer_channel). On a mesh of several, the material's Return opens its submenu of
+        channels, as the active popup: it is made transparent (fade) and answered at once."""
+        entries = _entries(menu)
+        nested = {name for name, action in entries.items() if action.menu() is not None}
+        if self.usages is not None and not nested:
+            self._answer_channel(menu)
+            return
+        self.listed = [name for name in entries if self.usages is None or name in nested]
         left = [name for name in _materials_wanted(self.listed, self.materials) if name not in self.done]
         try:
             if left and menu.isVisible():
                 menu.setActiveAction(entries[left[0]])
-                key = QtGui.QKeyEvent(
-                    QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Return, QtCore.Qt.KeyboardModifier.NoModifier
-                )
-                QtWidgets.QApplication.sendEvent(menu, key)
-                if not menu.isVisible():
+                _return_key(menu)
+                if self.usages is None:
+                    picked = not menu.isVisible()
+                else:  # its submenu of channels, open now as the active popup (_answer_submenu)
+                    picked = self._answer_submenu(QtWidgets.QApplication.activePopupWidget())
+                if picked:
                     self.material, self.more = left[0], len(left) > 1
         finally:
             if menu.isVisible():
                 menu.close()
+
+    def _answer_submenu(self, submenu: QtWidgets.QWidget | None) -> bool:
+        """A material's submenu of channels, the active popup as its Return opened it, with no object name: made
+        transparent (fade) and answered at once (_answer_channel), as the look would find it later as another Python
+        wrapper, which `is` can't match (the module docstring). Whether its channel was picked."""
+        return (
+            isinstance(submenu, QtWidgets.QMenu)
+            and submenu.objectName() != MATERIAL_MENU
+            and self.fade(submenu)
+            and self._answer_channel(submenu)
+        )
+
+    def _answer_channel(self, menu: QtWidgets.QMenu) -> bool:
+        """In Designer's menu of a material's channels, the one the output's usages name (_channel_entry) made active,
+        then picked by a Return key event, as _answer picks a material: whether it was. Its channels are its entries
+        but PANORAMA (the module docstring). The menu is closed when that didn't close it; a usage none of its channels takes
+        is said after (failure)."""
+        entries = _entries(menu)
+        self.channels = [name for name in entries if name.replace('&', '') != PANORAMA]
+        entry = _channel_entry(self.channels, self.usages or ())
+        try:
+            if entry is not None and menu.isVisible():
+                menu.setActiveAction(entries[entry])
+                _return_key(menu)
+                if not menu.isVisible():
+                    self.channel = entry
+        finally:
+            if menu.isVisible():
+                menu.close()
+        return self.channel is not None
 
     def fade(self, menu: QtWidgets.QMenu | None) -> bool:
         """Makes the menu opened since transparent, so it doesn't show over the user's windows while the 3D shot keeps
@@ -270,6 +447,11 @@ class _MenuPick:
         was picked. `held`: the guard had to close a menu."""
         if self.fade_error is not None:
             return "couldn't be made transparent (%s), and was closed" % self.fade_error
+        if self.picked and self.channels is not None and self.channel is None:
+            return "had %r picked, then Designer's menu of the material's %d channels closed with none picked" % (
+                self.action,
+                len(self.channels),
+            )
         if self.picked and self.listed is not None and self.material is None:
             return "had %r picked, then Designer's menu of the mesh's materials (%s) closed with none picked" % (
                 self.action,
@@ -287,7 +469,11 @@ class _MenuPick:
 
     def failure(self, graph: str, held: bool, tries: int = 1, earlier: Sequence[str] = ()) -> str | None:
         """Why the outputs of `graph` may not be on the mesh, or None; `held`: the guard had to close a menu; `tries`:
-        the tries made, whether their menu opened or not, this one the last; `earlier`: what went wrong in the tries before, each try's `what`."""
+        the tries made, whether their menu opened or not, this one the last; `earlier`: what went wrong in the tries before, each try's `what`.
+        A one-output graph whose usages none of the channels listed takes is refused, naming theirs (NO_CHANNEL)."""
+        if self.channels is not None and _channel_entry(self.channels, self.usages or ()) is None:
+            usages = ', '.join(self.usages or ()) or 'none'
+            return NO_CHANNEL % (graph, usages, _usages_said(_channel_usages(self.channels)))
         what = self.what(held)
         if what is not None:
             whats = [*earlier, what]
@@ -304,6 +490,13 @@ class _MenuPick:
                 )
             )
         return None
+
+
+def _return_key(menu: QtWidgets.QMenu) -> None:
+    """A Return key event sent to `menu`: Designer's menus pick their active entry so, or open its submenu (the module
+    docstring)."""
+    key = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Return, QtCore.Qt.KeyboardModifier.NoModifier)
+    QtWidgets.QApplication.sendEvent(menu, key)
 
 
 def _popup_closer(
@@ -340,12 +533,9 @@ def _materials_wanted(listed: Sequence[str], materials: Sequence[str]) -> list[s
     return [name for name in listed if name in materials] or list(listed)
 
 
-def _apply_outputs(
-    tree: QtWidgets.QTreeView, graph: SDSBSCompGraph, keep: list[Kept], materials: Sequence[str] = ()
-) -> None:
-    """The Explorer's "View Outputs In 3D View" for `graph`, from its context menu on the Explorer's `tree` (the module
-    docstring). On a mesh of several materials Designer asks which: the outputs go on each of `materials` its menu lists
-    (_materials_wanted; none given: every one), the Explorer's menu opened once per material."""
+def _graph_point(tree: QtWidgets.QTreeView, graph: SDSBSCompGraph) -> QtCore.QPoint:
+    """The middle of `graph`'s row in the Explorer's `tree`, the graph selected there first (setExplorerSelection, which
+    expands a collapsed package) and its row scrolled into view (_row_point). Refused unless one row is selected."""
     _ui_mgr().setExplorerSelection(graph)
     _process_events()
     rows = tree.selectionModel().selectedRows()
@@ -353,15 +543,27 @@ def _apply_outputs(
         raise RuntimeError(
             "graph %s wasn't selected in the Explorer (%d rows are)" % (graph.getIdentifier(), len(rows))
         )
-    at = _row_point(tree, rows[0], graph.getIdentifier())
+    return _row_point(tree, rows[0], graph.getIdentifier())
+
+
+def _apply_outputs(
+    tree: QtWidgets.QTreeView, graph: SDSBSCompGraph, keep: list[Kept], materials: Sequence[str] = ()
+) -> str | None:
+    """The Explorer's "View Outputs In 3D View" for `graph`, from its context menu on the Explorer's `tree` (the module
+    docstring). On a mesh of several materials Designer asks which: the outputs go on each of `materials` its menu lists
+    (_materials_wanted; none given: every one), the Explorer's menu opened once per material. A graph of one output
+    goes in the channel its usage names (_channel_entry), which is returned; None for a graph of several."""
+    usages = _single_usages(graph)
+    at = _graph_point(tree, graph)
     done: list[str] = []
     more = True
     while more:
-        state = _menu_tried(tree, at, keep, graph.getIdentifier(), materials, done)
+        state = _menu_tried(tree, at, keep, graph.getIdentifier(), materials, done, usages)
         if state.material is None:  # Designer asked no material: the mesh has one
-            return
+            break
         done.append(state.material)
         more = state.more
+    return state.channel
 
 
 def _menu_tried(
@@ -371,14 +573,15 @@ def _menu_tried(
     graph: str,
     materials: Sequence[str],
     done: Sequence[str],
+    usages: Sequence[str] | None = None,
 ) -> _MenuPick:
-    """The Explorer's menu opened and its action picked once (_menu_once), a material asked picked as _MenuPick says.
-    A menu closed before its action was picked, by something else, is opened again, MENU_TRIES times at most (REVIEW.md
-    HLP-147). Raises with why the outputs of `graph` may not be on the mesh."""
+    """The Explorer's menu opened and its action picked once (_menu_once), a material or a channel asked picked as
+    _MenuPick says. A menu closed before its action was picked, by something else, is opened again, MENU_TRIES times at
+    most (REVIEW.md HLP-147). Raises with why the outputs of `graph` may not be on the mesh."""
     tried, earlier = 0, []
     while True:
         tried += 1
-        state, held = _menu_once(tree, at, keep, materials, done)
+        state, held = _menu_once(tree, at, keep, materials, done, usages)
         if held or not state.closed_early() or tried == MENU_TRIES:
             break
         earlier.append(cast(str, state.what(held)))  # closed early: something went wrong
@@ -394,16 +597,17 @@ def _menu_once(
     keep: list[Kept],
     materials: Sequence[str] = (),
     done: Sequence[str] = (),
+    usages: Sequence[str] | None = None,
 ) -> tuple[_MenuPick, bool]:
     """The Explorer's context menu opened once at `at` on `tree`, and its action picked while it runs: what the pick
     found, and whether the guard had to close a menu. The look runs again as the action runs, for Designer's menu of
-    the mesh's materials (_MenuPick, `materials` and `done`). An abort raised at the look's call, or at its first line,
-    comes before any of the look runs: the menu then stays as it opened until the guard closes it, MENU_GUARD at most
-    (REVIEW.md HLP-177)."""
+    the mesh's materials or of the channels (_MenuPick, `materials`, `done` and `usages`). An abort raised at the
+    look's call, or at its first line, comes before any of the look runs: the menu then stays as it opened until the
+    guard closes it, MENU_GUARD at most (REVIEW.md HLP-177)."""
     app = QtWidgets.QApplication
     before = app.activePopupWidget()  # a popup already open, maybe the user's: left alone
     keep.append(before)
-    state = _MenuPick(VIEW_OUTPUTS, before, materials, done)
+    state = _MenuPick(VIEW_OUTPUTS, before, materials, done, usages)
 
     def look() -> None:
         # the menu made transparent as it opens, then its action picked at once: there at the first look (measured).
@@ -416,7 +620,7 @@ def _menu_once(
                 timers[0].start(0)
                 return
             keep.append(menu)
-            timers[0].start(0)  # again as the action runs: Designer may ask which material, in a menu of its own
+            timers[0].start(0)  # again as the action runs: Designer may ask which material or channel, in a menu
             state.pick(menu)
             timers[0].stop()  # no menu opens once the pick returned
         except BaseException:
@@ -479,9 +683,9 @@ def _set_up_checked(
 ) -> SDSBSCompGraph | None:
     """The graph `graph` names (None without one), once what the arguments alone rule out is refused: a mesh, view or
     shader model the 3D view's menus don't have (MESHES, VIEWS, state3d.SHADER_MODELS), an environment map Designer
-    doesn't have (_environment_maps), and a graph with fewer than two outputs. A mesh the Scene menu lacks is taken as
-    a mesh file's absolute path, and refused unless a file is there. Nothing in Designer's UI is looked at or
-    changed."""
+    doesn't have (_environment_maps), and a graph with no outputs, or one whose one output has no usage (NO_USAGE). A
+    mesh the Scene menu lacks is taken as a mesh file's absolute path, and refused unless a file is there. Nothing in
+    Designer's UI is looked at or changed."""
     if mesh is not None and mesh not in MESHES:
         if not os.path.isabs(mesh):  # screenshot_designer makes a path absolute
             raise RuntimeError(
@@ -499,12 +703,8 @@ def _set_up_checked(
         raise RuntimeError('unknown environment %r; Designer has %s' % (environment, ', '.join(maps)))
     g = find_graph(graph) if graph else None
     if g is not None:
-        outputs = len(g.getOutputNodes())
-        if not outputs:
+        if not len(g.getOutputNodes()):
             raise RuntimeError('graph %s has no outputs to show' % g.getIdentifier())
-        if outputs == 1:
-            raise RuntimeError(
-                'graph %s has one output: Designer would ask which channel of the material to show it in; '
-                'preview_node shows it' % g.getIdentifier()
-            )
+        if _single_usages(g) == []:
+            raise RuntimeError(NO_USAGE % (g.getIdentifier(), _usages_said(EVERY_MODEL)))
     return g

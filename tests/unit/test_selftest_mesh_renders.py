@@ -53,3 +53,10 @@ def test_two_renders_are_apart_by_their_mean_grey_difference_and_of_two_sizes_by
     other = saved(tmp_path, 'other', (12, 10), [])
     assert renders.apart(one, one) == 0.0 and renders.apart(one, two) == 50.0
     assert math.isnan(renders.apart(one, other))  # no comparison holds: neither apart nor alike (REVIEW.md TST-540)
+
+
+def test_a_render_missing_is_apart_by_nothing(renders: ModuleType, tmp_path: Path) -> None:
+    # REVIEW.md TST-1044: one shot's missing render fails only the comparisons that read it
+    one = saved(tmp_path, 'one', (10, 10), [])
+    gone = str(tmp_path / 'gone.png')
+    assert math.isnan(renders.apart(one, gone)) and math.isnan(renders.apart(gone, one))

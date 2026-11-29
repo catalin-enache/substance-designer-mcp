@@ -13,7 +13,8 @@ import tempfile
 import types
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import IO, TypedDict, cast
+from types import SimpleNamespace
+from typing import IO, NoReturn, TypedDict, cast
 from unittest import mock
 
 import pytest
@@ -281,6 +282,11 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+def no_wait(state: Callable[[], bool], limit: float, signals: Sequence[str] = ()) -> NoReturn:
+    """The helpers' _until, for code that must wait for nothing."""
+    raise AssertionError('a wait')
+
+
 def server_source() -> str:
     """The server's code as text: server.py and every module of server_tools/."""
     texts = []
@@ -372,6 +378,24 @@ class FakeGraph:
 
     def getPackage(self) -> mock.MagicMock:
         return self.package
+
+
+class FakeOutput:
+    """Stands for a graph's output node, with its usages: its 'usages' annotation, as core._usage_names reads it (an
+    SDValueArray of SDValueUsage), or None with no usage, as Designer gives an output without one."""
+
+    def __init__(self, *usages: str) -> None:
+        self.usages = usages
+
+    def getAnnotationPropertyValueFromId(self, key: str) -> SimpleNamespace | None:
+        names = self.usages
+        if key != 'usages' or not names:
+            return None
+
+        def item(i: int) -> SimpleNamespace:
+            return SimpleNamespace(get=lambda: SimpleNamespace(getName=lambda: names[i]))
+
+        return SimpleNamespace(get=lambda: SimpleNamespace(getSize=lambda: len(names), getItem=item))
 
 
 @pytest.fixture

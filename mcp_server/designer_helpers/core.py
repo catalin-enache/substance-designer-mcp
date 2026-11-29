@@ -64,6 +64,13 @@ def _ui_mgr() -> SDUIMgr:
     return cast(SDUIMgr, _APP.getUIMgr())
 
 
+def _children_of_class(parent: QtWidgets.QWidget, name: str) -> list[QtWidgets.QWidget]:
+    """`parent`'s child widgets, at any depth, whose Qt class is `name`: Designer's own classes, which have no Python
+    type to find them by."""
+    # className() is a str: PySide's stubs say bytes
+    return [w for w in parent.findChildren(QtWidgets.QWidget) if cast(str, w.metaObject().className()) == name]
+
+
 def _main_window() -> QtWidgets.QMainWindow:
     """Designer's main window: a hidden QMainWindow, a page of the top-level window the user sees (GUIDE.md, Designer
     UI). sd says it can be None, which it isn't while Designer's UI runs."""

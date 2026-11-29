@@ -29,6 +29,7 @@ PARTS = (
     'core',
     'describe',
     'waits',
+    'engine',
     'screenshots',
     'frames3d',
     'state3d',

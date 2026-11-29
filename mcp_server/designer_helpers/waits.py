@@ -91,3 +91,23 @@ def _until(state: Callable[[], bool], limit: float, signals: Sequence[QtCore.Sig
         for signal in connected:
             signal.disconnect(loop.quit)
     return state()
+
+
+def _drained(limit: float) -> None:
+    """Runs Designer's events until its main thread has handled every one it had and is about to wait for more: the
+    event dispatcher's aboutToBlock, Qt's signal for that. Or until a limit of `limit` s, which a timer checks between
+    events: an event still running at the limit ends first. Work Designer's main thread does event after event ends
+    before it, and what another thread posts later comes after it. As in _until, the signal and the limit's timer end
+    the event loop's run (its quit, Qt's own slot), so no Python runs in a slot (REVIEW.md HLP-150)."""
+    loop = QtCore.QEventLoop()  # the timer's parent too, as in _until
+    end = QtCore.QTimer(loop)
+    end.setSingleShot(True)
+    end.timeout.connect(loop.quit)
+    blocking = QtCore.QAbstractEventDispatcher.instance().aboutToBlock
+    blocking.connect(loop.quit)
+    try:
+        end.start(int(limit * 1000))
+        loop.exec()
+    finally:
+        end.stop()
+        blocking.disconnect(loop.quit)

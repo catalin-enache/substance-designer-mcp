@@ -1,7 +1,8 @@
 """The helpers' side of screenshot_designer('3d') (designer_helpers/shot3d.py), with sd and PySide6 faked: Designer's
 window put on screen for the shot, transparent and click-through, again before each render, and put back after, opaque
-(REVIEW.md SRV-146, HLP-124 to HLP-126; DECISIONS.md), and a render identical to the one before a set-up that moved
-the camera or switched the mesh taken again, then said. The live self-test checks Designer itself
+(REVIEW.md SRV-146, HLP-124 to HLP-126; DECISIONS.md); a render identical to the one before a set-up that moved
+the camera or switched the mesh said: at once when the view drew the change (REDRAWN), else taken again first (STALE);
+and the wait for Designer's engine as the shot begins. The live self-test checks Designer itself
 (editor_panels_and_fit)."""
 
 import contextlib
@@ -15,7 +16,7 @@ import pytest
 from aborts import Tracer
 from appkit_fakes import Notices
 
-from conftest import View3dOptions
+from conftest import FakeOutput, View3dOptions, server, server_source
 
 if TYPE_CHECKING:  # for the checker only: the types the faked helpers take; PySide6 is faked at run time
     from PySide6 import QtCore, QtWidgets
@@ -171,14 +172,26 @@ class Window:
 class Frames:
     """_Frames, faked: the waits asked of it, in `waits`, and in `log` too when given (a Mac's done). `drawing`: whether
     the view draws a next frame. `drawn`: whether the view drew what changed off screen, which shown() records in
-    `undrawn` as the real one does. `below`: what below_rest() says."""
+    `undrawn` as the real one does. `redrew`: what drew() says, whether the view drew a change on screen since a mark.
+    `below`: what below_rest() says. `settles`: what rested() says, whether the view came to rest after Designer's
+    run."""
 
-    def __init__(self, log: list[str] | None = None, drawing: bool = True, drawn: bool = True, below: str = '') -> None:
+    def __init__(
+        self,
+        log: list[str] | None = None,
+        drawing: bool = True,
+        drawn: bool = True,
+        below: str = '',
+        redrew: bool = False,
+        settles: bool = True,
+    ) -> None:
         self.waits: list[str] = []
         self.log = log
         self.drawing = drawing
         self.drawn = drawn
         self.below = below
+        self.redrew = redrew
+        self.settles = settles
         self.undrawn = False
         self.closed = False
 
@@ -199,10 +212,18 @@ class Frames:
         self._did('next frame')
         return self.drawing
 
+    def drew(self, since: int) -> bool:
+        self._did('drew since %d' % since)
+        return self.redrew
+
+    def rested(self) -> bool:
+        self._did('rested')
+        return self.settles
+
     def below_rest(self) -> str:
         return self.below
 
-    def off_screen(self) -> bool:  # read once the window was put on screen: still there
+    def off_screen(self) -> bool:  # the look's read once it put the window on screen: there
         return False
 
     def close(self) -> None:
@@ -918,11 +939,33 @@ class Render:
         return 3
 
 
+class Engine:
+    """_Engine, faked: whether Designer's engine is `busy` as the shot reads it (each read counted in `reads`), and
+    whether its run `ends` within the limit of the wait for it, which is recorded in `log`."""
+
+    def __init__(self, log: list[str], busy: bool, ends: bool) -> None:
+        self.log = log
+        self.is_busy = busy
+        self.ends = ends
+        self.reads = 0
+
+    def busy(self) -> bool:
+        self.reads += 1
+        return self.is_busy
+
+    def idle(self, limit: float) -> bool:
+        self.log.append('engine idle within %g' % limit)
+        return self.ends
+
+
 class Shot:
     """shoot_3d's Designer, faked: the renders it gives in turn (the last one again once they run out), the mesh shown,
     and what happened, in order, the frames' waits included. The set-up's checks are the real argument checks
     (_set_up_checked); `refused` is raised by the rest of them. `drawing`: whether the view draws a next frame.
-    `changed`: what the set-up's run says, whether it changed what the view shows."""
+    `changed`: what the set-up's run says, whether it changed what the view shows. `redrew`: whether the view drew the
+    set-up's change on screen (Frames). `busy`: whether Designer's engine computes as the shot begins, and `ends`,
+    whether its run ends within the wait's limit (Engine). The view's wait after the run, off screen too, is
+    _Frames.rested's (test_frames3d.py)."""
 
     def __init__(
         self,
@@ -932,9 +975,13 @@ class Shot:
         refused: str | None = None,
         drawing: bool = True,
         changed: bool = True,
+        redrew: bool = False,
+        busy: bool = False,
+        ends: bool = True,
     ) -> None:
         self.events: list[str] = []
-        self.frames = Frames(log=self.events, drawing=drawing)
+        self.frames = Frames(log=self.events, drawing=drawing, redrew=redrew)
+        self.engine = Engine(self.events, busy, ends)
         self.saved: list[str] = []
         renders_left = [Render(name, self.saved) for name in renders]
         checked = vars(helpers)['_set_up_checked']
@@ -993,10 +1040,12 @@ class Shot:
         vars(helpers)['_3d_dock'] = lambda mw: object()
         vars(helpers)['_viewport'] = lambda dock: 'the viewport'
         vars(helpers)['_Frames'] = lambda viewport, render: self.frames
+        vars(helpers)['_Engine'] = lambda mw: self.engine
         vars(helpers)['_3d_set_up'] = set_up
         vars(helpers)['_environment_maps'] = lambda: {'studio': 'sd-3dview-maps://studio.hdr'}
-        vars(helpers)['find_graph'] = lambda name: SimpleNamespace(
-            getIdentifier=lambda: name, getOutputNodes=lambda: [object()] * (1 if name == 'one' else 2)
+        vars(helpers)['find_graph'] = lambda name: SimpleNamespace(  # graph 'one': one output, with no usage
+            getIdentifier=lambda: name,
+            getOutputNodes=lambda: [FakeOutput()] if name == 'one' else [FakeOutput('baseColor'), FakeOutput('normal')],
         )
 
 
@@ -1006,6 +1055,12 @@ STALE = (
     'The 3D view may not have been drawn. Shoot again with the same set-up before judging it: each call starts from '
     'the view the user left. With no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a '
     'material with no pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does'
+)
+REDRAWN = (  # STALE's three cases, a pan or zoom with no mesh in view among them (REVIEW.md HLP-326)
+    '3D render: identical to the render before the set-up, though the 3D view redrew after it. The change may show '
+    'nothing: with no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a material with no '
+    'pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does. Shoot again if a difference was '
+    'expected'
 )
 
 
@@ -1021,16 +1076,19 @@ def test_the_set_up_is_given_the_screens_look_before_each_step(helpers: types.Mo
 def test_a_render_identical_after_a_pan_is_taken_again_until_it_differs(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # REVIEW.md HLP-148: each retake once the view drew another frame, not a fixed time after the last
+    # REVIEW.md HLP-148: each retake once the view drew another frame, not a fixed time after the last. Taken again
+    # as the view wasn't seen drawing the pan since the render before it (drew: False)
     shot = Shot(helpers, 'A', 'A', 'A', 'B')
     helpers.shoot_3d('out.png', pan=[0.25, 0.0])
     assert shot.events == [
         'on screen',
         'again',
         'render A',  # before the set-up
+        'mark',  # the view's frames from here on
         'set up (None, None, None, 0, None, None, [0.25, 0.0], None, None, None, None)',
         'again',
         'render A',
+        'drew since 1',
         'next frame',
         'again',
         'render A',
@@ -1062,8 +1120,55 @@ def test_a_render_identical_while_the_view_draws_no_frame_isnt_taken_again(
     # REVIEW.md HLP-148: off screen, or at rest, it draws none: a retake would read the same frame
     shot = Shot(helpers, 'A', drawing=False)
     helpers.shoot_3d('out.png', pan=[0.25, 0.0])
-    assert shot.events[-6:] == ['again', 'render A', 'next frame', 'view put back', 'put back', 'closed']
+    assert shot.events[-7:] == [
+        'again',
+        'render A',
+        'drew since 1',
+        'next frame',
+        'view put back',
+        'put back',
+        'closed',
+    ]
     assert capsys.readouterr().out.splitlines()[-1] == STALE
+
+
+@pytest.mark.parametrize(
+    'options',
+    [{'tiling': 2.0}, {'shader_model': 'UsdPreviewSurface'}, {'pan': [0.25, 0.0]}],
+    ids=['tiling', 'shader model', 'pan'],
+)
+def test_a_render_identical_after_a_set_up_the_view_redrew_isnt_taken_again_and_says_so(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions
+) -> None:
+    # the user's choice (2026-11-28: "New line, no retake"): on screen, the view's count restarted and came back since
+    # the render before the set-up, so the view drew the change, and the render shows nothing of it. REVIEW.md
+    # HLP-202: the retakes waited for a frame that never came, about 1 s, then said the view may not have been drawn
+    shot = Shot(helpers, 'A', redrew=True)
+    helpers.shoot_3d('out.png', **options)
+    assert [e for e in shot.events if not e.startswith('set up')] == [
+        'on screen',
+        'again',
+        'render A',  # before the set-up
+        'mark',  # the view's frames from here on
+        'again',
+        'render A',
+        'drew since 1',  # since that render: the set-up's change drawn
+        'view put back',  # before the put-back, whose load restarts the view again
+        'put back',
+        'closed',
+    ]
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == REDRAWN and STALE not in out
+
+
+def test_a_render_that_differs_after_a_set_up_the_view_redrew_says_nothing(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the view drew the pan, and the render shows it: neither line, and no retake
+    shot = Shot(helpers, 'A', 'B', redrew=True)
+    helpers.shoot_3d('out.png', pan=[0.25, 0.0])
+    assert shot.events.count('again') == 2 and shot.saved == ['B to out.png']
+    assert not [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D render: ')]
 
 
 @pytest.mark.parametrize(
@@ -1148,7 +1253,99 @@ def test_the_environment_is_given_to_the_set_up_in_its_order(helpers: types.Modu
 def test_without_options_nothing_is_set_up(helpers: types.ModuleType) -> None:
     shot = Shot(helpers, 'A')
     helpers.shoot_3d('out.png')
-    assert shot.events == ['on screen', 'again', 'render A', 'put back', 'closed']
+    assert shot.events == ['on screen', 'mark', 'again', 'render A', 'put back', 'closed']
+
+
+COMPUTED = "3D render: waited for Designer's render: Designer was computing as the shot began"
+STILL_COMPUTING = (
+    '3D render: Designer was still computing %g s after the shot began, so the render may show the material from '
+    'before the run. Shoot again: the next shot waits for it again'
+)
+# a shot with nothing set up and one with a set-up, each with the limit of its wait for Designer's render
+ENGINE_WAITS: list[tuple[View3dOptions, float]] = [({}, 30.0), ({'pan': [0.25, 0.0]}, 60.0)]
+ENGINE_WAITS_IDS = ['nothing set up', 'with a set-up']
+
+
+def test_a_shot_with_designer_idle_adds_nothing(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    # the user's choice (2026-11-28, "Wait until done"): no wait, and nothing said, when Designer is idle
+    shot = Shot(helpers, 'A')
+    helpers.shoot_3d('out.png')
+    assert shot.events == ['on screen', 'mark', 'again', 'render A', 'put back', 'closed']
+    assert shot.engine.reads == 1
+    assert capsys.readouterr().out.splitlines() == ["3d render 4x3 (the clipboard's text put back)"]
+
+
+@pytest.mark.parametrize('options, limit', ENGINE_WAITS, ids=ENGINE_WAITS_IDS)
+def test_a_shot_finding_designer_computing_waits_for_its_render_then_for_the_view_before_anything_else(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions, limit: float
+) -> None:
+    # ROADMAP item 83, the user's choice (2026-11-28, "Wait until done"): after an edit, Designer recomputes the graph
+    # and redraws the 3D view a moment later; a shot right after it rendered the material from before the edit
+    # (measured, engine.py). The wait comes before the window goes on screen, and so before the render from before a
+    # set-up; the view at rest is waited for too (frames3d.py; REVIEW.md HLP-345: the wait was for a restart since the
+    # read, NO_RESTART at most, which came before it or never). Its limit, a safety net, half the bridge's limit for the
+    # shot (ENGINE_LIMIT, ENGINE_LIMIT_SET_UP)
+    shot = Shot(helpers, 'A', 'B', busy=True)
+    helpers.shoot_3d('out.png', **options)
+    assert shot.events[:3] == ['engine idle within %g' % limit, 'rested', 'on screen']
+    assert shot.engine.reads == 1
+    assert COMPUTED in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize('options, limit', ENGINE_WAITS, ids=ENGINE_WAITS_IDS)
+def test_a_run_still_going_at_the_limit_is_said_and_the_render_taken(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions, limit: float
+) -> None:
+    # the user's choice: the shot returns before the bridge's limit, saying Designer was still computing, and for how
+    # long it waited (REVIEW.md TST-1033: the set-up's limit, never seen said)
+    shot = Shot(helpers, 'A', busy=True, ends=False)
+    helpers.shoot_3d('out.png', **options)
+    assert shot.events[:2] == ['engine idle within %g' % limit, 'on screen']
+    assert 'rested' not in shot.events  # the run not over: the view not waited for
+    assert shot.events[-2:] == ['put back', 'closed']  # the shot goes on to its end, the window put back
+    out = capsys.readouterr().out.splitlines()
+    assert STILL_COMPUTING % limit in out and COMPUTED not in out and shot.saved == ['A to out.png']
+
+
+def test_a_view_not_settled_after_designers_render_is_said(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # as a set-up step says its own (scene3d._unsettled; REVIEW.md HLP-214)
+    shot = Shot(helpers, 'A', busy=True)
+    shot.frames.settles = False
+    helpers.shoot_3d('out.png')
+    assert COMPUTED + " (the 3D view hadn't settled within 3 s after it)" in capsys.readouterr().out.splitlines()
+
+
+def test_a_set_up_refused_waits_for_no_render_of_designers(helpers: types.ModuleType) -> None:
+    # refused before anything else, as before the wait (REVIEW.md HLP-127)
+    shot = Shot(helpers, 'A', busy=True)
+    with pytest.raises(RuntimeError, match="unknown mesh 'Teapot'"):
+        helpers.shoot_3d('out.png', mesh='Teapot')
+    assert shot.events == [] and shot.engine.reads == 0
+
+
+def test_the_waits_for_designers_render_stay_within_half_the_bridges_limit(helpers: types.ModuleType) -> None:
+    # the user's choice (2026-11-28): the shot returns, saying Designer was still computing, before the bridge's limit
+    # for the call ends it (server_tools/views.py: 60 s, 120 s with a set-up). The other half is the rest of the shot's
+    import re
+
+    views = server_source()
+    limits = re.findall(r'timeout=(\d+) if given else (\d+)', views)
+    assert len(limits) == 1, limits
+    with_set_up, plain = map(float, limits[0])
+    assert plain / 2 >= helpers.ENGINE_LIMIT and with_set_up / 2 >= helpers.ENGINE_LIMIT_SET_UP
+    # and screenshot_designer's docstring says them
+    assert re.search(
+        r'at most %g s \(%g s\s+with a set-up\)' % (helpers.ENGINE_LIMIT, helpers.ENGINE_LIMIT_SET_UP), views
+    )
+
+
+def test_the_shot_tool_says_the_panels_wait_after_designers_render(helpers: types.ModuleType) -> None:
+    # screenshot_designer's docstring says the time a '2d', 'graph' or 'window' shot lets Designer run its events once
+    # the run it waited for has ended: LATE_CHANGES (screenshots.py; REVIEW.md SRV-287)
+    said = ' '.join((server.screenshot_designer.__doc__ or '').split())
+    assert "'window' shot waits %g s more" % helpers.LATE_CHANGES in said
 
 
 @pytest.mark.parametrize(
@@ -1156,7 +1353,7 @@ def test_without_options_nothing_is_set_up(helpers: types.ModuleType) -> None:
     [
         ({'mesh': 'Teapot'}, "unknown mesh 'Teapot'"),
         ({'view': 'Diagonal'}, "unknown view 'Diagonal'"),
-        ({'graph': 'one'}, 'graph one has one output'),
+        ({'graph': 'one'}, 'graph one has one output, with no usage'),
         ({'environment': 'Studio'}, "unknown environment 'Studio'"),  # REVIEW.md TST-547
         ({'shader_model': 'Principled BSDF'}, "unknown shader model 'Principled BSDF'"),
     ],

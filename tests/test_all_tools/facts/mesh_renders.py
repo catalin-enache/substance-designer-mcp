@@ -1,6 +1,8 @@
 """What a 3D render shows of a mesh file of the user's own, for facts' checks of mesh files (ROADMAP item 84): its
 pixels against the background, its two materials' colours, and its difference from another render."""
 
+import os
+
 import numpy as np
 from PIL import Image as PILImage
 
@@ -30,6 +32,9 @@ def coloured(path: str) -> tuple[float, float]:
 
 
 def apart(a: str, b: str) -> float:
-    """The mean difference in grey levels of two renders; NaN for two sizes, so that no comparison holds."""
+    """The mean difference in grey levels of two renders; NaN for two sizes, or a render missing, so that no
+    comparison holds (REVIEW.md TST-1044: one case's missing render fails only the comparisons that read it)."""
+    if not (os.path.isfile(a) and os.path.isfile(b)):
+        return float('nan')
     one, two = _rgb(a).mean(axis=2), _rgb(b).mean(axis=2)
     return float(np.abs(one - two).mean()) if one.shape == two.shape else float('nan')

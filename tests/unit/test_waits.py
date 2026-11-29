@@ -49,7 +49,16 @@ STAYS: dict[tuple[str, str], tuple[int, str]] = {
         'WAKE_DELAY_MS between two jobs: DECISIONS.md, "No job starts sooner than 30 ms after the one before ended"; '
         "the wait rule's named exception (`.claude/rules/waits.md`; the user, 2026-11-20)",
     ),
-    ('mcp_server/designer_helpers/waits.py', 'end.start(int(limit * 1000)'): (1, "the wait's limit, a safety net"),
+    ('mcp_server/designer_helpers/waits.py', 'end.start(int(limit * 1000)'): (
+        2,
+        'the limits of _until and _drained: safety nets, and the times the user chose that are passed as one '
+        '(NO_RESTART, DRAIN_CAP: `.claude/rules/waits.md`)',
+    ),
+    ('mcp_server/designer_helpers/screenshots.py', '_settle(LATE_CHANGES)'): (
+        1,
+        "the panels' changes after the engine's run, which nothing announces; the wait rule's named exception "
+        '(`.claude/rules/waits.md`; the user, 2026-11-29)',
+    ),
     ('mcp_server/designer_rollback.py', 'limit.start(int(limit_s * 1000)'): (1, "the undo's limit, a safety net"),
     ('tests/test_all_tools/batch/designer_scripts/history_facts.py', 'limit.start(60000)'): (
         1,

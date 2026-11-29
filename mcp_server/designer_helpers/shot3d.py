@@ -1,6 +1,9 @@
 """screenshot_designer('3d') in Designer (shoot_3d): the set-up checked, Designer's window put on screen, transparent,
 and kept there until the render is read and the 3D view put back, the view set up around the render (scene3d.py), and
-a render that may not have followed the set-up said (REVIEW.md SRV-146, HLP-124).
+a render identical after the set-up said: one that may not have followed it (REVIEW.md SRV-146, HLP-124), or one the
+view redrew (the user's choice, 2026-11-28). First, a shot that finds Designer's engine computing, as after an edit,
+waits for the engine's run to end and for the view to draw it, with the window left as it is (_computed; engine.py,
+measured; the user's choice, 2026-11-28: "Wait until done").
 
 Measured on macOS in a Designer an agent started (2026-11-13 and 2026-11-14), by panning the view with a mouse drag
 and comparing its renders. The self-test's editor_panels_and_fit re-measures the first point (minimized and
@@ -74,25 +77,38 @@ macOS nothing was measured: the window is left as it is, and the shot taken as b
 """
 
 from .core import Callable, Iterator, QtCore, QtGui, QtWidgets, Sequence, _main_window, cast, contextlib
+from .engine import ENGINE_LIMIT, ENGINE_LIMIT_SET_UP, _Engine
 from .frames3d import SETTLE_LIMIT, _Frames, _frames_of, _viewport
 from .mac_window import _mac_window, _MacWindow, _wait_unhidden, _wait_unlisted
-from .scene3d import _3d_set_up
+from .scene3d import _3d_set_up, _unsettled
 from .screenshots import _3d_dock, _3d_render
 from .waits import _event_signal, _until, _unwatch
 
 ON_SCREEN_WAIT = 3.0  # s at most for Designer's window to be on screen once shown, a safety net: about 0.3 s measured
-RETAKES = 3  # renders taken again while identical to the one before a set-up that changed what the view shows
+# renders taken again while identical to the one before a set-up that changed what the view shows, the view not seen
+# drawing the change (_Frames.drew)
+RETAKES = 3
 BRINGS = 3  # times one look puts the window on screen, when it goes off screen again as the view draws (HLP-163)
 WINDOW = "Designer's window: "
-# a render after the set-up identical to the one before it, once retaken. The Rasterizer rendered a red, rough material
-# under UsdPreviewSurface within a grey level of OpenPBR Surface, and a black, glossy one identically, where
-# AdobeStandardMaterial differed by up to 92 and 16 levels (2026-11-27, once each)
+# a render after the set-up identical to the one before it, once retaken, the view not seen drawing the change
+# (_Frames.drew). The Rasterizer rendered a red, rough material under UsdPreviewSurface within a grey level of OpenPBR
+# Surface, and a black, glossy one identically, where AdobeStandardMaterial differed by up to 92 and 16 levels
+# (2026-11-27, once each)
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
     'changed the tiling, the light or the shader model. '
     'The 3D view may not have been drawn. Shoot again with the same set-up before judging it: each call starts from '
     'the view the user left. With no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a '
     'material with no pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does'
+)
+# a render after the set-up identical to the one before it, the view seen drawing the change on screen (_Frames.drew):
+# not retaken, as a retake would show the same (the user's choice, 2026-11-28: "New line, no retake"). It gives
+# STALE's cases: a pan or zoom is a load too, which restarts the count (REVIEW.md HLP-326)
+REDRAWN = (
+    '3D render: identical to the render before the set-up, though the 3D view redrew after it. The change may show '
+    'nothing: with no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a material with no '
+    'pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does. Shoot again if a difference was '
+    'expected'
 )
 TRANSPARENT = (0.0, True)  # a window's opacity, and whether the mouse goes through it (_MacWindow.appearance)
 OPAQUE = (1.0, False)
@@ -116,6 +132,16 @@ BROUGHT = {
 QT_RESTORED = (
     "un-minimized, as its 3D view isn't drawn while minimized; it stays so",
     'un-minimized again, as it was minimized during the shot; it stays so',
+)
+
+
+# said after the render when the shot waited for the engine's run it found as it began (_computed), whatever started
+# it: an edit, or open_graph of a graph not computed yet (engine.py; REVIEW.md HLP-337)
+COMPUTED = "3D render: waited for Designer's render: Designer was computing as the shot began"
+# said after the render when that run went on past its limit, naming no cause either (REVIEW.md HLP-341)
+STILL_COMPUTING = (
+    '3D render: Designer was still computing %g s after the shot began, so the render may show the material from '
+    'before the run. Shoot again: the next shot waits for it again'
 )
 
 
@@ -346,6 +372,22 @@ class _Screen:
             self._wait_off_screen()  # made opaque before, the user would see it
 
 
+def _computed(engine: _Engine, frames: _Frames, limit: float) -> str:
+    """As a 3D shot begins, before Designer's window is put on screen: when Designer's engine is computing (an edit's
+    run), waits for the run's end, at most `limit` s, a safety net. Then, with the 3D view on screen, waits for it at
+    rest (_Frames.rested): an edit's run restarted it before its end, or restarted nothing it shows (REVIEW.md
+    HLP-345). An open_graph's run, which restarted it after, wasn't found on screen right after the open (_Frames.rested;
+    REVIEW.md HLP-350). Off screen, that wait ends at once, and the look putting the window on screen waits for what changed meanwhile
+    (_Frames.shown). Returns what the shot says of it: COMPUTED, with the view's own line when it wasn't at rest within
+    SETTLE_LIMIT (scene3d._unsettled), or STILL_COMPUTING when the run went on past `limit`; '' when the engine was
+    idle, which adds no wait (the user's choice, 2026-11-28: "Wait until done")."""
+    if not engine.busy():
+        return ''
+    if not engine.idle(limit):
+        return STILL_COMPUTING % limit
+    return COMPUTED + _unsettled(frames.rested(), frames)
+
+
 @contextlib.contextmanager
 def _on_screen(mw: QtWidgets.QMainWindow, frames: _Frames) -> Iterator[_Screen]:
     """Designer's main window on screen while the 3D view is set up, rendered and put back (_Screen): put there now, and
@@ -387,15 +429,20 @@ def shoot_3d(
 ) -> None:
     """screenshot_designer('3d'): the 3D view set up when anything is given (scene3d._3d_set_up), then rendered, then
     put back, with Designer's window on screen throughout (_on_screen, looked at again before each set-up step, the
-    render and the put-back). The render is saved to `out_path` after the put-back, so a put-back that fails leaves it
-    unsaved. What _3d_set_up checks, and a 3D View panel not shown, is refused first, before
-    the window changes (REVIEW.md HLP-127). What the steps find as they go is refused after, the window's lines in the
-    error: what the state file holds (a field missing); with graph=, its row in the Explorer. After a set-up that
+    render and the put-back). Before the window goes on screen, a run of Designer's engine found as the shot begins is
+    waited for (_computed), ENGINE_LIMIT at most, ENGINE_LIMIT_SET_UP with a set-up. The render is saved to `out_path`
+    after the put-back, so a put-back that fails leaves it unsaved. What _3d_set_up checks, and a 3D View panel not
+    shown, is refused first, before the window changes (REVIEW.md HLP-127). What the steps find as they go is refused
+    after, the window's lines in the error: what the state file holds (a field missing); with graph=, its row in the Explorer. After a set-up that
     changed what the view shows (the camera moved, the mesh switched, the tiling, the light or the shader model
-    changed: the set-up says), a render identical to the one before it is taken again, at most RETAKES times, each
-    once the view drew another frame, then said (STALE): the view may not have been drawn. It isn't taken again once
-    the view draws no frame within NO_RESTART (_Frames.next_frame; off screen, at once). A graph may already be
-    what is shown, so it is no sign; nor is a value the view shows already, which the set-up says changed nothing.
+    changed: the set-up says), a render identical to the one before it is said:
+    - when the view drew the change on screen since that render (_Frames.drew), at once (REDRAWN): the change may show
+      nothing, and a retake would show the same;
+    - otherwise once taken again, at most RETAKES times, each once the view drew another frame (STALE): the view may
+      not have been drawn. It isn't taken again once the view draws no frame within NO_RESTART (_Frames.next_frame;
+      off screen, at once).
+    A graph may already be what is shown, so it is no sign; nor is a value the view shows already, which the set-up
+    says changed nothing.
     Each wait is on the view's frames, watched from before the window is put on screen until the view is put back
     (frames3d.py; REVIEW.md HLP-148)."""
     light = (environment, environment_rotation, environment_exposure)
@@ -407,21 +454,28 @@ def shoot_3d(
     dock = _3d_dock(mw)  # held: without, the viewport's wrapper went stale
     frames = _frames_of(mw, _viewport(dock))
     try:
+        # before the window is put on screen, and so before any render: a busy engine left as it is, Designer's window
+        # too, while it computes
+        computed = _computed(_Engine(mw), frames, ENGINE_LIMIT if set_up is None else ENGINE_LIMIT_SET_UP)
         with _on_screen(mw, frames) as screen:
 
             def render() -> QtGui.QImage:
                 screen.again()
                 return _3d_render(mw)
 
-            # a set-up that may change what the view shows: a render before it, compared once it says it did
+            # a set-up that may change what the view shows: a render before it, compared once it says it did, and the
+            # view's frames from then on, which say whether the view drew the change
             before = render() if set_up is not None and set_up.may_change else None
+            since = frames.mark()
             # before each step, the window put on screen again if it went off, as before a render: a load's glide is
             # watched on screen (REVIEW.md HLP-158, the user's choice). The view is put back after the render
             applied = set_up.applied(screen.again, frames) if set_up is not None else contextlib.nullcontext(False)
             with applied as changed:
                 image = render()
                 compared = before is not None and changed
-                for _ in range(RETAKES if compared else 0):
+                # read before the put-back, whose load restarts the view again
+                drew = compared and frames.drew(since)
+                for _ in range(RETAKES if compared and not drew else 0):
                     if image != before or not frames.next_frame():
                         break
                     image = render()
@@ -431,7 +485,9 @@ def shoot_3d(
     if not image.save(out_path):
         raise RuntimeError('could not save the 3D render')
     print("3d render %dx%d (the clipboard's text put back)" % (image.width(), image.height()))
+    if computed:
+        print(computed)
     if undrawn:
         print(undrawn)
     if compared and image == before:
-        print(STALE)
+        print(REDRAWN if drew else STALE)

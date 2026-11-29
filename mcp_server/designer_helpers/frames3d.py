@@ -44,7 +44,32 @@ paint. The rest was measured once.
   in 1, the first (2026-11-16, REVIEW.md HLP-164). The self-test's window checks pan so, a change no shot makes (its camera goes through the state file:
   scene3d.py).
 - A load of the 3D view's state file restarts the count, which holds at 1 while the camera glides to the file's
-  pose, then climbs back (scene3d.py).
+  pose, then climbs back (scene3d.py). On screen it restarts it even when its change renders identically: a tiling on
+  a material of one colour, and UsdPreviewSurface over OpenPBR Surface on a black, glossy one (2026-11-28; the
+  self-test's editor_panels_and_fit re-measures both).
+- After an edit, Designer's engine runs (engine.py, its graph and its runs). On screen, the count restarted once
+  during the run's "Rendering cache...", 0.78 to 1.65 s before the run's end, and was back at 8 within 0.18 s after
+  it. No restart came in the 2 s after (43 runs of 43). A render while the run went on was identical to the render
+  from before the edit (43 of 43). Off screen, the view asked for a frame as "Rendering cache..." began. Shown once the
+  run had ended, it restarted at its second paint and settled (10 of 10). A render once the run had ended and the view
+  had settled was identical to a render of Designer at rest later (53 of 53, on screen and off). Measured 2026-11-28;
+  the self-test's editor_panels_and_fit re-measures, on screen, one restart before the run's end and none after it,
+  and the renders.
+  On screen, as the engine's wait for the run ended (_Engine.idle), the count read 8 in each case the shot's wait
+  tells apart, and a render then was identical to one of Designer at rest later. The cases: the shot begun before the
+  restart (5 of 5); begun after it, during "Rendering cache..." (5 of 5); an edit of the graph the editor shows, the
+  view showing another graph's outputs (3 of 3), where the count stayed at 8 throughout. No restart came in the 2 s
+  after (13 of 13). In the last two cases, a wait for a restart since the shot began ran its whole NO_RESTART, 0.95 to
+  1.05 s (REVIEW.md HLP-345). Measured 2026-11-29, Designer's window transparent in front, not under load. The
+  self-test's editor_panels_and_fit checks a shot after an edit the view doesn't show.
+- Nothing says at once that a step changed nothing. After a step that restarted the view, its first UpdateRequest
+  came 5 to 228 ms later: after a marker posted to Designer's event queue (QTimer.singleShot(0)) in 42 of 42 restarts
+  on screen and 19 of 19 hidden, and after the main thread's first wait for events (the event dispatcher's
+  aboutToBlock, which engine.py's wait ends on) in 39 of 42 and 19 of 19. The viewpoint the camera had already brought
+  nothing in 51 of 64 steps, the rest the last frames of the turn before. Mid-accumulation on screen, the next frame's
+  UpdateRequest came after the marker in 15 of 20, with it in 5, and after the aboutToBlock in 6, 17 to 211 ms later.
+  At rest on screen, no frame came in 1.5 s, 21 of 22. Measured 2026-11-29 under load (engine.py), the steps Camera >
+  Top and Front in turn (ROADMAP item 100).
 - In a Designer launch_designer opened hidden, before any shot, the overlay's labels were empty: the view hadn't drawn.
   After one, they read "Samples: 8" (2026-11-16, REVIEW.md HLP-162).
 - Designer in another language than English wasn't measured: a label saying its count otherwise isn't read
@@ -68,6 +93,9 @@ So the waits (_Frames):
   unsettled. A later step's settled and moved can end at NO_RESTART as if the step changed nothing (REVIEW.md
   HLP-216, HLP-217; not measured). The self-test's Rasterizer check measures a zoom then, its count said of a step
   or of the render;
+- after an edit's run, which a shot that finds Designer computing waits for first (engine.py, shot3d.py): on screen,
+  the count at rest (rested), no restart waited for, as an edit's run restarts the view before its end or not at all
+  (an open_graph's run restarts it after: rested); off screen, the look putting the window on screen (shown);
 - after a load of the state file: its end (scene3d.py), then the count rising back to SAMPLES after its restart, the
   camera's glide over (settled). Each wait SETTLE_LIMIT at most, a safety net, but a mesh file's import's end,
   scene3d.IMPORT_LIMIT;
@@ -90,7 +118,7 @@ So the waits (_Frames):
 
 from types import TracebackType
 
-from .core import Callable, Iterator, QtGui, QtWidgets, cast
+from .core import Callable, Iterator, QtGui, QtWidgets, _children_of_class, cast
 from .screenshots import _3d_render
 from .waits import TICK, _event_signal, _settle, _until, _unwatch
 
@@ -104,7 +132,10 @@ HELD = (
 )
 HELD_AGAIN = ', its sample count at %d%s, below 8'  # what may hold it there said once already
 LAST_DRAWN = ' when last drawn'  # off screen, where the count stays as the view last drew it
-NO_RESTART = 1.0  # s a step's change may take to show: a step that restarts nothing changed nothing the view shows
+# s a step's change may take to show: a step that restarts nothing changed nothing the view shows. Also the limit of a
+# retake's wait for the next frame (next_frame). A time, as nothing says at once that a step changed nothing (the
+# module docstring): the user's exception, 2026-11-29 (.claude/rules/waits.md)
+NO_RESTART = 1.0
 # s at most for the view to settle once it restarted, or for a load of the state file to end, a mesh file's import
 # aside (scene3d.IMPORT_LIMIT): a safety net
 SETTLE_LIMIT = 3.0
@@ -192,8 +223,7 @@ class _Counts:
 def _viewport(dock: QtWidgets.QDockWidget) -> QtWidgets.QWidget:
     """The 3D view's viewport in its `dock`, the one the set-up watches (scene3d._3d_set_up); refused when there is
     none."""
-    # className() is a str: PySide's stubs say bytes
-    found = [w for w in dock.findChildren(QtWidgets.QWidget) if cast(str, w.metaObject().className()) == VIEWPORT]
+    found = _children_of_class(dock, VIEWPORT)
     if not found:
         raise RuntimeError("the 3D View's viewport wasn't found")
     return found[0]
@@ -274,6 +304,15 @@ class _Frames:
         since = self._painted
         return self.until(lambda: self._painted > since, NO_RESTART)
 
+    def drew(self, since: tuple[int, int]) -> bool:
+        """Whether the view drew a change made since the mark `since`, on screen: a count shows, and it restarted, then
+        came back to SAMPLES (_Counts.settled). Off screen it is always False: a step's wait there ends on an
+        UpdateRequest without the view drawing. Reads the paints counted by now, waiting for none. The 3D shot reads it
+        of the set-up, an identical render then said to show nothing of the change rather than retaken (shot3d.REDRAWN;
+        the user's choice, 2026-11-28)."""
+        counts = self._counts
+        return counts is not None and self._drawing() and counts.settled(since[0])
+
     def _asked_off_screen(self, asked: int) -> bool:
         """Whether the view asked for a frame since it had asked `asked` times, and is off screen, where it draws none:
         the sign off screen that it took a step (REVIEW.md HLP-158)."""
@@ -316,6 +355,21 @@ class _Frames:
             return True  # no restart: the step changed nothing the view shows
         self._unshown = None  # restarted: the step's own wait from here on, its result the step's to say
         return self.until(lambda: counts.settled(paints, not self._drawing()) or asked_off_screen(), SETTLE_LIMIT)
+
+    def rested(self) -> bool:
+        """After Designer's run: waits for the view at rest, its count at SAMPLES or past it (_resting), at most
+        SETTLE_LIMIT, a safety net; at once when it is at rest already. Measured after edits, the run restarted the view
+        before its end, and an edit of a graph the view doesn't show restarted nothing (the module docstring), so no
+        restart is waited for (REVIEW.md HLP-345: settled's wait for one ran its whole NO_RESTART). An open_graph's run,
+        which restarted the view 1 to 40 ms after the label emptied, wasn't found by a 3D shot on screen right after the
+        open (46 of 46); hidden, where the open returned still rendering, this wait ends at once and the look's shown
+        waits for the restart (REVIEW.md HLP-350). Ends at once off screen, or as the view goes off screen, where the
+        look putting the window on screen waits for what changed (shown). Where no count shows, two renders alike
+        (_renders_alike), no change needed first. Returns False when the view wasn't at rest within SETTLE_LIMIT, which
+        the shot says; True otherwise."""
+        if self._counts is None:
+            return self._renders_alike(self.off_screen, changed=False)
+        return self.until(lambda: self._resting() or self.off_screen(), SETTLE_LIMIT)
 
     def _restart(self, counts: _Counts, since: tuple[int, int]) -> bool:
         """Waits for the view's restart since `since`, at most NO_RESTART: a paint reading it, or off screen, where the

@@ -37,10 +37,11 @@ ENVIRONMENT_EXPOSURE = 10
 # screenshot_designer('3d', mesh=...): the extensions of the mesh files Designer imports (ROADMAP.md item 84)
 MESH_FORMATS = ('usd', 'usda', 'usdz', 'fbx', 'obj', '3ds', 'dae', 'dxf', 'stl', 'ply', 'gltf', 'glb')
 # the lines of a 3D shot that come beside its image, in the order printed: what was done to Designer's window, what was
-# set up, and a render that may not have followed the set-up (designer_helpers/shot3d.py)
+# set up, and a render that may not have followed the set-up (designer_helpers/shot3d.py); and a 2D, graph or window
+# shot's wait for Designer's render (designer_helpers/screenshots.py)
 WINDOW = "Designer's window: "
 SET_UP = '3D view: '
-NOTES = (WINDOW, SET_UP, '3D render: ')
+NOTES = (WINDOW, SET_UP, '3D render: ', 'Shot: ')
 
 
 @_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
@@ -81,7 +82,7 @@ def preview_node(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-# a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83
+# a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83's case of about 20 s, not targeted
 @_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
 def screenshot_designer(
     panel: Annotated[
@@ -103,8 +104,9 @@ def screenshot_designer(
         str | None,
         Field(
             description="Puts that graph's outputs on the mesh, on each of its materials, selecting it in the Explorer "
-            "(outputs added to the graph open in the editor don't reach it by themselves; one with fewer than two "
-            'outputs is refused: preview_node shows one).'
+            "(outputs added to the graph open in the editor don't reach it by themselves); the channels they don't "
+            "feed show as a material at rest. A graph of one output goes in the material's channel named after its "
+            'usage; with no usage, or one the shader model has no channel for, it is refused, naming the usages.'
         ),
     ] = None,
     mesh: Annotated[
@@ -202,9 +204,15 @@ def screenshot_designer(
     view no longer follows a graph. Tell them too when an aborted call (a cancel, or the time limit) names 3D view steps
     it began: their 3D view stays as the call left it, and Scene > Reset Scene then loads the default 3D state, not the
     view they had. After a set-up that moved the camera, switched the
-    mesh, or changed the tiling, the light or the shader model, a render identical to the one before is said, and so is
-    a 3D view that hadn't settled within 3 s: shoot again with the same set-up. A mesh file that didn't import within
+    mesh, or changed the tiling, the light or the shader model, a render identical to the one before is said. If the 3D
+    view redrew after the set-up, the change may show nothing: shoot again only if a difference was expected.
+    Otherwise the view may not have been drawn: shoot again with the same set-up, as when the result says the 3D view
+    hadn't settled within 3 s. A mesh file that didn't import within
     30 s is said so: shooting again won't help, and read_designer_log says if Designer failed to import it.
+    A '2d', '3d', 'graph' or 'window' shot that finds Designer computing, as after an edit, waits until Designer's
+    render is done, and says so: at most 30 s (60 s with a set-up), then it says Designer was still computing, and the
+    next shot waits for it again. Once the render is done, a '2d', 'graph' or 'window' shot waits 2 s more, for the
+    panels' changes after it.
     A 3D shot that doesn't show what the call set (the mesh, the view, the material) may be the view's last frame
     too. Shoot again with the same set-up before judging it.
     '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, the light and shader_model, and
