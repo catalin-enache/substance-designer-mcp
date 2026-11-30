@@ -96,7 +96,7 @@ WINDOW = "Designer's window: "
 # (2026-11-27, once each)
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
-    'changed the tiling, the light or the shader model. '
+    'changed the tiling, the light, the shader model or the AOV. '
     'The 3D view may not have been drawn. Shoot again with the same set-up before judging it: each call starts from '
     'the view the user left. With no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a '
     'material with no pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does'
@@ -426,6 +426,7 @@ def shoot_3d(
     environment_rotation: float | None = None,
     environment_exposure: float | None = None,
     shader_model: str | None = None,
+    aov: str | None = None,
 ) -> None:
     """screenshot_designer('3d'): the 3D view set up when anything is given (scene3d._3d_set_up), then rendered, then
     put back, with Designer's window on screen throughout (_on_screen, looked at again before each set-up step, the
@@ -433,9 +434,12 @@ def shoot_3d(
     waited for (_computed), ENGINE_LIMIT at most, ENGINE_LIMIT_SET_UP with a set-up. The render is saved to `out_path`
     after the put-back, so a put-back that fails leaves it unsaved. What _3d_set_up checks, and a 3D View panel not
     shown, is refused first, before the window changes (REVIEW.md HLP-127). What the steps find as they go is refused
-    after, the window's lines in the error: what the state file holds (a field missing); with graph=, its row in the Explorer. After a set-up that
-    changed what the view shows (the camera moved, the mesh switched, the tiling, the light or the shader model
-    changed: the set-up says), a render identical to the one before it is said:
+    after, the window's lines in the error, such as:
+    - what the state file holds (a field missing);
+    - with graph=, its row in the Explorer;
+    - with aov=, its name, when the AOV menu listed no entry at the check (scene3d.py, step 6).
+    After a set-up that changed what the view shows (the camera moved, the mesh switched, the tiling, the light, the
+    shader model or the AOV changed: the set-up says), a render identical to the one before it is said:
     - when the view drew the change on screen since that render (_Frames.drew), at once (REDRAWN): the change may show
       nothing, and a retake would show the same;
     - otherwise once taken again, at most RETAKES times, each once the view drew another frame (STALE): the view may
@@ -446,10 +450,10 @@ def shoot_3d(
     Each wait is on the view's frames, watched from before the window is put on screen until the view is put back
     (frames3d.py; REVIEW.md HLP-148)."""
     light = (environment, environment_rotation, environment_exposure)
-    given = bool(graph or mesh or view or zoom or orbit or pan or shader_model) or any(
+    given = bool(graph or mesh or view or zoom or orbit or pan or shader_model or aov) or any(
         v is not None for v in (tiling, *light)
     )
-    set_up = _3d_set_up(graph, mesh, view, zoom, tiling, orbit, pan, *light, shader_model) if given else None
+    set_up = _3d_set_up(graph, mesh, view, zoom, tiling, orbit, pan, *light, shader_model, aov) if given else None
     mw = _main_window()
     dock = _3d_dock(mw)  # held: without, the viewport's wrapper went stale
     frames = _frames_of(mw, _viewport(dock))
@@ -473,7 +477,7 @@ def shoot_3d(
             with applied as changed:
                 image = render()
                 compared = before is not None and changed
-                # read before the put-back, whose load restarts the view again
+                # read before the put-back, whose load or AOV pick restarts the view again
                 drew = compared and frames.drew(since)
                 for _ in range(RETAKES if compared and not drew else 0):
                     if image != before or not frames.next_frame():

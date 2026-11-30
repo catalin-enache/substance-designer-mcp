@@ -1,8 +1,8 @@
-"""The 3D view set up for screenshot_designer('3d') (ROADMAP items 73, 74, 84, 88 and 131): checked first (_3d_set_up),
-then set up around the render and put back after it, through Designer's own state file (state3d.py reads and edits
-it). The camera, the mesh, the tiling, the environment and the shader model go through the file, in one load or
-two (step 4). A
-graph's outputs go through the Explorer's menu (view3d.py). Measured on macOS in Designers an agent started (Designer
+"""The 3D view set up for screenshot_designer('3d') (ROADMAP items 73, 74, 81, 84, 88 and 131): checked first
+(_3d_set_up), then set up around the render and put back after it, through Designer's own state file (state3d.py reads
+and edits it). The camera, the mesh, the tiling, the environment and the shader model go through the file, in one load
+or two (step 4). A graph's outputs go through the Explorer's menu (view3d.py), and the AOV through the 3D view's AOV
+menu (step 6). Measured on macOS in Designers an agent started (Designer
 16.0.7, 2026-11-25 and 2026-11-26); the self-test's facts category checks what this relies on (lifecycle the Default
 State File), and editor_panels_and_fit what a call does.
 
@@ -42,10 +42,21 @@ A call with set-up options (_SetUp.applied):
    material at rest holds them, not as an earlier graph fed them (below; REVIEW.md HLP-332). A relink clears none:
    the loads before it name the textures of the user's state. A graph of one output goes in the channel its usage
    names (view3d.py), which is said.
+6. Picks the AOV `aov` in the AOV menu, last, after the loads, which each show the user's AOV again, and the relink,
+   which keeps it. The entry checked already isn't picked. The name is checked before anything changes, against the
+   menu's own entries, and refused under OpenGL (NO_AOV) and with no AOV button (NO_BUTTON); while the menu lists
+   none, the step checks it, with the window on screen, before it says itself: an unknown name is refused then as
+   before, and a menu still empty with UNLISTED. After the render, a pick is put back by the base's load when another
+   step changed the view. When the AOV was the only change, the put-back picks the user's AOV back in the menu and
+   loads nothing, so no mesh file is imported again and no graph relinked (the user, 2026-11-30). After a switch from
+   OpenGL back to the Rasterizer, the menu checks none of its entries until a load checks Beauty (facts'
+   aov_menu.py, a probe). A set-up then takes the user's AOV for Beauty, which its put-back leaves checked: the
+   base's load checks it, and with the AOV the only change, the put-back picks it.
 Then the shot renders. After it, a view the call changed gets the base back, the shot's look first as before each
-step: written, loaded, then relinked as in 5, a failure of the look said on the put-back's own line. Last, the backup
-is put back. An error runs these too. After an abort only the backup is put back, and the view can stay as the call
-left it.
+step: written, loaded, then relinked as in 5, a failure of the look said on the put-back's own line. A view only the
+AOV changed gets the user's AOV picked back instead, after the look too, said on the same line (step 6). Last, the
+backup is put back. An error runs these too. After an abort only the backup is put back, and the view can stay as the
+call left it.
 
 The 3D view as text (_3d_shown, screenshot_designer's as_text; ROADMAP item 85) reads what a set-up reads to skip the
 values shown already: the mesh the Scene menu checks (_mesh_shown), and the fields of a Save, the file backed up first
@@ -111,7 +122,13 @@ What it relies on:
   Override off pin that a model or a tiling written held overridden was held at the render, and that the render was
   over 1 grey level from a plain shot; the rest was measured by probes, not checked.
 - A load puts the AOV back to Beauty, so a call sets it back after each load. It keeps the renderer and the
-  Displacement toggle. The AOV's menu lists its entries once the view has drawn on screen.
+  Displacement toggle. The AOV's menu lists its entries once the view has drawn on screen, and keeps them hidden or
+  minimized. It lists none in a Designer just started, before the view's first frame, and for a while after a renderer
+  switch, past the view's settle with the Rasterizer set back. Under OpenGL it lists none, as Adobe's 3D view page says
+  "AOVs are only available when using the Rasterizer and GPU Pathtracer 3D renderers":
+  https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/3d-view/3d-view. A pick of another entry than the one checked
+  restarts the view's count on screen; hidden or minimized it draws nothing, the render the one before. The Explorer's
+  View Outputs In 3D View and the relink keep the AOV (facts' aov_menu.py, its checks).
 - A load turns each material's Materials > Override Material on, though the file holds it off, so a call sets it back
   after each load too. The entry is there once a graph's outputs are on the mesh. Of the 47 checkable entries of the
   3D view's menus and toolbars, the meshes, the AOVs and the renderers left out, it was the only one a load didn't
@@ -217,6 +234,19 @@ RESET = 'Reset Scene'
 FRAME = 'Frame'  # the Camera menu's
 AOV = '3dview.display.aov'  # the 3D view's AOV button's object name
 AOV_LOADED = 'Beauty'  # the AOV a load shows (the module docstring)
+OPENGL = 'OpenGL'  # the renderer whose AOV menu lists no entry (the module docstring)
+# aov= refused under OpenGL, before anything changes (the user's choice, 2026-11-29; why: the module docstring)
+NO_AOV = (
+    "aov %r: the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU Pathtracer list them (its "
+    'Renderer menu)'
+)
+# aov= refused before anything changes, the 3D view's toolbar lacking its AOV button (REVIEW.md HLP-352)
+NO_BUTTON = "aov %r: the 3D view's toolbar has no 3D render AOVs button (%s)"
+# aov= refused at its step, the AOV menu still listing no entry once Designer's window is on screen
+UNLISTED = (
+    "aov %r: the 3D view's AOV menu lists no entry yet, as before the view's first frame or for a while after a "
+    'renderer switch; shoot again'
+)
 # how close two poses are, the camera unchanged: angles in degrees, lengths relative to the distance. Designer saves its
 # own camera off by up to about 3e-6 degrees (its Default view at yaw 45.0000024: REVIEW.md HLP-265), as
 # state3d.CAMERA_LEVEL takes its X level
@@ -322,24 +352,48 @@ def _aov_menu(dock: QtWidgets.QDockWidget, keep: list[Kept]) -> QtWidgets.QMenu 
     return menu
 
 
-def _aov_shown(dock: QtWidgets.QDockWidget, keep: list[Kept]) -> str | None:
-    """The AOV the 3D view shows; None when its menu lists none, the view not drawn yet."""
+def _aov_entries(dock: QtWidgets.QDockWidget, keep: list[Kept]) -> list[QtGui.QAction]:
+    """The AOV menu's entries, its checkable actions (_aov_menu); none when the toolbar has no AOV button, or while the
+    menu lists none (the module docstring)."""
     menu = _aov_menu(dock, keep)
-    checked = [a.text() for a in menu.actions() if a.isChecked()] if menu is not None else []
+    return [a for a in menu.actions() if a.isCheckable()] if menu is not None else []
+
+
+def _aov_shown(dock: QtWidgets.QDockWidget, keep: list[Kept]) -> str | None:
+    """The AOV the 3D view shows; None when its menu lists none or checks none (the module docstring)."""
+    checked = [a.text() for a in _aov_entries(dock, keep) if a.isChecked()]
     return checked[0] if checked else None
 
 
-def _aov_back(dock: QtWidgets.QDockWidget, keep: list[Kept], aov: str | None, watched: _Frames) -> bool:
-    """The AOV `aov` shown again after a load put it back to Beauty (AOV_LOADED), waited for on `watched`; nothing
-    when it is shown, or `aov` is None. Returns whether the view settled after it, True with nothing to wait for
-    (REVIEW.md HLP-292)."""
-    menu = _aov_menu(dock, keep) if aov not in (None, AOV_LOADED) else None
-    for action in menu.actions() if menu is not None else []:
+def _aov_back(dock: QtWidgets.QDockWidget, keep: list[Kept], aov: str, watched: _Frames) -> bool:
+    """The user's AOV `aov` shown again, picked in the AOV menu and waited for on `watched`; nothing when it is shown.
+    Returns whether the view settled after it, True with nothing to wait for (REVIEW.md HLP-292)."""
+    for action in _aov_entries(dock, keep):
         if action.text() == aov and not action.isChecked():
             with _Waiting(watched) as waiting:
                 action.trigger()
             return waiting.settled
     return True
+
+
+def _aov_entry(dock: QtWidgets.QDockWidget, keep: list[Kept], aov: str) -> QtGui.QAction | None:
+    """The AOV menu's entry named `aov`, as the menu names it (_aov_entries). Refuses a name the menu doesn't list,
+    naming its entries: the names are Designer's, never a list of the code's own (ROADMAP item 81). With none listed,
+    refuses a toolbar with no AOV button (NO_BUTTON) and OpenGL, which lists none (NO_AOV), and else gives None: the
+    menu lists none yet (the module docstring)."""
+    entries = _aov_entries(dock, keep)
+    for action in entries:
+        if action.text() == aov:
+            return action
+    if entries:
+        raise RuntimeError(
+            "unknown AOV %r; the 3D view's AOV menu has %s" % (aov, ', '.join(a.text() for a in entries))
+        )
+    if _aov_menu(dock, keep) is None:
+        raise RuntimeError(NO_BUTTON % (aov, AOV))
+    if _renderer_shown(dock) == OPENGL:
+        raise RuntimeError(NO_AOV % aov)
+    return None
 
 
 def _overrides(bar: QtWidgets.QMenuBar, keep: list[Kept]) -> dict[str, QtGui.QAction]:
@@ -410,7 +464,7 @@ def _shown_said(bar: QtWidgets.QMenuBar, keep: list[Kept], dock: QtWidgets.QDock
         if name.replace('&', '') in in_use  # the menu's names in use drop an & (view3d._materials_used)
     ]
     said += ['renderer: ' + renderer] if renderer is not None else []
-    said += ['AOV: ' + aov] if aov is not None else []
+    said += ['aov: ' + aov] if aov is not None else []  # named after the option (ROADMAP item 85's principle)
     said += ['Override Material: ' + ', '.join(overridden)] if overridden else []
     return said
 
@@ -531,8 +585,8 @@ def _same_pose(a: Pose, b: Pose) -> bool:
 class _SetUp(NamedTuple):
     """A set-up _3d_set_up checked: `applied(between, watched)` sets it up around the render, then puts it back
     (_3d_set_up). `may_change`: whether it may change what the view shows, known before it runs (the camera, the mesh
-    switched, the tiling, the light or the shader model given), so a 3D shot takes a render before it to compare with
-    (shot3d.py). A mesh file given counts, whether the view shows it or not: only the base's Save tells."""
+    switched, the tiling, the light, the shader model or the AOV given), so a 3D shot takes a render before it to compare
+    with (shot3d.py). A mesh file given counts, whether the view shows it or not: only the base's Save tells."""
 
     applied: Callable[[Callable[[], None] | None, _Frames], contextlib.AbstractContextManager[bool]]
     may_change: bool
@@ -550,6 +604,7 @@ def _3d_set_up(
     environment_rotation: float | None = None,
     environment_exposure: float | None = None,
     shader_model: str | None = None,
+    aov: str | None = None,
 ) -> _SetUp:
     """The 3D view's set-up checked, changing nothing: what the arguments rule out, the graph, the panel and the menu
     entries it needs, a mesh using several materials with `tiling` or `shader_model` (view3d._material_checked), and the
@@ -564,7 +619,8 @@ def _3d_set_up(
     [right, up] fractions of the view sideways and `zoom` steps closer (negative: away), from the user's view or the
     framing; the material's tiling; the environment: one of Designer's maps (view3d._environment_maps), its rotation in
     degrees and its exposure; the material's shader model (state3d.SHADER_MODELS). Then `graph`'s outputs on every
-    material of the mesh, unless a mesh file the call loads didn't import.
+    material of the mesh, unless a mesh file the call loads didn't import. Last, the AOV `aov`, picked in the 3D view's
+    AOV menu (the module docstring, step 6).
 
     It prints '3D view, setting: <step>' before each change, so an abort leaves the steps it began said, and an error
     after a change says what was set. Then it prints '3D view: ...' lines: a backup put back or removed first, what it
@@ -596,6 +652,9 @@ def _3d_set_up(
     # mesh file of the user's own takes it
     for entry in (('Scene', SAVE), ('Scene', RESET), ('Materials',), ('Camera', FRAME)):
         _menu_action(bar, keep, *entry)  # there; looked up again as it is used
+    # refused now, with the menus above, unless the menu lists no entry yet: the step checks it then
+    if aov is not None:
+        _aov_entry(dock, keep, aov)
     # the fields asked, as the state file holds them: the mesh by its id, or a mesh file by its URL, unless the Scene
     # menu checks it already (_mesh_shown, which the 3D view as text reads too; a mesh file's the base tells), the map
     # by its URL, the rotation in turns
@@ -637,8 +696,10 @@ def _3d_set_up(
         moved or the mesh switched included. A graph may be what is shown already, so it doesn't count (shoot_3d's
         retakes)."""
         done: list[str] = []
-        touched = False  # the session's view changed: the base loaded back after
-        base, linked, aov = '', False, None  # the user's state, whether it showed a graph's outputs, and its AOV
+        touched = False  # the session's view changed by a step but the AOV's: the base loaded back after
+        picked = False  # the AOV picked: the user's picked back after, unless the base is loaded back (step 6)
+        base, linked = '', False  # the user's state, and whether it showed a graph's outputs
+        users_aov = AOV_LOADED  # the user's AOV, Beauty while its menu checks none (the module docstring, step 6)
         showed: list[str] = []  # the materials that showed them (state3d._materials_linked)
         current = ''  # the state the view shows: the base, then each loaded
         overridden: dict[str, bool] = {}  # each material's Override Material, as the user had it, by its name
@@ -673,7 +734,8 @@ def _3d_set_up(
 
             def wait() -> bool:
                 settled = loaded()
-                shown = _aov_back(dock, keep, aov, watched)
+                # a load shows Beauty (AOV_LOADED): the user's AOV picked again unless it is Beauty
+                shown = users_aov == AOV_LOADED or _aov_back(dock, keep, users_aov, watched)
                 set_back = _overrides_back(bar, keep, rendered(), watched)
                 return settled and shown and set_back  # each wait said (REVIEW.md HLP-292)
 
@@ -747,12 +809,13 @@ def _3d_set_up(
 
         def put_back() -> None:
             """The view put back, if the call changed it: the shot's look first, then the base written and loaded, the
-            AOV set back, the editor's graph relinked and Override Material set back after it, said on the put-back's
-            own line, with a failure of the look.
+            AOV set back, the editor's graph relinked and Override Material set back after it. When the AOV was the
+            only change, the user's AOV picked back instead, with no load (the module docstring, step 6). Either is
+            said on the put-back's own line, with a failure of the look.
             Then the backup put back, whatever happened before."""
             turned_on.clear()  # the user's Override Material again, a shader model's material's included
             try:
-                if touched:
+                if touched or picked:
                     looked = ''
                     try:  # the shot's look first, as before each step (REVIEW.md HLP-264)
                         if between is not None:
@@ -760,9 +823,12 @@ def _3d_set_up(
                     except (Exception, APIException) as e:  # said, the user's view loaded all the same (HLP-272)
                         looked = ' (the look before it failed: %s)' % e
                     print(SETTING + 'the 3D view as it was')
-                    settled = loading(base)()
-                    unsettled = _unsettled(settled, watched, imported(base))
-                    unlinked = relinked() if linked else ''
+                    if touched:
+                        settled = loading(base)()
+                        unsettled = _unsettled(settled, watched, imported(base))
+                    else:  # the AOV alone: one pick, no load (the user, 2026-11-30: "Menu pick, no reload")
+                        unsettled = _unsettled(_aov_back(dock, keep, users_aov, watched), watched)
+                    unlinked = relinked() if touched and linked else ''
                     print(SAID + 'put back as it was' + unsettled + unlinked + looked)
             finally:
                 _state_put_back(aside)
@@ -776,7 +842,7 @@ def _3d_set_up(
                 linked = os.path.isdir(_state_resources(path))  # Save writes textures only for a graph on the mesh
                 showed = _materials_linked(base, _state_resources(path))
                 held = _state_fields(base, reads)  # a file lacking a field read is refused before anything changes
-                aov = _aov_shown(dock, keep)
+                users_aov = _aov_shown(dock, keep) or AOV_LOADED  # as a load would leave it (step 6)
                 overridden = {name: action.isChecked() for name, action in _overrides(bar, keep).items()}
                 changes = _state_changes(held, asked)  # the fields written: those the user's view holds otherwise
                 shown = changes.get('mesh', held.get('mesh', ''))
@@ -847,6 +913,22 @@ def _3d_set_up(
                     done[-1] += unlinked
                     if load_settled:  # said once: a load that hadn't settled said so
                         done[-1] += _unsettled(waiting.settled, watched)
+                if aov is not None:  # last: each load before shows the user's AOV again, and the relink keeps it
+                    if between is not None:  # the window on screen, where the menu lists its entries (step 6)
+                        between()
+                    entry = _aov_entry(dock, keep, aov)
+                    if entry is None:
+                        raise RuntimeError(UNLISTED % aov)
+                    step = 'AOV ' + aov
+                    print(SETTING + step)  # said once found: a refusal above began no step (REVIEW.md HLP-351)
+                    with _Waiting(watched) as waiting:
+                        # shown already: picked again, it would restart nothing (facts' aov_menu.py, a probe)
+                        waiting.needed = not entry.isChecked()
+                        if waiting.needed:
+                            picked = changed = True  # the user's AOV shown again after, by the base's load or a pick
+                            entry.trigger()
+                        done.append(step)  # before its wait (REVIEW.md HLP-200)
+                    done[-1] += _unsettled(waiting.settled, watched)
                 done += [SHOWN_ON % (name, shown_own) for name in turned_on]
                 print(SAID + ', '.join(done))
             except (Exception, APIException) as e:  # the sd API's error is a BaseException too
@@ -865,4 +947,4 @@ def _3d_set_up(
             raise
         put_back()
 
-    return _SetUp(applied, camera or bool(asked) or bool(own))
+    return _SetUp(applied, camera or bool(asked) or bool(own) or aov is not None)

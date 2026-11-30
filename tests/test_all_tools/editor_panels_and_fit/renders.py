@@ -187,6 +187,24 @@ async def with_checker(c: Call, args: ToolArgs) -> CallToolResult:
     return r
 
 
+# Beauty, Designer's own AOV, picked again in the 3D view's AOV menu unless it is the one shown (scene3d._aov_entry):
+# the clean-up of the checks that pick another. Off screen the pick draws nothing until a shot puts the window on
+# screen (facts' aov_menu.py)
+BEAUTY = dedent("""
+    _mw = _main_window()
+    _keep = [_mw]
+    _beauty = _aov_entry(_3d_dock(_mw), _keep, 'Beauty')
+    if _beauty is not None and not _beauty.isChecked():
+        _beauty.trigger()
+""")
+
+
+async def beauty_again(c: Call, helpers: str) -> None:
+    """Beauty shown again (BEAUTY, run with the helpers' text `helpers`): the clean-up of a check that picks another
+    AOV, as a put-back that failed would leave it picked for the checks after (REVIEW.md TST-1101, TST-1103)."""
+    await c('execute_designer_code', {'code': helpers + BEAUTY})
+
+
 async def users_checker(c: Call, helpers: str, shot: ToolArgs) -> CallToolResult:
     """The user's own view, for the checks that change it or shoot it with nothing set up: VIEW3D_GRAPH's checker on a
     Plane from the Top, framed, set through the 3D view's menus (USERS_PLANE_TOP, run with the helpers' text `helpers`).

@@ -212,6 +212,7 @@ class View3dOptions(TypedDict, total=False):
     environment_rotation: float | None
     environment_exposure: float | None
     shader_model: str | None
+    aov: str | None
 
 
 # What builtins.open takes as its file: typeshed's FileDescriptorOrPath, which exists for the checker only.

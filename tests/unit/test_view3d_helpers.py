@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 from unittest import mock
 
 import pytest
+from selftest_fakes import fresh
 
 import designer_helpers
 from conftest import (
@@ -1054,6 +1055,12 @@ MAPS = {
 
 
 SAVE, RESET = ('Scene', 'Save Current State As Default'), ('Scene', 'Reset Scene')
+# the AOV menu's entries once the view has drawn, as facts' check of them measures them (ROADMAP item 81; REVIEW.md
+# TST-1108)
+AOVS = tuple(fresh('facts.aov_menu').AOVS)
+# an action of the fake's AOV menu that isn't checkable, as a separator or a header would be: no entry (REVIEW.md
+# TST-1096)
+HEADER = SimpleNamespace(text=lambda: 'AOVs', isCheckable=lambda: False, isChecked=lambda: False)
 FRAME = ('Camera', 'Frame')  # Designer's own framing, which a mesh of the user's own takes (scene3d.py)
 TORUS = 'sd-3dview-shapes://Torus.FBX'  # the Torus's id in the state file
 OWN = (SAVE, RESET)  # the state file's own entries, which every set-up triggers
@@ -1106,7 +1113,9 @@ class Designer:
     `title`. A graph's outputs applied link it again,
     and turn each material's Override Material on, as the Explorer's View Outputs In 3D View does (REVIEW.md HLP-291,
     measured), a one-output graph's as Base Color. A one-output graph of a usage no channel of CHANNELS takes is
-    refused as Designer's menu of them would be (view3d.NO_CHANNEL). The AOV shown is `aov`, and each material's
+    refused as Designer's menu of them would be (view3d.NO_CHANNEL). Its toolbar has the AOV button while `aov_button`,
+    and its AOV menu lists HEADER, an action that isn't checkable, then `aovs`, AOVS at first: no entry while the menu
+    isn't filled yet, or under OpenGL. The AOV shown is `aov`, and each material's
     Override Material `overridden`, by the material's name: the Materials menu lists those on first (measured
     2026-11-27). `applied` records the materials each application was given."""
 
@@ -1130,6 +1139,8 @@ class Designer:
         self.loaded_materials: list[str] = []  # the materials a load lists instead, when given: another mesh's
         self.saves_to = ''  # where a Save writes, when not the default state file
         self.aov = 'Beauty'
+        self.aovs = list(AOVS)  # the AOV menu's entries (the class docstring)
+        self.aov_button = True  # the 3D view's toolbar has its AOV button
         self.overridden = {'Default': True}  # each material's Override Material, by its name
         self.editor: Graph | None = Graph('editor', editor_outputs)
         self.mesh: str | None = 'Rounded cube'  # the mesh the Scene menu checks once a load has ended
@@ -1167,8 +1178,10 @@ class Designer:
         vars(helpers)['_overrides'] = lambda bar, keep: {
             name: self._override(name) for name in sorted(self.overridden, key=lambda n: not self.overridden[n])
         }
-        vars(helpers)['_aov_menu'] = lambda dock, keep: SimpleNamespace(
-            actions=lambda: [self._aov(name) for name in ('Beauty', 'Material roughness')]
+        vars(helpers)['_aov_menu'] = lambda dock, keep: (
+            SimpleNamespace(actions=lambda: [HEADER, *(self._aov(name) for name in self.aovs)])
+            if self.aov_button
+            else None
         )
         vars(helpers)['_material_checked'] = lambda bar, keep: None
         vars(helpers)['_materials_used'] = self._materials_used
@@ -1270,7 +1283,9 @@ class Designer:
             self.events.append(('trigger', ('aov', name)))
             self.aov = name
 
-        return SimpleNamespace(text=lambda: name, isChecked=lambda: self.aov == name, trigger=trigger)
+        return SimpleNamespace(
+            text=lambda: name, isCheckable=lambda: True, isChecked=lambda: self.aov == name, trigger=trigger
+        )
 
     def steps(self, events: list[Event]) -> list[tuple[str, ...] | str]:
         """The changes triggered and the waits in `events`, in order: each change by its path, each wait by its name."""
@@ -1293,6 +1308,10 @@ class Designer:
     def set_up(self) -> list[Event]:
         """The events before the render: the set-up's, not its put-back's."""
         return self.events[: self.events.index(('render', ()))]
+
+    def put_back(self) -> list[Event]:
+        """The events after the render: the put-back's."""
+        return self.events[self.events.index(('render', ())) + 1 :]
 
     def looked_up_first(self) -> list[tuple[str, ...]]:
         """The menu paths looked up before the first change."""
@@ -1421,6 +1440,111 @@ def test_an_unknown_shader_model_is_refused_before_anything_changes_naming_the_m
     ):
         set_up(helpers, mesh='Plane', shader_model='Principled BSDF')
     assert designer.order == [] and designer.events == []
+
+
+UNKNOWN_AOV = "unknown AOV 'Normal'; the 3D view's AOV menu has " + ', '.join(AOVS)  # scene3d._aov_entry's refusal
+
+
+def test_an_unknown_aov_is_refused_before_anything_changes_naming_the_entries(helpers: types.ModuleType) -> None:
+    # ROADMAP item 81: Designer's names, as its AOV menu lists them once the view has drawn, on screen or not (facts'
+    # aov_menu.py), never a list of the code's own (the user, 2026-11-29)
+    designer = Designer(helpers)
+    with pytest.raises(RuntimeError) as refused:
+        helpers._3d_set_up(mesh='Sphere', aov='Normal')
+    assert str(refused.value) == UNKNOWN_AOV
+    assert designer.triggered() == []
+
+
+def test_an_action_of_the_aov_menu_that_isnt_checkable_is_no_entry(helpers: types.ModuleType) -> None:
+    # REVIEW.md TST-1096: a separator or a header, as HEADER is, neither listed in the refusal nor taken
+    designer = Designer(helpers)
+    with pytest.raises(RuntimeError) as refused:
+        helpers._3d_set_up(aov='AOVs')
+    assert str(refused.value) == "unknown AOV 'AOVs'; the 3D view's AOV menu has " + ', '.join(AOVS)
+    assert designer.triggered() == []
+
+
+def test_a_toolbar_without_the_aov_button_is_refused_before_anything_changes(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-352: looked up with the set-up's other menus, not taken for a menu not filled yet (UNLISTED)
+    designer = Designer(helpers)
+    designer.aov_button = False
+    with pytest.raises(RuntimeError) as refused:
+        helpers._3d_set_up(orbit=[30.0, 0.0], aov='Shading normal')
+    assert str(refused.value) == (
+        "aov 'Shading normal': the 3D view's toolbar has no 3D render AOVs button (3dview.display.aov)"
+    )
+    assert designer.triggered() == []
+
+
+def test_under_opengl_an_aov_is_refused_before_anything_changes(helpers: types.ModuleType) -> None:
+    # its menu lists none, as Adobe's 3D view page says (scene3d.py's docstring): the user's choice, 2026-11-29, over
+    # switching the renderer
+    designer = Designer(helpers)
+    designer.title, designer.aovs = 'Rounded cube - OpenGL', []
+    with pytest.raises(RuntimeError) as refused:
+        helpers._3d_set_up(aov='Shading normal')
+    assert str(refused.value) == (
+        "aov 'Shading normal': the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU Pathtracer "
+        'list them (its Renderer menu)'
+    )
+    assert designer.triggered() == []
+
+
+def look_filling(designer: Designer) -> Callable[[], None]:
+    """The shot's look before each step, faked: the window on screen, where the view draws and its AOV menu lists its
+    entries (facts' aov_menu.py, measured at each look of 14 shots)."""
+
+    def look() -> None:
+        designer.aovs = list(AOVS)
+
+    return look
+
+
+def test_an_aov_the_menu_lists_none_of_at_first_is_set_once_the_step_finds_it(helpers: types.ModuleType) -> None:
+    # the menu is empty before the view's first frame and right after a renderer switch (facts' aov_menu.py): the name
+    # is checked at the step, after the shot's look put the window on screen
+    designer = Designer(helpers)
+    designer.aovs = []
+    rendered: list[str] = []
+    assert set_up(
+        helpers, aov='Shading normal', between=look_filling(designer), render=lambda: rendered.append(designer.aov)
+    )
+    assert rendered == ['Shading normal']
+
+
+def test_an_unknown_aov_the_menu_lists_none_of_at_first_is_refused_at_the_step_changing_nothing(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # refused before its step changed anything: nothing loaded back, and no step said begun, which would tell the
+    # agent the user's view may be changed (REVIEW.md HLP-351)
+    designer = Designer(helpers)
+    designer.aovs = []
+    with pytest.raises(RuntimeError) as refused:
+        set_up(helpers, aov='Normal', between=look_filling(designer))
+    assert str(refused.value) == UNKNOWN_AOV
+    assert designer.triggered() == [SAVE] and designer.loads == [] and capsys.readouterr().out == ''
+
+
+def test_an_aov_the_menu_still_lists_none_of_at_the_step_is_refused_saying_what_was_set(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # still empty at the step, after the shot's look (never seen at a look: facts' aov_menu.py), refused through the
+    # set-up's error, the view put back, as a mesh file's materials are refused once loaded (ROADMAP.md, Checked
+    # first)
+    designer = Designer(helpers, linked=False)
+    designer.aovs = []
+    with pytest.raises(RuntimeError) as refused:
+        set_up(helpers, orbit=[30.0, 0.0], aov='Shading normal')
+    assert str(refused.value) == (
+        "aov 'Shading normal': the 3D view's AOV menu lists no entry yet, as before the view's first frame or for a "
+        'while after a renderer switch; shoot again; the 3D view was already set: orbit 30 degrees right'
+    )
+    assert designer.triggered() == [SAVE, RESET, RESET]  # the orbit's load, then the put-back's
+    # the orbit's step said, not the AOV's, which began nothing (REVIEW.md HLP-351)
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view, setting: ')] == [
+        '3D view, setting: orbit 30 degrees right',
+        '3D view, setting: the 3D view as it was',
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1557,6 +1681,8 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
         ({'environment_rotation': 0.0, 'environment_exposure': 0.0}, False),
         ({'shader_model': 'AdobeStandardMaterial'}, True),
         ({'shader_model': 'OpenPBR Surface'}, False),  # the fixture's
+        ({'aov': 'Shading normal'}, True),
+        ({'aov': 'Beauty'}, False),  # the fixture's Designer's
     ],
     ids=[
         'a tiling',
@@ -1574,6 +1700,8 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
         'the rotation and exposure shown',
         'a shader model',
         'the shader model shown',
+        'an AOV',
+        'the AOV shown',
     ],
 )
 def test_a_set_up_says_whether_it_changed_what_the_view_shows(
@@ -1598,6 +1726,7 @@ def test_a_set_up_says_whether_it_changed_what_the_view_shows(
         ({'view': 'Top'}, False, True),
         ({'graph': 'g'}, False, False),
         ({'shader_model': 'AdobeStandardMaterial'}, False, True),
+        ({'aov': 'Shading normal'}, False, True),
     ],
     ids=[
         'an orbit',
@@ -1610,6 +1739,7 @@ def test_a_set_up_says_whether_it_changed_what_the_view_shows(
         'a view',
         'a graph',
         'a shader model',
+        'an AOV',
     ],
 )
 def test_a_set_up_says_beforehand_whether_it_may_change_what_the_view_shows(
@@ -1636,6 +1766,28 @@ def test_a_mesh_shown_already_is_neither_loaded_again_nor_waited_for(
     assert not os.path.exists(designer.path)  # the Designer had none: none left
 
 
+def test_the_editor_checks_beauty_snippet_shows_beauty_again_after_another_aov(helpers: types.ModuleType) -> None:
+    # REVIEW.md TST-1104: the clean-up of editor_panels_and_fit's AOV checks (BEAUTY), whose pick no passing run reaches,
+    # Beauty being shown already there
+    designer = Designer(helpers)
+    designer.aov = 'Shading normal'
+    exec(fresh('editor_panels_and_fit.renders').BEAUTY, {**vars(helpers)})
+    assert designer.triggered() == [('aov', 'Beauty')] and designer.aov == 'Beauty'
+
+
+def test_an_aov_shown_already_is_neither_picked_again_nor_waited_for(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # facts' aov_menu.py: picking the entry checked restarts nothing, so its wait would run to its limit; nothing
+    # loaded back after
+    designer = Designer(helpers)
+    designer.aov = 'Material roughness'
+    assert set_up(helpers, aov='Material roughness') is False
+    assert [e for e in designer.events if e[0] in ('trigger', 'wait')] == [('trigger', SAVE)], designer.events
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ['3D view, setting: AOV Material roughness', '3D view: AOV Material roughness']
+
+
 @pytest.mark.parametrize(
     'options, said',
     [
@@ -1645,8 +1797,9 @@ def test_a_mesh_shown_already_is_neither_loaded_again_nor_waited_for(
         ({'tiling': 2.0}, 'tiling 2'),
         ({'environment': 'studio'}, 'environment studio'),
         ({'shader_model': 'UsdPreviewSurface'}, 'shader model UsdPreviewSurface'),
+        ({'aov': 'Shading normal'}, 'AOV Shading normal'),
     ],
-    ids=['a mesh', 'a graph', 'a view', 'a tiling', 'a map', 'a shader model'],
+    ids=['a mesh', 'a graph', 'a view', 'a tiling', 'a map', 'a shader model', 'an AOV'],
 )
 def test_a_wait_failing_after_a_steps_change_says_it_was_set(
     helpers: types.ModuleType, options: View3dOptions, said: str
@@ -1725,8 +1878,9 @@ def test_an_abort_in_the_last_wait_says_each_step_begun(
         ({'zoom': 2}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'tiling': 2.0}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'environment': 'studio'}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
+        ({'aov': 'Shading normal'}, [('aov', 'Shading normal'), 'settled']),  # REVIEW.md TST-1095: the pick, waited for
     ],
-    ids=['mesh', 'graph', 'view', 'orbit', 'zoom', 'tiling', 'environment'],
+    ids=['mesh', 'graph', 'view', 'orbit', 'zoom', 'tiling', 'environment', 'aov'],
 )
 def test_each_step_waits_for_the_3d_view_to_take_it(
     helpers: types.ModuleType, options: View3dOptions, waits: list[tuple[str, ...] | str]
@@ -1738,6 +1892,18 @@ def test_each_step_waits_for_the_3d_view_to_take_it(
 
 
 UNSETTLED = " (the 3D view hadn't settled within 3 s after it)"
+
+
+def test_a_wait_failing_after_the_aov_pick_still_picks_the_users_aov_back(helpers: types.ModuleType) -> None:
+    # REVIEW.md TST-1095: the pick recorded as a change before its wait, so the error's put-back picks the user's AOV,
+    # Beauty here, back: the AOV alone, with no load (the user, 2026-11-30)
+    designer = Designer(helpers, linked=False)
+    designer.frames.settle_error = 'the view took no frame'
+    with pytest.raises(
+        RuntimeError, match=r'^the view took no frame; the 3D view was already set: AOV Shading normal;'
+    ):
+        set_up(helpers, aov='Shading normal')
+    assert designer.triggered() == [SAVE, ('aov', 'Shading normal'), ('aov', 'Beauty')]
 
 
 @pytest.mark.parametrize(
@@ -1758,6 +1924,7 @@ UNSETTLED = " (the 3D view hadn't settled within 3 s after it)"
             [],
             'environment studio, rotation 90 degrees' + UNSETTLED,
         ),
+        ({'aov': 'Shading normal'}, [False], [], 'AOV Shading normal' + UNSETTLED),
     ],
     ids=[
         'the view settled after the load',
@@ -1767,6 +1934,7 @@ UNSETTLED = " (the 3D view hadn't settled within 3 s after it)"
         "the load clearing a graph's channels",
         'the tiling',
         'the environment',
+        'the AOV',
     ],
 )
 def test_a_step_whose_view_never_settled_says_so(
@@ -1860,13 +2028,26 @@ def test_an_error_after_a_change_says_what_was_set(
     )
 
 
-EVERY_OPTION = ('g', 'Plane', 'Top', 2, 2.0, [90.0, 30.0], [0.25, -0.4], 'studio', 90.0, 1.0, 'AdobeStandardMaterial')
+EVERY_OPTION = (
+    'g',
+    'Plane',
+    'Top',
+    2,
+    2.0,
+    [90.0, 30.0],
+    [0.25, -0.4],
+    'studio',
+    90.0,
+    1.0,
+    'AdobeStandardMaterial',
+    'Shading normal',
+)
 # each option the state file holds, in one load, then the graph's outputs
 LOADED = (
     'Plane, view Top, framed, orbit 90 degrees right, 30 up, pan 0.25 of the view right, 0.4 down, +2 zoom steps, '
     'tiling 2, environment studio, rotation 90 degrees, exposure 1, shader model AdobeStandardMaterial'
 )
-EVERY_STEP = "3D view: %s, graph g's outputs on the mesh" % LOADED
+EVERY_STEP = "3D view: %s, graph g's outputs on the mesh, AOV Shading normal" % LOADED  # the AOV's step last
 
 
 def test_the_line_says_what_was_set_then_that_the_view_was_put_back(
@@ -1890,6 +2071,8 @@ def test_each_step_is_said_before_its_change(helpers: types.ModuleType) -> None:
         ('trigger', RESET),  # one load of every field
         ('print', ("3D view, setting: graph g's outputs on the mesh",)),
         ('trigger', ('outputs', 'g')),
+        ('print', ('3D view, setting: AOV Shading normal',)),
+        ('trigger', ('aov', 'Shading normal')),
         ('print', (EVERY_STEP,)),
         ('print', ('3D view, setting: the 3D view as it was',)),
         ('trigger', RESET),  # the base
@@ -1906,7 +2089,7 @@ def test_the_set_up_runs_the_shots_look_at_the_active_app_before_each_step(helpe
     set_up(helpers, *EVERY_OPTION, between=lambda: designer.events.append(('between', ())))
     said = [event for event in designer.events if event[0] in ('print', 'between')]
     steps = [i for i, (kind, line) in enumerate(said) if kind == 'print' and line[0].startswith('3D view, setting: ')]
-    assert len(steps) == 3 and all(said[i - 1] == ('between', ()) for i in steps)
+    assert len(steps) == 4 and all(said[i - 1] == ('between', ()) for i in steps)
     assert said[steps[-1]] == ('print', ('3D view, setting: the 3D view as it was',))
 
 
@@ -2057,13 +2240,94 @@ def test_a_set_up_that_changed_nothing_loads_nothing(
     assert designer.loads == [] and RESET not in designer.triggered()
 
 
+AOV_BACK = ('aov', 'Material roughness')  # the user's AOV picked again: after a load, or by an AOV-only put-back
+
+
+@pytest.mark.parametrize(
+    'options, picks, loads',
+    [
+        ({'orbit': [30.0, 0.0]}, [], 2),  # the set-up's load and the put-back's, which leaves Beauty
+        ({'aov': 'Shading normal'}, [('aov', 'Shading normal'), ('aov', 'Beauty')], 0),  # Beauty picked back
+    ],
+    ids=["the put-back's load", 'the AOV alone'],
+)
+def test_an_aov_menu_checking_none_is_left_on_beauty_by_the_put_back(
+    helpers: types.ModuleType, options: View3dOptions, picks: list[tuple[str, ...]], loads: int
+) -> None:
+    # after a switch from OpenGL back to the Rasterizer the menu checks none until a load checks Beauty (facts'
+    # aov_menu.py, a probe): the user's AOV reads as none, so no pick shows it again after a load, which leaves
+    # Beauty. With the AOV alone nothing is loaded, and Beauty is picked back, as the load would leave it (scene3d.py's
+    # step 6; the user, 2026-11-30: "One sentence in docs", then "Menu pick, no reload")
+    designer = Designer(helpers, linked=False)
+    designer.aov = 'none checked'  # a name the menu lacks: none of its entries checked
+    assert helpers._aov_shown(object(), []) is None
+    set_up(helpers, **options)
+    assert designer.aov == 'Beauty' and [path for path in designer.triggered() if path[0] == 'aov'] == picks
+    assert len(designer.loads) == loads
+
+
 def test_the_aov_shown_is_set_back_after_each_load(helpers: types.ModuleType) -> None:
     # a load puts it back to Beauty (scene3d.py)
     designer = Designer(helpers)
     designer.aov = 'Material roughness'
     set_up(helpers, orbit=[30.0, 0.0])
-    after = [path for path in designer.triggered() if path in (RESET, ('aov', 'Material roughness'))]
-    assert after == [RESET, ('aov', 'Material roughness')] * 2 and designer.aov == 'Material roughness'
+    after = [path for path in designer.triggered() if path in (RESET, AOV_BACK)]
+    assert after == [RESET, AOV_BACK] * 2 and designer.aov == 'Material roughness'
+
+
+@pytest.mark.parametrize(
+    'options, triggered',
+    [
+        # the AOV alone: the user's picked back, nothing loaded
+        ({'aov': 'Shading normal'}, [SAVE, ('aov', 'Shading normal'), AOV_BACK]),
+        (
+            {'orbit': [30.0, 0.0], 'aov': 'Shading normal'},
+            [SAVE, RESET, AOV_BACK, ('aov', 'Shading normal'), RESET, AOV_BACK],
+        ),
+    ],
+    ids=['alone', 'after a load'],
+)
+def test_the_aov_given_is_rendered_and_the_users_set_back_after(
+    helpers: types.ModuleType, options: View3dOptions, triggered: list[tuple[str, ...]]
+) -> None:
+    # ROADMAP item 81: its step last, after the user's AOV shown again after the loads. With another step, the
+    # put-back's load, as for every other step, puts it back to Beauty, then shows the user's again (the plan's choice,
+    # 2026-11-29); alone, one pick of the user's (the user, 2026-11-30: "Menu pick, no reload")
+    designer = Designer(helpers, linked=False)
+    designer.aov = 'Material roughness'
+    rendered: list[str] = []
+    set_up(helpers, render=lambda: rendered.append(designer.aov), **options)
+    assert designer.triggered() == triggered
+    assert rendered == ['Shading normal'] and designer.aov == 'Material roughness'
+
+
+@pytest.mark.parametrize(
+    'settles, unsettled', [([], ''), ([True, False], UNSETTLED)], ids=['settled', 'the view never settled']
+)
+def test_an_aov_alone_is_picked_back_after_the_shots_look_with_no_load_and_no_relink(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], settles: list[bool], unsettled: str
+) -> None:
+    # the user, 2026-11-30 ("Menu pick, no reload"): the base's load would import a mesh file of the user's again, and
+    # relink the editor's graph through the Explorer, restoring nothing the shot changed. The view shows a graph's
+    # outputs here, so a load would relink. The put-back's lines are said as after a load, its wait's too (REVIEW.md
+    # TST-918)
+    designer = Designer(helpers)
+    designer.aov = 'Material roughness'
+    designer.frames.settles = settles  # the step's pick, then the pick back
+    set_up(helpers, aov='Shading normal', between=lambda: designer.events.append(('between', ())))
+    assert [event for event in designer.put_back() if event[0] in ('between', 'trigger', 'wait')] == [
+        ('between', ()),  # the shot's look first, as before each step (REVIEW.md HLP-264)
+        ('trigger', AOV_BACK),
+        ('wait', ('settled',)),  # the pick back waited for (_aov_back), as after a load
+    ]
+    assert designer.loads == [] and designer.aov == 'Material roughness'
+    assert capsys.readouterr().out.splitlines() == [
+        '3D view, setting: AOV Shading normal',
+        '3D view: AOV Shading normal',
+        '3D view, setting: the 3D view as it was',
+        '3D view: put back as it was' + unsettled,
+    ]
+    assert not os.path.exists(designer.path)  # the Designer had no default state file: none left
 
 
 @pytest.mark.parametrize(
@@ -2290,8 +2554,7 @@ def test_the_put_backs_load_is_waited_for_its_end_then_the_view_at_rest(helpers:
     # REVIEW.md TST-918: the put-back's Reset Scene, then its waits, as the camera's (scene3d.py)
     designer = Designer(helpers, linked=False)
     set_up(helpers, orbit=[30.0, 0.0])
-    after = designer.events[designer.events.index(('render', ())) :]
-    assert designer.steps(after) == [RESET, 'loaded', 'settled']
+    assert designer.steps(designer.put_back()) == [RESET, 'loaded', 'settled']
 
 
 @pytest.mark.parametrize(
@@ -2974,7 +3237,7 @@ def test_a_put_back_of_a_mesh_file_that_doesnt_import_says_so(
 
 # The 3D view as text (screenshot_designer's as_text, ROADMAP item 85: scene3d._3d_shown): the mesh the Scene menu
 # checks, the rest from a Save of the state file, the user's file backed up and put back, nothing loaded
-TEXT_TAIL = ['renderer: Rasterizer', 'AOV: Beauty', 'Override Material: Default on']
+TEXT_TAIL = ['renderer: Rasterizer', 'aov: Beauty', 'Override Material: Default on']  # aov, as the option is named
 
 
 def test_the_3d_view_is_read_as_text_from_a_save_with_nothing_loaded(helpers: types.ModuleType) -> None:
@@ -3046,13 +3309,22 @@ def test_a_mesh_the_scene_menu_checks_none_of_is_said_from_the_file(
     assert helpers._3d_shown()[0] == 'mesh: /Users/u/box.fbx'
 
 
-def test_what_the_menus_and_the_title_dont_give_is_left_out(helpers: types.ModuleType) -> None:
-    # no AOV listed before the view has drawn, no Override Material before a graph's outputs were on the mesh
-    # (scene3d.py), and a title of another form than <mesh> - <renderer>
+@pytest.mark.parametrize('button', [True, False], ids=['an empty AOV menu', 'no AOV button'])
+def test_what_the_menus_and_the_title_dont_give_is_left_out(helpers: types.ModuleType, button: bool) -> None:
+    # no AOV listed before the view has drawn, or with no AOV button; no Override Material before a graph's outputs
+    # were on the mesh (scene3d.py); and a title of another form than <mesh> - <renderer>
     designer = Designer(helpers)
-    designer.title, designer.overridden = 'Rounded cube', {}
-    vars(helpers)['_aov_menu'] = lambda dock, keep: None
+    designer.title, designer.overridden, designer.aovs, designer.aov_button = 'Rounded cube', {}, [], button
     assert helpers._3d_shown() == helpers._state_said(SAVED, 'Rounded cube')
+
+
+def test_the_aov_read_as_text_and_given_back_reads_as_shown_already(helpers: types.ModuleType) -> None:
+    # ROADMAP item 85's principle: the line named after the option, aov=, its value as the option takes it
+    designer = Designer(helpers)
+    designer.aov = 'Material roughness'
+    said = dict(line.split(': ', 1) for line in helpers._3d_shown())
+    assert set_up(helpers, aov=said['aov']) is False
+    assert ('trigger', ('aov', 'Material roughness')) not in designer.events
 
 
 def test_override_material_is_said_for_each_material_in_the_menus_order(helpers: types.ModuleType) -> None:
@@ -3060,7 +3332,7 @@ def test_override_material_is_said_for_each_material_in_the_menus_order(helpers:
     designer = Designer(helpers)
     designer.overridden, designer.aov = {'first': False, 'second': True}, 'Material roughness'
     designer.in_use = ['first', 'second']
-    assert helpers._3d_shown()[-2:] == ['AOV: Material roughness', 'Override Material: second on, first off']
+    assert helpers._3d_shown()[-2:] == ['aov: Material roughness', 'Override Material: second on, first off']
 
 
 @pytest.mark.parametrize(

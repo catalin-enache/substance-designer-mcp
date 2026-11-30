@@ -2,7 +2,8 @@
 the mesh (ROADMAP items 7 and 73); and what the set-up's arguments rule out. Designer's API has none of it (sd, Designer
 16), so this drives the menus and widgets, as measured in a Designer an agent started (2026-11-12; the self-test's
 editor_panels_and_fit checks what the tool relies on, lifecycle the first point below). The camera, the mesh, the
-tiling, the environment and the shader model go through the view's state file (scene3d.py, state3d.py).
+tiling, the environment and the shader model go through the view's state file (scene3d.py, state3d.py), and the AOV
+through its AOV menu (scene3d.py).
 
 - Designer builds the 3D view's menu bar and viewport once a graph is opened (before, its dock has neither).
 - The 3D view's menu bar: Scene lists the meshes (MESHES, among other entries), Camera the viewpoints (VIEWS) and

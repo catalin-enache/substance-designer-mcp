@@ -52,6 +52,7 @@ from test_all_tools.editor_panels_and_fit.printed import (
 )
 from test_all_tools.editor_panels_and_fit.renders import (
     USERS_PLANE_TOP,
+    beauty_again,
     difference,
     grey,
     grey_file,
@@ -899,6 +900,86 @@ async def check_a_3d_shot_setting_the_light_renders_the_view_once_it_settled(ctx
     )
 
 
+# the user's AOV, Material roughness, picked; then a 3D shot given only aov=, saved by shoot_3d to %r, its loads
+# counted (LOADS=), as SHOWN_ALREADY counts them, and the AOV the 3D view shows after it (AOV=)
+AOV_ALONE = dedent("""
+    _mw = _main_window()
+    _keep = [_mw]
+    _aov_entry(_3d_dock(_mw), _keep, 'Material roughness').trigger()
+    _loads, _loaded = [], _state_load
+    def _state_load(bar, keep, watched, *rest):
+        _loads.append(True)
+        return _loaded(bar, keep, watched, *rest)
+    shoot_3d(%r, aov='Shading normal')
+    print('LOADS=' + str(len(_loads)))
+    print('AOV=' + repr(_aov_shown(_3d_dock(_mw), _keep)))""")
+
+
+async def check_aov_renders_one_of_the_3d_views_aovs_and_puts_the_users_back(ctx: Ctx) -> None:
+    """aov= renders one of the 3D view's AOVs, picked in its AOV menu by the name the menu gives it, then puts the
+    user's back (designer_helpers/scene3d.py; ROADMAP item 81). On the user's own view, VIEW3D_GRAPH's checker on a
+    Plane from the Top (users_checker), Beauty shown: Shading normal renders otherwise, is said, and the view is put back,
+    the 3D view as text saying Beauty again. With the user's AOV at Material roughness, a shot given only aov= picks it
+    back and loads nothing, so no mesh file is imported again and no graph relinked (AOV_ALONE; the user, 2026-11-30:
+    "Menu pick, no reload"). An unknown name is refused before anything changes, naming the menu's entries. Beauty is
+    shown again at the end (beauty_again), the shots failing too. In a Designer the self-test started."""
+    c = ctx.c
+    name = "aov renders one of the 3D view's AOVs, said, and the user's comes back after"
+    alone = "aov alone puts the user's AOV back with one pick in the AOV menu, loading nothing"
+    unknown = "an unknown AOV is refused before anything changes, naming the AOV menu's entries"
+    if ctx.was_running:
+        for what in (name, alone, unknown):
+            skip('screenshot_designer', what, USERS_3D_VIEW)
+        return
+    try:
+        beauty = await users_checker(c, ctx.helper_source, THREE_D)
+        normal = await c('screenshot_designer', {**THREE_D, 'aov': 'Shading normal'})
+        after = text(await c('screenshot_designer', {'panel': '3d', 'as_text': True})).splitlines()
+        shot = os.path.join(ctx.scratch, 'aov_alone.png')
+        picked = text(await c('execute_designer_code', {'code': ctx.helper_source + AOV_ALONE % shot}))
+    finally:
+        await beauty_again(c, ctx.helper_source)
+    if not (is_image(beauty) and is_image(normal)):
+        check('screenshot_designer', name, False, 'a shot failed (below)')
+        say_failed(name, beauty, normal)
+    else:
+        apart = difference(grey(beauty), grey(normal))
+        said = [line for line in text(normal).splitlines() if line.startswith('3D view: ')]
+        aov = [line for line in after if line.startswith('aov: ')]
+        check(
+            'screenshot_designer',
+            name,
+            apart >= 5
+            and bool(said)
+            # each with a note: the pick's wait ended at its limit (REVIEW.md TST-1098)
+            and said[0].startswith('3D view: AOV Shading normal')
+            and said[-1].startswith('3D view: put back as it was')
+            and aov == ['aov: Beauty'],
+            '%s after; %.1f grey levels from Beauty | %s' % (aov, apart, ' / '.join(said)),
+        )
+    loads, back = read_value(picked, 'LOADS'), read_value(picked, 'AOV')
+    lines = [line for line in picked.splitlines() if line.startswith('3D view: ')]
+    check(
+        'screenshot_designer',
+        alone,
+        loads == 0
+        and back == 'Material roughness'
+        and bool(lines)
+        and lines[-1].startswith('3D view: put back as it was'),
+        'loads: %r; the AOV after: %r | %s' % (loads, back, ' / '.join(lines) or ' '.join(picked.split())[-150:]),
+    )
+    t = text(refused := await c('screenshot_designer', {**THREE_D, 'aov': 'Normal'}))
+    check(
+        'screenshot_designer',
+        unknown,
+        refused.is_error
+        and "unknown AOV 'Normal'; the 3D view's AOV menu has Beauty, " in t
+        and 'Shading normal' in t
+        and 'setting:' not in t,
+        t[-200:],
+    )
+
+
 # a plain 3D shot, then one given the values the view shows, as the 3D view as text says them (scene3d._3d_shown, the
 # set-up's own reader, the default state file kept aside meanwhile), its set-up's waits on the 3D view's frames counted
 # (WAITS=), and its loads (LOADS=)
@@ -913,6 +994,7 @@ SHOWN_ALREADY = dedent("""
         environment_rotation=float(said['environment_rotation']),
         environment_exposure=float(said['environment_exposure']),
         shader_model=said['shader_model'],
+        aov=said['aov'],
     )
     print('SHOWN=%%r' %% (shown,))
     shoot_3d(os.path.join(folder, 'plain.png'))
@@ -935,8 +1017,8 @@ SHOWN_ALREADY = dedent("""
 
 async def check_values_a_3d_set_up_finds_shown_already_take_no_wait(ctx: Ctx) -> None:
     """The mesh the 3D view shows, and the tiling, the map, the environment's rotation and exposure and the shader model
-    its state file holds, its Default held overridden, as the 3D view as text says them (ROADMAP items 85, 88), given to
-    a shot, are said set, with no load and no wait on the 3D view's frames: set again, they restarted nothing, so their
+    its state file holds, its Default held overridden, and the AOV its menu checks, as the 3D view as text says them
+    (ROADMAP items 81, 85, 88), given to a shot, are said set, with no load and no wait on the 3D view's frames: set again, they restarted nothing, so their
     waits ran to their limit (REVIEW.md HLP-195: 1.0 s for the mesh, 1.5 s for the tiling, measured; HLP-192 for the
     environment; HLP-201: 0.95 s for the map). Having changed nothing, the shot loads nothing back after its render
     (designer_helpers/scene3d.py), and its render is the plain shot's: taken with no wait, it isn't one the view was
@@ -947,10 +1029,10 @@ async def check_values_a_3d_set_up_finds_shown_already_take_no_wait(ctx: Ctx) ->
         skip('screenshot_designer', name, USERS_3D_VIEW)
         return
     t = text(await c('execute_designer_code', {'code': ctx.helper_source + SHOWN_ALREADY % ctx.scratch}))
-    # the line of what was set: the mesh, the tiling, the environment, then the shader model, nothing after
+    # the line of what was set: the mesh, the tiling, the environment, the shader model, then the AOV, nothing after
     said: list[str] = re.findall(
         r'^3D view: [^,]+, tiling [\d.e-]+, environment [\w ]+, rotation [\d.e-]+ degrees, exposure [\d.e-]+, '
-        r'shader model [\w ]+$',
+        r'shader model [\w ]+, AOV [\w ]+$',
         t,
         re.M,
     )
@@ -2499,17 +2581,19 @@ STALE_SET_UPS = (
         {'shader_model': 'AdobeStandardMaterial'},
         'shader model AdobeStandardMaterial',
     ),
+    # minimized, a pick asks for a frame and draws none, the render the one before (facts' aov_menu.py)
+    ('an AOV picked', {'aov': 'Shading normal'}, {'aov': 'Shading normal'}, 'AOV Shading normal'),
 )
 
 
 async def check_a_render_that_didnt_follow_a_set_up_is_said(ctx: Ctx) -> None:
-    """A render identical to the one before a pan, an exposure change or a shader model change is said, after its
-    retakes, to be of a view that may not have been drawn (designer_helpers/shot3d.py, STALE; REVIEW.md SRV-146): with
-    Designer's window minimized and left so, the render is the view's last frame (covered, it was drawn in some
-    Designers launch_designer opened: REVIEW.md TST-433). Off screen the view never drew the change, so the shot says
-    STALE, not that the view redrew (REDRAWN). On screen the change changes the render, and nothing is said: Designer's
-    QImage compares pixels. macOS only (the window minimized through _MacWindow), in a Designer the self-test
-    started."""
+    """A render identical to the one before a pan, an exposure change, a shader model change or an AOV picked is said,
+    after its retakes, to be of a view that may not have been drawn (designer_helpers/shot3d.py, STALE; REVIEW.md
+    SRV-146): with Designer's window minimized and left so, the render is the view's last frame (covered, it was drawn
+    in some Designers launch_designer opened: REVIEW.md TST-433). Off screen the view never drew the change, so the shot
+    says STALE, not that the view redrew (REDRAWN). On screen the change changes the render, and nothing is said:
+    Designer's QImage compares pixels. macOS only (the window minimized through _MacWindow), in a Designer the
+    self-test started."""
     c = ctx.c
     if ctx.was_running or sys.platform != 'darwin':
         for what, _, _, _ in STALE_SET_UPS:
@@ -2530,6 +2614,8 @@ async def check_a_render_that_didnt_follow_a_set_up_is_said(ctx: Ctx) -> None:
             off = text(await c('execute_designer_code', {'code': code}))
         finally:
             await at_rest(c, ctx.helper_source)
+            if 'aov' in minimized:
+                await beauty_again(c, ctx.helper_source)
         said_on = '3D render: identical' in on
         said_off = STALE_SAID in off and REDRAWN_SAID not in off
         check(
@@ -3508,6 +3594,7 @@ async def run(ctx: Ctx) -> None:
         await check_a_material_the_mesh_doesnt_use_doesnt_stop_tiling(ctx)
         await check_the_environment_turns_brightens_and_changes_the_light(ctx)
         await check_a_3d_shot_setting_the_light_renders_the_view_once_it_settled(ctx)
+        await check_aov_renders_one_of_the_3d_views_aovs_and_puts_the_users_back(ctx)
         await check_an_abort_putting_a_shots_window_back_still_hides_designer_again(ctx)
         await check_the_3d_views_frames_say_when_it_has_drawn(ctx)
         await check_designers_engine_says_when_an_edits_render_is_done(ctx)

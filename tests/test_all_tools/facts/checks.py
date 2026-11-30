@@ -32,7 +32,7 @@ from test_all_tools.common import (
     skip,
     text,
 )
-from test_all_tools.facts import channel_menus, mesh_renders, state_camera, state_file
+from test_all_tools.facts import aov_menu, channel_menus, mesh_renders, state_camera, state_file
 from test_all_tools.facts.blend_cases import (
     COLOURS,
     DESTINATION,
@@ -2026,6 +2026,134 @@ async def check_a_state_file_load_resets_the_aov_and_keeps_the_renderer_and_disp
     )
 
 
+async def check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_pathtracer(
+    ctx: Ctx,
+) -> None:
+    """With the Rasterizer set, Designer's window on screen and the graph's outputs on the mesh, the 3D view's AOV
+    menu lists aov_menu.AOVS under each shader model of MODELS_ORDER, Beauty checked. Each entry picked is then the one
+    checked. With the GPU Pathtracer set, it lists the same once the view has drawn, and the same again once the
+    renderer is set back. A Renderer menu lacking the GPU Pathtracer fails, Designer's error said (aov_menu.py; ROADMAP
+    item 81)."""
+    models = "the 3D view's AOV menu lists Beauty and 7 more under each shader model, each picked the one checked"
+    gpu = "the 3D view's AOV menu lists the same entries under the GPU Pathtracer once it has drawn"
+    if skipped_in_users(ctx, models, gpu):
+        return
+    c = ctx.c
+    async with state_file.kept(ctx):  # its end loads the base, which puts the AOV back to Beauty
+        await c('open_graph', ctx.G)  # another graph, then STATE_GRAPH: its outputs on the mesh
+        await c('open_graph', {'graph': STATE_GRAPH})
+        t = await in_designer(ctx, aov_menu.LISTED % (MODELS_ORDER,))
+        await c('open_graph', ctx.G)  # the editor back on the category's graph
+    listed, picked = state_file.printed_rows(t, 'LISTED'), state_file.printed_rows(t, 'PICKED')
+    renderer = state_file.printed_rows(t, 'RENDERER')
+    each = [[name] for name in reversed(aov_menu.AOVS)]  # Beauty, checked first, picked last
+    check(
+        'designer facts',
+        models,
+        renderer == [['Rasterizer']]
+        and listed == [[model, aov_menu.AOVS, ['Beauty']] for model in MODELS_ORDER]
+        and picked == [[model, each] for model in MODELS_ORDER],
+        'the renderer %s; listed, then checked, %s; checked after each pick %s | %s'
+        % (renderer, listed, picked, ' '.join(t.split())[-150:]),
+    )
+    gpu_listed, back = state_file.printed_rows(t, 'GPU'), state_file.printed_rows(t, 'BACK')
+    check(
+        'designer facts',
+        gpu,
+        gpu_listed == [[['GPU Pathtracer'], aov_menu.AOVS]] and back == [[['Rasterizer'], aov_menu.AOVS]],
+        'the renderer checked, then listed %s; listed again with the renderer set back %s | %s'
+        % (gpu_listed, back, ' '.join(t.split())[-100:]),
+    )
+
+
+async def check_an_aov_picked_restarts_the_3d_views_count_on_screen_and_draws_nothing_hidden(ctx: Ctx) -> None:
+    """An AOV picked with Designer's window on screen restarts the 3D view's sample count, which counts back to 8: a
+    step of the set-up waits so (_Waiting). One picked with Designer hidden, as the self-test keeps it, is the one
+    checked. The view asks for a frame and draws none, so its render is the one before the pick. On screen again, its
+    render is the one drawn on screen after that AOV's pick. The menu still lists its entries hidden, once the view has
+    drawn (aov_menu.py; ROADMAP item 81)."""
+    on = "an AOV picked on screen restarts the 3D view's sample count, which counts back to 8"
+    hidden = 'an AOV picked with Designer hidden asks for a frame and draws none, its render the one before till shown'
+    if skipped_in_users(ctx, on, hidden):
+        return
+    pair = ['Material roughness', 'Beauty']
+    async with state_file.kept(ctx):
+        t = await in_designer(ctx, aov_menu.PICKS % (pair,))
+    restarted, off, shown = (state_file.printed_rows(t, key) for key in ('ON', 'HIDDEN', 'SHOWN'))
+    check('designer facts', on, restarted == [[name, True] for name in pair], 'restarted and back: %s' % restarted)
+    check(
+        'designer facts',
+        hidden,
+        off == [[name, [name], True, True, True, True] for name in pair] and shown == [[name, True] for name in pair],
+        'hidden: [picked, checked, off screen, a frame asked, none drawn, the render the one before] %s; shown: the'
+        " render that AOV's on screen %s" % (off, shown),
+    )
+
+
+async def check_view_outputs_in_3d_view_and_the_relink_keep_the_aov(ctx: Ctx) -> None:
+    """Material roughness picked, then the outputs of a graph of two outputs and of one put on the mesh through the
+    Explorer, as graph= puts them. Then a load, which puts the AOV back to Beauty, Material roughness picked again, and
+    the editor's graph relinked, as the set-up's put-back relinks it after showing the user's AOV again. Each keeps the
+    AOV (aov_menu.py; designer_helpers/scene3d.py)."""
+    what = "View Outputs In 3D View keeps the 3D view's AOV, on a graph of one output too, and so does the relink"
+    if skipped_in_users(ctx, what):
+        return
+    c = ctx.c
+    aov = 'Material roughness'
+    async with state_file.kept(ctx):
+        await c('open_graph', ctx.G)  # another graph, then STATE_GRAPH: the editor's graph, which the relink relinks
+        await c('open_graph', {'graph': STATE_GRAPH})
+        t = await in_designer(ctx, aov_menu.KEPT % (aov, [STATE_GRAPH, ONE_GRAPH]))
+        await c('open_graph', ctx.G)  # the editor back on the category's graph
+    kept, relinked = state_file.printed_rows(t, 'KEPT'), state_file.printed_rows(t, 'RELINKED')
+    check(
+        'designer facts',
+        what,
+        kept == [[[aov], [aov], ['Beauty'], [aov]]] and relinked == [''],  # Beauty: the load's
+        'checked after each graph, the load and the relink %s; the relink said %s | %s'
+        % (kept, relinked, ' '.join(t.split())[-100:]),
+    )
+
+
+async def check_under_opengl_aov_is_refused_before_anything_changes(ctx: Ctx) -> None:
+    """With OpenGL set, the 3D panel's title names it, as the set-up reads the renderer; set back, the renderer lists
+    aov_menu.AOVS again. screenshot_designer('3d', aov=...) under OpenGL is refused before anything changes, saying so:
+    the user's default state file and its folder stay byte for byte, no step said (designer_helpers/scene3d.py; ROADMAP
+    item 81, the user's choice, 2026-11-29: Adobe's 3D view page gives AOVs to the Rasterizer and the GPU Pathtracer
+    only, scene3d.py's docstring). The renderer is set back in a `finally`."""
+    fact = "the 3D panel's title names OpenGL once it is set, and the renderer set back lists the 8 AOVs again"
+    refused = "screenshot_designer('3d', aov=...) under OpenGL is refused before anything changes, saying so"
+    if skipped_in_users(ctx, fact, shots=[refused]):
+        return
+    async with state_file.kept(ctx) as kept:  # its end loads the base, which checks Beauty again (aov_menu.py)
+        users_files(kept.path)
+        before = kept_files(kept.path)
+        t = ''  # read by the finally
+        try:
+            t = await in_designer(ctx, aov_menu.OPENGL)
+            r = await ctx.c('screenshot_designer', {'panel': '3d', 'max_size': 64, 'aov': 'Shading normal'})
+            after = kept_files(kept.path)
+        finally:
+            back = await in_designer(ctx, aov_menu.RENDERER_BACK % (state_file.printed(t, 'RENDERER') or 'Rasterizer'))
+    opengl, listed = state_file.printed(t, 'OPENGL'), state_file.printed_rows(back, 'BACK')
+    check(
+        'designer facts',
+        fact,
+        opengl == 'OpenGL' and listed == [aov_menu.AOVS],
+        'the renderer the title names %s; the entries set back %s | %s' % (opengl, listed, ' '.join(t.split())[-100:]),
+    )
+    said = text(r)
+    check(
+        'screenshot_designer',
+        refused,
+        r.is_error
+        and "the 3D view's renderer, OpenGL, lists no AOV" in said
+        and 'setting:' not in said
+        and after == before,
+        'the files the same %s | %s' % (after == before, said.strip()[-200:]),
+    )
+
+
 async def check_a_state_file_load_turns_override_material_on_though_the_file_holds_it_off(ctx: Ctx) -> None:
     """Materials > Override Material turned off, a graph's outputs on the mesh, then the state saved and loaded: the
     file holds it off, and the load turns it on (state_file.py; REVIEW.md HLP-267: the set-up sets it back after each
@@ -2064,6 +2192,7 @@ EVERY_SET_UP: ToolArgs = {
     'environment_rotation': 90,
     'environment_exposure': 1.0,
     'shader_model': 'AdobeStandardMaterial',
+    'aov': 'Shading normal',  # the menu's, not the state file's: a step of its own (ROADMAP item 81)
 }
 ORBIT: ToolArgs = {'panel': '3d', 'max_size': 256, 'orbit': [30, 0]}  # a shot with a camera option alone
 AS_TEXT: ToolArgs = {'panel': '3d', 'as_text': True}  # the 3D view as text
@@ -2187,7 +2316,7 @@ async def check_a_3d_shot_puts_the_users_3d_view_and_default_state_file_back(ctx
         and before_fields == after_fields
         and state_camera.alike(*camera)
         and said[-1:] == ['3D view: put back as it was']
-        and any('Sphere' in line and 'view Top' in line for line in said),
+        and any('Sphere' in line and 'view Top' in line and 'AOV Shading normal' in line for line in said),
         'before %s, %s; after %s, %s | %s'
         % (before_fields, state_camera.said(camera[0]), after_fields, state_camera.said(camera[1]), ' / '.join(said)),
     )
@@ -2255,7 +2384,7 @@ async def check_a_3d_shot_refuses_a_state_file_missing_a_field_and_writes_nothin
         users_files(kept.path)
         before = kept_files(kept.path)
         shot = os.path.join(ctx.scratch, 'state_refused.png')
-        t = await in_designer(ctx, CAMERA_LEFT_OUT % shot)
+        t = await in_designer(ctx, CAMERA_LEFT_OUT % shot, raises=True)  # the refusal, read below
         after = kept_files(kept.path)
         await in_designer(ctx, '_sf_save()')
         camera = [state_camera.pose(content) for content in (kept.base, state3d._state_text(kept.path))]
@@ -2666,6 +2795,10 @@ async def run(ctx: Ctx) -> None:
     await check_designers_frame_gives_the_view_tables_poses(ctx)
     await check_after_a_load_the_3d_view_follows_the_graph_once_another_graph_and_it_are_opened(ctx)
     await check_a_state_file_load_resets_the_aov_and_keeps_the_renderer_and_displacement(ctx)
+    await check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_pathtracer(ctx)
+    await check_an_aov_picked_restarts_the_3d_views_count_on_screen_and_draws_nothing_hidden(ctx)
+    await check_view_outputs_in_3d_view_and_the_relink_keep_the_aov(ctx)
+    await check_under_opengl_aov_is_refused_before_anything_changes(ctx)
     await check_a_state_file_load_turns_override_material_on_though_the_file_holds_it_off(ctx)
     await check_a_3d_shot_puts_the_users_3d_view_and_default_state_file_back(ctx)
     await check_a_3d_shot_puts_a_leftover_backup_back_first(ctx)

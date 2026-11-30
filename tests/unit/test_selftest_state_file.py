@@ -18,7 +18,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from selftest_fakes import code_of, fresh, tool_result
+from selftest_fakes import Designer, code_of, fresh, tool_result
 
 from conftest import FIXTURES, SELFTEST_DIR
 from project_constants import ToolArgs
@@ -301,6 +301,44 @@ def test_kept_puts_back_what_it_found_when_the_end_load_fails_then_says_so(
     with pytest.raises(RuntimeError):
         run_kept(state, tmp_path, edit, load=load, raising=raising)
     assert Path(path).read_text(encoding='utf-8') == '<found/>'
+
+
+# a snippet that printed its keys, then raised: what execute_designer_code gives back (REVIEW.md TST-1090)
+RAISED_AFTER_ITS_KEYS = 'PUT_BACK=True\n\n--- ERROR ---\nStopIteration'
+
+
+def run_in_designer(
+    state: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str, error: bool = False, raises: bool = False
+) -> tuple[str, list[tuple[str, bool, str]]]:
+    """in_designer with a fake Designer giving back `said` (as an error result with `error`), its caller expecting a
+    raise with `raises`: the text it returned, and each check it recorded as (tool, ok, detail)."""
+    recorded: list[tuple[str, bool, str]] = []
+    monkeypatch.setitem(vars(state), 'check', lambda tool, name, ok, detail='': recorded.append((tool, ok, detail)))
+    ctx = state.Ctx(c=Designer(said, error), s=None, scratch='', helper_source='', was_running=False)
+    return asyncio.run(state.in_designer(ctx, 'body', raises=raises)), recorded
+
+
+@pytest.mark.parametrize(
+    'said, error', [(RAISED_AFTER_ITS_KEYS, False), ('a refusal', True)], ids=['raised', 'error result']
+)
+def test_a_facts_snippet_that_failed_is_a_failed_check_its_error_said(
+    state: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str, error: bool
+) -> None:
+    # REVIEW.md TST-1091: the facts checks read the keys a snippet printed, so one failing after its last key passed
+    t, recorded = run_in_designer(state, monkeypatch, said, error)
+    assert t == said
+    assert [(tool, ok) for tool, ok, _ in recorded] == [('execute_designer_code', False)], recorded
+    assert said.splitlines()[-1] in recorded[0][2], recorded
+
+
+@pytest.mark.parametrize(
+    'said, raises', [('PUT_BACK=True', False), (RAISED_AFTER_ITS_KEYS, True)], ids=['ran', 'raise expected']
+)
+def test_a_facts_snippet_that_ran_or_raised_as_expected_adds_no_check(
+    state: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str, raises: bool
+) -> None:
+    # REVIEW.md TST-1091: a caller reading the error of a refusal it causes says so (`raises`)
+    assert run_in_designer(state, monkeypatch, said, raises=raises) == (said, [])
 
 
 @pytest.mark.parametrize(

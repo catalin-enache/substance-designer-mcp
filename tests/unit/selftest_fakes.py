@@ -107,13 +107,14 @@ class OpenGate:
 
 
 class Designer:
-    def __init__(self, answer: str) -> None:
+    def __init__(self, answer: str, error: bool = False) -> None:
         self.answer = answer
+        self.error = error  # every answer an error result
         self.calls: list[str] = []
 
     async def __call__(self, name: str, args: ToolArgs | None = None) -> SimpleNamespace:  # a CallToolResult
         self.calls.append(name)
-        return tool_result(self.answer)
+        return tool_result(self.answer, self.error)
 
 
 class Done:

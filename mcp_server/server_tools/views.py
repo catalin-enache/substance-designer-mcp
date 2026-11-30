@@ -179,18 +179,27 @@ def screenshot_designer(
             'Principled BSDF is based on OpenPBR Surface.'
         ),
     ] = None,
+    aov: Annotated[
+        str | None,
+        Field(
+            description="One of the 3D view's AOVs, by the name its AOV menu gives it (Designer 16's Rasterizer: Beauty, "
+            'Material albedo, Material IOR, Material metalness, Material roughness, Material transmission, Shading '
+            "normal, World position): the render shows that channel, and the user's AOV comes back after. An unknown "
+            'name lists them. Refused under the OpenGL renderer, which lists none.'
+        ),
+    ] = None,
     as_text: Annotated[
         bool,
         Field(
             description="With panel='3d': what the 3D view shows, as text, with no render, a line each. The lines "
-            'mesh, tiling, environment, environment_rotation, environment_exposure and shader_model give each value as '
-            'that option takes it: given back to it, the value reads as shown already, but a tiling or a shader model '
-            "on a material whose Override Material is off, which the shot turns on. A map not of Designer's own is "
-            'said by its URL instead, and a shader model the Materials menu lacks by its name in the state file, which '
-            "shader_model refuses. A field that can't be read says why. Also the camera, the renderer, the "
-            'AOV and the Override Material of each material the mesh uses, by name (`Override Material: Body on, '
-            'Joints off`), each of the last three left out where Designer gives none. Takes no set-up option and no '
-            'crop.'
+            'mesh, tiling, environment, environment_rotation, environment_exposure, shader_model and aov give each '
+            'value as that option takes it: given back to it, the value reads as shown already, but a tiling or a '
+            'shader model on a material whose Override Material is off, which the shot turns on. A map not of '
+            "Designer's own is said by its URL instead, and a shader model the Materials menu lacks by its name in the "
+            "state file, which shader_model refuses. A field that can't be read says why. Also the camera, the "
+            'renderer and the Override Material of each material the mesh uses, by name (`Override Material: Body on, '
+            'Joints off`). The aov, renderer and Override Material lines are left out where Designer gives none. Takes '
+            'no set-up option and no crop.'
         ),
     ] = False,
 ) -> list[str | Image]:
@@ -204,7 +213,7 @@ def screenshot_designer(
     view no longer follows a graph. Tell them too when an aborted call (a cancel, or the time limit) names 3D view steps
     it began: their 3D view stays as the call left it, and Scene > Reset Scene then loads the default 3D state, not the
     view they had. After a set-up that moved the camera, switched the
-    mesh, or changed the tiling, the light or the shader model, a render identical to the one before is said. If the 3D
+    mesh, or changed the tiling, the light, the shader model or the AOV, a render identical to the one before is said. If the 3D
     view redrew after the set-up, the change may show nothing: shoot again only if a difference was expected.
     Otherwise the view may not have been drawn: shoot again with the same set-up, as when the result says the 3D view
     hadn't settled within 3 s. A mesh file that didn't import within
@@ -215,8 +224,8 @@ def screenshot_designer(
     panels' changes after it.
     A 3D shot that doesn't show what the call set (the mesh, the view, the material) may be the view's last frame
     too. Shoot again with the same set-up before judging it.
-    '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, the light and shader_model, and
-    says what it set (stopped partway, the steps it began). After the render it puts the user's 3D view back and says
+    '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, the light, shader_model and aov,
+    and says what it set (stopped partway, the steps it began). After the render it puts the user's 3D view back and says
     so, so each call starts from the view the user left. A view that showed a graph's outputs gets the editor's graph's
     back after each load, on the materials that showed them, through the Explorer: this selects that graph there,
     expanding its package, and turns the Parameters panel to it. The camera, the mesh, the tiling, the light and the
@@ -245,6 +254,7 @@ def screenshot_designer(
         'environment_rotation': environment_rotation,
         'environment_exposure': environment_exposure,
         'shader_model': shader_model,
+        'aov': aov,
     }
     given = [name for name, value in options.items() if value not in (None, '')]
     if given and panel != '3d':
@@ -280,7 +290,7 @@ def screenshot_designer(
     if panel == '3d':  # Designer's window on screen through the set-up and the render (designer_helpers/shot3d.py)
         setup = (  # '': none
             *(out_path, graph or None, mesh or None, view or None, zoom, tiling, options['orbit'], options['pan']),
-            *(environment or None, environment_rotation, environment_exposure, shader_model or None),
+            *(environment or None, environment_rotation, environment_exposure, shader_model or None, aov or None),
         )
         call = 'shoot_3d(%s)' % ', '.join(map(repr, setup))
     try:

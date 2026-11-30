@@ -223,6 +223,7 @@ SHOWN_TEXT = [
     'camera: yaw 45, pitch 30 degrees (view Front then orbit [45, 30]), looking at (0, 50, 0) from 180.99 away',
     'shader_model: UsdPreviewSurface',
     'renderer: Rasterizer',
+    'aov: Material roughness',
 ]
 
 
@@ -275,6 +276,7 @@ def test_the_shown_already_check_gives_the_shot_what_the_3d_view_as_text_says() 
         'environment_rotation': 108.0,
         'environment_exposure': 0.7,
         'shader_model': 'UsdPreviewSurface',
+        'aov': 'Material roughness',
     }
     assert shots == [('plain.png', {}), ('again.png', given)]
 
@@ -506,3 +508,66 @@ def test_the_timeout_check_commits_only_a_step_shown_open() -> None:
     assert checks.step_shown('Add Atomic Node', top, 4, 4) == 'other'  # the user's step on top
     assert checks.step_shown(top, top, 3, 4) == 'other'  # the call's node isn't there
     assert checks.step_shown(own, top, 3, 4) == 'other'
+
+
+def aov_check(monkeypatch: pytest.MonkeyPatch, shot: SimpleNamespace | Exception, sent: list[str]) -> None:
+    """editor_panels_and_fit's AOV check run on fakes: the user's view a render, the AOV's shot answered by `shot`, or
+    raising it, the 3D view as text saying Beauty, the shot of the AOV alone (AOV_ALONE) loading nothing and showing
+    the user's AOV after, the unknown name refused, any two renders 55.5 grey levels apart. The code of each
+    execute_designer_code call goes in `sent`, in order."""
+    editor = fresh('editor_panels_and_fit.checks')
+    alone = "3D view: AOV Shading normal\n3D view: put back as it was\nLOADS=0\nAOV='Material roughness'"
+
+    async def c(name: str, args: ToolArgs | None = None) -> SimpleNamespace:
+        if name == 'execute_designer_code':
+            sent.append(code_of(args))
+            return tool_result(alone if 'LOADS=' in code_of(args) else '')
+        if (args or {}).get('as_text'):
+            return tool_result('mesh: Plane\naov: Beauty')
+        if (args or {}).get('aov') == 'Shading normal':
+            if isinstance(shot, Exception):
+                raise shot
+            return shot
+        return tool_result("unknown AOV 'Normal'; the 3D view's AOV menu has Beauty, Shading normal", error=True)
+
+    async def users_checker(call: FakeCall, source: str, shot: ToolArgs) -> SimpleNamespace:
+        return _image()
+
+    fakes = {
+        'users_checker': users_checker,
+        'grey': lambda r: r,
+        'difference': lambda a, b: 55.5,
+        'say_failed': lambda what, *shots: None,
+    }
+    for name, value in fakes.items():
+        monkeypatch.setitem(vars(editor), name, value)
+    ctx = SimpleNamespace(c=c, was_running=False, helper_source='', scratch='')
+    asyncio.run(editor.check_aov_renders_one_of_the_3d_views_aovs_and_puts_the_users_back(ctx))
+
+
+def shot_saying(*lines: str) -> SimpleNamespace:
+    """A 3D shot's result: an image, then `lines`."""
+    return SimpleNamespace(content=[*_image().content, *tool_result('\n'.join(lines)).content], is_error=False)
+
+
+def test_the_aov_check_takes_the_line_of_a_pick_whose_wait_ended_at_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md TST-1098: under load the pick's wait may end at its limit, which the set-up's line says after the step
+    unsettled = "3D view: AOV Shading normal (the 3D view hadn't settled within 3 s after it)"
+    aov_check(monkeypatch, shot_saying(unsettled, '3D view: put back as it was'), [])
+    assert _common().results['screenshot_designer'] == [True, True, True], _common().results
+
+
+def test_the_aov_check_shows_beauty_again_once_its_put_back_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md TST-1101: a put-back that failed leaves the AOV picked, which the category's next checks would start from
+    failed = 'RuntimeError: Reset Scene failed; and putting the 3D view back failed: Reset Scene failed'
+    sent: list[str] = []
+    aov_check(monkeypatch, tool_result(failed, error=True), sent)
+    assert sys.modules['test_all_tools.editor_panels_and_fit.renders'].BEAUTY in sent, sent
+
+
+def test_the_aov_check_shows_beauty_again_once_its_shot_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md TST-1104: Beauty sent by the check's finally alone
+    sent: list[str] = []
+    with pytest.raises(RuntimeError, match='the bridge closed'):
+        aov_check(monkeypatch, RuntimeError('the bridge closed'), sent)
+    assert sys.modules['test_all_tools.editor_panels_and_fit.renders'].BEAUTY in sent, sent

@@ -14,6 +14,7 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult, TextContent
 from PIL import Image as PILImage
+from selftest_fakes import fresh
 
 import designer_helpers
 from conftest import fake_bridge, server
@@ -67,6 +68,7 @@ OPTIONS: dict[str, Json] = {
     'environment_rotation': 90.0,
     'environment_exposure': 1.0,
     'shader_model': 'AdobeStandardMaterial',
+    'aov': 'Shading normal',
 }
 
 
@@ -199,7 +201,7 @@ def test_the_3d_view_is_set_up_and_shot_in_one_helper_call(
     shot = os.path.join(temp_folders[-1], 'shot.png')
     assert _call(sent[0]) == (
         "shoot_3d(%r, 'g', 'Plane', 'Top', 2, 2.0, (90.0, -30.0), (0.25, 0.5), 'studio', 90.0, 1.0, "
-        "'AdobeStandardMaterial')" % shot
+        "'AdobeStandardMaterial', 'Shading normal')" % shot
     )
 
 
@@ -224,7 +226,7 @@ def test_an_environment_value_is_sent_as_given(
     _shoot({'panel': '3d', option: value})
     rotation, exposure = (value, None) if option == 'environment_rotation' else (None, value)
     shot = os.path.join(temp_folders[-1], 'shot.png')
-    assert _call(sent[0]) == 'shoot_3d(%r, None, None, None, 0, None, None, None, None, %r, %r, None)' % (
+    assert _call(sent[0]) == 'shoot_3d(%r, None, None, None, 0, None, None, None, None, %r, %r, None, None)' % (
         shot,
         rotation,
         exposure,
@@ -238,7 +240,7 @@ def _plain(panel: str, folders: list[str]) -> str:
     save_screenshot."""
     shot = os.path.join(folders[-1], 'shot.png')
     if panel == '3d':
-        return 'shoot_3d(%r, None, None, None, 0, None, None, None, None, None, None, None)' % shot
+        return 'shoot_3d(%r, None, None, None, 0, None, None, None, None, None, None, None, None)' % shot
     return 'save_screenshot(%r, %r)' % (panel, shot)
 
 
@@ -273,7 +275,7 @@ FRONT = (
 BACK = "Designer's window: put back behind the window that was in front of it"
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
-    'changed the tiling, the light or the shader model.'
+    'changed the tiling, the light, the shader model or the AOV.'
 )
 
 
@@ -313,8 +315,9 @@ def test_a_shot_that_failed_says_what_was_done_to_designers_window(
         ('view', ''),
         ('environment', ''),
         ('shader_model', ''),
+        ('aov', ''),
     ],
-    ids=['orbit', 'pan', 'zoom', 'graph', 'mesh', 'view', 'environment', 'shader_model'],
+    ids=['orbit', 'pan', 'zoom', 'graph', 'mesh', 'view', 'environment', 'shader_model', 'aov'],
 )
 def test_a_turn_pan_or_zoom_of_zero_or_an_empty_name_sets_nothing_up(
     monkeypatch: pytest.MonkeyPatch,
@@ -404,8 +407,16 @@ def test_as_text_with_a_set_up_option_or_a_crop_is_refused(monkeypatch: pytest.M
 
 @pytest.mark.parametrize(
     'option, value',
-    [('orbit', [0.0, 0.0]), ('pan', [0.0, 0.0]), ('zoom', 0), ('mesh', ''), ('environment', ''), ('shader_model', '')],
-    ids=['orbit', 'pan', 'zoom', 'mesh', 'environment', 'shader_model'],
+    [
+        ('orbit', [0.0, 0.0]),
+        ('pan', [0.0, 0.0]),
+        ('zoom', 0),
+        ('mesh', ''),
+        ('environment', ''),
+        ('shader_model', ''),
+        ('aov', ''),
+    ],
+    ids=['orbit', 'pan', 'zoom', 'mesh', 'environment', 'shader_model', 'aov'],
 )
 def test_as_text_takes_the_options_that_set_nothing_up(
     monkeypatch: pytest.MonkeyPatch, option: str, value: Json
@@ -423,3 +434,11 @@ def test_as_text_that_failed_says_the_leftover_backup_put_back(monkeypatch: pyte
     with pytest.raises(ToolError) as raised:
         views.screenshot_designer('3d', as_text=True)
     assert str(raised.value).splitlines() == [error, LEFTOVER]
+
+
+def test_the_aov_description_names_each_entry_designer_lists() -> None:
+    # aov= takes Designer's names, as its AOV menu lists them (facts' aov_menu.AOVS, measured live): the description
+    # agents read names each one, so a list measured again reaches it
+    tool = next(t for t in asyncio.run(server.server.list_tools()) if t.name == 'screenshot_designer')
+    described = tool.input_schema['properties']['aov']['description']
+    assert [name for name in fresh('facts.aov_menu').AOVS if name not in described] == []

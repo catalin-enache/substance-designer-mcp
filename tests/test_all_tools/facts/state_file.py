@@ -29,7 +29,8 @@ What the checks re-measure, as measured on macOS in Designers an agent started (
   and distance, as `mesh=` frames a mesh file.
 - A map of Designer's own dropped on the 3D view is saved as the URL the set-up writes (view3d._environment_maps), and
   copied nowhere beside the state file.
-- What a 3D shot with a set-up puts back: the user's view, Override Material off and the AOV included, the default
+- What a 3D shot with a set-up puts back: the user's view, Override Material off and the AOV included, after `aov=`
+  set another too, the default
   file and folder byte for byte or none where there were none, a backup an earlier call left, put back first or
   removed; and a file missing the camera refused, nothing written (designer_helpers/scene3d.py).
 - A load turning the camera from AWAY to GLIDES_TO (state_camera.py) glides it there: a Save once the load has ended,
@@ -77,6 +78,7 @@ left with none. A backup a 3D shot left there is removed, before and after: no o
 
 import ast
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -86,7 +88,7 @@ from textwrap import dedent
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import designer_helpers
-from test_all_tools.common import BUNDLE, Ctx, text
+from test_all_tools.common import BUNDLE, Ctx, check, text
 from test_all_tools.facts.state_camera import turned
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
@@ -271,19 +273,22 @@ STATE = dedent("""
             frames.close()
 
 
-    def _sf_aov(pick=None):
-        # the 3D view's AOVs checked, `pick` picked first unless None: listed once the view has drawn (ROADMAP item 81)
+    def _sf_aovs():
+        # the 3D view's AOV menu's checkable entries, read by the set-up's reader (scene3d._aov_entries), and what
+        # keeps their wrappers: none while the menu lists none (scene3d.py's docstring; ROADMAP item 81)
         mw = _main_window()
         dock = _3d_dock(mw)
-        button = next(b for b in dock.findChildren(QtWidgets.QToolButton) if b.objectName() == '3dview.display.aov')
-        menu = button.menu() or button.defaultAction().menu()
-        keep = [mw, dock, button, menu]
-        menu.aboutToShow.emit()
-        _process_events()
+        keep = [mw, dock]
+        return _aov_entries(dock, keep), keep
+
+
+    def _sf_aov(pick=None):
+        # the 3D view's AOVs checked, `pick` picked first unless None (_sf_aovs)
+        entries, keep = _sf_aovs()
         if pick is not None:
-            next(a for a in menu.actions() if a.text() == pick).trigger()
+            next(a for a in entries if a.text() == pick).trigger()
             _process_events()
-        return [a.text() for a in menu.actions() if a.isCheckable() and a.isChecked()]
+        return [a.text() for a in entries if a.isChecked()]
 
 
     def _sf_drop(name):
@@ -579,7 +584,8 @@ ENTRIES_SAID = (
     'REFUSED_WITH_NO_HOME',
 )
 # once the view has drawn, the AOV button's menu lists its actions (ROADMAP item 81): a load first draws it. The
-# renderer, the Displacement toggle and the AOV are put back, unless the switch back to the renderer fails
+# renderer and the Displacement toggle are put back, unless the switch back to the renderer fails. kept's end load
+# shows Beauty again
 VIEW_SETTINGS = dedent("""
     def _sf_displacement(want=None):
         dock = _3d_dock(_main_window())
@@ -590,7 +596,7 @@ VIEW_SETTINGS = dedent("""
 
 
     _sf_load()
-    aov, renderer, displacement = _sf_aov(), _sf_checked('Renderer'), _sf_displacement()
+    renderer, displacement = _sf_checked('Renderer'), _sf_displacement()
     try:
         print('AOV_SET=%s' % _sf_aov('Material roughness'))
         _sf_load()
@@ -607,8 +613,7 @@ VIEW_SETTINGS = dedent("""
     finally:
         # kept's last load puts back the shadows and the environment as background, which the GPU Pathtracer changes
         renderer_back = _sf_renderer(renderer[0] if renderer else 'Rasterizer')
-        print('PUT_BACK=%s' % (renderer_back and _sf_displacement(displacement) == displacement))
-        _sf_aov(aov[0] if aov else 'Beauty')""")
+        print('PUT_BACK=%s' % (renderer_back and _sf_displacement(displacement) == displacement))""")
 VIEW_SETTINGS_SAID = (
     'AOV_SET',
     'AOV_LOADED',
@@ -641,9 +646,21 @@ class Imported(TypedDict):
     SETTLED: str | None  # whether the view settled
 
 
-async def in_designer(ctx: Ctx, body: str) -> str:
-    """Runs `body` in Designer after the helpers and STATE; its text."""
-    return text(await ctx.c('execute_designer_code', {'code': ctx.helper_source + STATE + body}))
+async def in_designer(ctx: Ctx, body: str, raises: bool = False) -> str:
+    """Runs `body` in Designer after the helpers and STATE; its text. A body that raised, or an error result, is a
+    failed check, its last lines said, unless `raises`: the caller expects the raise and reads its error. The checks
+    read the keys a body prints, so a body that failed after its last key passed its check (REVIEW.md TST-1091).
+    common.designer_script fails a script the same way."""
+    result = await ctx.c('execute_designer_code', {'code': ctx.helper_source + STATE + body})
+    t = text(result)
+    if not raises and (result.is_error or '--- ERROR ---' in t):
+        check(
+            'execute_designer_code',
+            "a designer facts check's snippet ran",
+            False,
+            ' / '.join(t.strip().splitlines()[-3:]),
+        )
+    return t
 
 
 async def imported(ctx: Ctx, path: str, content: str) -> Imported:
@@ -672,6 +689,11 @@ def printed(t: str, key: str) -> str | None:
     """The value printed on a line of its own as `key=value` in `t`; None when not printed."""
     found = re.search(r'^%s=(.*)$' % re.escape(key), t, re.M)
     return found.group(1).strip() if found else None
+
+
+def printed_rows(t: str, key: str) -> list[object]:
+    """Each value printed as JSON on a line of its own as `key=value` in `t`, in order."""
+    return [json.loads(line[len(key) + 1 :]) for line in t.splitlines() if line.startswith(key + '=')]
 
 
 def at_the_render(t: str) -> tuple[list[str], bool]:
