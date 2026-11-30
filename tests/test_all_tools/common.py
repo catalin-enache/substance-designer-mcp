@@ -235,6 +235,11 @@ def image_size(r: CallToolResult) -> tuple[int, int]:
     return Image.open(io.BytesIO(base64.b64decode(img.data))).size
 
 
+def line_starting(t: str, start: str) -> str:
+    """The first line of `t` starting with `start`, or '' when none does: a line of describe_graph's summary."""
+    return next((line for line in t.splitlines() if line.startswith(start)), '')
+
+
 def positions(t: str) -> dict[str, tuple[float, float]]:
     """describe_graph text -> {node id: (x, y)}"""
     return {i: (float(x), float(y)) for i, x, y in re.findall(r'^(\d+) \S+ @\((-?[\d.]+),(-?[\d.]+)\)', t, re.M)}
@@ -762,6 +767,16 @@ async def described(ctx: Ctx, node_ids: list[str] | None = None) -> str:
     """describe_graph of the self-test graph, or of `node_ids`, its parameters included."""
     focus: ToolArgs = {'node_ids': node_ids} if node_ids else {}
     return text(await ctx.c('describe_graph', {'include_params': True, **focus, **ctx.G}))
+
+
+async def delete_frames(c: Call, *titles: str) -> None:
+    """Delete the frames of the self-test graph titled `titles`: a check's clean-up after add_frame."""
+    code = dedent("""\
+        from sd.api.sdgraphobjectframe import SDGraphObjectFrame
+        for o in g.getGraphObjects():
+            if isinstance(o, SDGraphObjectFrame) and o.getTitle() in %r:
+                g.deleteGraphObject(o)""")
+    await c('execute_designer_code', {'code': GRAPH_OF % TEST_GRAPH + code % (titles,)})
 
 
 class Unprepared(Exception):

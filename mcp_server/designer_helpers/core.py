@@ -363,13 +363,19 @@ def _shown_keys(item_id: str, keys: list[dict[str, Shown]]) -> tuple[Shown, ...]
 
 
 def node_kind(node: SDNode) -> str:
-    """'instance:<graph>' for an instance of a graph or a function graph, else the node's definition without its module:
-    'levels' for sbs::compositing::levels, 'add' for sbs::function::add."""
+    """A node's kind, as the tools print it:
+    - 'instance:<graph>' for an instance of a graph or a function graph;
+    - 'bitmap:<resource>' or 'svg:<resource>' for a bitmap or an SVG node with its image, named by that image's
+      resource, which the node refers to as an instance refers to its graph ("designer facts", the facts check of what
+      a pass over a graph's nodes reads);
+    - else the node's definition without its module: 'levels' for sbs::compositing::levels, 'add' for
+      sbs::function::add."""
+    kind = _definition_id(node).removeprefix('sbs::compositing::').removeprefix('sbs::function::')
     ref = node.getReferencedResource()
-    # an FX-Map also refers to a resource, its own graph, which has no identifier
+    # an FX-Map, and a processor with a function, refer to a graph of their own, which has no identifier (the same check)
     if ref is not None and ref.getIdentifier():
-        return 'instance:' + ref.getIdentifier()
-    return _definition_id(node).removeprefix('sbs::compositing::').removeprefix('sbs::function::')
+        return '%s:%s' % (kind if kind in ('bitmap', 'svg') else 'instance', ref.getIdentifier())
+    return kind
 
 
 # _node_head, _links_text, _focused and _more: how describe_graph lists a graph's nodes, or a function's
@@ -408,6 +414,8 @@ def _focused(nodes: list[SDNode], node_ids: list[str] | None) -> list[SDNode]:
 
 
 _MORE_HINT = 'raise limit or filter node_ids'
+# the hint where the tool refuses node_ids: with selected, frame or upstream_of (REVIEW.md HLP-254)
+_RAISE_LIMIT = 'raise limit'
 
 
 def _more(nodes: list[SDNode], limit: int, hint: str = _MORE_HINT) -> None:
@@ -420,6 +428,17 @@ def _other_end(connection: SDConnection) -> tuple[SDNode, SDProperty]:
     # getPropertyConnections(prop) reports the queried side as "Output" and the
     # other node as "Input", whatever the data-flow direction. A connection always has both ends.
     return cast(SDNode, connection.getInputPropertyNode()), cast(SDProperty, connection.getInputProperty())
+
+
+def _feeding(n: SDNode, inputs: list[SDProperty] | None = None) -> list[SDNode]:
+    """The nodes connected into `n`'s inputs, in the order of its inputs, a node feeding two inputs twice. `inputs`:
+    `n`'s input properties, when the caller has read them already."""
+    return [
+        _other_end(c)[0]
+        for prop in (n.getProperties(SDPropertyCategory.Input) if inputs is None else inputs)
+        if prop.isConnectable()
+        for c in n.getPropertyConnections(prop)
+    ]
 
 
 # _nodes, _output_nodes, _find_node and _new_node: a graph's nodes, typed. sd's stubs type them, but its star imports in

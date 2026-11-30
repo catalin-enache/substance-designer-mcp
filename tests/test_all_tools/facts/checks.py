@@ -234,6 +234,31 @@ async def check_the_largest_output_size(ctx: Ctx) -> None:
     )
 
 
+async def check_what_a_pass_over_a_graphs_nodes_reads(ctx: Ctx) -> None:
+    """What reading every node of a graph once gives, in a package of the script's own (graph_reads.py), for a graph's
+    overview (ROADMAP item 128): getNodes() lists the Dots, and the node a Dot feeds reads the Dot, not the Dot's
+    source. An input value (#v) is a connectable input, which reads the Value Processor feeding it. A bitmap node and an
+    SVG node, each of its own definition, refer to their image resource, which has an identifier (node_kind names them
+    by it). A Pixel Processor and a Value Processor once given a function graph (GUIDE.md), and an FX-Map, refer to a
+    graph of their own, which has none."""
+    c = ctx.c
+    t = text(await designer_script(c, 'facts/graph_reads', png=ctx.png))
+    expect(
+        t,
+        "what a pass over a graph's nodes reads",
+        {
+            'nodes': 'A, B, C, bitmap, blend, dot1, dot2, fx-map, out1, out2, pixel processor, svg, value processor',
+            'reads': 'blend.#v<-value processor, dot1.input<-A, dot2.input<-B, out1.inputNodeOutput<-dot1, '
+            'out2.inputNodeOutput<-blend',
+            'bitmap': 'sbs::compositing::bitmap, SDResourceBitmap, identifier=True',
+            'svg': 'sbs::compositing::svg, SDResourceSVG, identifier=True',
+            'pixel processor': 'sbs::compositing::pixelprocessor, SDSBSFunctionGraph, identifier=False',
+            'value processor': 'sbs::compositing::valueprocessor, SDSBSFunctionGraph, identifier=False',
+            'fx-map': 'sbs::compositing::fxmaps, SDSBSFxMapGraph, identifier=False',
+        },
+    )
+
+
 async def check_compute_takes_a_fixed_time(ctx: Ctx) -> None:
     """graph.compute() takes at least about 0.9 s whatever the graph, with nothing changed too (GUIDE.md, sd API): why
     function_states reads many cells after one compute. Measured as a floor: above 0.5 s for each compute of a 3-node
@@ -2761,6 +2786,7 @@ async def run(ctx: Ctx) -> None:
         ),
         t.strip()[-200:],
     )
+    await check_what_a_pass_over_a_graphs_nodes_reads(ctx)
     await check_a_packages_uid_survives_saving_and_a_restamped_one_loads(ctx)
     # the 3D view's own state file (ROADMAP item 131), its view put back after each; last, as one raising on a format
     # it doesn't know ends the category's run (REVIEW.md TST-898)

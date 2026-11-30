@@ -1,0 +1,216 @@
+"""A compositing graph as describe_frame, describe_upstream and describe_summary read it, for test_describe_parts.py and
+test_describe_summary.py: its nodes, their kinds, centres, connections and functions, its frames, and its package with
+its graphs and function graphs."""
+
+from types import SimpleNamespace
+
+from conftest import FakeOutput
+
+
+class Input:
+    """Stands for a node's connectable input."""
+
+    def __init__(self, identifier: str) -> None:
+        self.identifier = identifier
+
+    def getId(self) -> str:
+        return self.identifier
+
+    def isConnectable(self) -> bool:
+        return True
+
+
+class Parameter(Input):
+    """Stands for a node's parameter, which no connection reaches."""
+
+    def isConnectable(self) -> bool:
+        return False
+
+
+class Connection:
+    """Stands for a connection into a node's input, read from that node's side: the other end is the node feeding it
+    (GUIDE.md, the scripting part)."""
+
+    def __init__(self, feeding: 'Node') -> None:
+        self.feeding = feeding
+
+    def getInputPropertyNode(self) -> 'Node':
+        return self.feeding
+
+    def getInputProperty(self) -> Input:
+        return Input('unique_filter_output')
+
+
+class Package:
+    """Stands for SDPackage: its file ('' for one never saved), its UID and its resources, the graphs and function
+    graphs it holds."""
+
+    def __init__(self, path: str = '/work/wall.sbs', uid: str = '1') -> None:
+        self.path, self.uid, self.resources = path, uid, list[object]()
+
+    def getFilePath(self) -> str:
+        return self.path
+
+    def getUID(self) -> str:
+        return self.uid
+
+    def getChildrenResources(self, recursive: bool) -> list[object]:
+        return self.resources
+
+
+class Body:
+    """Stands for a function's own graph, which no package lists: a node's parameter's, or an FX-Map's graph, which has
+    no identifier."""
+
+    def __init__(self, nodes: list['Node']) -> None:
+        self.nodes = nodes
+
+    def getIdentifier(self) -> str:
+        return ''
+
+    def getNodes(self) -> list['Node']:
+        return self.nodes
+
+
+class Function(Body):
+    """Stands for SDSBSFunctionGraph, a function graph of a package, calling `calls`. The summary's fixture sets the
+    helpers' SDSBSFunctionGraph to this class."""
+
+    def __init__(self, identifier: str, package: Package, calls: list['Function'] | None = None) -> None:
+        super().__init__(calling(*(calls or [])))
+        self.identifier, self.package = identifier, package
+        package.resources.append(self)
+
+    def getIdentifier(self) -> str:
+        return self.identifier
+
+    def getPackage(self) -> Package:
+        return self.package
+
+
+def calling(*functions: Function) -> list['Node']:
+    """A function's nodes calling `functions`: an instance node of each."""
+    return [Node('call_%s' % f.getIdentifier(), kind='function::instance', resource=f) for f in functions]
+
+
+class Resource:
+    """Stands for a resource a node refers to that is no graph: a bitmap's or an SVG's."""
+
+    def __init__(self, identifier: str) -> None:
+        self.identifier = identifier
+
+    def getIdentifier(self) -> str:
+        return self.identifier
+
+
+class Node:
+    """Stands for a node: its id, its definition (`kind`, under sbs::compositing unless it names its module), its
+    centre, the node connected into each of its inputs, its parameters' functions, the resource it refers to, and for
+    an output node its identifier and usages."""
+
+    def __init__(
+        self,
+        identifier: str,
+        inputs: dict[str, 'Node'] | None = None,
+        x: float = 0,
+        y: float = 0,
+        kind: str = 'blend',
+        resource: object = None,
+        functions: dict[str, Body] | None = None,
+        output: tuple[str, tuple[str, ...]] | None = None,
+    ) -> None:
+        self.identifier, self.inputs, self.x, self.y = identifier, inputs or {}, x, y
+        self.kind, self.resource, self.functions, self.output = kind, resource, functions or {}, output
+        self.properties_read = self.functions_read = 0
+
+    def getIdentifier(self) -> str:
+        return self.identifier
+
+    def getPosition(self) -> SimpleNamespace:
+        return SimpleNamespace(x=self.x, y=self.y)
+
+    def getReferencedResource(self) -> object:
+        return self.resource
+
+    def getDefinition(self) -> SimpleNamespace:
+        definition = 'sbs::' + self.kind if '::' in self.kind else 'sbs::compositing::' + self.kind
+        return SimpleNamespace(getId=lambda: definition)
+
+    def getProperties(self, category: object) -> list[Input]:
+        self.properties_read += 1
+        return [Input(i) for i in self.inputs] + [Parameter(p) for p in self.functions]
+
+    def getPropertyConnections(self, prop: Input) -> list[Connection]:
+        return [Connection(self.inputs[prop.getId()])]
+
+    def getPropertyGraph(self, prop: Parameter) -> Body | None:
+        self.functions_read += 1
+        return self.functions.get(prop.getId())
+
+    def getAnnotationPropertyValueFromId(self, key: str) -> SimpleNamespace | None:
+        if self.output is None:
+            return None
+        identifier, usages = self.output
+        return (
+            SimpleNamespace(get=lambda: identifier)
+            if key == 'identifier'
+            else FakeOutput(*usages).getAnnotationPropertyValueFromId(key)
+        )
+
+
+class Frame:
+    """Stands for SDGraphObjectFrame: its title, its top-left corner and its size."""
+
+    def __init__(self, title: str, position: tuple[float, float], size: tuple[float, float]) -> None:
+        self.title, self.position, self.size = title, position, size
+
+    def getTitle(self) -> str:
+        return self.title
+
+    def getPosition(self) -> SimpleNamespace:
+        return SimpleNamespace(x=self.position[0], y=self.position[1])
+
+    def getSize(self) -> SimpleNamespace:
+        return SimpleNamespace(x=self.size[0], y=self.size[1])
+
+
+class Graph:
+    """Stands for a compositing graph: its nodes, in the graph's order, its frames, its package, which lists it (a
+    package of its own unless given), and its $outputsize, log2 of each side. Without a size, describe_graph and the
+    summary skip its line. The summary's fixture sets the helpers' SDSBSCompGraph to this class."""
+
+    def __init__(
+        self,
+        nodes: list[Node],
+        frames: list[Frame] | None = None,
+        identifier: str = 'G',
+        package: Package | None = None,
+        size: tuple[int, int] | None = None,
+    ) -> None:
+        self.nodes, self.frames, self.identifier, self.size = nodes, frames or [], identifier, size
+        self.package = package or Package()
+        self.package.resources.append(self)
+
+    def getInputPropertyValueFromId(self, identifier: str) -> SimpleNamespace | None:
+        if self.size is None:  # $outputsize, the one describe_graph and the summary read
+            return None
+        x, y = self.size
+        return SimpleNamespace(get=lambda: SimpleNamespace(x=x, y=y))
+
+    def getIdentifier(self) -> str:
+        return self.identifier
+
+    def getPackage(self) -> Package:
+        return self.package
+
+    def getNodes(self) -> list[Node]:
+        return self.nodes
+
+    def getOutputNodes(self) -> list[Node]:
+        return [n for n in self.nodes if n.kind == 'output']
+
+    def getNodeFromId(self, identifier: str) -> Node | None:
+        return next((n for n in self.nodes if n.identifier == identifier), None)
+
+    def getGraphObjects(self) -> list[Frame]:
+        return self.frames

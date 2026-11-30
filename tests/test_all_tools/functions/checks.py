@@ -2,6 +2,7 @@
 package closing it; then set_function on the graph the preparation builds (preparations.py), and the tools reading
 functions: describe_graph, describe_node, search_nodes and open_graph."""
 
+import os
 import re
 from textwrap import dedent
 
@@ -18,6 +19,7 @@ from test_all_tools.common import (
     designer_script,
     expect,
     is_image,
+    line_starting,
     near,
     picture,
     positions,
@@ -102,6 +104,7 @@ async def run(ctx: Ctx) -> None:
     await check_describe_graph_lists_a_parameter_set_function_refuses(ctx)
     await check_describe_graph_shows_a_function_graph_of_the_package(ctx)
     await check_open_graph_opens_a_function_graph(ctx)
+    await check_describe_graphs_summary_names_the_function_graphs_no_nodes_function_calls(ctx)
 
 
 async def check_the_function_definitions(ctx: Ctx) -> None:
@@ -1969,3 +1972,89 @@ async def check_open_graph_opens_a_function_graph(ctx: Ctx) -> None:
         )
     finally:
         await c('open_graph', {**G})
+
+
+CALLED = ('sum_via', 'sum_outer', 'sum_pp', 'sum_vp', 'sum_fx', 'sum_other')  # each reached by a node's function
+UNCALLED = ('sum_orphan', 'sum_dead', 'sum_none')  # called only by an uncalled one, or by none
+
+
+async def check_describe_graphs_summary_names_the_function_graphs_no_nodes_function_calls(ctx: Ctx) -> None:
+    """describe_graph(summary=True) names the package's function graphs that no node's function calls, directly or
+    through others: not sum_outer, called by a blend's opacitymult, nor sum_via, which only sum_outer calls; not those a
+    Pixel Processor's, a Value Processor's, an FX-Map inner node's, and a node's of another compositing graph of the
+    package call. It names sum_dead, which nothing calls, sum_orphan, which only sum_dead calls, and sum_none. The
+    blend, which feeds nothing, is listed so. A bitmap node added by apply_edits' bitmap op is named by its resource in
+    the op's result. The summary's node types name the graph's bitmap nodes so, the added one among them, and no bitmap
+    is counted among the graphs instanced (ROADMAP item 128)."""
+    c, G = ctx.c, ctx.G
+    for name, expression in (
+        ('sum_via', 'k * 0.5'),
+        ('sum_outer', 'sum_via(k)'),
+        *((name, 'k') for name in ('sum_pp', 'sum_vp', 'sum_fx', 'sum_other', 'sum_orphan', 'sum_none')),
+        ('sum_dead', 'sum_orphan(k)'),
+    ):
+        await c('set_function', {'expression': expression, 'function': name, 'inputs': {'k': 'float'}, **G})
+    ops: Ops = [
+        {'op': 'add', 'definition': 'blend', 'ref': 'blend'},
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp'},
+        {'op': 'add', 'definition': 'valueprocessor', 'ref': 'vp'},
+        {'op': 'add', 'definition': 'fxmaps', 'ref': 'fx'},
+        {'op': 'bitmap', 'path': os.path.join(ctx.scratch, 'ramp.png'), 'ref': 'img'},
+    ]
+    t = text(await c('apply_edits', {'ops': ops, **G}))
+    added = refs(t)
+    other = 'mcp_selftest_summary_other'
+    try:
+        check(
+            'apply_edits',
+            'bitmap: the node added is named by its resource',
+            'added %s bitmap:ramp @(' % added['img'] in t,
+            t,
+        )
+        for node, parameter, call in (
+            ('blend', 'opacitymult', 'sum_outer(0.5)'),
+            ('pp', None, 'sum_pp(0.5)'),
+            ('vp', None, 'sum_vp(0.5)'),
+        ):
+            await c('set_function', {'expression': call, 'node_id': added[node], 'parameter': parameter, **G})
+        await designer_script(
+            c,
+            'functions/summary_calls',
+            mode='build',
+            graph=TEST_GRAPH,
+            fx_node=added['fx'],
+            fx_function='sum_fx',
+            other_graph=other,
+            other_function='sum_other',
+        )
+        t = text(await c('describe_graph', {'summary': True, **G}))
+        listed = line_starting(t, 'function graphs (')
+        uncalled = set(listed.split("called by no node's function: ", 1)[-1].split(', '))
+        check(
+            'describe_graph',
+            "summary: no function graph a node's function calls, directly or through another, is named uncalled",
+            bool(listed) and not uncalled & set(CALLED),
+            listed,
+        )
+        check(
+            'describe_graph',
+            'summary: a function graph only an uncalled one calls, or none does, is named uncalled',
+            uncalled >= set(UNCALLED),
+            listed,
+        )
+        check(
+            'describe_graph',
+            'summary: a node that feeds nothing is listed so',
+            '%s blend' % added['blend'] in line_starting(t, 'nodes feeding nothing ('),
+            line_starting(t, 'nodes feeding nothing'),
+        )
+        kinds, dependencies = line_starting(t, 'node types ('), line_starting(t, 'dependency graphs')
+        check(
+            'describe_graph',
+            "summary: a bitmap node is named by its resource, and isn't counted among the graphs instanced",
+            'bitmap:ramp' in kinds and 'instance:ramp' not in t and 'ramp' not in dependencies,
+            '%s | %s' % (kinds, dependencies),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+        await designer_script(c, 'functions/summary_calls', mode='remove', graph=TEST_GRAPH, other_graph=other)

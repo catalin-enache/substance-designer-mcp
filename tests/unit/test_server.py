@@ -755,6 +755,17 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
         ({'selected': True}, "describe_selected('g', False, 400)"),
         ({'selected': True, 'include_params': True, 'limit': 5}, "describe_selected('g', True, 5)"),
         ({'selected': True, 'node_ids': [], 'node_id': '', 'function': ''}, "describe_selected('g', False, 400)"),
+        ({'frame': 'Arches'}, "describe_frame('g', 'Arches', False, 400)"),
+        ({'frame': 'Arches', 'include_params': True, 'limit': 5}, "describe_frame('g', 'Arches', True, 5)"),
+        ({'upstream_of': '12'}, "describe_upstream('g', '12', None, False, 400)"),
+        (
+            {'upstream_of': '12', 'depth': 2, 'include_params': True, 'limit': 5},
+            "describe_upstream('g', '12', 2, True, 5)",
+        ),
+        ({'frame': '', 'upstream_of': '', 'node_ids': ['3']}, "describe_graph('g', ['3'], False, 400)"),
+        ({'summary': True}, "describe_summary('g', 400)"),
+        ({'summary': True, 'limit': 5}, "describe_summary('g', 5)"),
+        ({'summary': True, 'frame': '', 'node_ids': [], 'depth': None}, "describe_summary('g', 400)"),
     ],
     ids=[
         'the graph',
@@ -765,6 +776,14 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
         "the editor's selection",
         'the selection with its parameters and a limit',
         'the selection with empty ones',
+        'a frame',
+        'a frame with its parameters and a limit',
+        'what feeds a node',
+        'what feeds a node, a few steps back, with its parameters and a limit',
+        'an empty frame and node to walk from',
+        'a summary',
+        'a summary with a limit',
+        'a summary with empty ones',
     ],
 )
 def test_describe_graph_sends_the_function_it_shows(sent: list[str], arguments: dict[str, Json], sent_as: str) -> None:
@@ -800,21 +819,64 @@ def test_selected_says_a_selected_link_is_not_read() -> None:
     assert "a selected link isn't read" in _described('describe_graph', 'selected')
 
 
-@pytest.mark.parametrize(
-    ('node_ids', 'node_id', 'parameter', 'function'),
-    [(['3'], None, None, None), (None, '7', None, None), (None, None, None, 'paint'), (None, None, 'perpixel', None)],
-    ids=['node_ids', 'node_id', 'function', 'parameter'],
+FRAME_ALONE = (
+    'frame lists the nodes in one frame, so it takes no node_ids, node_id, parameter, function, upstream_of, selected '
+    'or summary.'
 )
-def test_describe_graph_refuses_the_selection_with_nodes_named_another_way_before_designer(
-    sent: list[str], node_ids: list[str] | None, node_id: str | None, parameter: str | None, function: str | None
+UPSTREAM_ALONE = (
+    'upstream_of lists one node and the nodes feeding it, so it takes no node_ids, node_id, parameter, function, '
+    'frame, selected or summary.'
+)
+SELECTED_ALONE = (
+    "selected lists the nodes selected in Designer's editor, so it takes no node_ids, node_id, parameter, function, "
+    'frame, upstream_of or summary.'
+)
+SUMMARY_ALONE = (
+    'summary gives an overview of the graph instead of its nodes, so it takes no node_ids, node_id, parameter, '
+    'function, include_params, frame, upstream_of or selected.'
+)
+DEPTH_ALONE = 'depth counts the steps back from upstream_of: give upstream_of, or leave depth out.'
+NAMED: dict[str, Json] = {'node_ids': ['3'], 'node_id': '7', 'parameter': 'perpixel', 'function': 'paint'}
+OTHER_WAYS: dict[str, Json] = {**NAMED, 'selected': True, 'summary': True}
+NOT_WITH_A_FRAME: dict[str, Json] = {**OTHER_WAYS, 'upstream_of': '12'}
+NOT_WITH_THE_SELECTION: dict[str, Json] = {**NAMED, 'summary': True}
+NOT_WITH_A_SUMMARY: dict[str, Json] = {**NAMED, 'include_params': True}
+
+
+@pytest.mark.parametrize(
+    ('arguments', 'says'),
+    [
+        *(({'frame': 'Arches', name: value}, FRAME_ALONE) for name, value in NOT_WITH_A_FRAME.items()),
+        *(({'upstream_of': '12', name: value}, UPSTREAM_ALONE) for name, value in OTHER_WAYS.items()),
+        *(({'selected': True, name: value}, SELECTED_ALONE) for name, value in NOT_WITH_THE_SELECTION.items()),
+        *(({'summary': True, name: value}, SUMMARY_ALONE) for name, value in NOT_WITH_A_SUMMARY.items()),
+        ({'depth': 2}, DEPTH_ALONE),
+        ({'depth': 2, 'upstream_of': ''}, DEPTH_ALONE),
+        ({'depth': 2, 'summary': True}, DEPTH_ALONE),
+    ],
+    ids=[
+        *('a frame with %s' % name for name in NOT_WITH_A_FRAME),
+        *('a walk with %s' % name for name in OTHER_WAYS),
+        *('the selection with %s' % name for name in NOT_WITH_THE_SELECTION),
+        *('a summary with %s' % name for name in NOT_WITH_A_SUMMARY),
+        'depth alone',
+        'depth with an empty upstream_of',
+        'depth with a summary',
+    ],
+)
+def test_describe_graph_refuses_a_way_mixed_with_another_before_designer(
+    sent: list[str], arguments: dict[str, Json], says: str
 ) -> None:
-    # parameter alone is refused here too, not sent to "give node_id too", which this refuses next
+    # each way of choosing what to list stays alone. parameter alone with one is refused so too, not sent to "give
+    # node_id too", which is checked next
     with pytest.raises(server.ToolError) as raised:
-        server.describe_graph(
-            'g', node_ids=node_ids, node_id=node_id, parameter=parameter, function=function, selected=True
-        )
-    assert str(raised.value) == (
-        "selected lists the nodes selected in Designer's editor, so it takes no node_ids, node_id, parameter or "
-        'function.'
-    )
+        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', **arguments}))
+    assert str(raised.value) == 'Error executing tool describe_graph: ' + says
+    assert sent == []
+
+
+def test_describe_graph_refuses_a_depth_below_1_before_designer(sent: list[str]) -> None:
+    # the schema refuses it, naming the parameter and its minimum, which the agent sees in the schema too
+    with pytest.raises(server.ToolError, match=r'validation error(.|\n)*depth(.|\n)*greater than or equal to 1'):
+        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', 'upstream_of': '12', 'depth': 0}))
     assert sent == []

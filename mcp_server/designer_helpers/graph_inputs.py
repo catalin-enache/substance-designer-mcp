@@ -14,6 +14,7 @@ from .core import (
     SDValue,
     Sequence,
     _definition_id,
+    _feeding,
     _graph_to_edit,
     _new_node,
     _nodes,
@@ -261,10 +262,7 @@ def _connected_nodes(fg: SDGraph) -> list[SDNode]:
         if node.getIdentifier() in seen:
             continue
         seen[node.getIdentifier()] = node
-        for prop in node.getProperties(SDPropertyCategory.Input):
-            if prop.isConnectable():
-                # reported from the queried node's side: the input node is the other one
-                todo.extend(cast(SDNode, c.getInputPropertyNode()) for c in node.getPropertyConnections(prop))
+        todo.extend(_feeding(node))
     return list(seen.values())
 
 
@@ -355,10 +353,11 @@ def _graph_parameter_reads(g: SDSBSCompGraph, connected_only: bool, plain_only: 
     return reads
 
 
-def _functions_of(node: SDNode) -> list[tuple[SDProperty, SDGraph]]:
-    """A node's parameters that have a function graph, with it."""
+def _functions_of(node: SDNode, inputs: list[SDProperty] | None = None) -> list[tuple[SDProperty, SDGraph]]:
+    """A node's parameters that have a function graph, with it. `inputs`: the node's input properties, when the caller
+    has read them already."""
     found = []
-    for prop in node.getProperties(SDPropertyCategory.Input):
+    for prop in node.getProperties(SDPropertyCategory.Input) if inputs is None else inputs:
         if prop.isConnectable():
             continue
         try:

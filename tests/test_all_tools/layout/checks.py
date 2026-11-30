@@ -5,7 +5,18 @@ import os
 import re
 from textwrap import dedent
 
-from test_all_tools.common import GRAPH_OF, TEST_GRAPH, Ctx, added_id, check, positions, text
+from test_all_tools.common import (
+    GRAPH_OF,
+    TEST_GRAPH,
+    Ctx,
+    added_id,
+    check,
+    delete_frames,
+    line_starting,
+    positions,
+    refs,
+    text,
+)
 
 
 async def run(ctx: Ctx) -> None:
@@ -156,6 +167,101 @@ async def run(ctx: Ctx) -> None:
     t = text(await c('describe_node', {'definition': 'bevel'}))
     check('describe_node', 'library slider range', 'range -1.0..1.0' in t, '')
     await check_a_move_from_the_origin_shows_both_positions(ctx)
+    await check_describe_graph_lists_the_nodes_in_a_frame(ctx)
+    await check_describe_graph_lists_what_feeds_a_node(ctx)
+    await check_describe_graph_summarises_the_graph(ctx)
+
+
+async def check_describe_graph_lists_the_nodes_in_a_frame(ctx: Ctx) -> None:
+    """describe_graph(frame=) lists the nodes whose centre lies in the frame's rectangle, a node in two overlapping frames
+    in each, and finds a title in another case too. An unknown title is refused, naming the frames (ROADMAP item 129).
+    add_frame draws Arches around a and b and Pillars around b and c, in a row far below the chain; d lies in neither."""
+    c, G = ctx.c, ctx.G
+    t = text(
+        await c(
+            'apply_edits',
+            {
+                'ops': [
+                    {'op': 'add', 'definition': 'blur', 'ref': ref, 'position': [x, 3000]}
+                    for ref, x in (('a', 0), ('b', 300), ('c', 600), ('d', 1200))
+                ],
+                **G,
+            },
+        )
+    )
+    added = refs(t)
+    try:
+        await c('add_frame', {'node_ids': [added['a'], added['b']], 'title': 'Arches', **G})
+        await c('add_frame', {'node_ids': [added['b'], added['c']], 'title': 'Pillars', **G})
+        t = text(await c('describe_graph', {'frame': 'Arches', **G}))
+        check(
+            'describe_graph',
+            'frame: the nodes whose centre it holds',
+            set(positions(t)) == {added['a'], added['b']} and "; frame 'Arches': 2 nodes" in t,
+            t,
+        )
+        t = text(await c('describe_graph', {'frame': 'pillars', **G}))
+        check(
+            'describe_graph',
+            'frame: a title in another case, a node in two overlapping frames listed in each',
+            set(positions(t)) == {added['b'], added['c']} and "; frame 'Pillars': 2 nodes" in t,
+            t,
+        )
+        r_ = await c('describe_graph', {'frame': 'Walls', **G})
+        check(
+            'describe_graph',
+            'frame: an unknown title is refused, naming the frames',
+            r_.is_error and "no frame titled 'Walls'; frames: " in text(r_) and "'Arches', 'Pillars'" in text(r_),
+            text(r_),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+        await delete_frames(c, 'Arches', 'Pillars')
+
+
+async def check_describe_graph_lists_what_feeds_a_node(ctx: Ctx) -> None:
+    """describe_graph(upstream_of=) lists the node, then the nodes feeding it, nearest first, and depth stops the walk
+    that many steps back. A branch fed by the chain, which doesn't feed the node, isn't listed, nor the output the node
+    feeds. A node the graph lacks is refused (ROADMAP item 130)."""
+    c, G, clouds, slope, lv = ctx.c, ctx.G, ctx.clouds, ctx.slope, ctx.lv
+    branch = added_id(
+        text(
+            await c(
+                'apply_edits',
+                {
+                    'ops': [
+                        {'op': 'add', 'definition': 'blur', 'ref': 'branch', 'position': [0, 400]},
+                        {'op': 'connect', 'from': slope, 'to': 'branch', 'input': 'input1'},
+                    ],
+                    **G,
+                },
+            )
+        )
+    )
+    try:
+        t = text(await c('describe_graph', {'upstream_of': lv, **G}))
+        check(
+            'describe_graph',
+            'upstream_of: the node, then what feeds it, nearest first',
+            list(positions(t)) == [lv, slope, clouds] and '; upstream of %s: 3 nodes, 2 steps back' % lv in t,
+            t,
+        )
+        t = text(await c('describe_graph', {'upstream_of': lv, 'depth': 1, **G}))
+        check(
+            'describe_graph',
+            'upstream_of: depth stops the walk that many steps back',
+            list(positions(t)) == [lv, slope] and '; upstream of %s: 2 nodes, 1 step back' % lv in t,
+            t,
+        )
+        r_ = await c('describe_graph', {'upstream_of': 'no_such_node', **G})
+        check(
+            'describe_graph',
+            'upstream_of: a node the graph lacks is refused',
+            r_.is_error and "node 'no_such_node' not found" in text(r_),
+            text(r_),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': branch}], **G})
 
 
 async def check_a_move_from_the_origin_shows_both_positions(ctx: Ctx) -> None:
@@ -178,3 +284,58 @@ async def check_a_move_from_the_origin_shows_both_positions(ctx: Ctx) -> None:
         )
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': node}], **G})
+
+
+async def check_describe_graph_summarises_the_graph(ctx: Ctx) -> None:
+    """describe_graph(summary=True) gives an overview instead of the nodes (ROADMAP item 128): the output, its own node
+    and the node feeding it; the node types, the two library graphs among them; each frame's node count by the rule
+    frame= follows, and the nodes in none; the library graphs instanced, from Designer's library; the package's function
+    graphs, none here; and a blur added beside the chain, which feeds nothing. add_frame draws Source around clouds and
+    slope, and Filter around levels; the output and the blur lie in neither."""
+    c, G, clouds, slope, lv, out = ctx.c, ctx.G, ctx.clouds, ctx.slope, ctx.lv, ctx.out
+    lone = added_id(
+        text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'blur', 'position': [0, 3000]}], **G}))
+    )
+    try:
+        await c('add_frame', {'node_ids': [clouds, slope], 'title': 'Source', **G})
+        await c('add_frame', {'node_ids': [lv], 'title': 'Filter', **G})
+        t = text(await c('describe_graph', {'summary': True, **G}))
+        outputs = line_starting(t, 'outputs')
+        check(
+            'describe_graph',
+            'summary: the output, its own node and the node feeding it',
+            t.startswith('graph %s: 5 nodes\n' % TEST_GRAPH)
+            and re.fullmatch(r'outputs \(1\): \S+ \(node %s, usage [\w,]+\) <- %s' % (out, lv), outputs) is not None
+            and '@(' not in t,  # no node lines
+            t,
+        )
+        check(
+            'describe_graph',
+            'summary: the node types',
+            line_starting(t, 'node types')
+            == 'node types (5): 1 blur, 1 instance:clouds_2, 1 instance:slope_blur_grayscale_2, 1 levels, 1 output',
+            t,
+        )
+        frames = line_starting(t, 'frames')
+        check(
+            'describe_graph',
+            "summary: each frame's node count, and the nodes in none",
+            "'Source' 2 nodes" in frames and "'Filter' 1 node" in frames and frames.endswith('; in no frame: 2 nodes'),
+            frames,
+        )
+        check(
+            'describe_graph',
+            "summary: the library graphs instanced, from Designer's library",
+            line_starting(t, 'dependency graphs')
+            == "dependency graphs (2): clouds_2 x1 (Designer's library), slope_blur_grayscale_2 x1 (Designer's library)",
+            t,
+        )
+        check(
+            'describe_graph',
+            'summary: no function graph, and the node that feeds nothing',
+            'function graphs: none\nnodes feeding nothing (1): %s blur' % lone in t,
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': lone}], **G})
+        await delete_frames(c, 'Source', 'Filter')

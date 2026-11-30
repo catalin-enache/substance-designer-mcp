@@ -29,7 +29,7 @@ from .core import (
 from .describe import _package_uids, _unload_new_packages
 from .edits import _graph_node, _node, atomic_definition_ids
 from .functions import _function_graph
-from .layout import _nodes_bbox
+from .layout import _frame_area, _nodes_bbox
 from .screenshots import _PANEL_AREAS, _graph_view, _visible_dock
 
 
@@ -97,19 +97,8 @@ def _fit_area(
 ) -> tuple[float, float, float, float, str]:
     """(x, y, w, h) in graph units: a frame (by title), the nodes' bounding box, or rect."""
     if frame is not None:
-        from sd.api.sdgraphobjectframe import SDGraphObjectFrame
-
-        frames = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectFrame)]
-        found = [f for f in frames if f.getTitle() == frame] or [
-            f for f in frames if f.getTitle().lower() == str(frame).lower()
-        ]
-        if len(found) != 1:
-            raise RuntimeError(
-                '%s frame titled %r; frames: %s'
-                % ('more than one' if found else 'no', frame, ', '.join(repr(f.getTitle()) for f in frames) or 'none')
-            )
-        (x, y), (w, h) = _xy(found[0].getPosition()), _xy(found[0].getSize())
-        return x, y, w, h, 'frame %r' % found[0].getTitle()
+        x, y, w, h, title = _frame_area(g, frame)
+        return x, y, w, h, 'frame %r' % title
     if node_ids:
         nodes, (left, top, right, bottom) = _nodes_bbox(g, node_ids)
         return left, top, right - left, bottom - top, '%d node(s)' % len(nodes)

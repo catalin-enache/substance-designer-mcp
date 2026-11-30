@@ -107,6 +107,18 @@ def test_the_parent_item_facts_run_only_in_a_designer_the_self_test_started(was_
     assert bool(_common().skipped) == was_running
 
 
+@pytest.mark.parametrize('was_running', [True, False], ids=['the users Designer', 'one the self-test started'])
+def test_the_frame_drag_facts_run_only_in_a_designer_the_self_test_started(was_running: bool) -> None:
+    # REVIEW.md TST-1112: its script sends synthetic mouse events to the graph view
+    checks = fresh('editor_open_and_zoom.checks')
+    c = Designer('')
+    asyncio.run(
+        checks.check_a_frames_drag_moves_the_nodes_whose_centre_it_holds(SimpleNamespace(c=c, was_running=was_running))
+    )
+    assert bool(c.calls) != was_running, c.calls
+    assert bool(_common().skipped) == was_running
+
+
 def _measure_designer(calls: list[str], broken: str = '') -> FakeCall:
     """The answers of check_a_node_measured_right_after_the_one_feeding_it; `broken`: the setup call that fails."""
 

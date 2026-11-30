@@ -47,6 +47,7 @@ PARTS = (
     'batch',
     'sweep',
     'layout',
+    'describe_summary',
     'files',
 )
 

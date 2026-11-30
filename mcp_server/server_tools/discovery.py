@@ -13,6 +13,15 @@ from pydantic import Field
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
 from .functions import NO_PARAMETER, NODE_OR_FUNCTION
 
+NAMED_NODES = ('node_ids', 'node_id', 'parameter', 'function')  # describe_graph's ways of naming the nodes to list
+# its ways of choosing what to list that each refuse those and the others, checked in this order, and what each does
+WAYS_ALONE = {
+    'frame': 'lists the nodes in one frame',
+    'upstream_of': 'lists one node and the nodes feeding it',
+    'selected': "lists the nodes selected in Designer's editor",
+    'summary': 'gives an overview of the graph instead of its nodes',
+}
+
 
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def describe_graph(
@@ -61,30 +70,86 @@ def describe_graph(
         Field(
             description="Lists only the nodes selected in Designer's editor, as node_ids lists them, then names the "
             "frames, comments and pins selected too; a selected link isn't read. A graph given must be the one in the "
-            'editor. Not with node_ids, node_id, parameter or function. Opening another graph in the editor drops the '
-            'selection.'
+            'editor. Not with node_ids, node_id, parameter, function, frame, upstream_of or summary. Opening another '
+            'graph in the editor drops the selection.'
+        ),
+    ] = False,
+    frame: Annotated[
+        str | None,
+        Field(
+            description='Lists only the nodes whose centre lies in the frame with this title (exactly, else in any '
+            'case), as Designer moves them with the frame. A node in two overlapping frames is in each. A docked node '
+            "counts by its own centre: the API doesn't say which nodes are docked. Not with node_ids, node_id, "
+            'parameter, function, upstream_of, selected or summary.'
+        ),
+    ] = None,
+    upstream_of: Annotated[
+        str | None,
+        Field(
+            description='Lists only this node, then the nodes feeding it, directly or through others, nearest first, '
+            'so that limit keeps the nearest. Not with node_ids, node_id, parameter, function, frame, selected or '
+            'summary.'
+        ),
+    ] = None,
+    depth: Annotated[
+        int | None,
+        Field(ge=1, description='With upstream_of, how many steps back it goes (default: every step).'),
+    ] = None,
+    summary: Annotated[
+        bool,
+        Field(
+            description="Gives an overview instead of the nodes, a line each: each output's identifier, node and usages, "
+            "and the node feeding it; the count of each node type; each frame's node count, as frame lists them, and "
+            "the nodes in none; the graphs instanced and their package; the package's function graphs, naming those "
+            "no node's function calls, directly or through others; and the nodes feeding nothing, output nodes left "
+            "out, up to limit. A function graph named so may still be used by a function on the graph's own "
+            "parameter, which isn't read. Not with node_ids, node_id, parameter, function, include_params, frame, "
+            'upstream_of or selected.'
         ),
     ] = False,
 ) -> str:
-    """List a graph's nodes: id, type (atomic name or instance:<library graph>), position,
-    an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`); and, but
-    focused on node_ids, its package's function graphs, each with its inputs and its output's type. With node_id or function, it lists a
+    """List a graph's nodes: id, type (atomic name, instance:<library graph>, bitmap:<image> or svg:<image>), position,
+    an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`); and, for a
+    whole graph, its package's function graphs, each with its inputs and its output's type. With node_id or function, it lists a
     function's nodes instead, in the same form, each with its constant and its output's types, and the output node. A
     node's function also says each input value (#name) it reads and what feeds it, so that one left reading another
-    type, or nothing, shows. With selected, it lists the nodes the user selected in the editor, or says none is."""
-    if selected and (node_ids or node_id or parameter or function):
-        raise ToolError(
-            "selected lists the nodes selected in Designer's editor, so it takes no node_ids, node_id, parameter or "
-            'function.'
-        )
+    type, or nothing, shows. With selected, it lists the nodes the user selected in the editor, or says none is.
+    With frame, it lists the nodes in that frame, and its first line names the frame and their count.
+    With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
+    back the walk went. With summary, it gives the graph's overview instead of its nodes."""
+    given: dict[str, object] = {
+        'node_ids': node_ids,
+        'node_id': node_id,
+        'parameter': parameter,
+        'function': function,
+        'include_params': include_params,
+        'frame': frame,
+        'upstream_of': upstream_of,
+        'selected': selected,
+        'summary': summary,
+    }
+    for way, does in WAYS_ALONE.items():
+        also = ['include_params'] if way == 'summary' else []  # the summary lists no node's parameters
+        refused = [*NAMED_NODES, *also, *(other for other in WAYS_ALONE if other != way)]
+        if given[way] and any(given[name] for name in refused):
+            raise ToolError('%s %s, so it takes no %s or %s.' % (way, does, ', '.join(refused[:-1]), refused[-1]))
+    if depth is not None and not upstream_of:
+        # upstream_of is refused with another way, so the message also offers leaving depth out (REVIEW.md SRV-289)
+        raise ToolError('depth counts the steps back from upstream_of: give upstream_of, or leave depth out.')
     if node_id and function:
         raise ToolError(NODE_OR_FUNCTION + ', not both.')
     if parameter and function:
         raise ToolError(NO_PARAMETER)
     if parameter and not node_id:
         raise ToolError("parameter is a node's: give node_id too.")
-    if selected:
+    if summary:
+        call = 'describe_summary(%r, %d)' % (graph, limit)
+    elif selected:
         call = 'describe_selected(%r, %r, %d)' % (graph, include_params, limit)
+    elif frame:
+        call = 'describe_frame(%r, %r, %r, %d)' % (graph, frame, include_params, limit)
+    elif upstream_of:
+        call = 'describe_upstream(%r, %r, %r, %r, %d)' % (graph, upstream_of, depth, include_params, limit)
     elif node_id or function:
         call = 'describe_function(%r, %r, %r, %r, %r, %d)' % (
             graph,

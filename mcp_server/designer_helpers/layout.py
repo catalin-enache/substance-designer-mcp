@@ -3,13 +3,12 @@
 from .core import (
     SDGraph,
     SDNode,
-    SDPropertyCategory,
     SDSBSCompGraph,
     Sequence,
     _definition_id,
+    _feeding,
     _graph_to_edit,
     _nodes,
-    _other_end,
     _position,
     _xy,
 )
@@ -35,13 +34,9 @@ def _links(g: SDSBSCompGraph, nodes: list[SDNode]) -> set[tuple[str, str]]:
     ids = {n.getIdentifier() for n in nodes}
     pairs = set()
     for n in nodes:
-        for prop in n.getProperties(SDPropertyCategory.Input):
-            if not prop.isConnectable():
-                continue
-            for c in n.getPropertyConnections(prop):
-                other, _ = _other_end(c)
-                if other.getIdentifier() in ids:
-                    pairs.add((other.getIdentifier(), n.getIdentifier()))
+        for other in _feeding(n):
+            if other.getIdentifier() in ids:
+                pairs.add((other.getIdentifier(), n.getIdentifier()))
     return pairs
 
 
@@ -167,6 +162,39 @@ def add_comment(
             comment.setPosition(float2(*xy))
     comment.setDescription(text)
     print('comment added' + (' on node %s' % node_id if node_id else ''))
+
+
+_Rect = tuple[float, float, float, float]  # a frame's rectangle in graph units: x, y of its top-left corner, w, h
+
+
+def _frame_rects(g: SDGraph) -> list[tuple[str, _Rect]]:
+    """The frames of `g`, in its order: each one's title and rectangle."""
+    from sd.api.sdgraphobjectframe import SDGraphObjectFrame
+
+    frames = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectFrame)]
+    return [(f.getTitle(), (*_xy(f.getPosition()), *_xy(f.getSize()))) for f in frames]
+
+
+def _inside(centre: tuple[float, float], rect: _Rect) -> bool:
+    """Whether a node's centre lies in a frame's rectangle, edges included: the frame then holds the node (describe.py's
+    docstring)."""
+    (cx, cy), (x, y, w, h) = centre, rect
+    return x <= cx <= x + w and y <= cy <= y + h
+
+
+def _frame_area(g: SDGraph, title: str) -> tuple[float, float, float, float, str]:
+    """The frame of `g` titled `title`: its rectangle (x, y, w, h) in graph units, then its own title. The title matches
+    exactly, else in any case. None or several matching are refused, naming the graph's frames. open_graph(frame=) and
+    describe_graph(frame=) find a frame so."""
+    frames = _frame_rects(g)
+    found = [f for f in frames if f[0] == title] or [f for f in frames if f[0].lower() == title.lower()]
+    if len(found) != 1:
+        raise RuntimeError(
+            '%s frame titled %r; frames: %s'
+            % ('more than one' if found else 'no', title, ', '.join(repr(t) for t, _ in frames) or 'none')
+        )
+    found_title, rect = found[0]
+    return (*rect, found_title)
 
 
 def graph_objects_summary(g: SDSBSCompGraph) -> tuple[list[str], int]:

@@ -28,7 +28,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Start:** `designer_status`; `quit_designer` (the rules).
 - **Find and understand nodes:** `search_nodes`, then `describe_node` for connector ids, parameter types, **enum
   values**, library slider ranges. Never guess ids or enum numbers; pick values inside the slider range.
-- **Inspect a graph:** `describe_graph`, `list_graph_inputs`.
+- **Inspect a graph:** `describe_graph`, `list_graph_inputs`. On a big graph, `describe_graph(summary=True)` first,
+  then `frame=` or `upstream_of=` for the part you need.
 - **Safety net:** `undo_edits`, `snapshot_graph`, `list_snapshots`, `diff_graph` (the rules).
 - **Look:** `preview_node` (any node, even one feeding no output), `screenshot_designer` (what the user sees),
   `open_graph` (open the graph first, so the user and screenshots see it). A material on a mesh, in Designer's own

@@ -1,10 +1,22 @@
-"""describe_graph (a graph; a function's nodes: describe_functions.py), describe_node (library graphs, slider ranges,
-function nodes) and node textures (previews, pixels)."""
+"""describe_graph (a graph; a function's nodes: describe_functions.py; a graph's overview: describe_summary.py),
+describe_node (library graphs, slider ranges, function nodes) and node textures (previews, pixels).
+
+describe_graph(frame=) follows Adobe's rule for what a frame holds: a node is inside when its centre lies in the
+frame's rectangle (Adobe's Frame page,
+https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/graph-view/graph-items/frame). The API
+gives no frame's nodes and no node's frame. Designer's own drag of a frame moves those nodes, a node in its title bar
+and a Dot too. A node in two overlapping frames moves with each, so it is listed in each. The drag follows the rule 2
+graph units inside and outside each edge ("designer facts",
+editor_open_and_zoom.check_a_frames_drag_moves_the_nodes_whose_centre_it_holds). Probes found it differing from the
+rule only within one graph unit of the right and top edges (frame_drag_facts.py's docstring). Adobe's page counts a
+chain of docked nodes by the host of the last docked node. The API doesn't say which nodes are docked, so a docked node
+counts by its own centre."""
 
 from .core import (
     _APP,
     _MORE_HINT,
     _PM,
+    _RAISE_LIMIT,
     APIException,
     Callable,
     SDApplicationPath,
@@ -22,6 +34,7 @@ from .core import (
     _annotation_text,
     _current_graph,
     _default_output,
+    _feeding,
     _focused,
     _function_definitions,
     _FunctionDefinition,
@@ -37,6 +50,7 @@ from .core import (
     _type_ids,
     _ui,
     _usage_names,
+    _xy,
     cast,
     find_graph,
     fmt,
@@ -47,8 +61,9 @@ from .core import (
 )
 from .describe_functions import _function_graphs_line
 from .edits import _node, atomic_definition_ids
+from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output
-from .layout import graph_objects_summary
+from .layout import _frame_area, _inside, graph_objects_summary
 
 
 def _output_tags_text(node: SDNode) -> str:
@@ -69,40 +84,47 @@ def _output_tags_text(node: SDNode) -> str:
 KEYS_SHOWN = 16  # the most keys a whole graph's listing shows of a parameter; node_ids, set's result and fmt give all
 
 
-def describe_graph(
-    identifier: str | SDSBSCompGraph | None = None,
-    node_ids: list[str] | None = None,
-    include_params: bool = False,
-    limit: int = 400,
-    hint: str = _MORE_HINT,
-) -> None:
-    """Lists a graph's nodes, and its package's function graphs (a function's nodes: describe_function). `hint` is
-    what the line past `limit` says to do."""
+def _print_size(g: SDSBSCompGraph) -> None:
+    """The line of describe_graph and its summary giving the graph's $outputsize, unless it can't be read."""
     from sd.api.sdvalueint2 import SDValueInt2
 
-    g = find_graph(identifier)
-    nodes = _nodes(g)
-    print('graph %s: %d nodes' % (g.getIdentifier(), len(nodes)))
     try:
         # a None fails into the except below
         size = cast(SDValueInt2 | None, g.getInputPropertyValueFromId('$outputsize')).get()  # type: ignore[union-attr]
         print('$outputsize (log2): %d x %d' % (size.x, size.y))
     except (Exception, APIException):
         pass
+
+
+def describe_graph(
+    identifier: str | SDSBSCompGraph | None = None,
+    node_ids: list[str] | None = None,
+    include_params: bool = False,
+    limit: int = 400,
+    hint: str = _MORE_HINT,
+    part: tuple[str, list[SDNode]] | None = None,
+) -> None:
+    """Lists a graph's nodes, and its package's function graphs (a function's nodes: describe_function). `hint` is
+    what the line past `limit` says to do. `part`, what describe_frame and describe_upstream chose, lists those nodes
+    instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes")."""
+    g = find_graph(identifier)
+    nodes = _nodes(g)
+    print('graph %s: %d nodes' % (g.getIdentifier(), len(nodes)) + ('; ' + part[0] if part else ''))
+    _print_size(g)
     try:
         frames, comments = graph_objects_summary(g)
         if frames or comments:
             print('frames: %s | comments: %d' % (', '.join(repr(f) for f in frames) or '-', comments))
     except (Exception, APIException):
         pass
-    if not node_ids:  # focused on node_ids, a description leaves them out (REVIEW.md HLP-242)
+    if not (node_ids or part):  # focused on some nodes, a description leaves them out (REVIEW.md HLP-242)
         try:
             listed = _function_graphs_line(g.getPackage())
         except (Exception, APIException) as e:  # said, as a package with none says nothing
             listed = 'function graphs of the package: not read (%s)' % e
         if listed:
             print(listed)
-    nodes = _focused(nodes, node_ids)
+    nodes = part[1] if part else _focused(nodes, node_ids)
     for n in nodes[:limit]:
         line = _node_head(n)
         if node_kind(n) == 'output':
@@ -135,7 +157,7 @@ def describe_graph(
                 default: Shown
                 if isinstance(value, SDValueArray):
                     # keys have no default (None, measured): a new node has none. A long list shows as its count in a
-                    # whole graph's listing; focused on its node, every key
+                    # listing of the graph, a frame or a walk; focused on its node by node_ids, every key
                     count = value.getSize()
                     cur, default = fmt(value) if count <= KEYS_SHOWN or node_ids else '<%d keys>' % count, ()
                 else:
@@ -177,16 +199,59 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
     for label, kind in (('comment', SDGraphObjectComment), ('pin', SDGraphObjectPin)):
         count = sum(isinstance(o, kind) for o in objects)
         if count:
-            named.append('%d %s%s' % (count, label, 's' if count > 1 else ''))
+            named.append(_counted(count, label))
     if not node_ids:  # describe_graph lists every node for no node_ids
         if named:
             print('graph %s: no node selected in the editor, only %s' % (g.getIdentifier(), ', '.join(named)))
         else:
             print('graph %s: nothing selected in the editor' % g.getIdentifier())
         return
-    describe_graph(g, node_ids, include_params, limit, hint='raise limit')  # selected refuses node_ids (HLP-254)
+    describe_graph(g, node_ids, include_params, limit, hint=_RAISE_LIMIT)
     if named:
         print('also selected: ' + ', '.join(named))
+
+
+def describe_frame(identifier: str | None, title: str, include_params: bool = False, limit: int = 400) -> None:
+    """describe_graph(frame=...): the nodes whose centre lies in the frame titled `title`, edges included, in the
+    graph's order. The frame is found as _frame_area finds it. Why the centre: the module's docstring."""
+    g = find_graph(identifier)
+    x, y, w, h, found = _frame_area(g, title)
+    inside = [n for n in _nodes(g) if _inside(_xy(n.getPosition()), (x, y, w, h))]
+    part = 'frame %r: %s' % (found, _counted(len(inside), 'node'))
+    describe_graph(g, None, include_params, limit, hint=_RAISE_LIMIT, part=(part, inside))
+
+
+def _upstream(start: SDNode, depth: int | None) -> tuple[list[SDNode], int]:
+    """`start`, then the nodes feeding it, directly or through others, nearest first: a breadth-first walk of the input
+    connections, `depth` steps back at most (None: every step). A node reached by several paths comes once, at its
+    nearest step. Also gives how many steps back the walk went."""
+    steps = {start.getIdentifier(): 0}
+    walked = [start]
+    for n in walked:  # walked grows as the walk finds nodes: it is the walk's queue
+        back = steps[n.getIdentifier()]
+        if depth is not None and back >= depth:
+            break  # nearest first: every node left is at least as far back
+        for other in _feeding(n):
+            other_id = other.getIdentifier()
+            if other_id not in steps:
+                steps[other_id] = back + 1
+                walked.append(other)
+    return walked, steps[walked[-1].getIdentifier()]
+
+
+def describe_upstream(
+    identifier: str | None, node_id: str, depth: int | None = None, include_params: bool = False, limit: int = 400
+) -> None:
+    """describe_graph(upstream_of=...): the node `node_id`, then the nodes feeding it (_upstream), so that `limit`
+    keeps the nearest. A node the graph lacks is refused."""
+    g = find_graph(identifier)
+    nodes, steps = _upstream(_node(g, node_id), depth)
+    part = 'upstream of %s: %s, %s back' % (
+        nodes[0].getIdentifier(),
+        _counted(len(nodes), 'node'),
+        _counted(steps, 'step'),
+    )
+    describe_graph(g, None, include_params, limit, hint=_RAISE_LIMIT, part=(part, nodes))
 
 
 def _library_path(name: str) -> tuple[str, str]:

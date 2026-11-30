@@ -648,8 +648,8 @@ def import_bitmap(
         else ''
     )
     print(
-        'added %s bitmap @(%d,%d), size %s (log2 of each side, rounded up: the image is stretched to it%s; set '
-        '$outputsize to change)' % (node.getIdentifier(), position[0], position[1], fmt(size), largest)
+        'added %s %s @(%d,%d), size %s (log2 of each side, rounded up: the image is stretched to it%s; set '
+        '$outputsize to change)' % (node.getIdentifier(), node_kind(node), position[0], position[1], fmt(size), largest)
     )
     print('outputs:', [p.getId() for p in node.getProperties(SDPropertyCategory.Output)])
     return node.getIdentifier()

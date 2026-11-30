@@ -1,6 +1,6 @@
 """The editor: open_graph's targets and zoom, screenshot_designer('graph') with crops, describe_graph's reading of the
-editor's selection, the Parameters panel as setSelected selects and a package is unloaded, and parentItem() on the graph
-view's items."""
+editor's selection, the Parameters panel as setSelected selects and a package is unloaded, parentItem() on the graph
+view's items, and the nodes a frame's drag moves."""
 
 import asyncio
 import re
@@ -24,7 +24,7 @@ from test_all_tools.common import (
 
 async def run(ctx: Ctx) -> None:
     """open_graph targets and zoom, the graph screenshot with crops, and describe_graph of the editor's selection, with
-    the Designer facts of the Parameters panel, parentItem and the selection getters."""
+    the Designer facts of the Parameters panel, parentItem, the selection getters and a frame's drag."""
     c, G, clouds, slope = ctx.c, ctx.G, ctx.clouds, ctx.slope
     # --- editor + screenshots
     t = text(await c('open_graph', {'graph': TEST_GRAPH, 'node_id': slope}))
@@ -156,10 +156,11 @@ async def run(ctx: Ctx) -> None:
     check('screenshot_designer', 'error on a bad crop', r_.is_error and 'left < right' in text(r_), text(r_))
     await check_describe_graph_lists_the_editors_selection(ctx)
     await check_describe_graph_refuses_a_function_graph_in_front(ctx)
-    # these three last: each leaves no graph in the editor
+    # these four last: each leaves no graph in the editor
     await check_set_selected_leaves_the_parameters_panel_alone(ctx)
     await check_parent_item_hands_a_scene_item_to_python(ctx)
     await check_what_the_selection_getters_give(ctx)
+    await check_a_frames_drag_moves_the_nodes_whose_centre_it_holds(ctx)
 
 
 async def check_describe_graph_lists_the_editors_selection(ctx: Ctx) -> None:
@@ -367,3 +368,31 @@ async def check_what_the_selection_getters_give(ctx: Ctx) -> None:
         r_.is_error and "No graph is open in Designer's editor, so nothing is selected there." in text(r_),
         text(r_),
     )
+
+
+async def check_a_frames_drag_moves_the_nodes_whose_centre_it_holds(ctx: Ctx) -> None:
+    """Designer's own drag of a frame by its title bar moves the nodes whose centre lies in the frame's rectangle, a Dot
+    too, and a node in two overlapping frames with each: Adobe's rule for what a frame holds (its Frame page), which
+    describe_graph(frame=) follows (designer_helpers/describe.py's docstring). Measured in a package of the script's
+    own, with nodes 2 graph units inside and outside each edge (frame_drag_facts.py, whose docstring gives the edges at
+    a unit's precision). Skipped in the user's Designer, as the parent-item check is: its script drives the graph view
+    with synthetic mouse events (GUIDE.md, Designer UI)."""
+    c = ctx.c
+    if ctx.was_running:
+        skip(
+            'designer facts',
+            "a frame's drag moves the nodes whose centre it holds",
+            "a frame is never dragged in the user's Designer: the drag runs only in Designers the self-test started",
+        )
+        return
+    t = text(await designer_script(c, 'editor_open_and_zoom/frame_drag_facts', graph=TEST_GRAPH))
+    expect(
+        t,
+        "a frame's drag moves the nodes whose centre it holds, a Dot too, and a node in two frames with each",
+        {
+            'A dragged': 'frame moved=True, nodes moved: both, dot inside, inside bottom, inside left, inside right, '
+            'inside top',
+            'B dragged': 'frame moved=True, nodes moved: both',
+        },
+    )
+    _panel_left(t, 'frame_drag_facts.py')
