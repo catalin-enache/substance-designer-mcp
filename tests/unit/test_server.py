@@ -1,6 +1,7 @@
 """The server starts without Designer, and the docs list every tool it serves."""
 
 import asyncio
+import functools
 import inspect
 import json
 import os
@@ -194,9 +195,10 @@ def test_screenshots_never_grab_the_screen() -> None:
     assert 'grabWindow' not in designer_helpers.source() and 'grabWindow' not in server_source()
 
 
+@functools.cache  # read by the test of each direction
 def _selftest_calls() -> dict[str, set[str]]:
-    """{tool: set of argument names} for every c('tool', {...}) call in the live self-test;
-    **G counts as 'graph'."""
+    """{tool: set of argument names} for every c('tool', {...}) and ctx.c('tool', {...}) call in the live self-test,
+    from the keys written in its dict; G, ctx.G and any **spread count as 'graph'."""
     import ast
 
     calls: dict[str, set[str]] = {}
@@ -204,12 +206,12 @@ def _selftest_calls() -> dict[str, set[str]]:
     for node in nodes:
         if (
             isinstance(node, ast.Call)
-            and getattr(node.func, 'id', None) == 'c'
             and node.args
             and isinstance(node.args[0], ast.Constant)
+            and ast.unparse(node.func) in ('c', 'ctx.c')
         ):
             names = calls.setdefault(cast(str, node.args[0].value), set())
-            if len(node.args) > 1 and getattr(node.args[1], 'id', None) == 'G':  # c('tool', G)
+            if len(node.args) > 1 and ast.unparse(node.args[1]) in ('G', 'ctx.G'):
                 names.add('graph')
             if len(node.args) > 1 and isinstance(node.args[1], ast.Dict):
                 for key in node.args[1].keys:
@@ -227,6 +229,22 @@ def test_every_tool_parameter_is_exercised_live() -> None:
         '%s(%s)' % (tool, p) for tool, params in SCHEMAS.items() for p in params if p not in calls.get(tool, set())
     )
     assert not missing, 'parameters never passed by tests/test_all_tools/: %s' % missing
+
+
+def test_every_argument_passed_live_is_a_parameter() -> None:
+    # the reverse: a tool refuses an argument it doesn't have (ROADMAP item 132). This reads only the keys written in
+    # the dict of a c() or ctx.c() call that names its tool as a string (_selftest_calls). Any other argument shows
+    # only in the live run's refusal: one in a call naming its tool by a variable, one held in a name or built by a
+    # call, and one sent through another function (s.call_tool, prepared_call). A key that isn't written as a string
+    # shows as '?', and fails this too
+    _tools()
+    unknown = sorted(
+        '%s(%s)' % (tool, key)
+        for tool, keys in _selftest_calls().items()
+        for key in keys
+        if key not in SCHEMAS.get(tool, set())
+    )
+    assert not unknown, 'arguments tests/test_all_tools/ passes that no parameter takes: %s' % unknown
 
 
 def _dispatched_ops() -> dict[str, set[str]]:
@@ -879,4 +897,68 @@ def test_describe_graph_refuses_a_depth_below_1_before_designer(sent: list[str])
     # the schema refuses it, naming the parameter and its minimum, which the agent sees in the schema too
     with pytest.raises(server.ToolError, match=r'validation error(.|\n)*depth(.|\n)*greater than or equal to 1'):
         asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', 'upstream_of': '12', 'depth': 0}))
+    assert sent == []
+
+
+# A key no parameter of any tool is close to
+NO_SUCH_KEY = 'xyzzy'
+
+
+@pytest.mark.parametrize('tool', sorted(HINTS))
+def test_an_argument_a_tool_doesnt_have_is_refused_before_designer(
+    monkeypatch: pytest.MonkeyPatch, sent: list[str], tool: str
+) -> None:
+    """The arguments' validation used to drop a key no parameter has, so a misspelled option was never given and the
+    call ran without it (ROADMAP item 132). The refusal names the tool's parameters, as its schema lists them. It
+    comes before the guide gate, here unread, which keeps any gated tool from running if the refusal failed. The two
+    ungated tools stay harmless: get_guide returns the guide and sets this session's flags, which monkeypatch puts back,
+    and cancel_designer_job's request goes to the fake _control below."""
+    monkeypatch.setitem(server._session, 'guide_read', False)
+    monkeypatch.setitem(server._session, 'scripting_read', False)
+
+    def control(cmd: str, wait: float, port: int | None = None) -> str:  # cancel_designer_job's, never gated
+        sent.append(cmd)
+        return ''
+
+    patch_server(monkeypatch, '_control', control)
+    _tools()
+    with pytest.raises(server.ToolError) as raised:
+        asyncio.run(server.server.call_tool(tool, {NO_SUCH_KEY: 1}))
+    assert str(raised.value) == (
+        'Error executing tool %s: no parameter %r: nothing was sent to Designer. Its parameters: %s.'
+        % (tool, NO_SUCH_KEY, ', '.join(PROPERTIES[tool]) or 'none')
+    )
+    assert sent == []
+
+
+def test_a_misspelled_argument_is_refused_with_its_close_match(sent: list[str]) -> None:
+    _tools()
+    with pytest.raises(server.ToolError) as raised:
+        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', 'sumary': True}))
+    assert str(raised.value) == (
+        "Error executing tool describe_graph: no parameter 'sumary' (did you mean 'summary'?): nothing was sent to "
+        'Designer. Its parameters: %s.' % ', '.join(PROPERTIES['describe_graph'])
+    )
+    assert sent == []
+
+
+def test_several_arguments_a_tool_doesnt_have_are_named_together(sent: list[str]) -> None:
+    # one refusal for them all, in the call's order, rather than one round trip each
+    _tools()
+    arguments: dict[str, Json] = {'sumary': True, 'graph': 'g', NO_SUCH_KEY: 1, 'nodeid': 'n'}
+    with pytest.raises(server.ToolError) as raised:
+        asyncio.run(server.server.call_tool('describe_graph', arguments))
+    assert str(raised.value) == (
+        "Error executing tool describe_graph: no parameters 'sumary' (did you mean 'summary'?), %r and 'nodeid' (did "
+        "you mean 'node_id'?): nothing was sent to Designer. Its parameters: %s."
+        % (NO_SUCH_KEY, ', '.join(PROPERTIES['describe_graph']))
+    )
+    assert sent == []
+
+
+def test_an_unknown_tool_keeps_the_sdks_error(sent: list[str]) -> None:
+    # the check of the arguments knows only the tools _tool() registered, and leaves any other name to the SDK
+    with pytest.raises(server.ToolError) as raised:
+        asyncio.run(server.server.call_tool('no_such_tool', {NO_SUCH_KEY: 1}))
+    assert str(raised.value) == 'Unknown tool: no_such_tool'
     assert sent == []

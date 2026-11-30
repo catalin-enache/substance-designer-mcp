@@ -1,6 +1,7 @@
 """What the tools share: configuration, the MCP server and its tool decorator (with the
 gate on the guide), the bridge to the plugin inside Designer, and the helpers' calls."""
 
+import difflib
 import functools
 import hashlib
 import hmac
@@ -18,9 +19,9 @@ from collections.abc import Callable
 from textwrap import dedent
 from typing import Annotated, Literal, NamedTuple, ParamSpec, TypeVar
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import BeforeValidator, Field, JsonValue, WithJsonSchema
 
 PORT = int(os.environ.get('SD_BRIDGE_PORT', '9877'))
@@ -164,7 +165,42 @@ def _designer_running() -> bool:
     return _pgrep().returncode == 0
 
 
-server = MCPServer(name='substance-designer', instructions=INSTRUCTIONS)
+class _Server(MCPServer[object]):
+    """The MCP server. It refuses a call that gives an argument its tool doesn't have, before the guide gate and before
+    the tool runs. The refusal, in the SDK's form for a tool's error, names each such argument, with its close match
+    among the tool's parameters when there is one. Then it lists the tool's parameters. A name `_tool()` didn't
+    register goes on to the SDK, which refuses an unknown tool.
+
+    Without this, the SDK's validation of the arguments drops a key no parameter has: a misspelled option was never
+    given, and the call ran without it (ROADMAP item 132). The lifespan result and the context are typed `object`: the
+    server has no lifespan of its own, and the context only passes through."""
+
+    def __init__(self, name: str, instructions: str) -> None:
+        super().__init__(name=name, instructions=instructions)
+        self.parameters: dict[str, list[str]] = {}  # each tool's parameters in order, as _tool() registers the tool
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Json], context: Context[object, object] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        known = self.parameters.get(name)
+        if known is not None and (unknown := [key for key in arguments if key not in known]):
+            named = []
+            for key in unknown:
+                close = difflib.get_close_matches(key, known, n=1)
+                named.append('%r (did you mean %r?)' % (key, close[0]) if close else repr(key))
+            said = (
+                'parameter ' + named[0]
+                if len(named) == 1
+                else 'parameters %s and %s' % (', '.join(named[:-1]), named[-1])
+            )
+            raise ToolError(
+                'Error executing tool %s: no %s: nothing was sent to Designer. Its parameters: %s.'
+                % (name, said, ', '.join(known) or 'none')
+            )
+        return await super().call_tool(name, arguments, context)
+
+
+server = _Server(name='substance-designer', instructions=INSTRUCTIONS)
 _session: dict[str, bool] = {
     'guide_read': False,
     'scripting_read': False,
@@ -258,7 +294,8 @@ def _tool(
     Designer first. `gated=False` for a tool that must always work. `finite`: a number that isn't (JSON's 1e999,
     Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is, since written
     into a helper call with %r it comes out as a name Designer doesn't know (REVIEW.md SRV-119); False for a tool that
-    sends its values as JSON.
+    sends its values as JSON. It also records the tool's parameters in `server.parameters`, by which the server
+    refuses an argument the tool doesn't have (`_Server`).
 
     `read_only`, `destructive`, `idempotent` and `open_world` are the tool's four MCP hints:
 
@@ -287,6 +324,7 @@ def _tool(
 
     def decorate(fn: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(fn)
+        server.parameters[fn.__name__] = list(signature.parameters)
 
         @functools.wraps(fn)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:

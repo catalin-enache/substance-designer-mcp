@@ -178,6 +178,7 @@ async def run(ctx: Ctx) -> None:
     # --- MCP resource and the fallback command-line client
     await check_the_resource_serves_the_guide(ctx)
     await check_the_guide_gates_the_tools(ctx)
+    await check_an_argument_a_tool_doesnt_have_is_refused(ctx)
     r = sd_run('--status')
     check('sd_run.py', '--status', r.returncode == 0 and PLUGIN in r.stdout, r.stdout + r.stderr)
     r = sd_run('-c', 'print(6 * 7)')
@@ -372,6 +373,26 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
         check(G_, 'code runs once it is read, and the refused code never ran', 'ran 0' in t, t)
         t = text(await s.call_tool('execute_designer_code', {'code': 'raise ValueError("boom")'}))
         check(G_, "a failing script's error reaches the agent", 'boom' in t, t)
+
+
+async def check_an_argument_a_tool_doesnt_have_is_refused(ctx: Ctx) -> None:
+    """A misspelled option is refused with its close match and the tool's parameters, as its schema lists them
+    (ROADMAP item 132). The arguments' validation used to drop it, and the call ran without it. Sent through the
+    session, not c(): the unit tests check that every key written in the dict of a c() or ctx.c() call that names its
+    tool as a string is a parameter."""
+    listed = next(t for t in (await ctx.s.list_tools()).tools if t.name == 'describe_graph')
+    parameters = ', '.join((listed.input_schema or {}).get('properties', {}))
+    res = await ctx.s.call_tool('describe_graph', {'sumary': True})
+    says = (
+        "Error executing tool describe_graph: no parameter 'sumary' (did you mean 'summary'?): nothing was sent to "
+        'Designer. Its parameters: %s.' % parameters
+    )
+    check(
+        'tool arguments',
+        'a misspelled option is refused, naming the parameters',
+        res.is_error and text(res) == says,
+        text(res),
+    )
 
 
 async def check_bridge_security(ctx: Ctx) -> None:

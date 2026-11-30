@@ -2,7 +2,9 @@
 4,096 characters) that point to get_guide(), which returns the core of mcp_server/GUIDE.md; get_guide('scripting') the rest. AGENTS.md holds what
 contributors need; each file has its own size limit."""
 
+import asyncio
 import functools
+import json
 import os
 import posixpath
 import re
@@ -28,6 +30,7 @@ from docs_text import (
     without_code,
 )
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult
 from test_server import CLAUDE_CODE_LIMIT, _described, _tools
 
 from conftest import ROOT, fake_bridge, patch_server, server
@@ -207,9 +210,17 @@ def test_the_resource_serves_the_guide_file() -> None:
 
 
 def test_guide_fits_in_one_tool_result() -> None:
-    # Claude Code's default limit for one MCP tool result is 25,000 tokens; stay well below
-    _, scripting = _parts()
-    assert len(scripting) < 60000
+    # Past 50,000 characters, Claude Code saves a tool's result to a file and gives the agent its path instead of the
+    # text (its docs, https://code.claude.com/docs/en/mcp.md, "MCP output limits and warnings"). Agents are told to read
+    # the whole scripting part before writing code, so whoever grows it past the bound trims it, or moves detail out of
+    # it. The bound measures the SDK's structured content, {"result": ...} in JSON, longer than its text block, as JSON
+    # escapes each newline. On 2026-11-30, get_guide('scripting') reached an agent in Claude Code inline, as that JSON
+    # alone, about 47,900 characters, with no text block and no file path. Both together, about 95,000, would have gone
+    # to a file, so Claude Code counts the copy it delivers. ensure_ascii=False counts it as JavaScript's JSON.stringify
+    # does, which Claude Code runs on
+    result = asyncio.run(server.server.call_tool('get_guide', {'part': 'scripting'}))
+    assert isinstance(result, CallToolResult) and result.structured_content
+    assert len(json.dumps(result.structured_content, ensure_ascii=False)) < 50000
 
 
 def test_the_core_of_the_guide_stays_within_its_budget() -> None:
