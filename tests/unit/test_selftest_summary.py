@@ -1,6 +1,7 @@
 """The live self-test's summary (REVIEW.md TST-1): a tool counts as covered only when it had a
 check that ran; one whose checks were all skipped is listed, not counted."""
 
+import ast
 import asyncio
 import importlib
 import os
@@ -133,6 +134,109 @@ def test_a_category_that_raises_fails_and_the_next_one_still_runs(
     )
     assert ran == ['params'] and selftest.results['self-test'].count(False) == 1
     assert set(selftest.times) == {'facts', 'params'}
+
+
+def test_a_refused_set_up_is_one_failed_check_named_after_its_check(capsys: pytest.CaptureFixture[str]) -> None:
+    # REVIEW.md TST-1139, TST-1145: a check threw its set-up set_function's result away, so a refusal showed later as
+    # another failure, its text lost, or the check passed on a function an earlier check left
+    common = fresh('common')
+
+    def check_x(result: SimpleNamespace) -> bool:
+        return bool(common.refused(result))
+
+    assert not check_x(tool_result('7.perpixel: built 1 function node'))
+    assert common.results == {} and capsys.readouterr().out == ''
+    assert check_x(tool_result('Error executing tool set_function: unknown name `nope`\nNothing was built.', True))
+    assert common.results == {'set_function': [False]}
+    # the whole refusal on one line, after its tool's name
+    refusal = 'FAIL  %-22s check_x: a set-up refused | unknown name `nope` / Nothing was built.' % 'set_function'
+    assert capsys.readouterr().out.splitlines() == [refusal]
+
+
+@pytest.mark.parametrize(
+    ('through_a_check', 'named'),
+    [
+        (True, "functions.check_x reaches its end, and functions' later checks don't run"),
+        (False, 'functions.run reaches its end'),
+    ],
+    ids=['a check', 'the step itself'],
+)
+def test_a_raise_in_a_whole_category_names_the_check_that_raised(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    through_a_check: bool,
+    named: str,
+) -> None:
+    # a whole run's step is the category's run(ctx): its FAIL line named that step, whichever check raised. Naming the
+    # check, it says the checks after it didn't run (REVIEW.md TST-1158)
+    selftest = fresh('__main__')
+
+    def crash() -> None:  # a helper the check calls
+        raise ValueError('a crash')
+
+    async def check_x(ctx: 'Ctx') -> None:
+        crash()
+
+    async def run(ctx: 'Ctx') -> None:
+        if through_a_check:
+            await check_x(ctx)
+        else:
+            crash()
+
+    _isolated_run(monkeypatch, selftest, tmp_path, [_step('functions', 'run', body=run)])
+    failed = [line for line in capsys.readouterr().out.splitlines() if line.startswith('FAIL')]
+    assert len(failed) == 1 and '%s | ValueError: a crash' % named in failed[0], failed
+
+
+def test_a_refused_set_up_stops_only_its_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md TST-1153: a refused set-up raised up through the category's run(ctx), so in a whole run its later checks
+    # didn't run
+    selftest = fresh('__main__')
+    common = sys.modules['test_all_tools.common']
+    ran: list[str] = []
+
+    async def check_refused(ctx: 'Ctx') -> None:
+        if common.refused(tool_result('Error executing tool set_function: unknown name `nope`', True)):
+            return
+        ran.append('check_refused')
+
+    async def run(ctx: 'Ctx') -> None:
+        await check_refused(ctx)
+        ran.append('check_next')
+
+    _isolated_run(monkeypatch, selftest, tmp_path, [_step('functions', 'run', body=run)])
+    assert ran == ['check_next']
+    failed = [line for line in capsys.readouterr().out.splitlines() if line.startswith('FAIL')]
+    assert len(failed) == 1 and failed[0].endswith(' check_refused: a set-up refused | unknown name `nope`'), failed
+
+
+def test_no_check_throws_a_set_function_result_away() -> None:
+    # REVIEW.md TST-1139, TST-1145: a set-up's result goes through common.refused, or the check reads it. A bare
+    # refused(...) records the refusal, and the check reads on
+    thrown = [
+        '%s:%d' % (name, node.lineno)
+        for name, source in selftest_sources().items()
+        if "'set_function'" in source  # parses the few files that can hold one
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Expr)
+        and (
+            (isinstance(node.value, ast.Call) and ast.unparse(node.value.func) == 'refused')
+            or (
+                isinstance(node.value, ast.Await)
+                and isinstance(node.value.value, ast.Call)
+                and node.value.value.args
+                and isinstance(node.value.value.args[0], ast.Constant)
+                and node.value.value.args[0].value == 'set_function'
+            )
+        )
+    ]
+    assert not thrown, (
+        'set_function calls whose result no one reads, or a bare refused(...) (a set-up goes through '
+        '`if refused(...): return`, common.refused): %s' % thrown
+    )
 
 
 def test_a_failed_preparation_stops_only_its_category(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

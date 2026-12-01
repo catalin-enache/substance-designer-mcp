@@ -100,10 +100,10 @@ def _designer(
 ) -> tuple[FakeCall, list[str]]:
     """A fake tool call: each describe_graph answers `graph` (an answer starting 'Error' is an error), each Undo sent
     answers `undo`, or the next of them (the last again once they run out), each read of the action's state the next of
-    `fired` (the same way); and the calls it got. set_function refuses, listing the blend's input value #u when
-    `values` says it has it, by the Undos and Redos sent (default: while the graph shows its link, LINKED), or answers
-    the text `values` gives (an answer starting 'Error' is an error). A read of a function graph's nodes answers what
-    `nodes` gives, by the Undos and Redos sent."""
+    `fired` (the same way); and the calls it got. set_function builds a check's set-up. Of #lacking, edit_menu's read of
+    the input values, it refuses, listing the blend's input value #u when `values` says it has it, by the Undos and Redos
+    sent (default: while the graph shows its link, LINKED), or answers the text `values` gives (an answer starting
+    'Error' is an error). A read of a function graph's nodes answers what `nodes` gives, by the Undos and Redos sent."""
     calls: list[str] = []
     # an add's refs: the Value Processor and the blend the input value check adds, the Gradient Map and the Curve the
     # keys check adds
@@ -126,6 +126,8 @@ def _designer(
         if what == 'describe function' and nodes:
             read = nodes(calls.count('Undo'), calls.count('Redo'))
             return tool_result(read, error=read.startswith('Error'))
+        if what == 'set_function' and (args or {}).get('expression') != '#lacking':
+            return tool_result('built')  # a check's set-up (common.refused)
         if what == 'set_function':
             u, r = calls.count('Undo'), calls.count('Redo')
             has = values(u, r) if values else LINKED in graph(u, r, since[0])
@@ -443,6 +445,36 @@ def test_the_set_function_check_fails_unless_the_undo_brings_back_the_function_b
     c, _ = _designer(lambda u, r, since: after if u > r else _graph(*REPLACED))
     asyncio.run(undo.check_one_undo_reverts_a_set_function(_ctx(c)))
     assert _line(capsys.readouterr().out, SET_FUNCTION_UNDO).startswith('FAIL')
+
+
+def test_the_set_function_check_says_what_drives_perpixel_when_the_replacement_isnt_seen(
+    undo: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md TST-1157: the line ended at its bar, with no cause
+    c, _ = _designer(lambda u, r, since: _graph(*BEFORE))
+    asyncio.run(undo.check_one_undo_reverts_a_set_function(_ctx(c)))
+    line = _line(capsys.readouterr().out, 'a function replaced, before the Undo')
+    assert line.startswith('FAIL') and line.endswith("| perpixel <- a function reading '$time'"), line
+
+
+def test_the_set_function_check_deletes_its_node_when_a_set_up_is_refused(
+    undo: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md TST-1154: the node would stay in the self-test graph, which the later checks read
+    c, _ = _designer(lambda u, r, since: _graph(*REPLACED))
+    deleted: list[object] = []
+
+    async def refusing(name: str, args: ToolArgs | None = None) -> SimpleNamespace:
+        if name == 'set_function':
+            return tool_result('Error executing tool set_function: unknown name `nope`', error=True)
+        ops = (args or {}).get('ops', [])
+        assert isinstance(ops, list)
+        deleted.extend(op['node'] for op in ops if isinstance(op, dict) and op.get('op') == 'delete')
+        return await c(name, args)
+
+    asyncio.run(undo.check_one_undo_reverts_a_set_function(_ctx(refusing)))
+    assert deleted == ['7']
+    assert _line(capsys.readouterr().out, '%s: a set-up refused' % SET_FUNCTION).startswith('FAIL')
 
 
 FUNCTION_GRAPH = 'check_one_undo_reverts_a_function_graph'

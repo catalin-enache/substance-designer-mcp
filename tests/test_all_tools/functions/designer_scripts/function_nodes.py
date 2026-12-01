@@ -836,6 +836,9 @@ def measure_computed(g: SDSBSCompGraph) -> None:
     for definition, x, label in functions:
         fg = new('%s %s' % (definition, label))
         show(fg, fed(fg, definition, a=constant(fg, x)))
+    for x, by in ((3.0, 10.0), (0.5, 2.0)):  # pow2: 8 and 1.41 over `by` stay below 1
+        fg = new('pow2 %g, then x / %g' % (x, by))
+        show(fg, binary(fg, 'div', fed(fg, 'pow2', a=constant(fg, x)), constant(fg, by)))
     for definition, x, by, then in (('floor', -0.3, 2.0, 4.0), ('ceil', -0.3, 2.0, 4.0), ('neg', 0.3, 1.0, 2.0)):
         fg = new('%s %g, then (x + %g) / %g' % (definition, x, by, then))
         show(fg, shifted(fg, fed(fg, definition, a=constant(fg, x)), by, then))
@@ -898,31 +901,37 @@ def measure_computed(g: SDSBSCompGraph) -> None:
 
 
 def measure_dollar(g: SDSBSCompGraph) -> None:
-    """A uniform colour's $outputsize given a function of the int2 (1, 1), and its $format one of the int 1 (16 bits per
-    channel): at the uniform's default inheritance, and made Absolute once the function is built. Each line says the
-    size and format computed, and whether the function is still there."""
+    """A $outputsize given a function of the int2 (1, 1), and a $format one of the int 1 (16 bits per channel): a
+    uniform colour's, at its default inheritance and made Absolute once the function is built, and a levels node's, fed
+    a 16 px uniform, at its default inheritance. Each line says the size and format computed, and whether the function
+    is still there."""
     cells: Cells = []
-    functions: dict[str, SDProperty] = {}  # each cell's parameter with the function, by the uniform's id
+    functions: dict[str, SDProperty] = {}  # each cell's parameter with the function, by the node's id
+    fed = cast(SDSBSCompNode, g.newNode('sbs::compositing::uniform'))  # 16 px, at the graph's 8 bits
+    sized(fed, Method.Absolute, 4)
     for pid, definition, value, shown in (
         ('$outputsize', 'const_int2', SDValueInt2.sNew(int2(1, 1)), '(1, 1)'),
         ('$format', 'const_int1', SDValueInt.sNew(1), '1'),
     ):
-        for absolute in (False, True):
-            u = cast(SDSBSCompNode, g.newNode('sbs::compositing::uniform'))
-            to_output(g, u)
-            p = functions[u.getIdentifier()] = prop(u, pid)
-            default = u.getPropertyInheritanceMethod(p).name
-            fn = function_graph(u, pid)
+        for kind, absolute in (('uniform', False), ('uniform', True), ('levels', False)):
+            n = cast(SDSBSCompNode, g.newNode('sbs::compositing::' + kind))
+            if kind == 'levels':
+                link(fed, n, 'input1')
+            to_output(g, n)
+            p = functions[n.getIdentifier()] = prop(n, pid)
+            default = n.getPropertyInheritanceMethod(p).name
+            fn = function_graph(n, pid)
             fn.setOutputNode(node(fn, definition, value), True)
             if absolute:
-                u.setPropertyInheritanceMethod(p, Method.Absolute)
+                n.setPropertyInheritanceMethod(p, Method.Absolute)
             how = 'made Absolute after it' if absolute else 'at its default, %s' % default
-            cells.append(('a function on %s giving %s, %s' % (pid, shown, how), u))
+            on = ' on a levels node fed 16 px' if kind == 'levels' else ''
+            cells.append(('a function on %s giving %s%s, %s' % (pid, shown, on, how), n))
 
-    def read(u: SDNode) -> str:
-        f = u.getPropertyGraph(functions[u.getIdentifier()])
+    def read(n: SDNode) -> str:
+        f = n.getPropertyGraph(functions[n.getIdentifier()])
         kept = f is not None and len(f.getNodes()) == 1 and len(f.getOutputNodes()) == 1
-        return '%s %s | the function kept %s' % (size(u), pixel_format(u), kept)
+        return '%s %s | the function kept %s' % (size(n), pixel_format(n), kept)
 
     computed(g, cells, read)
 

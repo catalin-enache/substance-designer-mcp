@@ -63,6 +63,11 @@ complex in the long run. Don't address very extreme cases that won't likely happ
 simplicity whenever the complexity weighs far more than the value added (the user, 2026-11-23: "chose simplicity
 (KISS)"; "Dont be tempted to fix extreme cases that wont likely happen").
 
+**Rethink the design when fixes chain.** When a fix exists to handle a side effect of an earlier fix, stop before the
+next fix: ask whether another design would need none of them, and bring the rewrite to the user if it changes the plan.
+`/simplify` and the reviews judge each change inside its design, so they don't catch this (the user, 2026-12-01: "This
+thing is very important").
+
 **A branch's plan is in PLAN.md** (repo root), the lead's: the main session, which talks with the user. If it is
 there, read it before anything else, at the start of a session and after a compaction, and continue from it. How the
 lead writes it, keeps it current and ends it with the branch: the `delegate` skill. A subagent never writes PLAN.md. It

@@ -1,6 +1,7 @@
 """Finding and understanding nodes and graphs: describe_graph, describe_node, search_nodes."""
 
 import html
+import json
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -10,8 +11,11 @@ from typing import Annotated, TypedDict, cast
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from function_compiler import Function, Kind
+from function_shown import NODES, shown
+
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
-from .functions import NO_PARAMETER, NODE_OR_FUNCTION
+from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _callable, _Resource, _Typed, _types
 
 NAMED_NODES = ('node_ids', 'node_id', 'parameter', 'function')  # describe_graph's ways of naming the nodes to list
 # its ways of choosing what to list that each refuse those and the others, checked in this order, and what each does
@@ -29,8 +33,8 @@ def describe_graph(
     node_ids: Annotated[
         list[str] | None,
         Field(
-            description="A few nodes to focus on, the graph's or the function's (ids that name no node are listed as "
-            'not found).'
+            description="A few nodes to focus on, the graph's, or with node_id or function the function's, listed as "
+            'nodes instead of its expression (ids that name no node are listed as not found).'
         ),
     ] = None,
     include_params: Annotated[
@@ -47,24 +51,32 @@ def describe_graph(
     node_id: Annotated[
         str | None,
         Field(
-            description="Lists this node's function instead of the graph: a Pixel or Value Processor's own, or with "
+            description="Shows this node's function instead of the graph: a Pixel or Value Processor's own, or with "
             "parameter any parameter's."
         ),
     ] = None,
     parameter: Annotated[
         str | None,
         Field(
-            description="With node_id, the parameter whose function is listed (default: a Pixel Processor's "
+            description="With node_id, the parameter whose function is shown (default: a Pixel Processor's "
             "perpixel, a Value Processor's function)."
         ),
     ] = None,
     function: Annotated[
         str | None,
         Field(
-            description="Lists a function graph of the graph's package instead, by identifier, after its inputs. Not "
+            description="Shows a function graph of the graph's package instead, by identifier, after its inputs. Not "
             'with node_id.'
         ),
     ] = None,
+    list_nodes: Annotated[
+        bool,
+        Field(
+            description="With node_id or function: after the function's text, lists its nodes as Designer holds them, "
+            'each with its id, position and links. A function shown with no text lists them anyway. Not with '
+            'node_ids, which lists only the nodes asked for.'
+        ),
+    ] = False,
     selected: Annotated[
         bool,
         Field(
@@ -110,10 +122,15 @@ def describe_graph(
 ) -> str:
     """List a graph's nodes: id, type (atomic name, instance:<library graph>, bitmap:<image> or svg:<image>), position,
     an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`); and, for a
-    whole graph, its package's function graphs, each with its inputs and its output's type. With node_id or function, it lists a
-    function's nodes instead, in the same form, each with its constant and its output's types, and the output node. A
-    node's function also says each input value (#name) it reads and what feeds it, so that one left reading another
-    type, or nothing, shows. With selected, it lists the nodes the user selected in the editor, or says none is.
+    whole graph, its package's function graphs, each with its inputs and its output's type. With node_id or function, it
+    shows a function instead: its node count and output node, then its text as set_function's expression, when that
+    text compiles back to the same nodes. Set back, the text builds one get node of each name and leaves out the nodes
+    feeding nothing the output reads, and a line says so when that changes the nodes. Otherwise a line says why, then
+    the function's nodes follow in the graph's form, each with its constant and its output's types. With list_nodes,
+    they follow the text too. A node's function also says each input value (#name) it reads and what feeds it, so that
+    one left reading another type, or nothing, shows. A function on a $ parameter, but $randomseed, says when the
+    parameter isn't Absolute: set_function makes it Absolute, which changes what a function on $outputsize or $format
+    computes. With selected, it lists the nodes the user selected in the editor, or says none is.
     With frame, it lists the nodes in that frame, and its first line names the frame and their count.
     With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
     back the walk went. With summary, it gives the graph's overview instead of its nodes."""
@@ -136,6 +153,16 @@ def describe_graph(
     if depth is not None and not upstream_of:
         # upstream_of is refused with another way, so the message also offers leaving depth out (REVIEW.md SRV-289)
         raise ToolError('depth counts the steps back from upstream_of: give upstream_of, or leave depth out.')
+    if list_nodes and not (node_id or function):
+        # as depth's refusal: another way refuses node_id and function, so the message also offers leaving list_nodes out
+        raise ToolError(
+            "list_nodes lists a function's nodes after its text: give node_id or function, or leave list_nodes out."
+        )
+    if list_nodes and node_ids:
+        raise ToolError(
+            "Give list_nodes, for every node after the function's text, or node_ids, for only the nodes asked for, not "
+            'both.'
+        )
     if node_id and function:
         raise ToolError(NODE_OR_FUNCTION + ', not both.')
     if parameter and function:
@@ -159,9 +186,51 @@ def describe_graph(
             node_ids,
             limit,
         )
+        return _function_described(_checked(_bridge(_helpers_call(call), timeout=60)), function or None, list_nodes)
     else:
         call = 'describe_graph(%r, %r, %r, %d)' % (graph, node_ids, include_params, limit)
     return _checked(_bridge(_helpers_call(call), timeout=60))
+
+
+class _FunctionRead(TypedDict):
+    """What describe_function prints after FUNCTION_READ= (designer_helpers/describe_functions.py, which prints the
+    same keys): the function's nodes in the compiler's shape, None when set_function can't set it back, and `why` then;
+    each node's identifier; and the inputs, the package's function graphs and the kind compile_expression takes, as
+    set_function's own read gives them."""
+
+    function: Function | None
+    ids: list[str]
+    why: str | None
+    inputs: dict[str, _Typed]
+    functions: dict[str, _Resource]
+    kind: Kind | None  # None for a function graph's
+
+
+LISTED = 'Its nodes, as Designer holds them:'  # the line between a function's text and its nodes, with list_nodes
+
+
+def _function_described(answer: str, defining: str | None, list_nodes: bool) -> str:
+    """describe_function's answer as describe_graph gives it, for the function graph `defining` or a node's function:
+    its first lines, then the function as set_function's expression when that text compiles back to the same nodes
+    (function_shown.shown), and its nodes after LISTED if `list_nodes`; else the line saying why and its nodes. An
+    answer with no FUNCTION_READ line, such as one for node_ids, is given as it is."""
+    found = re.search(r'^FUNCTION_READ=(\{.*\})$\n?', answer, re.M)
+    if not found:
+        return answer
+    read: _FunctionRead = json.loads(found.group(1))
+    head, listing = answer[: found.start()], answer[found.end() :]
+    function, kind = read['function'], read['kind']
+    # a parameter's function has no input images to sample, a processor's has, and a function graph samples its callers'
+    images = kind != 'parameter'
+    text, line = (
+        (None, NODES % read['why'])
+        if function is None
+        else shown(function, read['ids'], _types(read['inputs']), _callable(read['functions']), kind, defining, images)
+    )
+    if text is None:
+        return head + line + '\n' + listing
+    nodes = '\n%s\n%s' % (LISTED, listing) if list_nodes else ''
+    return head + (line + '\n' if line else '') + "as set_function's expression:\n" + text + nodes
 
 
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)

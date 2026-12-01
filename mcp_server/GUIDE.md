@@ -45,7 +45,9 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Tune a value:** `sweep_param`, not edit-rebuild-look loops.
 - **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
   `set_graph_size`.
-- **Write a function:** `set_function`.
+- **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
+  `describe_graph(function=...)`, which shows it as `set_function`'s expression when it can, edit that text, and give it
+  back to `set_function`.
 - **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then `add_frame`
   per logical section and `add_comment` for non-obvious choices.
   - **Portals when the wires get cluttered.** Check with `screenshot_designer('graph')` after `open_graph`. Signs: one
@@ -250,6 +252,10 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
   - **Swizzles:** `swizzle1`'s `__constant__` is an int, 0 for x up to 3 for w. `swizzle2` to `swizzle4` take an int2
     to int4, one index per component of the result: (2, 0) gives (z, x), (2, 0, 1) gives (z, x, y), and (3, 2, 1, 0)
     gives (w, z, y, x).
+  - **Reading one back:** `getNodes()` lists the nodes in the order they were built. `get()` of a `__constant__` gave
+    a float, int, bool or str, and an `int2` or `float2` of `x` and `y`, the only vectors read. A float comes back in
+    32 bits: 0.1234567891 and 0.12345679 both give 0.12345679104328156. An instance node has no `__constant__`. The
+    resource it references has the function graph's identifier, and the URL `pkg:///<identifier>?dependency=<n>`.
   - **Vectors:** `vector3` and `vector4` put `componentsin` first. `vector3` takes a float or a float2 on each input,
     `vector4` a float, a float2 or a float3. Sizes that don't add up connect too, raising nothing: the missing
     components compute 0, and the extra ones are dropped.
@@ -258,10 +264,10 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
       `sub`, `div`, `pow`, `mod` and `lerp` (`x` weighs `b`), and `sub`, `div`, `pow`, `mod`, `min` and `max` of two
       float2 component by component; `lr`, `lreq`, `gt`, `gteq`, `eq` and `noteq` as `<`, `<=`, `>`, `>=`, `==` and
       `!=`; `and`, `or` and `not`. Float `mod` of -0.3 by 1 gives 0.7, as Python's `%`;
-    - so do `abs`, `sqrt`, `sin`, `cos`, `tan` (angles in radians), `exp`, `log` (the natural one), `log2`, `floor`
-      and `ceil` (-0.3 gives -1 and 0), `neg`, `min`, `max` and `dot` of floats. `rand` of 0.1 gave a value from 0 to
-      0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel: more than 8 among the 16 pixels
-      of a 4 px graph;
+    - so do `abs`, `sqrt`, `sin`, `cos`, `tan` (angles in radians), `exp`, `log` (the natural one), `log2`, `pow2` as
+      `2 ** x`, `floor` and `ceil` (-0.3 gives -1 and 0), `neg`, `min`, `max` and `dot` of floats. `rand` of 0.1 gave
+      a value from 0 to 0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel: more than 8
+      among the 16 pixels of a 4 px graph;
     - `ifelse` takes `ifpath` when the condition is true. `cartesian` takes (rho, theta), theta in radians. `mul` of
       two float2 multiplies them component by component. `toint1` to `toint4` truncate (1.7 gives 1, 2.5 gives 2), and
       so does `div` of the ints 7 and 2 (3);

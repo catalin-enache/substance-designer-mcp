@@ -280,16 +280,17 @@ def _function_graph(g: SDSBSCompGraph, name: str) -> SDSBSFunctionGraph:
 
 
 def _calls(fg: SDGraph, pkg: SDPackage) -> list[str]:
-    """The function graphs of `pkg` that `fg`'s instance nodes call, by identifier. An instance of another package's
-    function graph, such as one of Designer's library, isn't one."""
-    called = set()
-    for n in _nodes(fg):
-        if _definition_id(n) != _INSTANCE:
-            continue
-        ref = n.getReferencedResource()
-        if isinstance(ref, SDSBSFunctionGraph) and _package_name(ref.getPackage()) == _package_name(pkg):
-            called.add(ref.getIdentifier())
-    return sorted(called)
+    """The function graphs of `pkg` that `fg`'s instance nodes call, by identifier (_called)."""
+    return sorted({name for n in _nodes(fg) if _definition_id(n) == _INSTANCE and (name := _called(n, pkg))})
+
+
+def _called(n: SDNode, pkg: SDPackage) -> str | None:
+    """The function graph of `pkg` the instance node n calls, by identifier. None for an instance of another package's
+    function graph, such as one of Designer's library."""
+    ref = n.getReferencedResource()
+    if isinstance(ref, SDSBSFunctionGraph) and _package_name(ref.getPackage()) == _package_name(pkg):
+        return ref.getIdentifier()
+    return None
 
 
 def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:

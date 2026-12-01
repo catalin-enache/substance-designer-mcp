@@ -742,7 +742,7 @@ def test_open_graph_refuses_a_nodes_function_before_designer(sent: list[str]) ->
         (
             None,
             "Designer's editor can't open a node's function: openResourceInEditor opens the node's graph instead. "
-            "describe_graph(graph='g', node_id=<the node's id>, parameter='perpixel') lists its nodes, or the user "
+            "describe_graph(graph='g', node_id=<the node's id>, parameter='perpixel') shows it, or the user "
             'opens it in Designer.',
         ),
         ('paint', "parameter is a node's: a function graph has none."),
@@ -769,6 +769,8 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
             "describe_function('g', '7', 'leveloutlow', None, None, 400)",
         ),
         ({'function': 'paint', 'node_ids': ['3']}, "describe_function('g', None, None, 'paint', ['3'], 400)"),
+        ({'node_id': '7', 'list_nodes': True, 'limit': 5}, "describe_function('g', '7', None, None, None, 5)"),
+        ({'function': 'paint', 'list_nodes': True}, "describe_function('g', None, None, 'paint', None, 400)"),
         ({'node_id': '', 'function': ''}, "describe_graph('g', None, False, 400)"),
         ({'selected': True}, "describe_selected('g', False, 400)"),
         ({'selected': True, 'include_params': True, 'limit': 5}, "describe_selected('g', True, 5)"),
@@ -790,6 +792,8 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
         "a processor's function",
         "a parameter's function",
         'a function graph',
+        "a processor's function and its nodes, with a limit",
+        'a function graph and its nodes',
         'empty ones',
         "the editor's selection",
         'the selection with its parameters and a limit',
@@ -854,6 +858,12 @@ SUMMARY_ALONE = (
     'function, include_params, frame, upstream_of or selected.'
 )
 DEPTH_ALONE = 'depth counts the steps back from upstream_of: give upstream_of, or leave depth out.'
+LIST_NODES_ALONE = (
+    "list_nodes lists a function's nodes after its text: give node_id or function, or leave list_nodes out."
+)
+LIST_NODES_OR_NODE_IDS = (
+    "Give list_nodes, for every node after the function's text, or node_ids, for only the nodes asked for, not both."
+)
 NAMED: dict[str, Json] = {'node_ids': ['3'], 'node_id': '7', 'parameter': 'perpixel', 'function': 'paint'}
 OTHER_WAYS: dict[str, Json] = {**NAMED, 'selected': True, 'summary': True}
 NOT_WITH_A_FRAME: dict[str, Json] = {**OTHER_WAYS, 'upstream_of': '12'}
@@ -871,6 +881,11 @@ NOT_WITH_A_SUMMARY: dict[str, Json] = {**NAMED, 'include_params': True}
         ({'depth': 2}, DEPTH_ALONE),
         ({'depth': 2, 'upstream_of': ''}, DEPTH_ALONE),
         ({'depth': 2, 'summary': True}, DEPTH_ALONE),
+        ({'list_nodes': True}, LIST_NODES_ALONE),
+        ({'list_nodes': True, 'node_id': '', 'function': ''}, LIST_NODES_ALONE),
+        ({'list_nodes': True, 'node_ids': ['3']}, LIST_NODES_ALONE),
+        ({'list_nodes': True, 'node_id': '7', 'node_ids': ['3']}, LIST_NODES_OR_NODE_IDS),
+        ({'list_nodes': True, 'function': 'paint', 'node_ids': ['3']}, LIST_NODES_OR_NODE_IDS),
     ],
     ids=[
         *('a frame with %s' % name for name in NOT_WITH_A_FRAME),
@@ -880,6 +895,11 @@ NOT_WITH_A_SUMMARY: dict[str, Json] = {**NAMED, 'include_params': True}
         'depth alone',
         'depth with an empty upstream_of',
         'depth with a summary',
+        'list_nodes alone',
+        'list_nodes with an empty node_id and function',
+        "list_nodes with a graph's node_ids",
+        "list_nodes with a node's function and node_ids",
+        'list_nodes with a function graph and node_ids',
     ],
 )
 def test_describe_graph_refuses_a_way_mixed_with_another_before_designer(

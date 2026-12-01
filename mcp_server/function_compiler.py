@@ -293,7 +293,7 @@ ARITY = {
         d: len(DEFINITIONS[d].inputs)
         for d in (
             *('abs', 'cartesian', 'ceil', 'cos', 'dot', 'exp', 'floor', 'lerp', 'log', 'log2', 'max', 'min', 'pow'),
-            *('rand', 'sin', 'sqrt', 'tan'),
+            *('pow2', 'rand', 'sin', 'sqrt', 'tan'),  # pow2: 2 to the power of its input (check_what_nodes_compute)
         )
     },
     'atan2': 2,

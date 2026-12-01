@@ -376,7 +376,7 @@ def open_graph(
         str | None,
         Field(
             description="A node's function on this parameter: refused, as Designer's editor opens the node's graph "
-            'instead; describe_graph lists it.'
+            'instead; describe_graph shows it.'
         ),
     ] = None,
 ) -> str:
@@ -387,13 +387,13 @@ def open_graph(
     to one step more than the area. Or centre it on node_id. Prints the zoom and the visible area in graph units; "could not fit" instead of "fitted" when the
     view can't show the whole area (Designer's zoom stops at 5 %). With function, it opens a function graph of the
     package the same way. A node's function can't be opened (Designer's editor opens the node's graph instead):
-    describe_graph lists it."""
+    describe_graph shows it."""
     if parameter:  # with node_id or without, as either would be refused next (REVIEW.md SRV-206)
         raise ToolError(
             NO_PARAMETER
             if function
             else "Designer's editor can't open a node's function: openResourceInEditor opens the node's graph "
-            'instead. describe_graph(graph=%r, node_id=%s, parameter=%r) lists its nodes, or the user opens it in '
+            'instead. describe_graph(graph=%r, node_id=%s, parameter=%r) shows it, or the user opens it in '
             'Designer.' % (graph, repr(node_id) if node_id else "<the node's id>", parameter)
         )
     chosen = [

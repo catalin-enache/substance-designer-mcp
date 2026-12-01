@@ -696,6 +696,12 @@ async def hide_designer(c: Call, helper_source: str) -> None:
 Step = Callable[['Ctx'], Awaitable[None]]  # a category's run(ctx), one of its checks, or its prepare(ctx)
 
 
+def call_failed(result: CallToolResult) -> bool:
+    """Whether a tool call failed: an error result, or a Designer script's error, which the code tools give as normal
+    text after `--- ERROR ---`."""
+    return result.is_error or '--- ERROR ---' in text(result)
+
+
 async def designer_script(c: Call, name: str, /, **args: JsonSent) -> CallToolResult:
     """Run a Designer script, name being '<category>/<script>' for <category>/designer_scripts/<script>.py, the folder
     of the category that runs it, or 'shared/<script>' for designer_scripts/shared/<script>.py, one that several run:
@@ -705,7 +711,7 @@ async def designer_script(c: Call, name: str, /, **args: JsonSent) -> CallToolRe
     normal text."""
     path = script_path(name)
     result = await c('run_designer_script', {'path': path, 'timeout_s': 120, 'args': args})
-    if result.is_error or '--- ERROR ---' in text(result):
+    if call_failed(result):
         print(text(result))  # a setup script discards its result: this is the only place the error shows
         check('run_designer_script', 'script %s ran' % name, False, text(result).strip().splitlines()[-1])
     return result
@@ -788,10 +794,29 @@ async def prepared_call(c: Call, name: str, args: ToolArgs | None = None) -> str
     traceback), so a preparation records no check of its own."""
     result = await c(name, args or {})
     t = text(result)
-    if result.is_error or '--- ERROR ---' in t:
+    if call_failed(result):
         last = t.strip().splitlines()[-1] if t.strip() else 'no answer'
         raise Unprepared('%s: %s' % (name, last))
     return t
+
+
+def refused(result: CallToolResult) -> bool:
+    """Whether the tool refused a check's set-up call: a call whose result the check doesn't read, such as a
+    set_function building the function the check then reads. A refusal is recorded as a failed check of the call's
+    tool, named `<check>: a set-up refused` after the check calling refused, its detail the refusal. The check then
+    returns, its `finally` still running, and the checks after it still run:
+    `if refused(await c('set_function', {...})): return`.
+
+    A refusal thrown away showed later as another failure, its text lost, or the check passed on a function an earlier
+    check left (REVIEW.md TST-1139, TST-1145). The call stays written in the check, where the unit tests' scans of the
+    self-test read its arguments (tests/unit/test_server.py)."""
+    if not result.is_error:
+        return False
+    # the MCP server's refusal is 'Error executing tool <tool>: <why>': the tool named once, more of `why` in the
+    # detail's 150 characters
+    tool, _, why = text(result).strip().removeprefix('Error executing tool ').partition(': ')
+    check(tool, '%s: a set-up refused' % sys._getframe(1).f_code.co_name, False, why)
+    return True
 
 
 def remove_test_snapshots() -> None:

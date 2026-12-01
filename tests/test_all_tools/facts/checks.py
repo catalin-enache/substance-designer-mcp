@@ -29,6 +29,7 @@ from test_all_tools.common import (
     is_image,
     pixel_values,
     refs,
+    refused,
     skip,
     text,
 )
@@ -172,7 +173,12 @@ async def check_curvature_smooth_takes_the_format_of_its_normals(ctx: Ctx) -> No
             ]
     added = refs(text(await c('apply_edits', {'ops': ops, **G})))
     try:
-        await c('set_function', {'node_id': added['ridge'], 'expression': 'd = $pos.y - 0.5; exp(-d * d * 60)', **G})
+        if refused(
+            await c(
+                'set_function', {'node_id': added['ridge'], 'expression': 'd = $pos.y - 0.5; exp(-d * d * 60)', **G}
+            )
+        ):
+            return
         for (inversedy, fmt), curvature in curvatures.items():
             got = text(await c('node_stats', {'node_id': added[curvature], 'points': [[256, 256]], **G}))
             crest = pixel_values(got).get((256, 256))

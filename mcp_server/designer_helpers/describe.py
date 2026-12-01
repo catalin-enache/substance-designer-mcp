@@ -1,4 +1,4 @@
-"""describe_graph (a graph; a function's nodes: describe_functions.py; a graph's overview: describe_summary.py),
+"""describe_graph (a graph; a function: describe_functions.py; a graph's overview: describe_summary.py),
 describe_node (library graphs, slider ranges, function nodes) and node textures (previews, pixels).
 
 describe_graph(frame=) follows Adobe's rule for what a frame holds: a node is inside when its centre lies in the
@@ -104,7 +104,7 @@ def describe_graph(
     hint: str = _MORE_HINT,
     part: tuple[str, list[SDNode]] | None = None,
 ) -> None:
-    """Lists a graph's nodes, and its package's function graphs (a function's nodes: describe_function). `hint` is
+    """Lists a graph's nodes, and its package's function graphs (a function: describe_function). `hint` is
     what the line past `limit` says to do. `part`, what describe_frame and describe_upstream chose, lists those nodes
     instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes")."""
     g = find_graph(identifier)

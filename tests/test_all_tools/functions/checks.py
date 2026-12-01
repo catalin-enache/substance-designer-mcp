@@ -6,7 +6,17 @@ import os
 import re
 from textwrap import dedent
 
-from function_compiler import COMPARISONS, NUMBERS, VARIABLES, Resource, compile_expression, getter_of
+from function_compiler import (
+    COMPARISONS,
+    NUMBERS,
+    VARIABLES,
+    Function,
+    Kind,
+    Resource,
+    compile_expression,
+    getter_of,
+)
+from function_text import same_function
 from test_all_tools.common import (
     GRAPH_IN_EDITOR,
     TEST_GRAPH,
@@ -14,6 +24,7 @@ from test_all_tools.common import (
     Ops,
     ToolArgs,
     added_id,
+    call_failed,
     check,
     described,
     designer_script,
@@ -24,24 +35,39 @@ from test_all_tools.common import (
     picture,
     positions,
     refs,
+    refused,
     said,
     text,
 )
-from test_all_tools.functions.parsing import compiler_table, definitions_in, described_differs, difference
+from test_all_tools.functions.parsing import (
+    compiler_table,
+    definitions_in,
+    described_differs,
+    difference,
+    read_back_in,
+)
 from test_all_tools.functions.preparations import RAMP
 from test_all_tools.functions.results import (
+    EXPRESSION,
     POINTS,
     all_near,
     at,
     built,
     differing,
+    expression_differs,
+    expression_shown,
     function_built,
-    function_differs,
+    nodes_differ,
     normal,
     nothing,
+    output_node,
     pixel_at,
     pixels,
+    read_function,
+    read_lines,
+    read_nodes,
     sampler,
+    stored,
 )
 
 F = 'designer facts'
@@ -100,13 +126,17 @@ async def run(ctx: Ctx) -> None:
     await check_set_function_samples_an_input_with_nothing_connected(ctx)
     await check_set_function_refusals_leave_the_graph_unchanged(ctx)
     await check_describe_node_and_search_nodes_know_the_function_nodes(ctx)
+    await check_what_a_function_set_function_built_reads_back(ctx)
     await check_describe_graph_shows_a_processors_function_and_what_feeds_its_input_values(ctx)
     await check_describe_graph_shows_a_value_processors_function_and_says_when_there_is_none(ctx)
     await check_describe_graph_shows_a_parameters_function(ctx)
     await check_describe_graph_lists_a_parameter_set_function_refuses(ctx)
+    await check_set_function_takes_back_the_expression_describe_graph_shows(ctx)
+    await check_describe_graph_shows_a_function_made_by_hand(ctx)
     await check_describe_graph_shows_a_function_graph_of_the_package(ctx)
     await check_open_graph_opens_a_function_graph(ctx)
     await check_describe_graphs_summary_names_the_function_graphs_no_nodes_function_calls(ctx)
+    await check_describe_graph_of_an_empty_function_graph_gives_its_first_lines(ctx)
 
 
 async def check_the_function_definitions(ctx: Ctx) -> None:
@@ -284,9 +314,11 @@ async def check_a_pixel_processors_size(ctx: Ctx) -> None:
 async def check_a_function_on_a_dollar_parameter(ctx: Ctx) -> None:
     """A function on a uniform's $outputsize or $format, in a 64 px graph: at the uniform's default inheritance, the
     size it gives is an offset and the format is ignored; made Absolute after the function is built, the function
-    stays and both take effect."""
+    stays and both take effect. On a levels node fed a 16 px uniform, at its default inheritance, RelativeToInput, the
+    size is an offset from the input's and the format is ignored too (describe_functions.py, _inherited_read)."""
     c = ctx.c
     t = text(await designer_script(c, 'functions/function_nodes', part='dollar'))
+    levels = ' on a levels node fed 16 px, at its default, RelativeToInput'
     expect(
         t,
         'a function on a $ parameter',
@@ -295,8 +327,10 @@ async def check_a_function_on_a_dollar_parameter(ctx: Ctx) -> None:
                 '128 px RGBA8 | the function kept True'
             ),
             'a function on $outputsize giving (1, 1), made Absolute after it': '2 px RGBA8 | the function kept True',
+            'a function on $outputsize giving (1, 1)' + levels: '32 px RGBA8 | the function kept True',
             'a function on $format giving 1, at its default, RelativeToParent': '64 px RGBA8 | the function kept True',
             'a function on $format giving 1, made Absolute after it': '64 px RGBA16 | the function kept True',
+            'a function on $format giving 1' + levels: '16 px RGBA8 | the function kept True',
         },
     )
 
@@ -459,6 +493,9 @@ async def check_what_nodes_compute(ctx: Ctx) -> None:
             'exp -1.2': '0.30',
             'log 1.5': '0.40',
             'log2 1.5': '0.58',
+            # pow2: 2 to the power x, where x squared would give 0.90 and 0.13 (REVIEW.md SRV-296)
+            'pow2 3, then x / 10': '0.80',
+            'pow2 0.5, then x / 2': '0.71',
             'floor -0.3, then (x + 2) / 4': '0.25',
             'ceil -0.3, then (x + 2) / 4': '0.50',
             'neg 0.3, then (x + 1) / 2': '0.35',
@@ -871,8 +908,10 @@ async def check_set_function_keeps_the_nodes_connections_and_parameters(ctx: Ctx
     nodes = [ctx.pp, ctx.out, ctx.lv]
     old_pp, old_lv, new_pp, new_lv = '0.25', 'tint * 0.25', 'float4($pos, 0, 1)', 'tint * 0.5'
     lows: ToolArgs = {'node_id': ctx.lv, 'parameter': 'leveloutlow', **G}
-    await c('set_function', {'expression': old_pp, 'node_id': ctx.pp, **G})
-    await c('set_function', {'expression': old_lv, **lows})
+    if refused(await c('set_function', {'expression': old_pp, 'node_id': ctx.pp, **G})):
+        return
+    if refused(await c('set_function', {'expression': old_lv, **lows})):
+        return
     before = await described(ctx, nodes)
     pp_said = text(await c('set_function', {'expression': new_pp, 'node_id': ctx.pp, **G}))
     lv_said = text(await c('set_function', {'expression': new_lv, **lows}))
@@ -927,7 +966,8 @@ async def check_set_function_on_a_value_processor(ctx: Ctx) -> None:
         near(got, [0.25] * 3 + [1]),
         str(got),
     )
-    await c('set_function', {'expression': '0.75', 'node_id': ctx.vp, **G})
+    if refused(await c('set_function', {'expression': '0.75', 'node_id': ctx.vp, **G})):
+        return
     got = await pixel_at(ctx, ctx.blend)
     check(S, 'a value connection: the opacity follows the Value Processor, 0.75', near(got, [0.75] * 3 + [1]), str(got))
     graph = await described(ctx, [ctx.blend])
@@ -964,7 +1004,8 @@ async def check_set_function_reads_physicalsize_and_pixelratio(ctx: Ctx) -> None
         check(S, "$physicalsize and $pixelratio in a Value Processor's function: built", right, text(r))
         connect: Ops = [{'op': 'connect', 'from': reads, 'to': shows, 'input': '#s'}]
         await c('apply_edits', {'ops': connect, **G})
-        await c('set_function', {'expression': '#s', 'node_id': shows, **G})
+        if refused(await c('set_function', {'expression': '#s', 'node_id': shows, **G})):
+            return
         got = await pixel_at(ctx, shows)
         check(
             S,
@@ -998,15 +1039,20 @@ async def check_a_value_connection_into_a_library_graphs_instance(ctx: Ctx) -> N
     ]
     added = refs(text(await c('apply_edits', {'ops': ops, **G})))
     try:
-        await c('set_function', {'expression': '0', 'node_id': added['vp'], **G})
+        if refused(await c('set_function', {'expression': '0', 'node_id': added['vp'], **G})):
+            return
         t = text(
             await c(
                 'apply_edits', {'ops': [{'op': 'connect', 'from': added['vp'], 'to': added['cl'], 'input': '#v'}], **G}
             )
         )
-        await c('set_function', {'expression': '#v', 'node_id': added['cl'], 'parameter': 'Luminosity', **G})
+        if refused(
+            await c('set_function', {'expression': '#v', 'node_id': added['cl'], 'parameter': 'Luminosity', **G})
+        ):
+            return
         dark = await pixel_at(ctx, added['cl'])
-        await c('set_function', {'expression': '0.3', 'node_id': added['vp'], **G})
+        if refused(await c('set_function', {'expression': '0.3', 'node_id': added['vp'], **G})):
+            return
         lit = await pixel_at(ctx, added['cl'])
         state = text(await c('execute_designer_code', {'code': ctx.helper_source + LIBRARY_STATE})).strip()
         made = 'made #v, an input value of type float' in t and state == 'modified False | #v in its graph False'
@@ -1040,7 +1086,8 @@ async def check_set_function_reads_an_input_value_in_a_pixel_processor(ctx: Ctx)
     added = refs(text(await c('apply_edits', {'ops': ops, **G})))
     reader = added['reader']
     try:
-        await c('set_function', {'expression': '0.5', 'node_id': ctx.vp, **G})
+        if refused(await c('set_function', {'expression': '0.5', 'node_id': ctx.vp, **G})):
+            return
         expression = 'float4(#w, #w * 0.5, 0, 1)'
         t = text(await c('set_function', {'expression': expression, 'node_id': reader, **G}))
         expected = built(reader, expression, inputs={'#w': 'float'}) + '\ncolorswitch is on: the float4 is the colour.'
@@ -1090,7 +1137,8 @@ async def check_value_connection_refusals(ctx: Ctx) -> None:
             'made #p, an input value of type float2' in t,
             t,
         )
-        await c('set_function', read_p)
+        if refused(await c('set_function', read_p)):
+            return
         got = await pixel_at(ctx, ctx.blend)
         check(S, "a float2 value connection: #p.y reads the processor's 0.4", near(got, [0.4] * 3 + [1]), str(got))
         into_m: Ops = [{'op': 'connect', 'from': ctx.vp, 'to': ctx.blend, 'input': '#m'}]
@@ -1112,11 +1160,11 @@ async def check_value_connection_refusals(ctx: Ctx) -> None:
         for what, fields, says in refusals:
             r = await c('apply_edits', {'ops': [{'op': 'connect', 'to': ctx.blend, **fields}], **G})
             same = await described(ctx, [ctx.blend]) == before
-            refused = r.is_error and says in text(r)
+            rejected = r.is_error and says in text(r)
             check(
                 S,
                 'a value connection refuses %s, the graph unchanged' % what,
-                refused and same,
+                rejected and same,
                 '%s | %s' % (text(r)[-200:], same),
             )
         r = await c('set_function', {'expression': '#img', 'node_id': ctx.blend, 'parameter': 'opacitymult', **G})
@@ -1194,13 +1242,26 @@ async def check_set_function_with_colorswitch_off(ctx: Ctx) -> None:
 
 
 SIZE_REFUSED = 'log2 of the size in pixels (0 is 1 px, 11 is 2048 px, 13 is 8192 px, the largest), not (15, 15)'
+# describe_graph's line after the first, by parameter, for a function on it that isn't Absolute
+INHERITED = {
+    '$outputsize': (
+        '$outputsize is RelativeToParent, not Absolute, so Designer reads this function as a log2 offset from the size it '
+        'inherits. set_function makes $outputsize Absolute, and the same function then gives log2 of the size.'
+    ),
+    '$format': (
+        '$format is RelativeToParent, not Absolute, so Designer ignores this function. set_function makes $format '
+        'Absolute, and the same function then takes effect.'
+    ),
+}
 
 
 async def check_set_function_on_a_dollar_parameter(ctx: Ctx) -> None:
     """A function on a uniform's $outputsize or $format takes effect, the parameter made Absolute as apply_edits' set
     does: int2(2, 2) makes it 4 px in the 16 px graph (inherited, an offset: 64 px), and int(1) 16 bits per channel
-    (inherited, ignored). A constant size above 13 is refused with set's message, the size left as it was. The nodes
-    are deleted after it."""
+    (inherited, ignored). A constant size above 13 is refused with set's message, the size left as it was.
+    describe_graph of each function goes on with its expression after its first line while the parameter is Absolute.
+    Made RelativeToParent, the parameter gets a line after the first: its inheritance, what Designer does with the
+    function meanwhile, and that set_function makes it Absolute. The nodes are deleted after it."""
     c, G = ctx.c, ctx.G
     ops: Ops = [
         {'op': 'add', 'definition': 'uniform', 'ref': 'u'},
@@ -1224,6 +1285,21 @@ async def check_set_function_on_a_dollar_parameter(ctx: Ctx) -> None:
             got.endswith(': 4x4 RGBA16'),
             got,
         )
+        for pid in INHERITED:
+            t = text(await c('describe_graph', {'node_id': u, 'parameter': pid, **G}))
+            absolute = t.splitlines()[1:2] == [EXPRESSION]
+            check('describe_graph', 'an Absolute %s: its expression after its first line' % pid, absolute, t)
+        if call_failed(await designer_script(c, 'functions/inheriting', graph=TEST_GRAPH, node=u)):
+            return  # a failed check, which designer_script recorded with the error
+        for pid, line in INHERITED.items():
+            t = text(await c('describe_graph', {'node_id': u, 'parameter': pid, **G}))
+            check(
+                'describe_graph',
+                '%s made RelativeToParent: a line after the first says so, and that set_function makes it Absolute'
+                % pid,
+                t.splitlines()[1:3] == [line, EXPRESSION],
+                t,
+            )
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
 
@@ -1317,12 +1393,17 @@ async def check_dropping_a_function_graphs_input_keeps_the_calls_connections_int
     pp = added['pp']
     three = {'a': 'float', 'b': 'float', 'c': 'float'}
     try:
-        await c('set_function', {'expression': 'float4(a, b, c, 1)', 'function': 'drop', 'inputs': three, **G})
-        await c('set_function', {'expression': 'drop(0.2, 0.4, 0.6)', 'node_id': pp, **G})
+        if refused(
+            await c('set_function', {'expression': 'float4(a, b, c, 1)', 'function': 'drop', 'inputs': three, **G})
+        ):
+            return
+        if refused(await c('set_function', {'expression': 'drop(0.2, 0.4, 0.6)', 'node_id': pp, **G})):
+            return
         got = await pixel_at(ctx, pp)
         check(S, "a function graph's three inputs, each connected by a call", near(got, [0.2, 0.4, 0.6, 1.0]), str(got))
         for what, expression, inputs, want in DROPS:
-            await c('set_function', {'expression': expression, 'function': 'drop', 'inputs': inputs, **G})
+            if refused(await c('set_function', {'expression': expression, 'function': 'drop', 'inputs': inputs, **G})):
+                return
             got = await pixel_at(ctx, pp)
             check(
                 S,
@@ -1346,9 +1427,18 @@ async def check_function_graph_refusals_leave_the_package_unchanged(ctx: Ctx) ->
     pp = added['pp']
     state = {'code': ctx.helper_source + FUNCTION_GRAPHS % TEST_GRAPH}
     try:
-        await c('set_function', {'expression': 'v * 0.5', 'function': 'shade', 'inputs': {'v': 'float'}, **G})
-        await c('set_function', {'expression': 'shade(v) + 0.25', 'function': 'wrap', 'inputs': {'v': 'float'}, **G})
-        await c('set_function', {'expression': 'wrap($pos.x)', 'node_id': pp, **G})
+        if refused(
+            await c('set_function', {'expression': 'v * 0.5', 'function': 'shade', 'inputs': {'v': 'float'}, **G})
+        ):
+            return
+        if refused(
+            await c(
+                'set_function', {'expression': 'shade(v) + 0.25', 'function': 'wrap', 'inputs': {'v': 'float'}, **G}
+            )
+        ):
+            return
+        if refused(await c('set_function', {'expression': 'wrap($pos.x)', 'node_id': pp, **G})):
+            return
         before = text(await c('execute_designer_code', state))
         # a read that failed would give one error each time, equal to itself (REVIEW.md TST-736)
         read = all('FUNCTION_GRAPH %s ' % name in before for name in ('shade', 'wrap')) and 'RESOURCES' in before
@@ -1395,11 +1485,11 @@ async def check_function_graph_refusals_leave_the_package_unchanged(ctx: Ctx) ->
             same = read and text(await c('execute_designer_code', state)) == before
             # a call refused could only have built the processor's function, which its pixels show
             kept = 'node_id' not in args or all_near(await pixels(ctx, pp), computed)
-            refused = r.is_error and says in text(r)
+            rejected = r.is_error and says in text(r)
             check(
                 S,
                 'refuses %s, the package unchanged' % what,
-                refused and same and kept,
+                rejected and same and kept,
                 '%s | %s %s' % (text(r)[-160:], same, kept),
             )
     finally:
@@ -1418,7 +1508,8 @@ async def check_a_function_graph_made_to_read_pos_names_a_value_processor_callin
     ]
     added = refs(text(await c('apply_edits', {'ops': ops, **G})))
     try:
-        await c('set_function', {'expression': '0.5', 'function': 'moved', **G})
+        if refused(await c('set_function', {'expression': '0.5', 'function': 'moved', **G})):
+            return
         calls = [await c('set_function', {'expression': 'moved()', 'node_id': node, **G}) for node in added.values()]
         t = text(await c('set_function', {'expression': '$pos.x', 'function': 'moved', **G}))
         caller = '%s/%s.function' % (TEST_GRAPH, added['vp'])
@@ -1580,8 +1671,12 @@ async def check_set_function_samples_two_inputs(ctx: Ctx) -> None:
             t.splitlines()[-1],  # the note compared, after the build line (REVIEW.md TST-747)
         )
         inputs = {'uv': 'float2'}
-        await c('set_function', {'expression': 'sample(1, uv)', 'function': 'second', 'inputs': inputs, **G})
-        await c('set_function', {'expression': 'second($pos)', 'node_id': two, **G})
+        if refused(
+            await c('set_function', {'expression': 'sample(1, uv)', 'function': 'second', 'inputs': inputs, **G})
+        ):
+            return
+        if refused(await c('set_function', {'expression': 'second($pos)', 'node_id': two, **G})):
+            return
         got = await pixel_at(ctx, two)
         check(S, "a function graph samples its caller's input:1", near(got, n or []), '%s | %s' % (got, n))
         t = text(await c('set_function', {'expression': 'second($pos)', 'node_id': bare['pp'], **G}))
@@ -1629,7 +1724,8 @@ async def check_set_function_samples_in_a_value_processor(ctx: Ctx) -> None:
             built(added['vs'], expression, 'function', images=True) + "\nThe Value Processor's output is a float now."
         )
         check(S, 'a Value Processor sampling its input: the result says what was built', t == expected, t)
-        await c('set_function', {'expression': '#s', 'node_id': added['reads'], **G})
+        if refused(await c('set_function', {'expression': '#s', 'node_id': added['reads'], **G})):
+            return
         got = await pixel_at(ctx, added['reads'])
         check(
             S,
@@ -1743,7 +1839,8 @@ REFUSALS: list[tuple[str, dict[str, str], str, bool]] = [
 
 async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> None:
     """Each refusal says what is wrong, and leaves the graph as it was, read after each one. A refusal of the read, in
-    Designer, is read with describe_graph: the nodes and parameters, and the Value Processor's function's nodes. One of
+    Designer, is read with describe_graph: the nodes and parameters, and the Value Processor's function, as
+    set_function's expression. One of
     the server's, after the read, could only have built a function, which only the pixels of the node it was asked of
     show. A wrong type for a parameter, `$pos` in a parameter's and in a Value Processor's function, where it isn't the
     pixel's (check_system_variables), and a call there of the function graph at_pos, which reads it, are refused too.
@@ -1753,17 +1850,12 @@ async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> Non
     The curve node is deleted after it."""
     c, G = ctx.c, ctx.G
     curve = added_id(text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'curve'}], **G})))
-    await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': ctx.pp, **G})
-    await c('set_function', {'expression': 'tint * 0.5', 'node_id': ctx.lv, 'parameter': 'leveloutlow', **G})
-    await c('set_function', {'expression': 'float4($pos, 0, 1)', 'function': 'at_pos', **G})
 
     async def state() -> str:
-        """The graph as described, and the Value Processor's function, whose nodes describe_graph lists only for its
-        node (REVIEW.md TST-760)."""
+        """The graph as described, and the Value Processor's function, as set_function's expression, which describe_graph
+        shows only for its node (REVIEW.md TST-760)."""
         return await described(ctx) + text(await c('describe_graph', {'node_id': ctx.vp, **G}))
 
-    graph = await state()
-    computed = {node: await pixels(ctx, node) for node in (ctx.pp, ctx.lv)}
     refusals: list[tuple[str, ToolArgs, str, str | None]] = [
         *(
             (what, {'expression': '0.5', 'node_id': ctx.pp, **args}, says, ctx.pp if after_read else None)
@@ -1822,11 +1914,21 @@ async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> Non
         ),
     ]
     try:
+        if refused(await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': ctx.pp, **G})):
+            return
+        if refused(
+            await c('set_function', {'expression': 'tint * 0.5', 'node_id': ctx.lv, 'parameter': 'leveloutlow', **G})
+        ):
+            return
+        if refused(await c('set_function', {'expression': 'float4($pos, 0, 1)', 'function': 'at_pos', **G})):
+            return
+        graph = await state()
+        computed = {node: await pixels(ctx, node) for node in (ctx.pp, ctx.lv)}
         for what, args, says, node in refusals:
             r = await c('set_function', {**args, **G})
             same = await state() == graph if node is None else all_near(await pixels(ctx, node), computed[node])
-            refused = r.is_error and says in text(r)
-            check(S, 'refuses %s, the graph unchanged' % what, refused and same, '%s | %s' % (text(r)[-150:], same))
+            rejected = r.is_error and says in text(r)
+            check(S, 'refuses %s, the graph unchanged' % what, rejected and same, '%s | %s' % (text(r)[-150:], same))
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': curve}], **G})
 
@@ -1917,6 +2019,147 @@ async def check_describe_node_and_search_nodes_know_the_function_nodes(ctx: Ctx)
     )
 
 
+# a function's nodes as the sd API reads them back, in getNodes()'s order (parsing.ReadBack): the function graph
+# `function` of the package, or else node node_id's function on `parameter`, a processor's own when None
+READ_BACK = dedent("""
+    g = find_graph(%r)
+    function, node_id, parameter = %r, %r, %r
+    if function:
+        fg = _function_graph(g, function)
+    else:
+        node, prop, _ = _function_parameter(g, node_id, parameter)
+        fg = node.getPropertyGraph(prop)
+    nodes = _nodes(fg)
+    place = {n.getIdentifier(): i for i, n in enumerate(nodes)}
+
+    def node_read(n):
+        held = n.getPropertyFromId('__constant__', SDPropertyCategory.Input)
+        value = n.getPropertyValue(held).get() if held is not None else None
+        ref = n.getReferencedResource()
+        connectors = [p for p in n.getProperties(SDPropertyCategory.Input) if p.isConnectable()]
+        return {
+            'definition': _definition_id(n),
+            'types': _output_types(n),
+            'held': type(value).__name__ if held is not None else None,
+            'constant': [getattr(value, a) for a in 'xyzw' if hasattr(value, a)] or value,
+            'resource': [ref.getIdentifier(), ref.getUrl()] if ref is not None else None,
+            'connectors': [p.getId() for p in connectors],
+            'inputs': {
+                p.getId(): [place[o.getIdentifier()], op.getId()]
+                for p in connectors
+                for o, op in map(_other_end, n.getPropertyConnections(p))
+            },
+        }
+
+    functions = {name: list(r['inputs']) for name, r in _functions_read(g.getPackage()).items()}
+    outputs = [place[o.getIdentifier()] for o in _output_nodes(fg)]
+    print('READ_BACK=' + json.dumps({'nodes': [node_read(n) for n in nodes], 'outputs': outputs, 'functions': functions}))""")
+# every constant, get node and call the facts read back: a float with more digits than 32 bits hold (0.1234567891), one
+# they hold (0.25), an int, a float2, an int2, a bool, swizzles of one and two components, a sample's index and mode, a
+# graph input, an input value, a variable and a call of the package's function graph toned, PAINT. Each definition
+# holding a __constant__ appears once, as expect() reads the first line of a label
+READ = dedent("""
+    p = float2(0.1234567891, 0.25)
+    k = p.y if true else float(int(3))
+    c = toned(p.yx + float2(int2(1, 2)), k * #v)
+    lerp(c, sample(1, $pos, filter='bilinear', wrap='clamp'), 0.1234567891) * tint""")
+SHORTEST = '0.12345679'  # the shortest text that 32 bits hold as they hold 0.1234567891
+
+
+async def check_what_a_function_set_function_built_reads_back(ctx: Ctx) -> None:
+    """What the sd API reads back of functions set_function built, each read as READ_BACK reads it (parsing.ReadBack;
+    ROADMAP item 117): a Pixel Processor's READ, a Value Processor's SHORTEST, which READ reads through #v, and the
+    function graph toned, PAINT, which READ calls.
+    - getNodes() lists the nodes in the order they were built, and their connections give each node's inputs as
+      compiled: read_nodes against stored.
+    - get() of a __constant__ gives a float, an int, a bool, a str, and an int2 or float2 whose x and y are the
+      components, the only vectors it reads. A float comes back as 32 bits hold it, so 0.1234567891 and SHORTEST read
+      the same value.
+    - An instance node of toned has no __constant__. The resource it references has toned's identifier and the URL
+      pkg:///toned?dependency=<n>, and it lists its inputs in toned's order, as _functions_read reads them.
+    The nodes are deleted after it."""
+    c, G = ctx.c, ctx.G
+    ops: Ops = [
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp'},
+        {'op': 'add', 'definition': 'valueprocessor', 'ref': 'vp'},
+        {'op': 'connect', 'from': ctx.img, 'to': 'pp', 'input': 'input'},
+        {'op': 'connect', 'from': ctx.img, 'to': 'pp', 'input': 'input:1'},
+        {'op': 'connect', 'from': 'vp', 'to': 'pp', 'input': '#v'},
+    ]
+    added = refs(text(await c('apply_edits', {'ops': ops, **G})))
+    pp, vp = added['pp'], added['vp']
+    toned = Resource(PAINT_INPUTS, 'float4', ())
+    # each function's set_function, in order: toned first, which READ calls
+    reads: list[tuple[str, ToolArgs, tuple[str, str | None], Function, dict[str, str]]] = [
+        (
+            'the function graph toned',
+            {'expression': PAINT, 'function': 'toned', 'inputs': PAINT_INPUTS},
+            ('toned', None),
+            compile_expression(PAINT, PAINT_INPUTS, defining='toned', images=True),
+            {
+                'get_float2': "str 'uv'",
+                'get_float1': "str 'k'",
+                'const_float1': 'float 1.0',
+                'output': 'vector4 -> float4',
+            },
+        ),
+        (
+            "a Value Processor's function",
+            {'expression': SHORTEST, 'node_id': vp},
+            ('', vp),
+            compile_expression(SHORTEST, {}, images=True, kind='function'),
+            {'const_float1': 'float 0.12345679104328156', 'output': 'const_float1 -> float'},
+        ),
+        (
+            "a Pixel Processor's function",
+            {'expression': READ, 'node_id': pp},
+            ('', pp),
+            compile_expression(READ, {'tint': 'float4', '#v': 'float'}, {'toned': toned}, images=True, kind='perpixel'),
+            {
+                'const_float1': 'float 0.12345679104328156',
+                'const_float2': 'float2 [0.12345679104328156, 0.25]',
+                'const_int1': 'int 3',
+                'const_int2': 'int2 [1, 2]',
+                'const_bool': 'bool True',
+                'swizzle1': 'int 1',
+                'swizzle2': 'int2 [1, 0]',
+                'samplecol': 'int2 [1, 3]',
+                'get_float4': "str 'tint'",
+                'get_float1': "str '#v'",
+                'get_float2': "str '$pos'",
+                'instance': '__constant__ None | resource toned pkg:///toned?dependency=<n> | connectors uv, k',
+                "toned's inputs": 'uv, k',
+                'output': 'mul -> float4',
+                'connections from': 'unique_filter_output',
+            },
+        ),
+    ]
+    try:
+        for what, args, (function, node), compiled, lines in reads:
+            if refused(await c('set_function', {**args, **G})):
+                return
+            code = ctx.helper_source + READ_BACK % (TEST_GRAPH, function, node, None)
+            read, wrong = read_back_in(text(await c('execute_designer_code', {'code': code})))
+            name = '%s read back' % what
+            check(F, '%s: the read has the shape the checks read' % name, read is not None, wrong)
+            if read is None:
+                continue
+            nodes, built = read_nodes(read), stored(compiled)
+            differ = nodes_differ(nodes, built)
+            if not differ and read['outputs'] != [compiled['output']]:
+                differ = 'outputs %s read, [%d] built' % (read['outputs'], compiled['output'])
+            check(
+                F,
+                '%s: getNodes() gives the nodes built, in their order, each input fed by the node compiled for it, '
+                'floats in 32 bits' % name,
+                not differ,
+                differ or '%d read, %d built, outputs %s' % (len(nodes), len(built), read['outputs']),
+            )
+            expect(read_lines(read), name, lines)
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+
+
 # after TO_FLOAT4: a get node reading '#q', which the node lacks, added to a Pixel Processor's function outside the tools
 A_LACKING_NAME = dedent("""
     from sd.api.sdvaluestring import SDValueString
@@ -1927,8 +2170,8 @@ READ_W = 'float4(#w, #w * 0.5, 0, 1)'
 
 
 async def check_describe_graph_shows_a_processors_function_and_what_feeds_its_input_values(ctx: Ctx) -> None:
-    """describe_graph with node_id shows a Pixel Processor's own function, as set_function built READ_W: its nodes,
-    each with its constant and its output's type, their connections and its output node (results.function_differs).
+    """describe_graph with node_id shows a Pixel Processor's own function, as set_function built READ_W: as
+    set_function's expression, which compiles back to the nodes READ_W compiles to (results.expression_differs).
     It says what feeds #w, the input value it reads: a Value Processor's float. A stale drive shows: the Value
     Processor's output made a float4 outside the tools, #w is fed another type, which Designer reads wrongly; once
     disconnected, #w has nothing connected. A get node reading #q, which the node lacks, added outside the tools, is
@@ -1942,15 +2185,18 @@ async def check_describe_graph_shows_a_processors_function_and_what_feeds_its_in
     feeder, reader = added['feeder'], added['reader']
     shown: ToolArgs = {'node_id': reader, **G}
     try:
-        await c('set_function', {'expression': '0.5', 'node_id': feeder, **G})
+        if refused(await c('set_function', {'expression': '0.5', 'node_id': feeder, **G})):
+            return
         await c('apply_edits', {'ops': [{'op': 'connect', 'from': feeder, 'to': reader, 'input': '#w'}], **G})
-        await c('set_function', {'expression': READ_W, 'node_id': reader, **G})
+        if refused(await c('set_function', {'expression': READ_W, 'node_id': reader, **G})):
+            return
         t = text(await c('describe_graph', shown))
-        differs = function_differs(t, compile_expression(READ_W, {'#w': 'float'}, images=True))
+        inputs = {'#w': 'float'}
+        differs = expression_differs(t, READ_W, inputs, images=True, kind='perpixel')
         header = t.startswith("%s.perpixel, a Pixel Processor's function, in graph %s: " % (reader, TEST_GRAPH))
         check(
             'describe_graph',
-            "a Pixel Processor's function: its nodes, constants, connections and output node",
+            "a Pixel Processor's function: as the expression that compiles back to its nodes",
             header and not differs,
             differs or t.splitlines()[0],
         )
@@ -1987,7 +2233,7 @@ EMPTY_FUNCTION = dedent("""
 
 
 async def check_describe_graph_shows_a_value_processors_function_and_says_when_there_is_none(ctx: Ctx) -> None:
-    """describe_graph with node_id shows a Value Processor's own function, 0.5: its node and its output node (REVIEW.md
+    """describe_graph with node_id shows a Value Processor's own function, 0.5, as set_function's expression (REVIEW.md
     TST-750). A new Pixel Processor has no function (GUIDE.md, A processor's function), which it says; given an empty
     one outside the tools, it says that. The nodes are deleted after it."""
     c, G = ctx.c, ctx.G
@@ -1998,13 +2244,14 @@ async def check_describe_graph_shows_a_value_processors_function_and_says_when_t
     added = refs(text(await c('apply_edits', {'ops': ops, **G})))
     value, fresh = added['value'], added['fresh']
     try:
-        await c('set_function', {'expression': '0.5', 'node_id': value, **G})
+        if refused(await c('set_function', {'expression': '0.5', 'node_id': value, **G})):
+            return
         t = text(await c('describe_graph', {'node_id': value, **G}))
-        differs = function_differs(t, compile_expression('0.5', {}, images=True))
+        differs = expression_differs(t, '0.5', images=True, kind='function')
         header = t.startswith("%s.function, a Value Processor's function, in graph %s: " % (value, TEST_GRAPH))
         check(
             'describe_graph',
-            "a Value Processor's function: its node and output node",
+            "a Value Processor's function: as the expression that compiles back to its node",
             header and not differs,
             differs or t,
         )
@@ -2020,16 +2267,22 @@ async def check_describe_graph_shows_a_value_processors_function_and_says_when_t
 
 
 async def check_describe_graph_shows_a_parameters_function(ctx: Ctx) -> None:
-    """describe_graph with node_id and parameter shows the levels node's leveloutlow function, tint * 0.5: its nodes,
-    constants, connections and output node, and no input value read. Its levelinlow has no function, which it says."""
+    """describe_graph with node_id and parameter shows the levels node's leveloutlow function, tint * 0.5, as
+    set_function's expression, and no input value read. Its levelinlow has no function, which it says."""
     c, G = ctx.c, ctx.G
-    await c('set_function', {'expression': 'tint * 0.5', 'node_id': ctx.lv, 'parameter': 'leveloutlow', **G})
+    # check_set_function_refusals_leave_the_graph_unchanged leaves this function there: after a refusal, refused keeps
+    # the check from reading it (REVIEW.md TST-1145)
+    if refused(
+        await c('set_function', {'expression': 'tint * 0.5', 'node_id': ctx.lv, 'parameter': 'leveloutlow', **G})
+    ):
+        return
     t = text(await c('describe_graph', {'node_id': ctx.lv, 'parameter': 'leveloutlow', **G}))
-    differs = function_differs(t, compile_expression('tint * 0.5', {'tint': 'float4'}))
+    inputs = {'tint': 'float4'}
+    differs = expression_differs(t, 'tint * 0.5', inputs, kind='parameter')
     header = t.startswith("%s.leveloutlow, a parameter's function, in graph %s: " % (ctx.lv, TEST_GRAPH))
     check(
         'describe_graph',
-        "a parameter's function: its nodes, constants, connections and output node",
+        "a parameter's function: as the expression that compiles back to its nodes",
         header and not differs and 'reads ' not in t,
         differs or t,
     )
@@ -2059,31 +2312,172 @@ async def check_describe_graph_lists_a_parameter_set_function_refuses(ctx: Ctx) 
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': curve}], **G})
 
 
+# a Pixel Processor's function whose text binds the nodes it shares, `n1 = ...`, a statement on each line
+SHARED = 'xy = $pos * 2 - 1; d = dot(xy, xy); float4(xy, sqrt(max(0, 1 - d)), d)'
+# a parameter's function, its float more precise than the 32 bits Designer keeps of it
+SCALED = 'tint * float4(0.1234567891, 1, 1, 1)'
+
+
+async def check_set_function_takes_back_the_expression_describe_graph_shows(ctx: Ctx) -> None:
+    """describe_graph shows a Pixel Processor's function, SHARED, and the levels node's leveloutlow function, SCALED,
+    as set_function's expression (ROADMAP item 117), which compiles to the nodes the expression set compiles to.
+    SHARED's text binds the two nodes it shares, each statement on a line of its own. Each text, given back to
+    set_function, builds nodes that READ_BACK reads as the nodes before, up to their order (same_function): the round
+    trip in Designer. A refusal of either set_function stops the check, failed with its text (common.refused): an
+    earlier check leaves another function on leveloutlow, which the reads would take otherwise (REVIEW.md TST-1145)."""
+    c, G = ctx.c, ctx.G
+    cases: list[tuple[str, str, str | None, str, dict[str, str], Kind, int]] = [
+        ("a Pixel Processor's function", ctx.pp, None, SHARED, {}, 'perpixel', 3),
+        ("a parameter's function", ctx.lv, 'leveloutlow', SCALED, {'tint': 'float4'}, 'parameter', 1),
+    ]
+    for what, node, parameter, expression, inputs, kind, statements in cases:
+        where: ToolArgs = {'node_id': node, 'parameter': parameter, **G}
+        code = ctx.helper_source + READ_BACK % (TEST_GRAPH, None, node, parameter)
+        if refused(await c('set_function', {'expression': expression, **where})):
+            return
+        before, wrong = read_back_in(text(await c('execute_designer_code', {'code': code})))
+        t = text(await c('describe_graph', where))
+        shown = expression_shown(t)
+        differs = expression_differs(t, expression, inputs, images=kind != 'parameter', kind=kind)
+        check(
+            'describe_graph',
+            "%s: shown as set_function's expression, %d statement(s) on lines of their own" % (what, statements),
+            len((shown or '').splitlines()) == statements and not differs,
+            differs or t,
+        )
+        if shown is None:
+            continue  # no text to set back: the check above failed, saying so (REVIEW.md TST-1157)
+        if refused(await c('set_function', {'expression': shown, **where})):
+            return
+        after, wrong_after = read_back_in(text(await c('execute_designer_code', {'code': code})))
+        if before is None or after is None:
+            same, why = False, wrong or wrong_after
+        else:
+            same = same_function(read_function(before), read_function(after))
+            why = '' if same else nodes_differ(read_nodes(after), read_nodes(before))
+        check('set_function', '%s: the expression describe_graph shows builds the same nodes again' % what, same, why)
+
+
+SEQUENCE_REASON = (
+    "Its nodes follow, as set_function's expression can't write node %s (sequence): set_function's grammar has no form "
+    'for this node.'
+)
+MERGED = (
+    'Setting the expression below back with set_function makes one get node of each name (1 fewer) and drops 1 node '
+    'that feeds nothing the output reads.'
+)
+LISTED = 'Its nodes, as Designer holds them:'  # the line between a function's text and its nodes, with list_nodes
+
+
+async def check_describe_graph_shows_a_function_made_by_hand(ctx: Ctx) -> None:
+    """describe_graph of Pixel Processor functions made with raw sd (designer_scripts/hand_made.py). One of a sequence
+    node, which the grammar has no form for, lists its 3 nodes after the line naming the sequence node, each with its
+    constant, its output's type and its connections (REVIEW.md TST-1146). One reading
+    $pos with two get nodes, with a node feeding nothing, shows as its expression, float4($pos + $pos, float2(0, 1)),
+    after the line saying that setting it back merges the get nodes and drops the node (function_shown.normalized).
+    With list_nodes, the same answer goes on with its 6 nodes, those merged and dropped included. Set back, it shows
+    with no such line. Each is a Pixel Processor's of its own, deleted after it."""
+    c, G = ctx.c, ctx.G
+    ops: Ops = [{'op': 'add', 'definition': 'pixelprocessor', 'ref': mode} for mode in ('sequence', 'duplicates')]
+    added = refs(text(await c('apply_edits', {'ops': ops, **G})))
+    try:
+        await designer_script(c, 'functions/hand_made', graph=TEST_GRAPH, node=added['sequence'], mode='sequence')
+        t = text(await c('describe_graph', {'node_id': added['sequence'], **G}))
+        ids = list(positions(t))  # in getNodes()' order, the order they were made
+        first, last, sequence = ids if len(ids) == 3 else ('', '', '')
+        listed = [
+            SEQUENCE_REASON % sequence,
+            '%s const_float1 @(0,0) = 0.25 -> float' % first,
+            '%s const_float4 @(0,0) = (0.5, 0.5, 0.5, 1.0) -> float4' % last,
+            '%s sequence @(0,0) -> float4  in: seqin<-%s.unique_filter_output, seqlast<-%s.unique_filter_output'
+            % (sequence, first, last),
+        ]
+        shown = t.splitlines()[1:]
+        check(
+            'describe_graph',
+            "a function the grammar can't write: its nodes, after the line naming the node and why",
+            shown == listed and output_node(t) == sequence,
+            differing('\n'.join(shown), '\n'.join(listed)),
+        )
+        pp = added['duplicates']
+        await designer_script(c, 'functions/hand_made', graph=TEST_GRAPH, node=pp, mode='duplicates')
+        t = text(await c('describe_graph', {'node_id': pp, **G}))
+        expression = 'float4($pos + $pos, float2(0, 1))'
+        check(
+            'describe_graph',
+            'a function reading a name with two get nodes, and a node feeding nothing: its expression, after the line '
+            'saying what setting it back changes',
+            "%s\nas set_function's expression:\n%s" % (MERGED, expression) in t and t.endswith(expression),
+            t,
+        )
+        with_nodes = text(await c('describe_graph', {'node_id': pp, 'list_nodes': True, **G}))
+        check(
+            'describe_graph',
+            'list_nodes: the same answer, then the 6 nodes Designer holds, those merged and dropped included',
+            with_nodes.startswith('%s\n%s\n' % (t, LISTED)) and len(positions(with_nodes)) == 6,
+            with_nodes,
+        )
+        text_shown = expression_shown(t)
+        if text_shown is None:
+            return  # no text to set back: the check of its expression above failed, saying so (REVIEW.md TST-1157)
+        if refused(await c('set_function', {'expression': text_shown, 'node_id': pp, **G})):
+            return
+        t = text(await c('describe_graph', {'node_id': pp, **G}))
+        check(
+            'describe_graph',
+            'that expression set back: its expression, with nothing to change',
+            "%s.perpixel, a Pixel Processor's function" % pp in t
+            and t.endswith(
+                "4 nodes, output node %s vector4 -> float4\nas set_function's expression:\n%s"
+                % (output_node(t), expression)
+            ),
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+
+
 DESCRIBED = 'float4(uv, k, 1)'
 DESCRIBED_INPUTS = {'uv': 'float2', 'k': 'float'}
+CALLING = 'shown($pos * 2, 0.5)'  # a Pixel Processor's function calling DESCRIBED
 
 
 async def check_describe_graph_shows_a_function_graph_of_the_package(ctx: Ctx) -> None:
     """describe_graph with function shows the function graph shown(uv, k) = float4(uv, k, 1), as set_function made it:
-    its inputs, its nodes, constants, connections and output node; node_ids picks some of its nodes, naming one it
-    lacks. describe_graph of the graph names it among its package's function graphs, with its inputs and its output's
-    type, but focused on node_ids (REVIEW.md HLP-242). An identifier the package lacks is refused, naming the ones it
-    has."""
+    its inputs, then set_function's expression, which compiles back to its nodes. A Pixel Processor's function calling
+    it, CALLING, shows as its expression, the call included. node_ids picks some of shown's nodes, its output node
+    here, as the header names it, and names one it lacks. describe_graph of the graph names it among its package's
+    function graphs, with its inputs and its output's type, but focused on node_ids (REVIEW.md HLP-242). An identifier
+    the package lacks is refused, naming the ones it has."""
     c, G = ctx.c, ctx.G
-    await c('set_function', {'expression': DESCRIBED, 'function': 'shown', 'inputs': DESCRIBED_INPUTS, **G})
+    if refused(
+        await c('set_function', {'expression': DESCRIBED, 'function': 'shown', 'inputs': DESCRIBED_INPUTS, **G})
+    ):
+        return
     t = text(await c('describe_graph', {'function': 'shown', **G}))
-    differs = function_differs(t, compile_expression(DESCRIBED, DESCRIBED_INPUTS, defining='shown', images=True))
+    differs = expression_differs(t, DESCRIBED, DESCRIBED_INPUTS, defining='shown', images=True)
     lines = t.splitlines()
     header = (
         len(lines) > 1 and lines[0].startswith('function graph shown of ') and lines[1] == 'inputs: uv float2, k float'
     )
     check(
         'describe_graph',
-        'a function graph: its inputs, nodes, constants, connections and output node',
+        'a function graph: its inputs, then the expression that compiles back to its nodes',
         header and not differs,
         differs or t,
     )
-    first = next(iter(positions(t)), '')
+    first = output_node(t)
+    if refused(await c('set_function', {'expression': CALLING, 'node_id': ctx.pp, **G})):
+        return
+    called = text(await c('describe_graph', {'node_id': ctx.pp, **G}))
+    functions = {'shown': Resource(DESCRIBED_INPUTS, 'float4', ())}
+    differs = expression_differs(called, CALLING, functions=functions, images=True, kind='perpixel')
+    check(
+        'describe_graph',
+        'a function calling a function graph of the package: the expression, the call included',
+        'shown(' in (expression_shown(called) or '') and not differs,
+        differs or called,
+    )
     t = text(await c('describe_graph', {'function': 'shown', 'node_ids': [first, 'no_such_node'], **G}))
     picked = t.startswith('function graph shown of ') and list(positions(t)) == [first]
     check('describe_graph', "node_ids picks a function graph's nodes", picked and 'not found: no_such_node' in t, t)
@@ -2116,7 +2510,8 @@ async def check_open_graph_opens_a_function_graph(ctx: Ctx) -> None:
     node_id centres one of its nodes. A node's function is refused, naming describe_graph: Designer's editor opens the
     node's graph instead (check_opening_a_function_in_the_editor). The graph is open in the editor after it."""
     c, G = ctx.c, ctx.G
-    await c('set_function', {'expression': 'k * 0.5', 'function': 'opened', 'inputs': {'k': 'float'}, **G})
+    if refused(await c('set_function', {'expression': 'k * 0.5', 'function': 'opened', 'inputs': {'k': 'float'}, **G})):
+        return
     try:
         await c('open_graph', {**G})
         graph_shot = await c('screenshot_designer', {'panel': 'graph', 'max_size': 400})
@@ -2137,7 +2532,7 @@ async def check_open_graph_opens_a_function_graph(ctx: Ctx) -> None:
             and 'CURRENT=opened' in current,
             '%s | %s' % (t, current),
         )
-        node = next(iter(positions(text(await c('describe_graph', {'function': 'opened', **G})))), '')
+        node = output_node(text(await c('describe_graph', {'function': 'opened', **G})))
         t = text(await c('open_graph', {'function': 'opened', 'node_id': node, **G}))
         centred = t.startswith('opened function graph opened') and 'focused node %s ' % node in t
         check('open_graph', "node_id centres a function graph's node", centred, t)
@@ -2172,7 +2567,10 @@ async def check_describe_graphs_summary_names_the_function_graphs_no_nodes_funct
         *((name, 'k') for name in ('sum_pp', 'sum_vp', 'sum_fx', 'sum_other', 'sum_orphan', 'sum_none')),
         ('sum_dead', 'sum_orphan(k)'),
     ):
-        await c('set_function', {'expression': expression, 'function': name, 'inputs': {'k': 'float'}, **G})
+        if refused(
+            await c('set_function', {'expression': expression, 'function': name, 'inputs': {'k': 'float'}, **G})
+        ):
+            return
     ops: Ops = [
         {'op': 'add', 'definition': 'blend', 'ref': 'blend'},
         {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp'},
@@ -2195,7 +2593,10 @@ async def check_describe_graphs_summary_names_the_function_graphs_no_nodes_funct
             ('pp', None, 'sum_pp(0.5)'),
             ('vp', None, 'sum_vp(0.5)'),
         ):
-            await c('set_function', {'expression': call, 'node_id': added[node], 'parameter': parameter, **G})
+            if refused(
+                await c('set_function', {'expression': call, 'node_id': added[node], 'parameter': parameter, **G})
+            ):
+                return
         await designer_script(
             c,
             'functions/summary_calls',
@@ -2237,3 +2638,27 @@ async def check_describe_graphs_summary_names_the_function_graphs_no_nodes_funct
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
         await designer_script(c, 'functions/summary_calls', mode='remove', graph=TEST_GRAPH, other_graph=other)
+
+
+# a function graph with no nodes in the graph's package, made with raw sd, as a user adds one in Designer's Explorer
+EMPTY_FUNCTION_GRAPH = dedent("""
+    SDSBSFunctionGraph.sNew(find_graph(%r).getPackage()).setIdentifier(%r)""")
+
+
+async def check_describe_graph_of_an_empty_function_graph_gives_its_first_lines(ctx: Ctx) -> None:
+    """describe_graph with function, of a function graph with no nodes made outside the tools: its first two lines
+    alone, its nodes counted and no output node, then its inputs, none (REVIEW.md HLP-364). The function graph stays in
+    the package, which the clean-up unloads."""
+    c, G = ctx.c, ctx.G
+    made = text(
+        await c('execute_designer_code', {'code': ctx.helper_source + EMPTY_FUNCTION_GRAPH % (TEST_GRAPH, 'empty')})
+    )
+    t = text(await c('describe_graph', {'function': 'empty', **G}))
+    lines = t.strip().splitlines()
+    first = len(lines) == 2 and lines[0].startswith('function graph empty of ')
+    check(
+        'describe_graph',
+        'a function graph with no nodes: its first two lines alone',
+        first and lines[0].endswith(': 0 nodes, no output node') and lines[1] == 'inputs: none',
+        '%s | %s' % (made.strip()[-80:], t),
+    )

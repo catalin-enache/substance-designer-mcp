@@ -16,6 +16,7 @@ from test_all_tools.common import (
     image_size,
     is_image,
     positions,
+    refused,
     said,
     skip,
     text,
@@ -208,7 +209,8 @@ async def check_describe_graph_refuses_a_function_graph_in_front(ctx: Ctx) -> No
     """describe_graph(selected=True) refuses plainly with a function graph of the package in the editor, which
     openResourceInEditor makes the current graph (GUIDE.md, Designer UI)."""
     c, G = ctx.c, ctx.G
-    await c('set_function', {'function': 'selection_probe', 'expression': '1.0', **G})
+    if refused(await c('set_function', {'function': 'selection_probe', 'expression': '1.0', **G})):
+        return
     try:
         await c('open_graph', {'function': 'selection_probe', **G})
         r_ = await c('describe_graph', {'selected': True})

@@ -2,11 +2,11 @@
 checks (checks.py): another shape is a failed check that says what is wrong, not a KeyError (REVIEW.md TST-699).
 pydantic checks the shape against the TypedDicts below. described_definition() reads one in that shape from what
 describe_node says of a function node, and described_differs() how it differs from the table's. compiler_table() gives the compiler's table in that shape, and difference() how
-one of Designer's definitions differs from the table's, short enough for a check's line. listed_nodes() reads the
-nodes describe_graph lists of a function."""
+one of Designer's definitions differs from the table's, short enough for a check's line. read_back_in() reads
+a function's nodes as checks.py's READ_BACK reads them."""
 
 import re
-from typing import NamedTuple, TypedDict
+from typing import TypedDict
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -42,9 +42,14 @@ def definitions_in(t: str) -> tuple[dict[str, Definition], str]:
         # strict: a JSON number isn't taken for a bool, nor a string for a list
         printed = DEFINITIONS.validate_json(found.group(1), strict=True)
     except ValidationError as e:
-        first = e.errors()[0]
-        return {}, '%s: %s' % ('.'.join(str(part) for part in first['loc']) or 'the whole', first['msg'])
+        return {}, _fault(e)
     return {d.removeprefix('sbs::function::'): definition for d, definition in printed.items()}, ''
+
+
+def _fault(e: ValidationError) -> str:
+    """The first fault pydantic found: where it is and what."""
+    first = e.errors()[0]
+    return '%s: %s' % ('.'.join(str(part) for part in first['loc']) or 'the whole', first['msg'])
 
 
 # an input or output line of describe_node's text of a function node: its id, CONNECTOR for an input that connects,
@@ -111,24 +116,41 @@ def described_differs(t: str, table: Definition) -> str:
     return wrong or ('' if got == table else difference(got, table))
 
 
-# a function's node as describe_graph lists it: id, kind, position, then its constant, its output's types and its
-# connections, each when it has them
-FUNCTION_NODE = re.compile(r'^(\d+) (\S+) @\(-?\d+,-?\d+\)(?: = (.*?))?(?: -> (\S+))?(?:  in: (.*))?$', re.M)
+class ReadNode(TypedDict):
+    """A function's node as checks.py's READ_BACK reads it through the sd API: its definition's id; its output's types
+    (_output_types); the class of its `__constant__`'s get(), None without a `__constant__`, and that value, a vector's
+    components listed; the resource an instance node references, its identifier and URL; its connectable inputs, in
+    order; and, for each connected input, the place of the node feeding it in getNodes()'s order, and the output it
+    comes from."""
+
+    definition: str
+    types: list[str]
+    held: str | None
+    constant: bool | int | float | str | list[int] | list[float] | None
+    resource: tuple[str, str] | None
+    connectors: list[str]
+    inputs: dict[str, tuple[int, str]]
 
 
-class Listed(NamedTuple):
-    """A function's node as describe_graph lists it: its kind, its constant as written (None without one), its output's
-    types, and the node feeding each connected input, by the input's id."""
+class ReadBack(TypedDict):
+    """A function read back: its nodes in getNodes()'s order, the places of its output nodes (_output_nodes), and the
+    package's function graphs, each with its inputs' ids in the order _functions_read gives them."""
 
-    kind: str
-    constant: str | None
-    types: str
-    inputs: dict[str, str]
+    nodes: list[ReadNode]
+    outputs: list[int]
+    functions: dict[str, list[str]]
 
 
-def listed_nodes(t: str) -> dict[str, Listed]:
-    """The function nodes describe_graph's text `t` lists, by id."""
-    return {
-        node: Listed(kind, constant or None, types, dict(re.findall(r'(\w+)<-(\d+)\.unique_filter_output', links)))
-        for node, kind, constant, types, links in FUNCTION_NODE.findall(t)
-    }
+READ_BACK_SHAPE = TypeAdapter(ReadBack)
+
+
+def read_back_in(t: str) -> tuple[ReadBack | None, str]:
+    """The function checks.py's READ_BACK printed in `t`, and what is wrong with it: '' when nothing is, else None
+    and the first fault pydantic found."""
+    found = re.search(r'^READ_BACK=(.*)$', t, re.M)
+    if not found:
+        return None, 'no READ_BACK= line: %s' % t[-200:]
+    try:
+        return READ_BACK_SHAPE.validate_json(found.group(1), strict=True), ''
+    except ValidationError as e:
+        return None, _fault(e)

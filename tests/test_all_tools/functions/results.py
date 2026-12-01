@@ -1,15 +1,26 @@
 """What functions' set_function checks (checks.py) expect and read: the result's first line, the pixels Python computes
-for the normal map they build and for $pos, the pixels node_stats reads, and what describe_graph shows of a function;
-and the Pixel Processor a check builds, to call function graphs from or to sample images. How close a pixel must be,
-and describe_graph of the graph's nodes: common.py (near, described)."""
+for the normal map they build and for $pos, the pixels node_stats reads, the expression describe_graph shows of a
+function, and a function read back through the sd API (read_nodes, read_lines, read_function); and the Pixel Processor
+a check builds, to call function graphs from or to sample images. How close a pixel must be, and describe_graph of the
+graph's nodes: common.py (near, described)."""
 
-import ast
+import ctypes
 import math
 import re
 
-from function_compiler import Constant, Function, Kind, Node, Resource, compile_expression, image_input
+from function_compiler import (
+    Constant,
+    ExpressionError,
+    Function,
+    Kind,
+    Node,
+    Resource,
+    compile_expression,
+    image_input,
+)
+from function_text import same_function
 from test_all_tools.common import Ctx, Json, Ops, near, pixel_values, refs, text
-from test_all_tools.functions.parsing import listed_nodes
+from test_all_tools.functions.parsing import ReadBack, ReadNode
 
 POINTS = [[0, 0], [3, 3], [5, 2]]  # pixels of the 8 px Pixel Processor: Z is 0, 0.98 and 0.85 there
 
@@ -117,53 +128,137 @@ def at(x: int, y: int) -> tuple[float, float]:
     return (x + 0.5) / 8, (y + 0.5) / 8
 
 
-def _close(shown: str | None, compiled: Constant | None) -> bool:
-    """Whether a constant describe_graph shows (fmt's form, as Python writes it) is the one compiled, floats within
-    the 4 decimals fmt keeps."""
-    if shown is None or compiled is None:
-        return shown is None and compiled is None
-    value: object = ast.literal_eval(shown)
-    values = value if isinstance(value, tuple) else (value,)
-    wanted = compiled if isinstance(compiled, tuple) else (compiled,)
-    return len(values) == len(wanted) and all(_same(a, b) for a, b in zip(values, wanted, strict=True))
+def _kept(constant: Constant | None) -> Constant | None:
+    """A compiled constant as the sd API reads it back: each float rounded to the 32 bits of ctypes' c_float, which
+    its get() reads a float, float2 to float4 in."""
+    if isinstance(constant, float):
+        return ctypes.c_float(constant).value
+    if isinstance(constant, tuple) and all(isinstance(v, float) for v in constant):
+        return tuple(ctypes.c_float(v).value for v in constant)
+    return constant
 
 
-def _same(shown: object, compiled: object) -> bool:
-    """One component: numbers within 1e-4, anything else equal."""
-    if isinstance(shown, (int, float)) and isinstance(compiled, (int, float)):
-        return abs(shown - compiled) < 1e-4
-    return shown == compiled
+def stored(function: Function) -> list[Node]:
+    """`function`'s nodes as a read of them gives them back (read_nodes): their floats rounded to 32 bits."""
+    return [{**n, 'constant': _kept(n['constant'])} for n in function['nodes']]
 
 
-def function_differs(t: str, function: Function) -> str:
-    """How describe_graph's text `t` of a function differs from the compiled `function`: '' when it lists as many nodes,
-    its output node the compiled output, and each node, walked from it through its connections, of the compiled kind,
-    constant and output type, fed into the same inputs; else the first difference, short enough for a check's line."""
-    nodes = listed_nodes(t)
-    output = re.search(r'output node (\d+) ', t)
-    if output is None or len(nodes) != len(function['nodes']):
-        return '%d nodes listed, not %d, or no output node: %s' % (len(nodes), len(function['nodes']), t[:100])
-    ids = {function['output']: output.group(1)}
-    waiting, seen = [function['output']], set()
-    while waiting:
-        index = waiting.pop()
-        if index in seen:
-            continue
-        seen.add(index)
-        compiled, node = function['nodes'][index], ids[index]
-        listed = nodes.get(node)
-        instance = compiled['definition'] == 'instance'
-        constant = None if instance else compiled['constant']
-        kind = 'instance:%s' % compiled['constant'] if instance else compiled['definition']
-        want = (kind, compiled['type'], sorted(compiled['inputs']))
-        if listed is None or (listed.kind, listed.types, sorted(listed.inputs)) != want:
-            return 'node %s is %s, not %s' % (node, listed, want)
-        if not _close(listed.constant, constant):
-            return 'node %s holds %s, not %r' % (node, listed.constant, constant)
-        for input_id, source in compiled['inputs'].items():
-            if ids.setdefault(source, listed.inputs[input_id]) != listed.inputs[input_id]:
-                return 'node %s: %s fed by %s, not %s' % (node, input_id, listed.inputs[input_id], ids[source])
-            waiting.append(source)
-    if len(ids) != len(function['nodes']) or len(set(ids.values())) != len(ids):
-        return 'the output reaches %d of the %d nodes, as %s' % (len(ids), len(nodes), sorted(ids.items()))
-    return ''
+def nodes_differ(read: list[Node], built: list[Node]) -> str:
+    """How the nodes `read` back differ from those `built`, short enough for a check's line: '' when they don't, else
+    the first position where they differ and each field differing there, read then built, or else their counts
+    (REVIEW.md TST-1139)."""
+    for k, (a, b) in enumerate(zip(read, built, strict=False)):
+        fields: dict[str, tuple[object, object]] = {
+            'definition': (a['definition'], b['definition']),
+            'type': (a['type'], b['type']),
+            'constant': (a['constant'], b['constant']),
+            'inputs': (a['inputs'], b['inputs']),
+        }
+        differing = ['%s %r read, %r built' % (name, x, y) for name, (x, y) in fields.items() if x != y]
+        if differing:
+            return 'node %d: %s' % (k, '; '.join(differing))
+    return '' if len(read) == len(built) else '%d read, %d built' % (len(read), len(built))
+
+
+def read_nodes(read: ReadBack) -> list[Node]:
+    """The nodes read back, in Node's shape and getNodes()'s order: the definition without `sbs::function::`, the
+    output's types, the constant (_read_constant), and each connected input's source by its place."""
+    return [
+        {
+            'definition': _short(n),
+            'type': ','.join(n['types']),
+            'constant': _read_constant(n),
+            'inputs': {i: place for i, (place, _) in n['inputs'].items()},
+        }
+        for n in read['nodes']
+    ]
+
+
+def _read_constant(n: ReadNode) -> Constant | None:
+    """A node's constant read back, as Node holds it: an instance's is the identifier of the function graph it
+    references, and a vector's components a tuple."""
+    if n['resource']:
+        return n['resource'][0]
+    constant = n['constant']
+    return tuple(constant) if isinstance(constant, list) else constant
+
+
+def read_lines(read: ReadBack) -> str:
+    """The lines expect() reads of a function read back, `label | what it read`, each node labelled by its definition
+    without `sbs::function::`:
+    - each node holding a `__constant__`: the class of its value, and the value;
+    - each instance node: whether it holds a `__constant__`, the identifier and URL of the resource it references (the
+      URL's number masked, as it changes with the package), and its connectable inputs;
+    - each of the package's function graphs: its inputs;
+    - the output nodes, and the outputs the connections come from."""
+    lines = []
+    for n in read['nodes']:
+        if n['held'] is not None:
+            lines.append('%s | %s %r' % (_short(n), n['held'], n['constant']))
+        if n['resource'] is not None:
+            identifier, url = n['resource']
+            lines.append(
+                '%s | __constant__ %s | resource %s %s | connectors %s'
+                % (_short(n), n['held'], identifier, re.sub(r'=\d+$', '=<n>', url), ', '.join(n['connectors']))
+            )
+    lines += ["%s's inputs | %s" % (name, ', '.join(ids)) for name, ids in read['functions'].items()]
+    outputs = [read['nodes'][i] for i in read['outputs']]
+    lines.append('output | %s' % ', '.join('%s -> %s' % (_short(n), ','.join(n['types'])) for n in outputs))
+    sources = sorted({output for n in read['nodes'] for _, output in n['inputs'].values()})
+    lines.append('connections from | %s' % ', '.join(sources))
+    return '\n'.join(lines)
+
+
+def _short(n: ReadNode) -> str:
+    """A node's definition without `sbs::function::`."""
+    return n['definition'].removeprefix('sbs::function::')
+
+
+EXPRESSION = "as set_function's expression:"  # the line before the expression describe_graph shows of a function
+
+
+def expression_shown(t: str) -> str | None:
+    """The expression describe_graph's text `t` shows of a function: the lines after EXPRESSION, None without it."""
+    _, found, shown = t.partition('\n%s\n' % EXPRESSION)
+    return shown if found else None
+
+
+def expression_differs(
+    t: str,
+    expression: str,
+    inputs: dict[str, str] | None = None,
+    functions: dict[str, Resource] | None = None,
+    defining: str | None = None,
+    images: bool = False,
+    kind: Kind | None = None,
+) -> str:
+    """How the expression describe_graph's text `t` shows of a function differs from `expression`, the one set_function
+    built it from: '' when both compile, as set_function compiles them with these arguments, to the same nodes
+    (same_function); else what is wrong, short enough for a check's line. describe_graph writes a function's
+    normal form (function_shown.normalized), so a node more than compiled shows only in its first line's count, and in
+    the line saying what setting the text back changes, which that count implies (REVIEW.md TST-1147)."""
+    shown = expression_shown(t)
+    if shown is None:
+        return 'no expression shown: %s' % t[:200]
+    built = compile_expression(expression, inputs or {}, functions, defining, images, kind)
+    count = re.search(r': (\d+) nodes?, output node ', t)
+    if count is None or int(count.group(1)) != len(built['nodes']):
+        return '%d nodes built: %s' % (len(built['nodes']), t[:200])
+    try:
+        again = compile_expression(shown, inputs or {}, functions, defining, images, kind)
+    except ExpressionError as e:
+        return '%r: %s' % (shown, e)
+    return '' if same_function(again, built) else '%r compiles to other nodes' % shown
+
+
+def output_node(t: str) -> str:
+    """The id of the output node describe_graph's first line names of a function, '' when it names none."""
+    found = re.search(r'output node (\d+) ', t)
+    return found.group(1) if found else ''
+
+
+def read_function(read: ReadBack) -> Function:
+    """The function read back, as compiled (read_nodes), its first output node the output. Its samples and variables
+    are left empty: same_function compares the nodes alone."""
+    nodes, output = read_nodes(read), read['outputs'][0]
+    return {'type': nodes[output]['type'], 'nodes': nodes, 'output': output, 'samples': [], 'variables': []}

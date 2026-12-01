@@ -50,11 +50,11 @@ Operators: + - * / %, unary -, == != < <= > >=, and, or, not, `a if condition el
 scales it; in + - /, a float with a float vector acts on each component. Another mix of types is refused, the message \
 naming the cast or swizzle to write. / of two ints truncates (int(7) / 2 is 3). Designer computes negative ints wrongly: \
 keep ints at 0 or above, and use floats for signed values (a negative int number is refused).
-Functions: abs, ceil, floor, sqrt, exp, log (natural), log2, sin, cos, tan (radians), min, max, pow, lerp(a, b, x), \
-dot, rand(max) (from 0 to max; in a Pixel Processor's function, varying from pixel to pixel), cartesian(rho, \
-theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs by identifier, such \
-as paint(uv, 0.5), their arguments of their inputs' types, in order. A function graph can't call itself, directly \
-or through others.
+Functions: abs, ceil, floor, sqrt, exp, log (natural), log2, sin, cos, tan (radians), min, max, pow, pow2(x) (2 to \
+the power x), lerp(a, b, x), dot, rand(max) (from 0 to max; in a Pixel Processor's function, varying from pixel to \
+pixel), cartesian(rho, theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs \
+by identifier, such as paint(uv, 0.5), their arguments of their inputs' types, in order. A function graph can't call \
+itself, directly or through others.
 Sampling, in a Pixel or Value Processor's function and the function graphs it calls: sample(index, pos) reads the \
 node's input image index (0 for input, 1 for input:1...) at pos, a float2 from (0, 0) at the top-left to (1, 1), as a \
 float4; sample_lum(index, pos) gives its grey, the mean of R, G and B, a float. By name: filter='nearest' (the \

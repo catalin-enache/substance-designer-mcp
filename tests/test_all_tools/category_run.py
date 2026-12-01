@@ -5,11 +5,14 @@ left: a change to one category's setup can't reach any other (the user's choice,
 A category's preparation is the `prepare(ctx)` of its folder's preparations.py, if it has one: it builds what its
 checks read, from tool calls and common.py only, and records no check. One that fails, by raising (common.Unprepared:
 a tool call that failed) or with a failed check of alone.run's setup, is the category's environment failing: one
-failed check says so, and its checks don't run. A check that raises fails, and the next one still runs. Afterwards
-the self-test's graphs are closed (CLEAN), the library packages the category loaded are unloaded, and the self-test
-graph's snapshots are removed."""
+failed check says so, and its checks don't run. A step that raises fails, and the next one still runs. Its failed check
+is named after the check it raised in (_raised_in). In a whole run, the step is the category's run(ctx), so the
+category's later checks don't run, and the failed check says so. A check whose set-up call the tool refused returns
+instead of raising, so the checks after it still run (common.refused). Afterwards the self-test's graphs are closed
+(CLEAN), the library packages the category loaded are unloaded, and the self-test graph's snapshots are removed."""
 
 import importlib
+import sys
 import traceback
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
@@ -61,6 +64,21 @@ def _last_line() -> str:
     return traceback.format_exc().strip().splitlines()[-1]
 
 
+def _raised_in(step: Step) -> str:
+    """The name of the check the exception being handled went through deepest: the last frame of its traceback whose
+    function's name starts with check_, else the step's name."""
+    frames = traceback.extract_tb(sys.exc_info()[2])
+    return next((frame.name for frame in reversed(frames) if frame.name.startswith('check_')), step.__qualname__)
+
+
+def _failed(category: str, name: str, stopped: bool) -> None:
+    """The exception being handled recorded as the failed check `<category>.<name> reaches its end`, its last line the
+    detail, the whole traceback printed. With `stopped`, the name adds that the category's later checks don't run."""
+    print(traceback.format_exc())
+    later = ", and %s' later checks don't run" % category if stopped else ''
+    common.check('self-test', '%s.%s reaches its end%s' % (category, name, later), False, _last_line())
+
+
 async def run_category(
     ctx: Ctx,
     steps: Sequence[Step],
@@ -80,9 +98,8 @@ async def run_category(
                 try:
                     await step(ctx)
                 except Exception:
-                    print(traceback.format_exc())
-                    name = '%s.%s reaches its end' % (category, step.__qualname__)
-                    common.check('self-test', name, False, _last_line())
+                    raised_in = _raised_in(step)
+                    _failed(category, raised_in, stopped=raised_in != step.__qualname__)
     finally:
         cleaned = await _cleaned(ctx, libs_before)
     return Ran(prepared=prepared, cleaned=cleaned)

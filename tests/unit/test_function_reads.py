@@ -1,13 +1,20 @@
 """The Designer helpers reading function nodes and a package's function graphs (describe.py, describe_functions.py and
 editor.py's list_atomic), with sd faked: what the live self-test can't make Designer do, a definition with no label or
 description (REVIEW.md HLP-241), a module or a graph giving no definitions (HLP-248), a read of the function graphs
-that fails (HLP-242), and a read of a node's function that fails (HLP-245); and the descriptions' HTML entities
-(HLP-246)."""
+that fails (HLP-242), and a read of a node's function that fails (HLP-245); the descriptions' HTML entities
+(HLP-246); the read of a function's nodes that the server writes as set_function's expression (_function_read,
+ROADMAP item 117); and the line saying that the $ parameter holding a node's function isn't Absolute (_inherited_read),
+also on parameters the live self-test doesn't give it."""
 
+import enum
+import sys
 import types
+import typing
 from unittest import mock
 
 import pytest
+
+from server_tools.functions import _Resource
 
 
 class _Definition:
@@ -195,3 +202,274 @@ def test_a_nodes_function_that_cant_be_read_says_so(
     )
     helpers.describe_function('G', '7', 'leveloutlow', None)
     assert capsys.readouterr().out == "7.leveloutlow: its function couldn't be read (unreadable)\n"
+
+
+class _Method(enum.Enum):
+    """Designer's SDPropertyInheritanceMethod, its values as the API numbers them (GUIDE.md, Inheritance numbers)."""
+
+    RelativeToInput = 0
+    RelativeToParent = 1
+    Absolute = 2
+
+
+@pytest.mark.parametrize(
+    ('parameter', 'method', 'said'),
+    [
+        (
+            '$outputsize',
+            _Method.RelativeToParent,
+            [
+                '$outputsize is RelativeToParent, not Absolute, so Designer reads this function as a log2 offset from '
+                'the size it inherits. set_function makes $outputsize Absolute, and the same function then gives log2 '
+                'of the size.'
+            ],
+        ),
+        (
+            '$format',
+            _Method.RelativeToInput,
+            [
+                '$format is RelativeToInput, not Absolute, so Designer ignores this function. set_function makes '
+                '$format Absolute, and the same function then takes effect.'
+            ],
+        ),
+        (
+            '$tiling',
+            _Method.RelativeToParent,
+            ['$tiling is RelativeToParent, not Absolute. set_function makes $tiling Absolute.'],
+        ),
+        ('$outputsize', _Method.Absolute, []),
+        ('$randomseed', _Method.RelativeToParent, []),  # set_function leaves a seed's inheritance as it is
+        ('leveloutlow', _Method.RelativeToParent, []),
+    ],
+    ids=[
+        'an inherited $outputsize',
+        'an inherited $format',
+        'another inherited $ parameter',
+        'an Absolute $outputsize',
+        'an inherited $randomseed',
+        'a parameter not $',
+    ],
+)
+def test_a_function_on_a_parameter_set_function_makes_absolute_says_how_it_inherits(
+    faked_helpers: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    parameter: str,
+    method: _Method,
+    said: list[str],
+) -> None:
+    # set back with set_function, which makes it Absolute, an inherited $outputsize's function computed another size
+    node, prop, g, fg = mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+    prop.getId.return_value = parameter
+    node.getPropertyGraph.return_value = fg
+    node.getPropertyInheritanceMethod.side_effect = lambda p: method if p is prop else None
+    g.getIdentifier.return_value = 'G'
+    fg.getNodes.return_value = [mock.MagicMock()]
+    monkeypatch.setattr(sys.modules['sd.api.sdproperty'], 'SDPropertyInheritanceMethod', _Method)
+    vars(faked_helpers).update(
+        _function_parameter=lambda g, n, p, other_way: (node, prop, 'parameter'),
+        _contents=lambda fg: '1 node, output node 5 const_int2 -> int2',
+        _input_values_read=lambda fg, node: ['reads #v: an input value of type float, with nothing connected'],
+    )
+    faked_helpers._node_function_read(g, '7', parameter)
+    assert capsys.readouterr().out.splitlines() == [
+        "7.%s, a parameter's function, in graph G: 1 node, output node 5 const_int2 -> int2" % parameter,
+        *said,
+        'reads #v: an input value of type float, with nothing connected',
+    ]
+
+
+class _FunctionGraph:
+    """A function graph, as the helpers' isinstance checks take one: its identifier, URL and package."""
+
+    def __init__(self, identifier: str, package: str) -> None:
+        self.identifier, self.package = identifier, package
+
+    def getIdentifier(self) -> str:
+        return self.identifier
+
+    def getUrl(self) -> str:
+        return 'pkg:///%s?dependency=2' % self.identifier
+
+    def getPackage(self) -> str:
+        return self.package
+
+
+def _function_node(
+    identifier: str,
+    definition: str,
+    constant: object = None,
+    types: tuple[str, ...] = ('float',),
+    inputs: dict[str, mock.MagicMock] | None = None,
+    calls: _FunctionGraph | None = None,
+) -> mock.MagicMock:
+    """A function node: its identifier, definition and output's types; its __constant__ holding `constant` unless it is
+    None; each input of `inputs` connected from that node; the function graph it calls, for an instance."""
+    n = mock.MagicMock(definition='sbs::function::' + definition, types=list(types))
+    n.getIdentifier.return_value = identifier
+    n.getReferencedResource.return_value = calls
+    held = None if constant is None else mock.MagicMock()
+    n.getPropertyFromId.return_value = held
+    n.getPropertyValue.return_value.get.return_value = constant
+    connectors = {i: mock.MagicMock(**{'getId.return_value': i}) for i in inputs or {}}
+    n.getProperties.return_value = list(connectors.values())
+    n.getPropertyConnections.side_effect = lambda p: [
+        (source, None) for i, source in (inputs or {}).items() if connectors[i] is p
+    ]
+    return n
+
+
+@pytest.fixture
+def reading(faked_helpers: types.ModuleType) -> types.ModuleType:
+    """The helpers reading _function_node's nodes, in a package 'mine' with the function graph 'paint', its input k a
+    float."""
+    paint: _Resource = {
+        'inputs': {'k': {'type': 'float', 'getter': 'get_float1'}},
+        'output': 'float',
+        'calls': [],
+        'samples': [],
+        'variables': [],
+    }
+    vars(faked_helpers).update(
+        SDSBSFunctionGraph=_FunctionGraph,
+        _definition_id=lambda n: n.definition,
+        _output_types=lambda n: n.types,
+        _other_end=lambda connection: connection,
+        _package_name=lambda pkg: pkg,
+        _functions_read=lambda pkg: {'paint': paint},
+    )
+    return faked_helpers
+
+
+def _graph_of(nodes: list[mock.MagicMock], output: mock.MagicMock | None) -> tuple[mock.MagicMock, mock.MagicMock]:
+    """A compositing graph of the package 'mine', and a function graph holding `nodes`, `output` its output node."""
+    g, fg = mock.MagicMock(), mock.MagicMock()
+    g.getPackage.return_value = 'mine'
+    fg.getNodes.return_value = nodes
+    fg.getOutputNodes.return_value = [output] if output is not None else []
+    return g, fg
+
+
+def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: types.ModuleType) -> None:
+    # what the server writes as set_function's expression and compiles back (ROADMAP item 117)
+    k = _function_node('5', 'get_float1', 'k')
+    third = _function_node('6', 'const_float1', 0.3333333432674408)  # float32's 1/3, not fmt's 4 decimals
+    own = _function_node('7', 'instance', calls=_FunctionGraph('paint', 'mine'), inputs={'k': k})
+    other = _function_node('8', 'instance', calls=_FunctionGraph('paint', 'library'), inputs={'k': third})
+    added = _function_node('9', 'add', inputs={'a': own, 'b': other})
+    g, fg = _graph_of([k, third, own, other, added], added)
+    read = reading._function_read(g, fg, None, None, 'paint')
+    assert read['function'] == {
+        'type': 'float',
+        'nodes': [
+            {'definition': 'get_float1', 'type': 'float', 'constant': 'k', 'inputs': {}},
+            {'definition': 'const_float1', 'type': 'float', 'constant': 0.3333333432674408, 'inputs': {}},
+            {'definition': 'instance', 'type': 'float', 'constant': 'paint', 'inputs': {'k': 0}},
+            # another package's function graph, by its URL: none of this package's has that name
+            {'definition': 'instance', 'type': 'float', 'constant': 'pkg:///paint?dependency=2', 'inputs': {'k': 1}},
+            {'definition': 'add', 'type': 'float', 'constant': None, 'inputs': {'a': 2, 'b': 3}},
+        ],
+        'output': 4,
+        'samples': [],
+        'variables': [],
+    }
+    assert read['ids'] == ['5', '6', '7', '8', '9'] and read['why'] is None
+    # a function graph's own inputs, as the package's function graphs give them
+    assert (read['inputs'], list(read['functions']), read['kind']) == (
+        {'k': {'type': 'float', 'getter': 'get_float1'}},
+        ['paint'],
+        None,
+    )
+
+
+def test_an_empty_function_graph_is_described_by_its_first_lines_alone(
+    reading: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-364: describe_graph added "Its nodes follow, as it has no output node.", and no node followed
+    from server_tools import discovery
+
+    g, fg = _graph_of([], None)
+    first = 'function graph empty of mine: 0 nodes, no output node\ninputs: none\n'
+
+    def first_lines(g: object, function: str) -> mock.MagicMock:
+        print(first, end='')
+        return fg
+
+    vars(reading).update(find_graph=lambda identifier: g, _function_graph_read=first_lines)
+    reading.describe_function('G', None, None, 'empty')
+    assert discovery._function_described(capsys.readouterr().out, 'empty', False) == first
+
+
+def test_a_function_with_no_output_node_says_why_it_isnt_read(reading: types.ModuleType) -> None:
+    g, fg = _graph_of([_function_node('5', 'get_float1', 'k')], None)
+    read = reading._function_read(g, fg, None, None, 'paint')
+    assert read['function'] is None and read['why'] == 'it has no output node'
+
+
+def test_a_nodes_function_is_read_with_set_functions_target(reading: types.ModuleType) -> None:
+    k = _function_node('5', 'get_float1', 'tint')
+    g, fg = _graph_of([k], k)
+    target = {
+        'inputs': {'tint': {'type': 'ColorRGBA', 'getter': 'get_float4'}},
+        'functions': {},
+        'kind': 'parameter',
+    }
+    vars(reading)['_target_of'] = lambda g, node_id, parameter: (None, None, target)
+    read = reading._function_read(g, fg, '3', 'leveloutlow', None)
+    assert (read['inputs'], read['functions'], read['kind']) == (target['inputs'], {}, 'parameter')
+
+
+def test_a_function_set_function_cant_set_back_says_why(reading: types.ModuleType) -> None:
+    # a parameter of a type no function gives, which set_function refuses (REVIEW.md HLP-244)
+    k = _function_node('5', 'get_float1', 'k')
+    g, fg = _graph_of([k], k)
+
+    def refused(g: object, node_id: str, parameter: str) -> None:
+        raise RuntimeError('parameters of type SDTypeCurve cannot take a function from this tool')
+
+    vars(reading)['_target_of'] = refused
+    read = reading._function_read(g, fg, '3', 'curveluminance', None)
+    assert read['function'] is None
+    assert read['why'] == 'parameters of type SDTypeCurve cannot take a function from this tool'
+
+
+def test_the_function_read_is_printed_as_the_server_reads_it(reading: types.ModuleType) -> None:
+    # the helpers can't import the server's types, so they hold their own: the same fields, each of the same type, as
+    # test_set_function.py compares _Function (REVIEW.md TST-1144). The nodes' constants are left out: fmt reads them as
+    # a recursive type of its own, wider than the compiler's, which plain can't follow
+    from test_set_function import plain
+
+    from function_compiler import Function, Node
+    from server_tools import discovery
+
+    def fields(typed: object, left_out: str) -> dict[str, object]:
+        return {k: plain(v) for k, v in typing.get_type_hints(typed).items() if k != left_out}
+
+    assert fields(reading._FunctionRead, 'function') == fields(discovery._FunctionRead, 'function')
+    assert typing.get_type_hints(reading._FunctionRead)['function'] == reading._NodesRead | None
+    assert typing.get_type_hints(discovery._FunctionRead)['function'] == Function | None
+    assert fields(reading._NodesRead, 'nodes') == fields(Function, 'nodes')
+    assert typing.get_args(typing.get_type_hints(reading._NodesRead)['nodes']) == (reading._NodeRead,)
+    assert typing.get_type_hints(Function)['nodes'] == list[Node]
+    assert fields(reading._NodeRead, 'constant') == fields(Node, 'constant')
+
+
+@pytest.mark.parametrize(
+    ('reader', 'node_id', 'function'),
+    [('_functions_read', None, 'paint'), ('_target_of', '3', None)],
+    ids=['a function graph', "a node's function, through set_function's read"],
+)
+def test_a_function_whose_package_cant_be_read_says_why(
+    reading: types.ModuleType, reader: str, node_id: str | None, function: str | None
+) -> None:
+    # a package's function graph whose read raises took describe_graph down with it (REVIEW.md HLP-362), where the
+    # function graphs' line says so (HLP-242)
+    def unread(*args: object) -> None:
+        raise reading.APIException('an unreadable function graph')
+
+    k = _function_node('5', 'get_float1', 'k')
+    g, fg = _graph_of([k], k)
+    vars(reading)[reader] = unread
+    read = reading._function_read(g, fg, node_id, None, function)
+    assert read['function'] is None
+    assert read['why'] == "what set_function compiles it with couldn't be read (an unreadable function graph)"

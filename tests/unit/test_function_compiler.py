@@ -141,139 +141,148 @@ def test_a_graph_input_or_a_variable_read_twice_is_one_get_node() -> None:
     assert len(compiled('$pos.x + $pos.y')['nodes']) == 4
 
 
-@pytest.mark.parametrize(
-    ('expression', 'built', 'type_'),
-    [
-        # literals: alone a float; true and false
-        ('0.5', 'const_float1[0.5]', 'float'),
-        ('1', 'const_float1[1.0]', 'float'),
-        ('-2', 'const_float1[-2.0]', 'float'),
-        ('true', 'const_bool[True]', 'bool'),
-        ('false', 'const_bool[False]', 'bool'),
-        ('True', 'const_bool[True]', 'bool'),
-        # a literal takes the type its context needs
-        ('$pos + 2', 'add(get_float2[$pos], const_float2[2.0, 2.0])', 'float2'),
-        ('v2 / 2', 'div(get_float2[v2], const_float2[2.0, 2.0])', 'float2'),
-        ('i + 1', 'add(get_integer1[i], const_int1[1])', 'int'),
-        ('2 - i2', 'sub(const_int2[2, 2], get_integer2[i2])', 'int2'),
-        ('k = 2; $pos + k', 'add(get_float2[$pos], const_float2[2.0, 2.0])', 'float2'),
-        ('k = 2; $tiling * k', 'mul(get_integer1[$tiling], const_int1[2])', 'int'),
-        ('k = 2; float(i + k) * k', 'mul(tofloat(add(get_integer1[i], const_int1[2])), const_float1[2.0])', 'float'),
-        # vectors, from components that add up
-        ('float2(f, g)', 'vector2(get_float1[f], get_float1[g])', 'float2'),
-        ('float2(0.2, 1)', 'const_float2[0.2, 1.0]', 'float2'),
-        ('float4(v3, 1)', 'vector4(get_float3[v3], const_float1[1.0])', 'float4'),
-        ('float3(1, v2)', 'vector3(const_float1[1.0], get_float2[v2])', 'float3'),
-        ('float4(v2, v2)', 'vector4(get_float2[v2], get_float2[v2])', 'float4'),
-        (
-            'float4(f, g, f, g)',
-            'vector4(vector3(vector2(get_float1[f], get_float1[g]), get_float1[f]), get_float1[g])',
-            'float4',
-        ),
-        ('int2(i, 3)', 'ivector2(get_integer1[i], const_int1[3])', 'int2'),
-        ('int3(1, 2, 3)', 'const_int3[1, 2, 3]', 'int3'),
-        ('int4(i3, i)', 'ivector4(get_integer3[i3], get_integer1[i])', 'int4'),
-        # casts, and a value already of the type
-        ('float(i)', 'tofloat(get_integer1[i])', 'float'),
-        ('int(f)', 'toint1(get_float1[f])', 'int'),
-        ('float2(i2)', 'tofloat2(get_integer2[i2])', 'float2'),
-        ('int3(v3)', 'toint3(get_float3[v3])', 'int3'),
-        ('float(f)', 'get_float1[f]', 'float'),
-        ('float2(v2)', 'get_float2[v2]', 'float2'),
-        ('int2(i2)', 'get_integer2[i2]', 'int2'),
-        ('float(3)', 'const_float1[3.0]', 'float'),
-        ('int(3)', 'const_int1[3]', 'int'),
-        # swizzles
-        ('$pos.x', 'swizzle1[0](get_float2[$pos])', 'float'),
-        ('$pos.yx', 'swizzle2[1, 0](get_float2[$pos])', 'float2'),
-        ('c.rgb', 'swizzle3[0, 1, 2](get_float4[c])', 'float3'),
-        ('c.wzyx', 'swizzle4[3, 2, 1, 0](get_float4[c])', 'float4'),
-        ('v3.zz', 'swizzle2[2, 2](get_float3[v3])', 'float2'),
-        ('i2.y', 'iswizzle1[1](get_integer2[i2])', 'int'),
-        ('i3.yx', 'iswizzle2[1, 0](get_integer3[i3])', 'int2'),
-        ('i3.zxy', 'iswizzle3[2, 0, 1](get_integer3[i3])', 'int3'),
-        ('i3.zyxx', 'iswizzle4[2, 1, 0, 0](get_integer3[i3])', 'int4'),
-        # operators
-        ('f + g', 'add(get_float1[f], get_float1[g])', 'float'),
-        ('f - g', 'sub(get_float1[f], get_float1[g])', 'float'),
-        ('f * g', 'mul(get_float1[f], get_float1[g])', 'float'),
-        ('f / g', 'div(get_float1[f], get_float1[g])', 'float'),
-        ('f % g', 'mod(get_float1[f], get_float1[g])', 'float'),
-        ('v2 * v2', 'mul(get_float2[v2], get_float2[v2])', 'float2'),
-        ('v2 % v2', 'mod(get_float2[v2], get_float2[v2])', 'float2'),
-        ('-f', 'neg(get_float1[f])', 'float'),
-        ('-v2', 'neg(get_float2[v2])', 'float2'),
-        ('i - 1', 'sub(get_integer1[i], const_int1[1])', 'int'),
-        # a float with a float vector: broadcast in + - /, mulscalar in *
-        ('v2 + f', 'add(get_float2[v2], vector2(get_float1[f], get_float1[f]))', 'float2'),
-        ('f - v3', 'sub(vector3(vector2(get_float1[f], get_float1[f]), get_float1[f]), get_float3[v3])', 'float3'),
-        (
-            'c / f',
-            'div(get_float4[c], vector4(vector2(get_float1[f], get_float1[f]), vector2(get_float1[f], get_float1[f])))',
-            'float4',
-        ),
-        ('v2 * f', 'mulscalar(get_float2[v2], get_float1[f])', 'float2'),
-        ('f * c', 'mulscalar(get_float4[c], get_float1[f])', 'float4'),
-        ('$pos * 2', 'mulscalar(get_float2[$pos], const_float1[2.0])', 'float2'),
-        ('2 * v3', 'mulscalar(get_float3[v3], const_float1[2.0])', 'float3'),
-        ('k = 2; $pos * k', 'mulscalar(get_float2[$pos], const_float1[2.0])', 'float2'),
-        ('2 * i2', 'mul(const_int2[2, 2], get_integer2[i2])', 'int2'),
-        # comparisons
-        ('f == g', 'eq(get_float1[f], get_float1[g])', 'bool'),
-        ('f != g', 'noteq(get_float1[f], get_float1[g])', 'bool'),
-        ('f < g', 'lr(get_float1[f], get_float1[g])', 'bool'),
-        ('f <= g', 'lreq(get_float1[f], get_float1[g])', 'bool'),
-        ('f > g', 'gt(get_float1[f], get_float1[g])', 'bool'),
-        ('f >= g', 'gteq(get_float1[f], get_float1[g])', 'bool'),
-        ('i > 2', 'gt(get_integer1[i], const_int1[2])', 'bool'),
-        ('$pos.x < 0.5', 'lr(swizzle1[0](get_float2[$pos]), const_float1[0.5])', 'bool'),
-        # and, or, not
-        ('b and f > 0', 'and(get_bool[b], gt(get_float1[f], const_float1[0.0]))', 'bool'),
-        ('b or b', 'or(get_bool[b], get_bool[b])', 'bool'),
-        ('b and b and b', 'and(and(get_bool[b], get_bool[b]), get_bool[b])', 'bool'),
-        ('not b', 'not(get_bool[b])', 'bool'),
-        # a if condition else b
-        ('f if b else 0', 'ifelse(get_bool[b], get_float1[f], const_float1[0.0])', 'float'),
-        (
-            'v2 if f > 0 else 1',
-            'ifelse(gt(get_float1[f], const_float1[0.0]), get_float2[v2], const_float2[1.0, 1.0])',
-            'float2',
-        ),
-        ('1 if b else 0', 'ifelse(get_bool[b], const_float1[1.0], const_float1[0.0])', 'float'),
-        ('s if b else s', 'ifelse(get_bool[b], get_string[s], get_string[s])', 'string'),
-        # the atomic functions
-        ('sqrt(f)', 'sqrt(get_float1[f])', 'float'),
-        ('sqrt(v2)', 'sqrt(get_float2[v2])', 'float2'),
-        ('pow(v2, 2)', 'pow(get_float2[v2], const_float2[2.0, 2.0])', 'float2'),
-        ('abs(i)', 'abs(get_integer1[i])', 'int'),
-        # a negative number where a float is needed
-        ('$pos * -1', 'mulscalar(get_float2[$pos], const_float1[-1.0])', 'float2'),
-        ('float2(-1, 2)', 'const_float2[-1.0, 2.0]', 'float2'),
-        ('1 if b else -1', 'ifelse(get_bool[b], const_float1[1.0], const_float1[-1.0])', 'float'),
-        ('abs(-3)', 'abs(const_float1[-3.0])', 'float'),
-        ('floor(f)', 'floor(get_float1[f])', 'float'),
-        ('ceil(f)', 'ceil(get_float1[f])', 'float'),
-        ('sin(f)', 'sin(get_float1[f])', 'float'),
-        ('cos(f)', 'cos(get_float1[f])', 'float'),
-        ('tan(f)', 'tan(get_float1[f])', 'float'),
-        ('exp(f)', 'exp(get_float1[f])', 'float'),
-        ('log(f)', 'log(get_float1[f])', 'float'),
-        ('log2(f)', 'log2(get_float1[f])', 'float'),
-        ('min(f, 1)', 'min(get_float1[f], const_float1[1.0])', 'float'),
-        ('max(i2, i2)', 'max(get_integer2[i2], get_integer2[i2])', 'int2'),
-        ('lerp(v2, v2, 0.5)', 'lerp(get_float2[v2], get_float2[v2], const_float1[0.5])', 'float2'),
-        ('dot(v3, v3)', 'dot(get_float3[v3], get_float3[v3])', 'float'),
-        ('rand(f)', 'rand(get_float1[f])', 'float'),
-        ('cartesian(f, g)', 'cartesian(get_float1[f], get_float1[g])', 'float2'),
-        # atan2(y, x): Designer's atan2 reads y from its float2's second component (the functions category)
-        ('atan2(f, g)', 'atan2(vector2(get_float1[g], get_float1[f]))', 'float'),
-        ('atan2(1, 0)', 'atan2(const_float2[0.0, 1.0])', 'float'),
-        # built from atomic nodes
-        ('clamp(f, 0, 1)', 'min(max(get_float1[f], const_float1[0.0]), const_float1[1.0])', 'float'),
-        ('clamp(v2, 0, 1)', 'min(max(get_float2[v2], const_float2[0.0, 0.0]), const_float2[1.0, 1.0])', 'float2'),
-        ('length(v2)', 'sqrt(dot(get_float2[v2], get_float2[v2]))', 'float'),
-    ],
-)
+# each construct of the grammar: its expression, the tree it compiles to and its type. test_function_text writes each
+# back
+CONSTRUCTS = [
+    # literals: alone a float; true and false
+    ('0.5', 'const_float1[0.5]', 'float'),
+    ('1', 'const_float1[1.0]', 'float'),
+    ('-2', 'const_float1[-2.0]', 'float'),
+    ('true', 'const_bool[True]', 'bool'),
+    ('false', 'const_bool[False]', 'bool'),
+    ('True', 'const_bool[True]', 'bool'),
+    # a literal takes the type its context needs
+    ('$pos + 2', 'add(get_float2[$pos], const_float2[2.0, 2.0])', 'float2'),
+    ('v2 / 2', 'div(get_float2[v2], const_float2[2.0, 2.0])', 'float2'),
+    ('i + 1', 'add(get_integer1[i], const_int1[1])', 'int'),
+    ('2 - i2', 'sub(const_int2[2, 2], get_integer2[i2])', 'int2'),
+    ('k = 2; $pos + k', 'add(get_float2[$pos], const_float2[2.0, 2.0])', 'float2'),
+    ('k = 2; $tiling * k', 'mul(get_integer1[$tiling], const_int1[2])', 'int'),
+    ('k = 2; float(i + k) * k', 'mul(tofloat(add(get_integer1[i], const_int1[2])), const_float1[2.0])', 'float'),
+    # vectors, from components that add up
+    ('float2(f, g)', 'vector2(get_float1[f], get_float1[g])', 'float2'),
+    ('float2(0.2, 1)', 'const_float2[0.2, 1.0]', 'float2'),
+    ('float4(v3, 1)', 'vector4(get_float3[v3], const_float1[1.0])', 'float4'),
+    ('float3(1, v2)', 'vector3(const_float1[1.0], get_float2[v2])', 'float3'),
+    ('float4(v2, v2)', 'vector4(get_float2[v2], get_float2[v2])', 'float4'),
+    (
+        'float4(f, g, f, g)',
+        'vector4(vector3(vector2(get_float1[f], get_float1[g]), get_float1[f]), get_float1[g])',
+        'float4',
+    ),
+    ('int2(i, 3)', 'ivector2(get_integer1[i], const_int1[3])', 'int2'),
+    ('int3(1, 2, 3)', 'const_int3[1, 2, 3]', 'int3'),
+    ('int4(i3, i)', 'ivector4(get_integer3[i3], get_integer1[i])', 'int4'),
+    # casts, and a value already of the type
+    ('float(i)', 'tofloat(get_integer1[i])', 'float'),
+    ('int(f)', 'toint1(get_float1[f])', 'int'),
+    ('float2(i2)', 'tofloat2(get_integer2[i2])', 'float2'),
+    ('int3(v3)', 'toint3(get_float3[v3])', 'int3'),
+    ('float(f)', 'get_float1[f]', 'float'),
+    ('float2(v2)', 'get_float2[v2]', 'float2'),
+    ('int2(i2)', 'get_integer2[i2]', 'int2'),
+    ('float(3)', 'const_float1[3.0]', 'float'),
+    ('int(3)', 'const_int1[3]', 'int'),
+    # swizzles
+    ('$pos.x', 'swizzle1[0](get_float2[$pos])', 'float'),
+    ('$pos.yx', 'swizzle2[1, 0](get_float2[$pos])', 'float2'),
+    ('c.rgb', 'swizzle3[0, 1, 2](get_float4[c])', 'float3'),
+    ('c.wzyx', 'swizzle4[3, 2, 1, 0](get_float4[c])', 'float4'),
+    ('v3.zz', 'swizzle2[2, 2](get_float3[v3])', 'float2'),
+    ('i2.y', 'iswizzle1[1](get_integer2[i2])', 'int'),
+    ('i3.yx', 'iswizzle2[1, 0](get_integer3[i3])', 'int2'),
+    ('i3.zxy', 'iswizzle3[2, 0, 1](get_integer3[i3])', 'int3'),
+    ('i3.zyxx', 'iswizzle4[2, 1, 0, 0](get_integer3[i3])', 'int4'),
+    # operators
+    ('f + g', 'add(get_float1[f], get_float1[g])', 'float'),
+    ('f - g', 'sub(get_float1[f], get_float1[g])', 'float'),
+    ('f * g', 'mul(get_float1[f], get_float1[g])', 'float'),
+    ('f / g', 'div(get_float1[f], get_float1[g])', 'float'),
+    ('f % g', 'mod(get_float1[f], get_float1[g])', 'float'),
+    ('v2 * v2', 'mul(get_float2[v2], get_float2[v2])', 'float2'),
+    ('v2 % v2', 'mod(get_float2[v2], get_float2[v2])', 'float2'),
+    ('-f', 'neg(get_float1[f])', 'float'),
+    ('-v2', 'neg(get_float2[v2])', 'float2'),
+    ('i - 1', 'sub(get_integer1[i], const_int1[1])', 'int'),
+    # a float with a float vector: broadcast in + - /, mulscalar in *
+    ('v2 + f', 'add(get_float2[v2], vector2(get_float1[f], get_float1[f]))', 'float2'),
+    ('f - v3', 'sub(vector3(vector2(get_float1[f], get_float1[f]), get_float1[f]), get_float3[v3])', 'float3'),
+    (
+        'c / f',
+        'div(get_float4[c], vector4(vector2(get_float1[f], get_float1[f]), vector2(get_float1[f], get_float1[f])))',
+        'float4',
+    ),
+    ('v2 * f', 'mulscalar(get_float2[v2], get_float1[f])', 'float2'),
+    ('f * c', 'mulscalar(get_float4[c], get_float1[f])', 'float4'),
+    ('$pos * 2', 'mulscalar(get_float2[$pos], const_float1[2.0])', 'float2'),
+    ('2 * v3', 'mulscalar(get_float3[v3], const_float1[2.0])', 'float3'),
+    ('k = 2; $pos * k', 'mulscalar(get_float2[$pos], const_float1[2.0])', 'float2'),
+    ('2 * i2', 'mul(const_int2[2, 2], get_integer2[i2])', 'int2'),
+    # comparisons
+    ('f == g', 'eq(get_float1[f], get_float1[g])', 'bool'),
+    ('f != g', 'noteq(get_float1[f], get_float1[g])', 'bool'),
+    ('f < g', 'lr(get_float1[f], get_float1[g])', 'bool'),
+    ('f <= g', 'lreq(get_float1[f], get_float1[g])', 'bool'),
+    ('f > g', 'gt(get_float1[f], get_float1[g])', 'bool'),
+    ('f >= g', 'gteq(get_float1[f], get_float1[g])', 'bool'),
+    ('i > 2', 'gt(get_integer1[i], const_int1[2])', 'bool'),
+    ('$pos.x < 0.5', 'lr(swizzle1[0](get_float2[$pos]), const_float1[0.5])', 'bool'),
+    # and, or, not
+    ('b and f > 0', 'and(get_bool[b], gt(get_float1[f], const_float1[0.0]))', 'bool'),
+    ('b or b', 'or(get_bool[b], get_bool[b])', 'bool'),
+    ('b and b and b', 'and(and(get_bool[b], get_bool[b]), get_bool[b])', 'bool'),
+    ('not b', 'not(get_bool[b])', 'bool'),
+    # a if condition else b
+    ('f if b else 0', 'ifelse(get_bool[b], get_float1[f], const_float1[0.0])', 'float'),
+    (
+        'v2 if f > 0 else 1',
+        'ifelse(gt(get_float1[f], const_float1[0.0]), get_float2[v2], const_float2[1.0, 1.0])',
+        'float2',
+    ),
+    ('1 if b else 0', 'ifelse(get_bool[b], const_float1[1.0], const_float1[0.0])', 'float'),
+    ('s if b else s', 'ifelse(get_bool[b], get_string[s], get_string[s])', 'string'),
+    # the atomic functions
+    ('sqrt(f)', 'sqrt(get_float1[f])', 'float'),
+    ('sqrt(v2)', 'sqrt(get_float2[v2])', 'float2'),
+    ('pow(v2, 2)', 'pow(get_float2[v2], const_float2[2.0, 2.0])', 'float2'),
+    ('abs(i)', 'abs(get_integer1[i])', 'int'),
+    # a negative number where a float is needed
+    ('$pos * -1', 'mulscalar(get_float2[$pos], const_float1[-1.0])', 'float2'),
+    ('float2(-1, 2)', 'const_float2[-1.0, 2.0]', 'float2'),
+    ('1 if b else -1', 'ifelse(get_bool[b], const_float1[1.0], const_float1[-1.0])', 'float'),
+    ('abs(-3)', 'abs(const_float1[-3.0])', 'float'),
+    ('floor(f)', 'floor(get_float1[f])', 'float'),
+    ('ceil(f)', 'ceil(get_float1[f])', 'float'),
+    ('sin(f)', 'sin(get_float1[f])', 'float'),
+    ('cos(f)', 'cos(get_float1[f])', 'float'),
+    ('tan(f)', 'tan(get_float1[f])', 'float'),
+    ('exp(f)', 'exp(get_float1[f])', 'float'),
+    ('log(f)', 'log(get_float1[f])', 'float'),
+    ('log2(f)', 'log2(get_float1[f])', 'float'),
+    ('pow2(f)', 'pow2(get_float1[f])', 'float'),  # 2 to the power of f
+    ('pow2(v2)', 'pow2(get_float2[v2])', 'float2'),
+    ('min(f, 1)', 'min(get_float1[f], const_float1[1.0])', 'float'),
+    ('max(i2, i2)', 'max(get_integer2[i2], get_integer2[i2])', 'int2'),
+    ('lerp(v2, v2, 0.5)', 'lerp(get_float2[v2], get_float2[v2], const_float1[0.5])', 'float2'),
+    ('dot(v3, v3)', 'dot(get_float3[v3], get_float3[v3])', 'float'),
+    ('rand(f)', 'rand(get_float1[f])', 'float'),
+    ('cartesian(f, g)', 'cartesian(get_float1[f], get_float1[g])', 'float2'),
+    # atan2(y, x): Designer's atan2 reads y from its float2's second component (the functions category)
+    ('atan2(f, g)', 'atan2(vector2(get_float1[g], get_float1[f]))', 'float'),
+    ('atan2(1, 0)', 'atan2(const_float2[0.0, 1.0])', 'float'),
+    # built from atomic nodes
+    ('clamp(f, 0, 1)', 'min(max(get_float1[f], const_float1[0.0]), const_float1[1.0])', 'float'),
+    ('clamp(v2, 0, 1)', 'min(max(get_float2[v2], const_float2[0.0, 0.0]), const_float2[1.0, 1.0])', 'float2'),
+    ('length(v2)', 'sqrt(dot(get_float2[v2], get_float2[v2]))', 'float'),
+    (
+        'normalize(v3)',
+        'div(get_float3[v3], vector3(vector2(%s, %s), %s))' % (('sqrt(dot(get_float3[v3], get_float3[v3]))',) * 3),
+        'float3',
+    ),
+]
+
+
+@pytest.mark.parametrize(('expression', 'built', 'type_'), CONSTRUCTS)
 def test_each_construct_compiles_to_its_nodes(expression: str, built: str, type_: str) -> None:
     f = compiled(expression)
     assert (tree(f), f['type']) == (built, type_)
@@ -294,9 +303,7 @@ def test_text_indented_whole_compiles_as_if_it_were_not(expression: str) -> None
 def test_length_and_normalize_read_their_vector_once() -> None:
     length = compiled('length(v2)')
     assert len(length['nodes']) == 3
-    norm = compiled('normalize(v3)')
-    size = 'sqrt(dot(get_float3[v3], get_float3[v3]))'
-    assert tree(norm) == 'div(get_float3[v3], vector3(vector2(%s, %s), %s))' % (size, size, size)
+    norm = compiled('normalize(v3)')  # its tree: CONSTRUCTS
     assert (norm['type'], len(norm['nodes'])) == ('float3', 6)
 
 
@@ -522,7 +529,7 @@ def test_an_input_of_a_type_no_function_reads_is_refused_only_when_read() -> Non
 UNKNOWN = '; the graph inputs are b, c, f, g, i, i2, i3, s, v2, v3'
 FUNCTIONS = (
     'abs, atan2, cartesian, ceil, clamp, cos, dot, exp, float, float2, float3, float4, floor, int, int2, int3, int4, '
-    'length, lerp, log, log2, max, min, normalize, pow, rand, sample, sample_lum, sin, sqrt, tan'
+    'length, lerp, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
 )
 GRAMMAR = ' is not part of the grammar'
 THE_VARIABLES = '; the variables are $physicalsize, $pixelratio, $pos, $size, $sizelog2, $tiling, $time'
@@ -751,17 +758,18 @@ PACKAGE = {
 }
 
 
-@pytest.mark.parametrize(
-    ('expression', 'built', 'type_'),
-    [
-        ('paint($pos, f)', 'instance[paint](get_float2[$pos], get_float1[f])', 'float4'),
-        # a number takes its input's type, as elsewhere
-        ('paint(0.5, 1)', 'instance[paint](const_float2[0.5, 0.5], const_float1[1.0])', 'float4'),
-        ('pi()', 'instance[pi]()', 'float'),
-        ('flag(b)', 'instance[flag](get_bool[b])', 'float'),
-        ('paint(v2, f).zx', 'swizzle2[2, 0](instance[paint](get_float2[v2], get_float1[f]))', 'float2'),
-    ],
-)
+# calls of PACKAGE's function graphs, as CONSTRUCTS
+CALLS = [
+    ('paint($pos, f)', 'instance[paint](get_float2[$pos], get_float1[f])', 'float4'),
+    # a number takes its input's type, as elsewhere
+    ('paint(0.5, 1)', 'instance[paint](const_float2[0.5, 0.5], const_float1[1.0])', 'float4'),
+    ('pi()', 'instance[pi]()', 'float'),
+    ('flag(b)', 'instance[flag](get_bool[b])', 'float'),
+    ('paint(v2, f).zx', 'swizzle2[2, 0](instance[paint](get_float2[v2], get_float1[f]))', 'float2'),
+]
+
+
+@pytest.mark.parametrize(('expression', 'built', 'type_'), CALLS)
 def test_a_call_builds_an_instance_of_the_function_graph(expression: str, built: str, type_: str) -> None:
     f = compiled(expression, functions=PACKAGE)
     assert tree(f) == built
@@ -932,22 +940,23 @@ def test_a_name_an_expression_cannot_write_is_refused(name: str, called_: bool, 
 # input's index, the mode), the mode 1 for bilinear plus 2 for clamp (the functions category, check_sampling_an_image)
 
 
-@pytest.mark.parametrize(
-    ('expression', 'built', 'type_'),
-    [
-        # nearest and repeat, as a new Sample node starts
-        ('sample(0, $pos)', 'samplecol[0, 0](get_float2[$pos])', 'float4'),
-        ('sample_lum(1, v2)', 'samplelum[1, 0](get_float2[v2])', 'float'),
-        ("sample(0, $pos, filter='bilinear')", 'samplecol[0, 1](get_float2[$pos])', 'float4'),
-        ("sample(0, $pos, wrap='clamp')", 'samplecol[0, 2](get_float2[$pos])', 'float4'),
-        ("sample_lum(2, v2, wrap='clamp', filter='bilinear')", 'samplelum[2, 3](get_float2[v2])', 'float'),
-        ("sample(1, v2, filter='nearest', wrap='repeat')", 'samplecol[1, 0](get_float2[v2])', 'float4'),
-        # a number takes pos's type, as elsewhere; a name bound to a number is a number at each use
-        ('sample(0, 0.5)', 'samplecol[0, 0](const_float2[0.5, 0.5])', 'float4'),
-        ('k = 2; sample(k, $pos)', 'samplecol[2, 0](get_float2[$pos])', 'float4'),
-        ('sample(0, $pos).zx', 'swizzle2[2, 0](samplecol[0, 0](get_float2[$pos]))', 'float2'),
-    ],
-)
+# samples of a processor's input images, as CONSTRUCTS
+SAMPLED = [
+    # nearest and repeat, as a new Sample node starts
+    ('sample(0, $pos)', 'samplecol[0, 0](get_float2[$pos])', 'float4'),
+    ('sample_lum(1, v2)', 'samplelum[1, 0](get_float2[v2])', 'float'),
+    ("sample(0, $pos, filter='bilinear')", 'samplecol[0, 1](get_float2[$pos])', 'float4'),
+    ("sample(0, $pos, wrap='clamp')", 'samplecol[0, 2](get_float2[$pos])', 'float4'),
+    ("sample_lum(2, v2, wrap='clamp', filter='bilinear')", 'samplelum[2, 3](get_float2[v2])', 'float'),
+    ("sample(1, v2, filter='nearest', wrap='repeat')", 'samplecol[1, 0](get_float2[v2])', 'float4'),
+    # a number takes pos's type, as elsewhere; a name bound to a number is a number at each use
+    ('sample(0, 0.5)', 'samplecol[0, 0](const_float2[0.5, 0.5])', 'float4'),
+    ('k = 2; sample(k, $pos)', 'samplecol[2, 0](get_float2[$pos])', 'float4'),
+    ('sample(0, $pos).zx', 'swizzle2[2, 0](samplecol[0, 0](get_float2[$pos]))', 'float2'),
+]
+
+
+@pytest.mark.parametrize(('expression', 'built', 'type_'), SAMPLED)
 def test_a_sample_builds_its_node_with_the_index_and_the_mode(expression: str, built: str, type_: str) -> None:
     f = compiled(expression, images=True)
     assert (tree(f), f['type']) == (built, type_)

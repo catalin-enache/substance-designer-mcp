@@ -97,14 +97,18 @@ def _made_absolute(target: SDSBSCompNode | SDSBSCompGraph, prop: SDProperty) -> 
     whether it made `prop` Absolute."""
     from sd.api.sdproperty import SDPropertyInheritanceMethod
 
-    pid = prop.getId()
-    if not pid.startswith('$') or pid == '$randomseed' or not hasattr(target, 'setPropertyInheritanceMethod'):
+    if not _absolute_on_set(prop.getId()) or not hasattr(target, 'setPropertyInheritanceMethod'):
         return False
     try:
         target.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
     except (Exception, APIException):
         return False
     return True
+
+
+def _absolute_on_set(pid: str) -> bool:
+    """Whether _made_absolute makes the parameter `pid` Absolute: a $ parameter, but $randomseed."""
+    return pid.startswith('$') and pid != '$randomseed'
 
 
 def _make_value(prop: SDProperty, value: Json | Shown, inherited: bool = False) -> SDValue:

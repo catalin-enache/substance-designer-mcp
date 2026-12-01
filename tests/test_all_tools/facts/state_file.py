@@ -88,7 +88,7 @@ from textwrap import dedent
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 
 import designer_helpers
-from test_all_tools.common import BUNDLE, Ctx, check, text
+from test_all_tools.common import BUNDLE, Ctx, call_failed, check, text
 from test_all_tools.facts.state_camera import turned
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
@@ -653,7 +653,7 @@ async def in_designer(ctx: Ctx, body: str, raises: bool = False) -> str:
     common.designer_script fails a script the same way."""
     result = await ctx.c('execute_designer_code', {'code': ctx.helper_source + STATE + body})
     t = text(result)
-    if not raises and (result.is_error or '--- ERROR ---' in t):
+    if not raises and call_failed(result):
         check(
             'execute_designer_code',
             "a designer facts check's snippet ran",

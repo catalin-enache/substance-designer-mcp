@@ -302,8 +302,9 @@ def _position(value: Json | Shown | Sequence[float], what: str = 'position') -> 
     raise RuntimeError('%s must be [x, y], two numbers, not %r' % (what, shown))
 
 
-def fmt(value: SDValue | None) -> Shown:
-    """Compact, printable form of an SDValue."""
+def fmt(value: SDValue | None, raw: bool = False) -> Shown:
+    """Compact, printable form of an SDValue, each float rounded to 4 decimals. raw keeps a number's or a vector's
+    floats as Designer holds them, not an array's."""
     if value is None:
         return None
     if isinstance(value, SDValueArray):
@@ -315,9 +316,9 @@ def fmt(value: SDValue | None) -> Shown:
     for attrs in (('x', 'y', 'z', 'w'), ('r', 'g', 'b', 'a')):
         if hasattr(x, attrs[0]):
             vals = tuple(getattr(x, a) for a in attrs if hasattr(x, a))
-            return tuple(round(v, 4) if isinstance(v, float) else v for v in vals)
+            return tuple(round(v, 4) if isinstance(v, float) and not raw else v for v in vals)
     if isinstance(x, float):
-        return round(x, 4)
+        return x if raw else round(x, 4)
     if isinstance(x, (bool, int, str)):
         return x
     return '<%s>' % type(x).__name__

@@ -6,7 +6,7 @@ why, and an Undo that fired and never showed is followed by a Redo putting back 
 import re
 from textwrap import dedent
 
-from test_all_tools.common import TEST_GRAPH, Ctx, Ops, ToolArgs, added_id, check, designer_script, refs, text
+from test_all_tools.common import TEST_GRAPH, Ctx, Ops, ToolArgs, added_id, check, designer_script, refs, refused, text
 from test_all_tools.undo.edit_menu import (
     fields_back,
     function_graph_nodes,
@@ -126,19 +126,26 @@ async def check_one_undo_reverts_a_set_function(ctx: Ctx) -> None:
     )
     pp = added_id(added)
     tool = 'set_function'
-    await c('set_function', {'expression': '$time', 'node_id': pp, **G})
-    await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': pp, **G})
-    described: ToolArgs = {**G, 'node_ids': [pp], 'include_params': True}
-    replaced = perpixel_driver(text(await c('describe_graph', described))) == NEW
-    check(tool, 'a function replaced, before the Undo', replaced, '')
-    if replaced:
-        label = 'Claude: set function of %s.perpixel' % pp
-        undo = await send(c, described, 'Undo', lambda d: nodes_listed(pp)(d) and perpixel_driver(d) == BEFORE, label)
-        if recorded(undo, tool, 'one Undo brings back the function before, the node kept'):
-            redo = await send(c, described, 'Redo', lambda d: perpixel_driver(d) == NEW, label)
-            recorded(redo, tool, 'Redo brings back the new one')
-        await put_back(c, described, undo)
-    await c('apply_edits', {'ops': [{'op': 'delete', 'node': pp}], **G})
+    try:
+        if refused(await c('set_function', {'expression': '$time', 'node_id': pp, **G})):
+            return
+        if refused(await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': pp, **G})):
+            return
+        described: ToolArgs = {**G, 'node_ids': [pp], 'include_params': True}
+        driver = perpixel_driver(text(await c('describe_graph', described)))
+        replaced = driver == NEW
+        check(tool, 'a function replaced, before the Undo', replaced, 'perpixel <- %s' % driver)
+        if replaced:
+            label = 'Claude: set function of %s.perpixel' % pp
+            undo = await send(
+                c, described, 'Undo', lambda d: nodes_listed(pp)(d) and perpixel_driver(d) == BEFORE, label
+            )
+            if recorded(undo, tool, 'one Undo brings back the function before, the node kept'):
+                redo = await send(c, described, 'Redo', lambda d: perpixel_driver(d) == NEW, label)
+                recorded(redo, tool, 'Redo brings back the new one')
+            await put_back(c, described, undo)
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': pp}], **G})
 
 
 async def check_one_undo_reverts_a_connect_into_a_new_input_value(ctx: Ctx) -> None:
@@ -199,7 +206,10 @@ async def check_one_undo_reverts_a_function_graph(ctx: Ctx) -> None:
     async def nodes() -> str:
         return await function_graph_nodes(c, G, 'undo_fn')
 
-    await c('set_function', {'expression': 'k * 0.5', 'function': 'undo_fn', 'inputs': {'k': 'float'}, **G})
+    if refused(
+        await c('set_function', {'expression': 'k * 0.5', 'function': 'undo_fn', 'inputs': {'k': 'float'}, **G})
+    ):
+        return
     said = text(await c('describe_graph', G))
     made = ONE_INPUT in said
     check(tool, 'a function graph made, before the Undo', made, said[-150:])
@@ -212,7 +222,8 @@ async def check_one_undo_reverts_a_function_graph(ctx: Ctx) -> None:
                 nodes_are('a function graph made: Redo brings back its nodes too', await nodes(), MADE_NODES)
         await put_back(c, G, undo)
     inputs = {'k': 'float', 'm': 'float'}
-    await c('set_function', {'expression': 'k + m', 'function': 'undo_fn', 'inputs': inputs, **G})
+    if refused(await c('set_function', {'expression': 'k + m', 'function': 'undo_fn', 'inputs': inputs, **G})):
+        return
     said = text(await c('describe_graph', G))
     replaced = TWO_INPUTS in said
     check(tool, 'a function graph given another input, before the Undo', replaced, said[-150:])
