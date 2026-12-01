@@ -14,8 +14,10 @@ columns stay the text's:
   starting a statement of several (LEADING), or one before a syntax error on its line (_value_before);
 - numbers, which take the type their context needs, int or float, in each component; alone, a float. `true`, `false`;
 - graph inputs by their id, the node's input values by their `#name`, and Designer's variables (VARIABLES), each read
-  by one get_* node. An FX-Map's variables (FX_MAP) are refused, and so is `$pos` in a Value Processor's or a
-  parameter's function (NOT_THE_PIXELS);
+  by one get_* node. A variable is refused where it doesn't give its value (REFUSED, by the kind of function): an
+  FX-Map's (FX_MAP) and those reading 0 (READS_ZERO) everywhere, `$pos` in a Value Processor's or a parameter's
+  function, and `$physicalsize` in a function graph's. So is a call of a function graph reading one, directly or
+  through its calls, where the caller or a function graph can't read it;
 - float() to int4(): a cast of one value of that size, or a vector of components that add up to it;
 - swizzles, `.x` to `.wzyx` and `.r` to `.abgr`;
 - `+ - * / %`, unary `-`, comparisons, `and`, `or`, `not` and `a if condition else b`. A float or a number times a
@@ -45,7 +47,7 @@ import math
 import re
 import textwrap
 from collections.abc import Mapping, Sequence
-from typing import Literal, NamedTuple, TypedDict
+from typing import Literal, NamedTuple, TypedDict, get_args
 
 
 class Definition(NamedTuple):
@@ -129,16 +131,57 @@ DEFINITIONS: dict[str, Definition] = {
 
 # Designer's variables a function reads, by their type (Adobe's system-variables page; the functions category measures
 # all but $time). FX_MAP's are an FX-Map's: Adobe's page lists them there, and Designer's own packages read them only
-# in FX-Maps
-VARIABLES = {'$pos': 'float2', '$size': 'float2', '$sizelog2': 'float2', '$tiling': 'int', '$time': 'float'}
-FX_MAP = ('$depth', '$number')
+# in FX-Maps. READS_ZERO's read 0, as a name Designer doesn't have does, and Adobe's page says they have no effect in
+# Designer (GUIDE.md, Variables)
+VARIABLES = {
+    '$pos': 'float2',
+    '$size': 'float2',
+    '$sizelog2': 'float2',
+    '$tiling': 'int',
+    '$time': 'float',
+    '$physicalsize': 'float3',
+    '$pixelratio': 'int',
+}
+FX_MAP = ('$depth', '$depthpow2', '$number')
+READS_ZERO = ('$normalformat',)
 # a node's function: a Pixel Processor's perpixel, a Value Processor's function, or a parameter's
 type Kind = Literal['perpixel', 'function', 'parameter']
-# where `$pos` isn't the pixel's position, by a node's function's kind, and what it reads there (GUIDE.md, Variables;
-# the functions category's check_system_variables)
-NOT_THE_PIXELS: dict[Kind, str] = {
-    'function': "a Value Processor's function, where it reads (0, 0)",
-    'parameter': "a parameter's function, where it reads another value",
+# every function this tool builds: a node's, by its kind, and a function graph's own expression (None). Taken from
+# Kind, so that a kind added there is in every row built from it (REVIEW.md SRV-292)
+EVERY_KIND: tuple[Kind | None, ...] = (*get_args(Kind.__value__), None)
+PIXELS = "`$pos` isn't the pixel's position in %s: use it in a Pixel Processor's function"
+# Where each variable is refused, by the kind of function reading it, and the message of that read. A call is refused
+# when its function graph reads, directly or through its calls, a variable refused in a function graph's expression or
+# in the caller's kind (_called). Each row's basis (GUIDE.md, Variables):
+# - `$pos` isn't the pixel's in a Value Processor's function or a parameter's, nor in a function graph either calls:
+#   measured (the functions category, check_system_variables);
+# - `$physicalsize` reads (0, 0, 0) in a function graph, whoever calls it: measured (check_function_resources;
+#   REVIEW.md SRV-291);
+# - FX_MAP's are refused in every kind as Adobe's page lists them under the FX-Map, and READS_ZERO's as they were
+#   measured reading 0 in a node's function (check_system_variables)
+REFUSED: dict[str, dict[Kind | None, str]] = {
+    '$pos': {
+        'function': PIXELS % "a Value Processor's function, where it reads (0, 0)",
+        'parameter': PIXELS % "a parameter's function, where it reads another value",
+    },
+    '$physicalsize': {
+        None: "`$physicalsize` isn't the graph's physical size in a function graph, where it reads (0, 0, 0) whoever "
+        "calls it: read it in the node's function, and give it to the function graph through an input"
+    },
+    **{
+        name: dict.fromkeys(
+            EVERY_KIND, "`%s` is an FX-Map's variable, which no function this tool builds can read" % name
+        )
+        for name in FX_MAP
+    },
+    **{
+        name: dict.fromkeys(
+            EVERY_KIND,
+            "`%s` is Designer's variable, but it reads 0 in Designer, where Adobe says it has no effect: give its value "
+            'through a graph input' % name,
+        )
+        for name in READS_ZERO
+    },
 }
 
 # sample() and sample_lum(), and the definition each builds; the mode their __constant__ adds up, by each argument and
@@ -161,24 +204,26 @@ class Node(TypedDict):
 
 
 class Function(TypedDict):
-    """The nodes of a compiled expression, each fed only by earlier ones, which of them is the output, and the indices
-    of the input images it samples, through the function graphs it calls too."""
+    """The nodes of a compiled expression, each fed only by earlier ones, which of them is the output, the indices of
+    the input images it samples and the variables it reads, through the function graphs it calls too."""
 
     type: str
     nodes: list[Node]
     output: int
     samples: list[int]
+    variables: list[str]
 
 
 class Resource(NamedTuple):
     """A function graph of the package, as an expression calls it: its inputs' ids and types, in the order a call gives
     them; its output's type, None when it has no output node of one type; the package's function graphs it calls; the
-    indices of its caller's input images its own nodes sample."""
+    indices of its caller's input images its own nodes sample; the variables its own nodes read."""
 
     inputs: dict[str, str]
     output: str | None
     calls: tuple[str, ...]
     samples: tuple[int, ...] = ()
+    variables: tuple[str, ...] = ()
 
 
 class ExpressionError(ValueError):
@@ -198,11 +243,15 @@ def compile_expression(
     `functions`, by identifier, every name and type checked. `defining` is the function graph whose expression this
     is: then `inputs` are its own, and a call reaching it again is refused. `images` says the function has input images
     to sample: a Pixel or Value Processor's, or a function graph's, which samples its caller's. A parameter's function
-    has none. `kind` is a node's function's: `$pos` is refused in a Value Processor's and a parameter's (NOT_THE_PIXELS),
-    and None, for a function graph's, which can't know its callers, refuses it nowhere. A call into a function graph
-    reading `$pos` isn't checked, as a Resource carries no flag for it. Raises ExpressionError on the first mistake,
-    naming its place."""
+    has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is refused
+    where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or for None.
+    Raises ExpressionError on the first mistake, naming its place."""
     return _Compiler(expression, inputs, functions or {}, defining, images, kind).compiled()
+
+
+def variable_refusal(name: str, kind: Kind | None) -> str | None:
+    """Why a function of `kind` can't read the variable `name` (REFUSED), or None when it can, or `name` isn't one."""
+    return REFUSED.get(name, {}).get(kind)
 
 
 def image_input(index: int) -> str:
@@ -418,6 +467,7 @@ class _Compiler:
         self.images = images
         self.kind = kind
         self.sampled: set[int] = set()  # the input images sampled, by index, through calls too
+        self.read: set[str] = set()  # the variables read, through calls too
         self.nodes: list[Node] = []
         self.gets: dict[str, _Built] = {}  # one get node per graph input or variable read
         self.bound: dict[str, tuple[_Value, ast.Name]] = {}  # each name's value, and where it is bound
@@ -453,7 +503,13 @@ class _Compiler:
         for name, (_, target) in self.bound.items():
             if name not in self.used:
                 raise self._error(target, '`%s` is bound but never used' % name)
-        return {'type': result.type, 'nodes': self.nodes, 'output': result.node, 'samples': sorted(self.sampled)}
+        return {
+            'type': result.type,
+            'nodes': self.nodes,
+            'output': result.node,
+            'samples': sorted(self.sampled),
+            'variables': sorted(self.read),
+        }
 
     def _statements(self) -> list[ast.stmt]:
         """The statements, parsed with each `$` and each `#` of a name read as `_`, so that columns stay those of the
@@ -557,20 +613,14 @@ class _Compiler:
         """A variable, an input value of the node, true or false, a name bound before, or a graph input."""
         if self._is_variable(node):
             name = self._text(node)
-            if name in FX_MAP:
-                raise self._error(
-                    node, "`%s` is an FX-Map's variable, which no function this tool builds can read" % name
-                )
+            refusal = variable_refusal(name, self.kind)
+            if refusal:
+                raise self._error(node, refusal)
             if name not in VARIABLES:
                 raise self._error(
                     node, 'unknown variable `%s`; the variables are %s' % (name, ', '.join(sorted(VARIABLES)))
                 )
-            if name == '$pos' and self.kind in NOT_THE_PIXELS:
-                raise self._error(
-                    node,
-                    "`$pos` isn't the pixel's position in %s: use it in a Pixel Processor's function"
-                    % NOT_THE_PIXELS[self.kind],
-                )
+            self.read.add(name)
             return self._get(name, VARIABLES[name], node)
         if self._is_value(node):
             name = self._text(node)
@@ -694,7 +744,8 @@ class _Compiler:
     def _called(self, name: str, node: ast.Call) -> _Built:
         """A call of the package's function graph `name`: an instance node, fed on each input by the argument in its
         place, of that input's type. Refused when it reaches the function graph being defined, when the graph has no
-        output of one type, or when the arguments don't match its inputs."""
+        output of one type, when the arguments don't match its inputs, or when it samples or reads, through the
+        function graphs it calls too, what this function can't (REFUSED)."""
         through = self._through(name)
         if through:
             chain = 'calls %s itself' % name if len(through) == 1 else 'calls ' + ', which calls '.join(through)
@@ -709,14 +760,23 @@ class _Compiler:
             )
         if len(node.args) != len(resource.inputs):
             raise self._arity(name, node, len(resource.inputs), ', '.join('%s %s' % i for i in resource.inputs.items()))
-        samples = self._samples_of(name)
+        reached = self._reached(name)
+        samples = {index for r in reached for index in r.samples}
         if samples and not self.images:
             raise self._error(
                 node,
                 '`%s` calls %s, which samples input image %d, and %s'
                 % (self._text(node), name, max(samples), ONLY_PROCESSORS),
             )
+        variables = sorted({variable for r in reached for variable in r.variables})
+        for variable in variables:
+            refusal = variable_refusal(variable, None) or variable_refusal(variable, self.kind)
+            if refusal:
+                raise self._error(
+                    node, '`%s` calls %s, which reads `%s`, and %s' % (self._text(node), name, variable, refusal)
+                )
         self.sampled |= samples
+        self.read.update(variables)
         built: dict[str, _Built] = {}
         for (input_id, type_), argument in zip(resource.inputs.items(), node.args, strict=True):
             v = self._value(argument)
@@ -755,19 +815,18 @@ class _Compiler:
 
         return path(name) if self.defining is not None else None
 
-    def _samples_of(self, name: str) -> set[int]:
-        """The input images the function graph `name` samples, through those it calls too, by index."""
-        found: set[int] = set()
-        seen: set[str] = set()
+    def _reached(self, name: str) -> list[Resource]:
+        """The function graph `name` and those it calls, directly or through others, each once: what a call of `name`
+        samples and reads."""
+        seen: dict[str, Resource] = {}
         waiting = [name]
         while waiting:
             f = waiting.pop()
             if f in seen or f not in self.functions:
                 continue
-            seen.add(f)
-            found.update(self.functions[f].samples)
-            waiting.extend(self.functions[f].calls)
-        return found
+            seen[f] = self.functions[f]
+            waiting.extend(seen[f].calls)
+        return list(seen.values())
 
     def _sample(self, name: str, node: ast.Call) -> _Built:
         """sample(index, pos) or sample_lum(index, pos), with filter= and wrap= by name: a samplecol or samplelum node,

@@ -7,7 +7,7 @@ import ast
 import math
 import re
 
-from function_compiler import Constant, Function, Node, Resource, compile_expression, image_input
+from function_compiler import Constant, Function, Kind, Node, Resource, compile_expression, image_input
 from test_all_tools.common import Ctx, Json, Ops, near, pixel_values, refs, text
 from test_all_tools.functions.parsing import listed_nodes
 
@@ -25,9 +25,12 @@ def built(
 ) -> str:
     """set_function's first line for `expression` built on `node`'s `parameter`, replacing the function of the
     expression `before`, if given, of the same `inputs`, and calling the function graphs `functions`; `images` whether
-    the node is a processor, which has input images to sample."""
-    function = compile_expression(expression, inputs or {}, functions, images=images)
-    replaced = compile_expression(before, inputs or {}, images=images) if before else None
+    the node is a processor, which has input images to sample. Each expression compiles as set_function compiles it
+    there, of the parameter's kind: a Pixel Processor's perpixel, a Value Processor's function, or another
+    parameter's."""
+    kind: Kind = 'perpixel' if parameter == 'perpixel' else 'function' if parameter == 'function' else 'parameter'
+    function = compile_expression(expression, inputs or {}, functions, images=images, kind=kind)
+    replaced = compile_expression(before, inputs or {}, images=images, kind=kind) if before else None
     return '%s.%s: %s' % (node, parameter, outcome(function, replaced))
 
 

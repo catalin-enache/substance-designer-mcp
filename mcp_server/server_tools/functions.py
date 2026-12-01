@@ -23,6 +23,7 @@ from function_compiler import (
     image_input,
     joined_with,
     name_refusal,
+    variable_refusal,
     with_article,
 )
 
@@ -37,8 +38,12 @@ a float4, an enum an int); the node's input values by #name, each a value connec
 input "#name"), such as a Value Processor's; a function graph's own inputs by id, in its own expression; Designer's \
 variables $pos (float2: in a Pixel Processor's function and the function graphs it calls, the pixel's centre over \
 the size, so 0 to 1, y from the top row; refused in a Value Processor's or a parameter's function, where it isn't \
-the pixel's; a function graph reading it, called from those, isn't checked), $size (float2: the size in pixels), \
-$sizelog2 (float2: its log2), $tiling (int) and $time (float). $depth and $number are an FX-Map's, refused.
+the pixel's), $size (float2: the size in pixels), $sizelog2 (float2: its log2), $tiling (int), $time (float), \
+$physicalsize (float3: the graph's physical size; refused in a function graph, where it reads (0, 0, 0)) and \
+$pixelratio (int: the node's own $pixelratio, 0 stretch, 1 square; in a function graph, the calling node's). $depth, \
+$depthpow2 and $number are an FX-Map's, refused, and so is $normalformat, which reads 0 in Designer. A call of a \
+function graph is refused when a variable it reads, directly or through its calls, is refused in the caller's \
+function or in a function graph's.
 float(), int(), float2() to float4() and int2() to int4(): a cast of one value, or components that add up, such as \
 float4(xy, 0, 1). Swizzles: .x, .xy, .zyx, .rgba.
 Operators: + - * / %, unary -, == != < <= > >=, and, or, not, `a if condition else b`. A float times a float vector \
@@ -75,12 +80,13 @@ class _End(TypedDict):
 class _Resource(TypedDict):
     """A function graph of the package, as the read gives it: its inputs by id, in a call's order; its output's type,
     None without an output node of one type; the package's function graphs it calls; the indices of its caller's input
-    images it samples."""
+    images it samples; the variables it reads."""
 
     inputs: dict[str, _Typed]
     output: str | None
     calls: list[str]
     samples: list[int]
+    variables: list[str]
 
 
 class _Target(TypedDict):
@@ -103,10 +109,12 @@ class _Target(TypedDict):
 
 class _Reach(TypedDict):
     """A node's function calling a function graph, directly or through others: the node as graph/node, the parameter,
-    and the node's input images as the read gives a processor's (_Target's images), None for a parameter's function."""
+    the function's kind, and the node's input images as the read gives a processor's (_Target's images), None for a
+    parameter's function."""
 
     where: str
     parameter: str
+    kind: Kind
     images: list[bool] | None
 
 
@@ -172,7 +180,7 @@ def _types(inputs: dict[str, _Typed]) -> dict[str, str]:
 def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
     """The package's function graphs as the compiler calls them."""
     return {
-        name: Resource(_types(r['inputs']), r['output'], tuple(r['calls']), tuple(r['samples']))
+        name: Resource(_types(r['inputs']), r['output'], tuple(r['calls']), tuple(r['samples']), tuple(r['variables']))
         for name, r in functions.items()
     }
 
@@ -303,6 +311,23 @@ def _unsampled_by_callers(function: str, reaching: list[_Reach], samples: list[i
     return lines
 
 
+def _misread_by_callers(function: str, reaching: list[_Reach], variables: list[str]) -> list[str]:
+    """A line for each node's function calling the function graph `function`, directly or through others, whose kind
+    refuses a variable `function` reads (`variables`; variable_refusal): `$pos` in a Value Processor's function or a
+    parameter's, as a function graph's own expression refuses the others. An FX-Map's inner nodes aren't in `reaching`,
+    and ROADMAP item 115 is to let an FX-Map's parameters read `$pos`."""
+    lines = []
+    for r in reaching:
+        refused = next(((v, why) for v in variables if (why := variable_refusal(v, r['kind']))), None)
+        if refused:
+            (variable, why), caller = refused, '%s.%s' % (r['where'], r['parameter'])
+            lines.append(
+                '%s calls %s, which reads `%s`, and %s. Give %s another function with set_function.'
+                % (caller, function, variable, why, caller)
+            )
+    return lines
+
+
 def _resource_refusal(function: str, inputs: dict[str, str]) -> str | None:
     """Why no expression could call the function graph `function` with `inputs`, or None."""
     refusal = name_refusal(function, True)
@@ -357,7 +382,9 @@ def _set_resource(expression: str, function: str, inputs: dict[str, str] | None,
             'user to give each its function again in Designer.'
             % (function, joined_with(fx_map_callers, 'and'), 's' if len(fx_map_callers) == 1 else '')
         )
-    return '\n'.join(lines + _unsampled_by_callers(function, target['reaching'], compiled['samples']))
+    lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])
+    lines += _misread_by_callers(function, target['reaching'], compiled['variables'])
+    return '\n'.join(lines)
 
 
 @_tool(read_only=False, destructive=True, idempotent=True, open_world=False)
@@ -408,8 +435,9 @@ def set_function(
 
     With `function` instead of `node_id`, it makes or replaces a function graph stored in the package, which any
     expression of the package then calls by name: the result gives its identifier, inputs and output's type, and names
-    what calls it when its inputs or output changed. If a function graph it replaces fails to take its new inputs,
-    Designer's Undo takes that step back while it is the newest, and the error says so."""
+    what calls it when its inputs or output changed, and each node's function calling it where a variable it reads
+    gives another value, such as `$pos` in a Value Processor's function. If a function graph it replaces fails to take
+    its new inputs, Designer's Undo takes that step back while it is the newest, and the error says so."""
     if bool(node_id) == bool(function):
         raise ToolError('%s%s.%s' % (NODE_OR_FUNCTION, ', not both' if node_id else '', NOTHING))
     if function:

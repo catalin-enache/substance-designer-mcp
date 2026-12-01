@@ -244,6 +244,13 @@ def _input_read(get: SDNode) -> str | None:
     return shown if isinstance(shown, str) else None
 
 
+def _names_read(fg: SDGraph) -> set[str]:
+    """The names the get_* nodes of the function graph `fg` read (_input_read), each once: inputs, input values (#name)
+    and variables ($name)."""
+    names = {_input_read(n) for n in _nodes(fg) if '::get_' in _definition_id(n)}
+    return {name for name in names if name is not None}
+
+
 def _plain_binding(fg: SDGraph) -> str | None:
     """The input id if this function graph is exactly what expose_param builds (one get_* node, its
     output), else None: a hand-written expression, a Pixel Processor function, an unfinished one."""

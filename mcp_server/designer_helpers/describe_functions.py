@@ -10,7 +10,6 @@ from .core import (
     SDPackage,
     SDPropertyCategory,
     SDSBSCompGraph,
-    _definition_id,
     _focused,
     _links_text,
     _more,
@@ -35,7 +34,7 @@ from .functions import (
     _shown,
     _Typed,
 )
-from .graph_inputs import _input_read
+from .graph_inputs import _names_read
 
 # what a node's function is, by its _Kind
 _FUNCTION_OF: dict[_Kind, str] = {
@@ -136,11 +135,7 @@ def _input_values_read(fg: SDGraph, node: SDNode) -> list[str]:
     """A line for each input value (#name) the get_* nodes of `node`'s function `fg` read, and what feeds it
     (_input_values): so a function left reading a value of another type, or nothing, shows. Designer reads one fed
     another type wrongly, raising nothing (GUIDE.md, Input values)."""
-    names = {
-        name
-        for n in _nodes(fg)
-        if '::get_' in _definition_id(n) and (name := _input_read(n)) is not None and name.startswith('#')
-    }
+    names = {name for name in _names_read(fg) if name.startswith('#')}
     if not names:
         return []
     values, fed = _input_values(node)

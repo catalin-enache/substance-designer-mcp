@@ -81,6 +81,7 @@ async def run(ctx: Ctx) -> None:
     await check_opening_a_function_in_the_editor(ctx)
     await check_set_function_computes_known_pixels(ctx)
     await check_set_function_on_a_value_processor(ctx)
+    await check_set_function_reads_physicalsize_and_pixelratio(ctx)
     await check_a_value_connection_into_a_library_graphs_instance(ctx)
     await check_set_function_reads_an_input_value_in_a_pixel_processor(ctx)
     await check_value_connection_refusals(ctx)
@@ -91,6 +92,7 @@ async def run(ctx: Ctx) -> None:
     await check_set_function_builds_a_function_graph_a_pixel_processor_calls(ctx)
     await check_dropping_a_function_graphs_input_keeps_the_calls_connections_into_the_others(ctx)
     await check_function_graph_refusals_leave_the_package_unchanged(ctx)
+    await check_a_function_graph_made_to_read_pos_names_a_value_processor_calling_it(ctx)
     await check_set_function_samples_with_each_filter_and_wrap(ctx)
     await check_set_function_rebuilds_a_normal_maps_z_from_its_r_and_g(ctx)
     await check_set_function_samples_two_inputs(ctx)
@@ -316,17 +318,30 @@ async def check_atan2(ctx: Ctx) -> None:
     )
 
 
-# the get_* definition reading each `$` variable a computed pixel can show, the compiler's (function_compiler.VARIABLES)
-GETTERS = {v: getter_of(VARIABLES[v]) for v in ('$pos', '$size', '$sizelog2', '$tiling')}
+# the get_* definition reading each `$` variable a computed pixel can show, the compiler's (function_compiler.VARIABLES).
+# The compiler refuses $normalformat (function_compiler.READS_ZERO): its getter is of Adobe's type, the one Designer's
+# own packages read it with
+GETTERS = {
+    v: getter_of(VARIABLES[v]) for v in ('$pos', '$size', '$sizelog2', '$tiling', '$physicalsize', '$pixelratio')
+} | {'$normalformat': getter_of('int')}
 
 
 async def check_system_variables(ctx: Ctx) -> None:
-    """The `$` variables a computed pixel can show, each read with the get_* node the compiler reads it with
-    (function_compiler.VARIABLES), in a Pixel Processor of an 8 px graph: `$pos` is the pixel's centre over the size (a
-    gradient, y from the top row), `$size` (8, 8), `$sizelog2` (3, 3) and `$tiling` 3, each scaled to fit a pixel. In a
-    Value Processor's function, `$pos` reads (0, 0) and `$size` (8, 8) (REVIEW.md SRV-212). In a parameter's, a blend's
-    opacitymult, white over black, `$size` reads (8, 8), and `$pos` isn't the pixel's: neither component read at pixel
-    (5, 2) is the pixel's (0.69, 0.31), whatever else it reads (SRV-214, TST-758)."""
+    """The `$` variables a computed pixel can show, each read with the get_* node of GETTERS, in a Pixel Processor of
+    an 8 px graph: `$pos` is the pixel's centre over the size (a gradient, y from the top row), `$size` (8, 8),
+    `$sizelog2` (3, 3) and `$tiling` 3, each scaled to fit a pixel. In a Value Processor's function, `$pos` reads (0, 0)
+    (REVIEW.md SRV-212), and the others as a Pixel Processor's do (TST-1135). In a parameter's, a blend's opacitymult,
+    white over black, `$size`, `$sizelog2` and `$tiling` read so too, and `$pos` isn't the pixel's: neither component
+    read at pixel (5, 2) is the pixel's (0.69, 0.31), whatever
+    else it reads (SRV-214, TST-758). where(), a function graph reading `$pos`, reads (0, 0) when the Value Processor's
+    function calls it, and not the pixel's when opacitymult does.
+    Three more variables, in all three kinds of function (ROADMAP item 123):
+    - `$physicalsize` reads the graph's physical_size, which the script sets to (40, 80, 120), and (0, 0, 0) before,
+      in a Value Processor's function;
+    - `$pixelratio` reads the node's own `$pixelratio`: 1 at each node's default, then 0 and 1, made Absolute at
+      stretch and square;
+    - `$normalformat` reads 0 with Designer's default settings. So does `$notavariable`, a name Designer doesn't have.
+    A pixel shows an int plus 1, over 4, so that 0 isn't black."""
     c = ctx.c
     t = text(await designer_script(c, 'functions/function_nodes', part='variables', getters=GETTERS))
     expect(
@@ -342,14 +357,53 @@ async def check_system_variables(ctx: Ctx) -> None:
             "$size read with get_float2 in a Value Processor's function": '8.00 8.00',
             "$size.x over 16 in a blend's opacitymult, at pixel (5, 2)": '0.50 0.50 0.50 1.00',
             "$size.y over 16 in a blend's opacitymult, at pixel (5, 2)": '0.50 0.50 0.50 1.00',
+            # as a Pixel Processor's read them, which reads through calls are compared with (REVIEW.md TST-1135)
+            "$sizelog2 read with get_float2 in a Value Processor's function": '3.00 3.00',
+            "$sizelog2.x over 4 in a blend's opacitymult, at pixel (5, 2)": '0.75 0.75 0.75 1.00',
+            "$sizelog2.y over 4 in a blend's opacitymult, at pixel (5, 2)": '0.75 0.75 0.75 1.00',
+            "$tiling read with get_integer1 in a Value Processor's function": '3',
+            "$tiling over 4 in a blend's opacitymult, at pixel (5, 2)": '0.75 0.75 0.75 1.00',
+            # before the graph's physical_size is set: (0, 0, 0), plus 0.25, as a read that computed nothing gives 0
+            # too (TST-1136)
+            "$physicalsize plus 0.25 in a Value Processor's function, physical_size never set": '0.25 0.25 0.25',
+            '$physicalsize read with get_float3, over 160': '0.25 0.50 0.75 1.00',
+            "$physicalsize read with get_float3 in a Value Processor's function": '40.00 80.00 120.00',
+            "$physicalsize.x over 160 in a blend's opacitymult, at pixel (5, 2)": '0.25 0.25 0.25 1.00',
+            "$physicalsize.y over 160 in a blend's opacitymult, at pixel (5, 2)": '0.50 0.50 0.50 1.00',
+            "$physicalsize.z over 160 in a blend's opacitymult, at pixel (5, 2)": '0.75 0.75 0.75 1.00',
+            '$pixelratio read with get_integer1, plus 1, over 4, at its default, RelativeToParent': '0.50',
+            '$pixelratio read with get_integer1, plus 1, over 4, Absolute stretch (0)': '0.25',
+            '$pixelratio read with get_integer1, plus 1, over 4, Absolute square (1)': '0.50',
+            "$pixelratio read with get_integer1 in a Value Processor's function, at its default, RelativeToParent": '1',
+            "$pixelratio read with get_integer1 in a Value Processor's function, Absolute stretch (0)": '0',
+            "$pixelratio read with get_integer1 in a Value Processor's function, Absolute square (1)": '1',
+            "$pixelratio plus 1, over 4 in a blend's opacitymult, at its default, RelativeToInput, at pixel (5, 2)": (
+                '0.50 0.50 0.50 1.00'
+            ),
+            "$pixelratio plus 1, over 4 in a blend's opacitymult, Absolute stretch (0), at pixel (5, 2)": (
+                '0.25 0.25 0.25 1.00'
+            ),
+            "$pixelratio plus 1, over 4 in a blend's opacitymult, Absolute square (1), at pixel (5, 2)": (
+                '0.50 0.50 0.50 1.00'
+            ),
+            '$normalformat read with get_integer1, plus 1, over 4': '0.25',
+            "$normalformat read with get_integer1 in a Value Processor's function": '0',
+            "$normalformat plus 1, over 4 in a blend's opacitymult, at pixel (5, 2)": '0.25 0.25 0.25 1.00',
+            '$notavariable read with get_integer1, plus 1, over 4': '0.25',
+            "$notavariable read with get_integer1 in a Value Processor's function": '0',
+            "$notavariable plus 1, over 4 in a blend's opacitymult, at pixel (5, 2)": '0.25 0.25 0.25 1.00',
+            "where(), reading $pos, called in a Value Processor's function": '0.00 0.00',
         },
     )
     for component, pixel in zip('xy', at(5, 2), strict=True):
-        label = "$pos.%s in a blend's opacitymult, at pixel (5, 2)" % component
-        got = said(t, label)
-        read = re.match(r'\d\.\d\d ', got)
-        elsewhere = read is not None and not near([float(read.group())], [pixel])
-        check(F, "system variables: %s, not the pixel's position" % label, elsewhere, got)
+        for label in (
+            "$pos.%s in a blend's opacitymult, at pixel (5, 2)" % component,
+            "where().%s, reading $pos, called in a blend's opacitymult, at pixel (5, 2)" % component,
+        ):
+            got = said(t, label)
+            read = re.match(r'\d\.\d\d ', got)
+            elsewhere = read is not None and not near([float(read.group())], [pixel])
+            check(F, "system variables: %s, not the pixel's position" % label, elsewhere, got)
 
 
 async def check_what_nodes_compute(ctx: Ctx) -> None:
@@ -590,17 +644,47 @@ async def check_function_resources(ctx: Ctx) -> None:
             'size16() = float4($size / 16, 0, 1), in a 4 px Pixel Processor': '0.25 0.25 0.00 1.00',
             'log4() = float4($sizelog2 / 4, 0, 1)': '0.50 0.50 0.00 1.00',
             'tiling4() = float($tiling) / 4': '0.75 0.75 0.75 1.00',
+            # inside a function graph, $physicalsize reads (0, 0, 0), where a Pixel Processor's own function reads the
+            # graph's physical_size, and $pixelratio reads the calling Pixel Processor's own (REVIEW.md TST-1129)
+            "float4($physicalsize / 160, 1) in a Pixel Processor, the graph's physical_size (40, 80, 120)": (
+                '0.25 0.50 0.75 1.00'
+            ),
+            # plus 0.25, as a call that computed nothing would read 0 too (TST-1136)
+            'size160() = float4($physicalsize / 160 + 0.25, 1), called by a Pixel Processor': '0.25 0.25 0.25 1.00',
+            'ratio4() = float($pixelratio + 1) / 4, called by a Pixel Processor, at its default, RelativeToParent': (
+                '0.50 0.50 0.50 1.00'
+            ),
+            'ratio4() = float($pixelratio + 1) / 4, called by a Pixel Processor, Absolute stretch (0)': (
+                '0.25 0.25 0.25 1.00'
+            ),
             # + 0.25: a result a Pixel Processor can't show is black too (REVIEW.md TST-739)
             'vec(v) = float4(v + 0.25, 1), its float3 v left unconnected': '0.25 0.25 0.25 1.00',
             'half(x 0.6) = x * 0.5, a Value Processor calling it': '0.30',
             "half(x 0.6), a blend's opacitymult calling it, white over black": '0.30 0.30 0.30 1.00',
+            # $physicalsize in a function graph these two call: 0, plus 0.25, where their own functions read 0.75
+            # (check_system_variables; REVIEW.md TST-1129, TST-1136)
+            'z160(), a Value Processor calling it': '0.25',
+            "z160() = $physicalsize.z / 160 + 0.25, a blend's opacitymult calling it, white over black": (
+                '0.25 0.25 0.25 1.00'
+            ),
+            # the other variables in function graphs these two call, as a Pixel Processor's calls read them (REVIEW.md
+            # SRV-293): the 4 px graph's size and its log2, its tiling 3, and the caller's $pixelratio, 1 at its default
+            'size16().x, a Value Processor calling it': '0.25',
+            "size16().x, a blend's opacitymult calling it, white over black": '0.25 0.25 0.25 1.00',
+            'log4().y, a Value Processor calling it': '0.50',
+            "log4().y, a blend's opacitymult calling it, white over black": '0.50 0.50 0.50 1.00',
+            'tiling4(), a Value Processor calling it': '0.75',
+            "tiling4(), a blend's opacitymult calling it, white over black": '0.75 0.75 0.75 1.00',
+            'ratio4(), a Value Processor calling it': '0.50',
+            "ratio4(), a blend's opacitymult calling it, white over black": '0.50 0.50 0.50 1.00',
             'two(y 0.2, x 0.6) = float4(y, x, 0, 1)': '0.20 0.60 0.00 1.00',
             # an input deleted between two others: the call keeps its connection into the next (REVIEW.md HLP-233)
             'abc(a 0.2, b 0.4, c 0.6) = float4(a, b, c, 1)': '0.20 0.40 0.60 1.00',
             'abc without b: the call': 'inputs a float, c float | connected a 1, c 1',
             'abc without b, which its body still reads': '0.20 0.00 0.60 1.00',
-            # input ids newProperty is given and the ids it makes (REVIEW.md HLP-235)
-            "newProperty's ids for Uv, _k, k_, a1, x_2": 'Uv float, _k float, k_ float, a1 float, x_2 float',
+            # input ids newProperty is given and the ids it makes (REVIEW.md HLP-235): none starts with `$`, which the
+            # helper's read of the variables a function graph reads relies on (_variables_read)
+            "newProperty's ids for Uv, _k, k_, a1, x_2, $x": 'Uv float, _k float, k_ float, a1 float, x_2 float, _x float',
             'after a save and a reload, two': 'inputs y float, x float',
             'after a save and a reload, two(y 0.2, x 0.6)': '0.20 0.60 0.00 1.00',
         },
@@ -851,6 +935,46 @@ async def check_set_function_on_a_value_processor(ctx: Ctx) -> None:
         line in graph for line in ('#v<-%s.unique_filter_output' % ctx.vp, "opacitymult <- a function reading '#v'")
     )
     check(S, 'a value connection: describe_graph shows the connection and the function', shown, graph)
+
+
+# $physicalsize over 160 and $pixelratio plus 1, over 4: each a pixel's value
+SIZE_AND_RATIO = 'float4($physicalsize / 160, float($pixelratio + 1) / 4)'
+
+
+async def check_set_function_reads_physicalsize_and_pixelratio(ctx: Ctx) -> None:
+    """A Value Processor's function reads $physicalsize and $pixelratio, and a Pixel Processor shows its float4 through
+    #s. The graph's physical_size, prepared at (40, 80, 120), over 160, and $pixelratio, 1 at the node's default, plus
+    1, over 4, make the pixel (0.25, 0.5, 0.75, 0.5), as check_system_variables measured. The nodes are deleted after
+    it."""
+    c, G = ctx.c, ctx.G
+    ops: Ops = [
+        {'op': 'add', 'definition': 'valueprocessor', 'ref': 'reads'},
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'shows'},
+        {'op': 'add', 'definition': 'output', 'ref': 'out'},
+        {'op': 'connect', 'from': 'shows', 'to': 'out', 'input': 'inputNodeOutput'},
+    ]
+    added = refs(text(await c('apply_edits', {'ops': ops, **G})))
+    reads, shows = added['reads'], added['shows']
+    try:
+        r = await c('set_function', {'expression': SIZE_AND_RATIO, 'node_id': reads, **G})
+        # `and` leaves the expected line unbuilt where the compiler refuses the expression
+        right = not r.is_error and text(r) == (
+            built(reads, SIZE_AND_RATIO, 'function') + "\nThe Value Processor's output is a float4 now."
+        )
+        check(S, "$physicalsize and $pixelratio in a Value Processor's function: built", right, text(r))
+        connect: Ops = [{'op': 'connect', 'from': reads, 'to': shows, 'input': '#s'}]
+        await c('apply_edits', {'ops': connect, **G})
+        await c('set_function', {'expression': '#s', 'node_id': shows, **G})
+        got = await pixel_at(ctx, shows)
+        check(
+            S,
+            "$physicalsize and $pixelratio in a Value Processor's function: the graph's physical_size over 160, and 1 "
+            'plus 1, over 4',
+            near(got, [0.25, 0.5, 0.75, 0.5]),
+            str(got),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
 
 
 # whether the library package of contrast_luminosity_grayscale reads as modified, and whether its graph has #v
@@ -1282,6 +1406,37 @@ async def check_function_graph_refusals_leave_the_package_unchanged(ctx: Ctx) ->
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
 
 
+async def check_a_function_graph_made_to_read_pos_names_a_value_processor_calling_it(ctx: Ctx) -> None:
+    """The function graph moved, giving 0.5, called from a Value Processor's function and from a Pixel Processor's, is
+    made to read `$pos`: it is built, and the result names the Value Processor's function, where `$pos` isn't the
+    pixel's (check_system_variables), and not the Pixel Processor's. Both calls must have been built, so that each is
+    a caller (REVIEW.md TST-1131). The nodes are deleted after it."""
+    c, G = ctx.c, ctx.G
+    ops: Ops = [
+        {'op': 'add', 'definition': 'valueprocessor', 'ref': 'vp'},
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp'},
+    ]
+    added = refs(text(await c('apply_edits', {'ops': ops, **G})))
+    try:
+        await c('set_function', {'expression': '0.5', 'function': 'moved', **G})
+        calls = [await c('set_function', {'expression': 'moved()', 'node_id': node, **G}) for node in added.values()]
+        t = text(await c('set_function', {'expression': '$pos.x', 'function': 'moved', **G}))
+        caller = '%s/%s.function' % (TEST_GRAPH, added['vp'])
+        says = (
+            "%s calls moved, which reads `$pos`, and `$pos` isn't the pixel's position in a Value Processor's function, "
+            "where it reads (0, 0): use it in a Pixel Processor's function. Give %s another function with set_function."
+            % (caller, caller)
+        )
+        check(
+            S,
+            "a function graph made to read $pos names the Value Processor's function calling it, and only that",
+            not any(r.is_error for r in calls) and t.splitlines()[1:] == [says],
+            ' | '.join([*(text(r) for r in calls if r.is_error), t]),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+
+
 R0, R1, R2, R3 = (b / 255 for b in RAMP)  # ramp.png's columns' R, as Designer reads its bytes
 # in a 4 px Pixel Processor, x -0.1, 0.3, 0.7 and 1.1 at its four columns, and y the top row's centre
 SPREAD = 'float2($pos.x * 1.6 - 0.3, 0.125)'
@@ -1591,12 +1746,16 @@ async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> Non
     Designer, is read with describe_graph: the nodes and parameters, and the Value Processor's function's nodes. One of
     the server's, after the read, could only have built a function, which only the pixels of the node it was asked of
     show. A wrong type for a parameter, `$pos` in a parameter's and in a Value Processor's function, where it isn't the
-    pixel's (check_system_variables), a node without a function of its own and a parameter of a type no function gives
-    (a curve's) are refused too. The curve node is deleted after it."""
+    pixel's (check_system_variables), and a call there of the function graph at_pos, which reads it, are refused too.
+    So are a node without a function of its own and a parameter of a type no function gives (a curve's).
+    `$physicalsize` in a new function graph's expression is refused too, as it reads (0, 0, 0) there
+    (check_function_resources): a refusal that failed would leave the new function graph, which describe_graph shows.
+    The curve node is deleted after it."""
     c, G = ctx.c, ctx.G
     curve = added_id(text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'curve'}], **G})))
     await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': ctx.pp, **G})
     await c('set_function', {'expression': 'tint * 0.5', 'node_id': ctx.lv, 'parameter': 'leveloutlow', **G})
+    await c('set_function', {'expression': 'float4($pos, 0, 1)', 'function': 'at_pos', **G})
 
     async def state() -> str:
         """The graph as described, and the Value Processor's function, whose nodes describe_graph lists only for its
@@ -1632,6 +1791,26 @@ async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> Non
             "$pos in a Value Processor's function",
             {'expression': '$pos.x', 'node_id': ctx.vp},
             "`$pos` isn't the pixel's position in a Value Processor's function",
+            None,
+        ),
+        (
+            "a call reading $pos in a parameter's function",
+            {'expression': 'at_pos()', 'node_id': ctx.lv, 'parameter': 'leveloutlow'},
+            "`at_pos()` calls at_pos, which reads `$pos`, and `$pos` isn't the pixel's position in a parameter's "
+            'function',
+            ctx.lv,
+        ),
+        (
+            "a call reading $pos in a Value Processor's function",
+            {'expression': 'at_pos().x', 'node_id': ctx.vp},
+            "`at_pos()` calls at_pos, which reads `$pos`, and `$pos` isn't the pixel's position in a Value Processor's "
+            'function',
+            None,
+        ),
+        (
+            "$physicalsize in a function graph's expression",
+            {'expression': '$physicalsize.x', 'function': 'physical_x'},
+            "`$physicalsize` isn't the graph's physical size in a function graph, where it reads (0, 0, 0)",
             None,
         ),
         ('a node with no function of its own', {'expression': '0.5', 'node_id': ctx.lv}, 'name the parameter', None),

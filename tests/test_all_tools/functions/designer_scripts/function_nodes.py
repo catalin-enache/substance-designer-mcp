@@ -12,7 +12,8 @@ nodes, and the processors that hold them, do. ARGS: part, the facts it measures:
 - `dollar`: what a function on a node's $outputsize and $format computes, by their inheritance;
 - `atan2`: what atan2 makes of its one float2;
 - `variables`: what the `$` variables read, each with the get_* node ARGS['getters'] names: in a Pixel Processor's
-  function, then $pos and $size in a Value Processor's and in a parameter's;
+  function, then $pos, $size, $physicalsize, $pixelratio and $normalformat in a Value Processor's and in a
+  parameter's, and $pos through a call from those two;
 - `computed`: what the nodes the compiler builds compute, each of asymmetric constants, and rand at every pixel;
 - `values`: a node's input values (`#name`): how newProperty makes one, what connects into it, what get_* nodes read
   of it, and whether the drive survives a save and a reload;
@@ -26,7 +27,8 @@ nodes, and the processors that hold them, do. ARGS: part, the facts it measures:
   a parameter's function: the graph the editor has current then, and the title of its graph panel.
 
 The part builds its cells in a package of its own, reads them after one graph.compute() (about 0.9 s however small
-the graph: GUIDE.md, sd API), prints one line per fact, and closes the package. A cell is a node read after the
+the graph: GUIDE.md, sd API; the `variables` part has a second, for its first read), prints one line per fact, and
+closes the package. A cell is a node read after the
 compute, most often a Pixel Processor whose function makes what its line says. A cell's pixel (0, 0) is read with two
 decimals."""
 
@@ -37,6 +39,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import NotRequired, TypedDict, cast
 
 import sd
@@ -57,6 +60,7 @@ from sd.api.sdresource import SDResource
 from sd.api.sdtexture import SDTexture
 from sd.api.sdtype import SDType
 from sd.api.sdtypebool import SDTypeBool
+from sd.api.sdtypeenum import SDTypeEnum
 from sd.api.sdtypefloat import SDTypeFloat
 from sd.api.sdtypefloat2 import SDTypeFloat2
 from sd.api.sdtypefloat3 import SDTypeFloat3
@@ -70,6 +74,7 @@ from sd.api.sduimgr import SDUIMgr
 from sd.api.sdvalue import SDValue
 from sd.api.sdvaluebool import SDValueBool
 from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+from sd.api.sdvalueenum import SDValueEnum
 from sd.api.sdvaluefloat import SDValueFloat
 from sd.api.sdvaluefloat2 import SDValueFloat2
 from sd.api.sdvaluefloat3 import SDValueFloat3
@@ -164,11 +169,11 @@ def cell(g: SDGraph, colorswitch: bool = True) -> tuple[SDSBSCompNode, SDGraph]:
     return pp, function_graph(pp, 'perpixel')
 
 
-def node(fg: SDGraph, definition: str, constant: SDValue | None = None) -> SDNode:
-    """A new sbs::function node, its __constant__ set if given."""
+def node(fg: SDGraph, definition: str, value: SDValue | None = None) -> SDNode:
+    """A new sbs::function node, its __constant__ set to `value` if given."""
     n: SDNode = fg.newNode('sbs::function::' + definition)
-    if constant is not None:
-        n.setInputPropertyValueFromId('__constant__', constant)
+    if value is not None:
+        n.setInputPropertyValueFromId('__constant__', value)
     return n
 
 
@@ -215,6 +220,18 @@ def binary(fg: SDGraph, definition: str, a: SDNode, b: SDNode) -> SDNode:
 def as_floats(fg: SDGraph, ints: SDNode, n: int) -> SDNode:
     """An int to int4 node cast to floats (tofloat to tofloat4)."""
     return fed(fg, 'tofloat' if n == 1 else 'tofloat%d' % n, value=ints)
+
+
+def show(fg: SDGraph, v: SDNode, count: int = 1) -> None:
+    """`v`, of `count` components, as a cell's output, a float2 or a float3 padded to a colour with (0, 1) or 1."""
+    if 1 < count < 4:
+        v = joined(fg, 'vector4', v, constant(fg, 0, 1) if count == 2 else constant(fg, 1))
+    fg.setOutputNode(v, True)
+
+
+def shifted(fg: SDGraph, x: SDNode, by: float, then: float) -> SDNode:
+    """(x + by) / then, as the labels say."""
+    return binary(fg, 'div', binary(fg, 'add', x, constant(fg, by)), constant(fg, then))
 
 
 def texture(n: SDNode) -> SDTexture:
@@ -289,11 +306,11 @@ def measure_types(g: SDSBSCompGraph) -> None:
     into_b = node(scratch, 'add')
     link(node(scratch, 'const_float2'), into_b, 'b')
     print('add, a float2 into b first | %s' % operands(into_b))
-    for made, other in (('float2', 'float1'), ('float1', 'float2')):
+    for given, other in (('float2', 'float1'), ('float1', 'float2')):
         narrowed = node(scratch, 'add')
-        link(node(scratch, 'const_' + made), narrowed, 'a')
+        link(node(scratch, 'const_' + given), narrowed, 'a')
         said = connects(node(scratch, 'const_' + other), narrowed, 'b')
-        print('add, a %s then a %s connected | %s | %s' % (made, other, said, operands(narrowed)))
+        print('add, a %s then a %s connected | %s | %s' % (given, other, said, operands(narrowed)))
     sample = node(scratch, 'samplecol')
     said = connects(node(scratch, 'const_float1'), sample, 'pos')
     print('samplecol, a float1 into pos | %s | pos %s' % (said, types(sample, 'pos')))
@@ -385,12 +402,12 @@ def measure_constants(g: SDSBSCompGraph) -> None:
     ):
         pp, fg = cell(g)
         v = node(fg, vector)
-        connected = [
+        outcomes = [
             connects(constant(fg, *[0.1 * (i + 1) for i in range(first)]), v, 'componentsin'),
             connects(constant(fg, *[0.1 * (first + i + 1) for i in range(last)]), v, 'componentslast'),
         ]
         fg.setOutputNode(v if vector == 'vector4' else joined(fg, 'vector4', v, constant(fg, 1)), True)
-        cells.append(('%s of %d and %d components | %s' % (vector, first, last, '; '.join(connected)), pp))
+        cells.append(('%s of %d and %d components | %s' % (vector, first, last, '; '.join(outcomes)), pp))
     computed(g, cells)
 
 
@@ -539,7 +556,7 @@ def measure_size(g: SDSBSCompGraph) -> None:
         ('RelativeToInput 1,1', True, Method.RelativeToInput, 1),
         ('Absolute 4,4', True, Method.Absolute, 4),
     ]
-    for label, connected, method, size_log2 in settings:
+    for label, has_input, method, size_log2 in settings:
         pp, fg = cell(g)
         if method is None:
             p = prop(pp, '$outputsize')
@@ -549,7 +566,7 @@ def measure_size(g: SDSBSCompGraph) -> None:
             )
         else:
             sized(pp, method, size_log2)
-        if connected:
+        if has_input:
             link(source, pp, 'input')
         fg.setOutputNode(constant(fg, 0.5), True)
         cells.append(('a Pixel Processor on it, $outputsize %s' % label, pp))
@@ -569,8 +586,8 @@ def measure_atan2(g: SDSBSCompGraph) -> None:
         pp, fg = cell(g, colorswitch=False)
         angle = node(fg, 'atan2')
         link(constant(fg, *xy), angle, 'a')
-        shifted = binary(fg, 'add', binary(fg, 'mul', angle, constant(fg, 1 / (4 * math.pi))), constant(fg, 0.5))
-        fg.setOutputNode(shifted, True)
+        scaled = binary(fg, 'add', binary(fg, 'mul', angle, constant(fg, 1 / (4 * math.pi))), constant(fg, 0.5))
+        fg.setOutputNode(scaled, True)
         cells.append(('atan2 of float2 %s, in units of pi/2' % listed(xy), pp))
     computed(g, cells, quarter_turns)
 
@@ -585,49 +602,137 @@ def variable(fg: SDGraph, name: str) -> SDNode:
     return get(fg, ARGS['getters'][name], name)
 
 
+def output_value(vp: SDNode) -> str:
+    """A Value Processor's int, float2 or float3 output after a compute, each float with two decimals."""
+    v = vp.getPropertyValue(prop(vp, 'unique_filter_output', OUT))
+    if isinstance(v, SDValueInt):
+        return '%d' % v.get()
+    if isinstance(v, SDValueFloat3):
+        xyz = v.get()
+        return '%.2f %.2f %.2f' % (xyz.x, xyz.y, xyz.z)
+    xy = cast(SDValueFloat2, v).get()
+    return '%.2f %.2f' % (xy.x, xy.y)
+
+
+def at_5_2(n: SDNode) -> str:
+    """Pixel (5, 2) of `n`, where the blends of `variables` are read."""
+    return pixel(n, 5, 2)
+
+
+type Reads = list[tuple[str, SDNode, Callable[[SDNode], str]]]  # (its line's label, the node, how it is read)
+
+
+def ratio_setting(value: SDProperty | None, n: SDNode) -> str:
+    """`n`'s $pixelratio made Absolute at the enumerator `value`, or left at its default when `value` is None: what
+    the line's label says of it."""
+    p, compositing = prop(n, '$pixelratio'), cast(SDSBSCompNode, n)
+    if value is None:
+        return ', at its default, %s' % compositing.getPropertyInheritanceMethod(p).name
+    chosen = cast(SDValueEnum, value.getDefaultValue())
+    compositing.setPropertyInheritanceMethod(p, Method.Absolute)
+    n.setPropertyValue(p, chosen)
+    return ', Absolute %s (%d)' % (value.getId(), chosen.get())
+
+
+def int_readers(g: SDGraph, name: str, getter: str, setting: Callable[[SDNode], str] = lambda n: '') -> Reads:
+    """The int variable `name` read with `getter` in a grey cell and a blend's opacitymult (white over black), each
+    plus 1, over 4, and in a Value Processor's function. `setting` sets each node up, and gives what its label says of
+    it."""
+    pp, fg = cell(g, colorswitch=False)
+    fg.setOutputNode(shifted(fg, as_floats(fg, get(fg, getter, name), 1), 1.0, 4.0), True)
+    vp: SDNode = g.newNode('sbs::compositing::valueprocessor')
+    read_by(vp, 'function', getter, name)
+    to_output(g, vp)
+    blend = white_over_black(g)
+    fn = function_graph(blend, 'opacitymult')
+    fn.setOutputNode(shifted(fn, as_floats(fn, get(fn, getter, name), 1), 1.0, 4.0), True)
+    return [
+        ('%s read with %s, plus 1, over 4%s' % (name, getter, setting(pp)), pp, pixel),
+        ("%s read with %s in a Value Processor's function%s" % (name, getter, setting(vp)), vp, output_value),
+        ("%s plus 1, over 4 in a blend's opacitymult%s, at pixel (5, 2)" % (name, setting(blend)), blend, at_5_2),
+    ]
+
+
 def measure_variables(g: SDSBSCompGraph) -> None:
-    """Each variable in a cell of its own: a float2 as the colour's R and G, the int $tiling as a grey. Then $pos and
-    $size in a Value Processor's function, as its output, and a component of each in a parameter's function, a blend's
-    opacitymult, white over black."""
-    shown: dict[str, SDNode] = {}
-    for name, by in (('$pos', 1.0), ('$size', 16.0), ('$sizelog2', 4.0)):
+    """The variables read once the graph's physical_size is set, each line's node built with how it is read:
+    - each in a cell of its own: a float2 as the colour's R and G, the float3 $physicalsize as its R, G and B, the int
+      $tiling as a grey;
+    - $pos, $size, $sizelog2, $tiling and $physicalsize in a Value Processor's function, as its output, and a
+      component of each in a parameter's function, a blend's opacitymult, white over black, the int $tiling over 4
+      (REVIEW.md TST-1135);
+    - where(), a function graph of the package reading $pos, called in a Value Processor's function and in opacitymult;
+    - the ints $normalformat and $pixelratio in all three (int_readers), $pixelratio at each node's default, then made
+      Absolute at each of its values. $notavariable, a name Designer doesn't have, shows what a get_integer1 reads
+      where it finds no value.
+
+    First, before physical_size is set, $physicalsize plus 0.25 in a Value Processor's function, read after a compute of
+    its own."""
+    getters = ARGS['getters']
+    unset: SDNode = g.newNode('sbs::compositing::valueprocessor')
+    fn = function_graph(unset, 'function')
+    fn.setOutputNode(binary(fn, 'add', variable(fn, '$physicalsize'), constant(fn, 0.25, 0.25, 0.25)), True)
+    to_output(g, unset)
+    g.compute()
+    print("$physicalsize plus 0.25 in a Value Processor's function, physical_size never set | " + output_value(unset))
+    # over 160, its components read 0.25, 0.50 and 0.75 at two decimals
+    g.setAnnotationPropertyValueFromId('physical_size', SDValueFloat3.sNew(float3(40.0, 80.0, 120.0)))
+    where = resource(g, 'where')
+    where.setOutputNode(variable(where, '$pos'), True)
+    reads: Reads = []
+    for name, by, count in (('$pos', 1.0, 2), ('$size', 16.0, 2), ('$sizelog2', 4.0, 2), ('$physicalsize', 160.0, 3)):
         pp, fg = cell(g)
-        scaled = binary(fg, 'div', variable(fg, name), constant(fg, by, by))
-        fg.setOutputNode(joined(fg, 'vector4', scaled, constant(fg, 0, 1)), True)
-        shown[name] = pp
+        show(fg, binary(fg, 'div', variable(fg, name), constant(fg, *[by] * count)), count)
+        if name == '$pos':
+            for x, y in ((0, 0), (5, 2)):
+                reads.append(
+                    ('$pos read with %s, at pixel (%d, %d)' % (getters[name], x, y), pp, partial(pixel, x=x, y=y))
+                )
+        else:
+            reads.append(('%s read with %s, over %g' % (name, getters[name], by), pp, pixel))
     grey, fg = cell(g, colorswitch=False)
     fg.setOutputNode(binary(fg, 'div', as_floats(fg, variable(fg, '$tiling'), 1), constant(fg, 4.0)), True)
-    processors: dict[str, SDNode] = {}
-    for name in ('$pos', '$size'):
+    reads.append(('$tiling read with %s, over 4' % getters['$tiling'], grey, pixel))
+    for name in ('$pos', '$size', '$sizelog2', '$tiling', '$physicalsize'):
         vp: SDNode = g.newNode('sbs::compositing::valueprocessor')
-        read_by(vp, 'function', ARGS['getters'][name], name)
+        read_by(vp, 'function', getters[name], name)
         to_output(g, vp)
-        processors[name] = vp
-    blends: dict[str, SDNode] = {}
+        reads.append(("%s read with %s in a Value Processor's function" % (name, getters[name]), vp, output_value))
+    called: SDNode = g.newNode('sbs::compositing::valueprocessor')
+    fn = function_graph(called, 'function')
+    fn.setOutputNode(instance_in(fn, where), True)
+    to_output(g, called)
+    reads.append(("where(), reading $pos, called in a Value Processor's function", called, output_value))
     for label, name, index, by in (
         ('$pos.x', '$pos', 0, 1.0),
         ('$pos.y', '$pos', 1, 1.0),
         ('$size.x over 16', '$size', 0, 16.0),
         ('$size.y over 16', '$size', 1, 16.0),
+        ('$sizelog2.x over 4', '$sizelog2', 0, 4.0),
+        ('$sizelog2.y over 4', '$sizelog2', 1, 4.0),
+        ('$physicalsize.x over 160', '$physicalsize', 0, 160.0),
+        ('$physicalsize.y over 160', '$physicalsize', 1, 160.0),
+        ('$physicalsize.z over 160', '$physicalsize', 2, 160.0),
+        ('where().x, reading $pos, called', 'where()', 0, 1.0),
+        ('where().y, reading $pos, called', 'where()', 1, 1.0),
     ):
         blend = white_over_black(g)
         fn = function_graph(blend, 'opacitymult')
         component = node(fn, 'swizzle1', SDValueInt.sNew(index))
-        link(variable(fn, name), component, 'vector')
+        link(instance_in(fn, where) if name == 'where()' else variable(fn, name), component, 'vector')
         fn.setOutputNode(binary(fn, 'div', component, constant(fn, by)), True)
-        blends[label] = blend
+        reads.append(("%s in a blend's opacitymult, at pixel (5, 2)" % label, blend, at_5_2))
+    blend = white_over_black(g)
+    fn = function_graph(blend, 'opacitymult')
+    fn.setOutputNode(binary(fn, 'div', as_floats(fn, variable(fn, '$tiling'), 1), constant(fn, 4.0)), True)
+    reads.append(("$tiling over 4 in a blend's opacitymult, at pixel (5, 2)", blend, at_5_2))
+    for name in ('$normalformat', '$notavariable'):
+        reads += int_readers(g, name, getters['$normalformat'])
+    # the enumerators of $pixelratio, which every node has: stretch and square
+    for value in (None, *cast(SDTypeEnum, prop(grey, '$pixelratio').getType()).getEnumerators()):
+        reads += int_readers(g, '$pixelratio', getters['$pixelratio'], partial(ratio_setting, value))
     g.compute()
-    getters = ARGS['getters']
-    for x, y in ((0, 0), (5, 2)):
-        print('$pos read with %s, at pixel (%d, %d) | %s' % (getters['$pos'], x, y, pixel(shown['$pos'], x, y)))
-    print('$size read with %s, over 16 | %s' % (getters['$size'], pixel(shown['$size'])))
-    print('$sizelog2 read with %s, over 4 | %s' % (getters['$sizelog2'], pixel(shown['$sizelog2'])))
-    print('$tiling read with %s, over 4 | %s' % (getters['$tiling'], pixel(grey)))
-    for name, vp in processors.items():
-        v = cast(SDValueFloat2, vp.getPropertyValue(prop(vp, 'unique_filter_output', OUT))).get()
-        print("%s read with %s in a Value Processor's function | %.2f %.2f" % (name, getters[name], v.x, v.y))
-    for label, blend in blends.items():
-        print("%s in a blend's opacitymult, at pixel (5, 2) | %s" % (label, pixel(blend, 5, 2)))
+    for label, n, read in reads:
+        print('%s | %s' % (label, read(n)))
 
 
 def int_value(*xs: int) -> SDValue:
@@ -670,25 +775,15 @@ def measure_computed(g: SDSBSCompGraph) -> None:
     cells: Cells = []
     symbols = ARGS['symbols']
 
-    def new(label: str, size: int = 1) -> SDGraph:
-        """A cell's function graph: a grey cell, or a colour one for a float2 to float4."""
-        pp, fg = cell(g, colorswitch=size > 1)
+    def new(label: str, count: int = 1) -> SDGraph:
+        """A cell's function graph: a grey cell, or a colour one for a `count` of 2 to 4 components."""
+        pp, fg = cell(g, colorswitch=count > 1)
         cells.append((label, pp))
         return fg
-
-    def show(fg: SDGraph, v: SDNode, size: int = 1) -> None:
-        """`v` as the cell's output, a float2 or a float3 padded to a colour with (0, 1) or 1."""
-        if 1 < size < 4:
-            v = joined(fg, 'vector4', v, constant(fg, 0, 1) if size == 2 else constant(fg, 1))
-        fg.setOutputNode(v, True)
 
     def over(fg: SDGraph, ints: SDNode, n: int, by: float) -> SDNode:
         """An int to int4 as floats, over `by`: what the labels' "over 4" or "over 10" reads."""
         return binary(fg, 'div', as_floats(fg, ints, n), constant(fg, *[by] * n))
-
-    def shifted(fg: SDGraph, x: SDNode, by: float, then: float) -> SDNode:
-        """(x + by) / then, as the labels say."""
-        return binary(fg, 'div', binary(fg, 'add', x, constant(fg, by)), constant(fg, then))
 
     def whole(fg: SDGraph, ints: SDNode) -> SDNode:
         """An int as a float, plus 5, over 10: what the labels' "(x + 5) / 10" reads."""
@@ -898,8 +993,8 @@ def opacity_of(g: SDGraph, name: str) -> SDNode:
 
 def listing(n: SDNode, p: SDProperty) -> str:
     """An input value as `n` lists it: whether getProperties lists it, and its types."""
-    listed = p.getId() in [q.getId() for q in n.getProperties(IN)]
-    return 'listed %s | types %s' % (listed, types(n, p.getId()))
+    is_listed = p.getId() in [q.getId() for q in n.getProperties(IN)]
+    return 'listed %s | types %s' % (is_listed, types(n, p.getId()))
 
 
 def made(n: SDNode, p: SDProperty | None) -> str:
@@ -1155,8 +1250,8 @@ def measure_resources(g: SDSBSCompGraph) -> None:
     )
     print('a second one given paint | %s' % resource(g, 'paint').getIdentifier())
     print("one given the compositing graph's identifier | %s" % resource(g, g.getIdentifier()).getIdentifier())
-    made = fn.newProperty('uv', float2_, IN)
-    print("newProperty('uv', a float2) | %s" % ('id %s | types %s' % (made.getId(), types_of(made)) if made else None))
+    uv = fn.newProperty('uv', float2_, IN)
+    print("newProperty('uv', a float2) | %s" % ('id %s | types %s' % (uv.getId(), types_of(uv)) if uv else None))
     fn.newProperty('k', float1, IN)
     print('its inputs, uv then k | %s' % connectors(fn, IN))
     kinds = resource(g, 'kinds')
@@ -1238,7 +1333,11 @@ def measure_resources(g: SDSBSCompGraph) -> None:
 
 def measure_more_calls(g: SDSBSCompGraph) -> str:
     """More kinds of calls (REVIEW.md TST-733): int and bool inputs passed; a call giving a bool and an int; $size,
-    $sizelog2 and $tiling read inside a function graph a Pixel Processor calls; a float3 input left unconnected; a
+    $sizelog2 and $tiling read inside a function graph a Pixel Processor calls, and $physicalsize and $pixelratio
+    (REVIEW.md TST-1129): the graph's physical_size set, read there and in a Pixel Processor's own function, then in
+    function graphs a Value Processor's function and a blend's opacitymult call, and the caller's $pixelratio at its
+    default, then made Absolute at stretch; $size, $sizelog2, $tiling and $pixelratio read in function graphs a Value
+    Processor's function and a blend's opacitymult call (REVIEW.md SRV-293); a float3 input left unconnected; a
     Value Processor's function and a blend's opacitymult calling one; two inputs of one type, in an order that isn't
     their names'; an input deleted between two others (REVIEW.md HLP-233); the ids newProperty makes of a few names
     (REVIEW.md HLP-235). Returns the id of the Pixel Processor calling `two`, read again after the reload."""
@@ -1266,11 +1365,12 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     fg.setOutputNode(binary(fg, 'div', as_floats(fg, call, 1), constant(fg, 4.0)), True)
     print('three: its call gives | ' + connectors(call, OUT))
     cells.append(('three() = 3, an int, over 4', pp))
+    readers: dict[str, SDSBSFunctionGraph] = {}
     for name, name_read, by, label in (
         ('size16', '$size', 16.0, 'size16() = float4($size / 16, 0, 1), in a 4 px Pixel Processor'),
         ('log4', '$sizelog2', 4.0, 'log4() = float4($sizelog2 / 4, 0, 1)'),
     ):
-        reading = resource(g, name)
+        reading = readers[name] = resource(g, name)
         scaled = binary(reading, 'div', variable(reading, name_read), constant(reading, by, by))
         reading.setOutputNode(joined(reading, 'vector4', scaled, constant(reading, 0, 1)), True)
         cells.append((label, calling(g, reading)[0]))
@@ -1278,6 +1378,26 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     counted_tiling = as_floats(tiling, variable(tiling, '$tiling'), 1)
     tiling.setOutputNode(binary(tiling, 'div', counted_tiling, constant(tiling, 4.0)), True)
     cells.append(('tiling4() = float($tiling) / 4', calling(g, tiling)[0]))
+    g.setAnnotationPropertyValueFromId('physical_size', SDValueFloat3.sNew(float3(40.0, 80.0, 120.0)))
+    physical = resource(g, 'size160')
+    direct, fg = cell(g)
+    # + 0.25 in the function graph: a call that computed nothing would read 0 too (REVIEW.md TST-1136)
+    for fn, plus in ((physical, 0.25), (fg, 0.0)):
+        scaled = binary(fn, 'div', variable(fn, '$physicalsize'), constant(fn, 160.0, 160.0, 160.0))
+        show(fn, binary(fn, 'add', scaled, constant(fn, plus, plus, plus)), 3)
+    cells.append(
+        ("float4($physicalsize / 160, 1) in a Pixel Processor, the graph's physical_size (40, 80, 120)", direct)
+    )
+    cells.append(
+        ('size160() = float4($physicalsize / 160 + 0.25, 1), called by a Pixel Processor', calling(g, physical)[0])
+    )
+    ratio = resource(g, 'ratio4')
+    ratio.setOutputNode(shifted(ratio, as_floats(ratio, variable(ratio, '$pixelratio'), 1), 1.0, 4.0), True)
+    enumerators = cast(SDTypeEnum, prop(direct, '$pixelratio').getType()).getEnumerators()
+    for value in (None, next(e for e in enumerators if e.getId() == 'stretch')):
+        caller = calling(g, ratio)[0]
+        label = 'ratio4() = float($pixelratio + 1) / 4, called by a Pixel Processor%s' % ratio_setting(value, caller)
+        cells.append((label, caller))
     vec = resource(g, 'vec', ('v', SDTypeFloat3.sNew()))
     marked = binary(vec, 'add', get(vec, 'get_float3', 'v'), constant(vec, 0.25, 0.25, 0.25))
     vec.setOutputNode(joined(vec, 'vector4', marked, constant(vec, 1)), True)
@@ -1293,9 +1413,25 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
         fn.setOutputNode(halved, True)
     to_output(g, vp)
     cells.append(("half(x 0.6), a blend's opacitymult calling it, white over black", blend))
+    z160 = resource(g, 'z160')
+    z = node(z160, 'swizzle1', SDValueInt.sNew(2))
+    link(variable(z160, '$physicalsize'), z, 'vector')
+    z160.setOutputNode(binary(z160, 'add', binary(z160, 'div', z, constant(z160, 160.0)), constant(z160, 0.25)), True)
+    vp_z, blend_z = called_by_both(g, z160, None)
+    cells.append(("z160() = $physicalsize.z / 160 + 0.25, a blend's opacitymult calling it, white over black", blend_z))
+    vp_reads: list[tuple[str, SDNode]] = []
+    for label, fn, component in (
+        ('size16().x', readers['size16'], 0),
+        ('log4().y', readers['log4'], 1),
+        ('tiling4()', tiling, None),
+        ('ratio4()', ratio, None),
+    ):
+        vp_read, blend_read = called_by_both(g, fn, component)
+        cells.append(("%s, a blend's opacitymult calling it, white over black" % label, blend_read))
+        vp_reads.append((label, vp_read))
     two = resource(g, 'two', ('y', float1), ('x', float1))
-    pair = joined(two, 'vector2', get(two, 'get_float1', 'y'), get(two, 'get_float1', 'x'))
-    two.setOutputNode(joined(two, 'vector4', pair, constant(two, 0, 1)), True)
+    yx = joined(two, 'vector2', get(two, 'get_float1', 'y'), get(two, 'get_float1', 'x'))
+    two.setOutputNode(joined(two, 'vector4', yx, constant(two, 0, 1)), True)
     pp_two, fg, call = calling(g, two)
     link(constant(fg, 0.2), call, 'y')
     link(constant(fg, 0.6), call, 'x')
@@ -1311,14 +1447,34 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     cells.append(('abc(a 0.2, b 0.4, c 0.6) = float4(a, b, c, 1)', pp_abc))
     computed(g, cells)
     print('half(x 0.6) = x * 0.5, a Value Processor calling it | %s' % float_out(vp))
+    print('z160(), a Value Processor calling it | %s' % float_out(vp_z))
+    for label, vp_read in vp_reads:
+        print('%s, a Value Processor calling it | %s' % (label, float_out(vp_read)))
     abc.deleteProperty(prop(abc, 'b'))
     print('abc without b: the call | inputs %s | connected %s' % (connectors(call_abc, IN), links(call_abc)))
     computed(g, [('abc without b, which its body still reads', pp_abc)])
     ids = resource(g, 'ids')
-    for pid in ('Uv', '_k', 'k_', 'a1', 'x_2'):
+    for pid in ('Uv', '_k', 'k_', 'a1', 'x_2', '$x'):
         ids.newProperty(pid, float1, IN)
-    print("newProperty's ids for Uv, _k, k_, a1, x_2 | " + connectors(ids, IN))
+    print("newProperty's ids for Uv, _k, k_, a1, x_2, $x | " + connectors(ids, IN))
     return pp_two.getIdentifier()
+
+
+def called_by_both(g: SDSBSCompGraph, fn: SDSBSFunctionGraph, component: int | None) -> tuple[SDNode, SDNode]:
+    """A Value Processor feeding an output node, and a blend of white over black, whose function and opacitymult each
+    call `fn`, taking its `component` when one is given: the Value Processor and the blend."""
+    vp: SDNode = g.newNode('sbs::compositing::valueprocessor')
+    blend = white_over_black(g)
+    for n, pid in ((vp, 'function'), (blend, 'opacitymult')):
+        caller = function_graph(n, pid)
+        called = instance_in(caller, fn)
+        if component is not None:
+            picked = node(caller, 'swizzle1', SDValueInt.sNew(component))
+            link(called, picked, 'vector')
+            called = picked
+        caller.setOutputNode(called, True)
+    to_output(g, vp)
+    return vp, blend
 
 
 def reloaded_call(g: SDSBSCompGraph, pp_id: str, two_id: str) -> None:
@@ -1353,10 +1509,10 @@ def image_input(k: int) -> str:
     return 'input:%d' % k if k else 'input'
 
 
-def with_images(n: SDNode, sources: list[SDNode]) -> SDNode:
-    """`n`, `sources` connected into its input images in order, as each is listed once the one before it is
+def with_images(n: SDNode, images: list[SDNode]) -> SDNode:
+    """`n`, `images` connected into its input images in order, as each is listed once the one before it is
     connected."""
-    for k, source in enumerate(sources):
+    for k, source in enumerate(images):
         link(source, n, image_input(k))
     return n
 
@@ -1370,16 +1526,16 @@ def sampling(fg: SDGraph, definition: str, index: int, mode: int, at: SDNode) ->
 
 def sampled(
     g: SDGraph,
-    sources: list[SDNode],
+    images: list[SDNode],
     index: int,
     definition: str = 'samplecol',
     mode: int = 0,
     x: float = 0.875,
     y: float = TOP,
 ) -> SDNode:
-    """A Pixel Processor whose function samples its input `index` in `mode` at (x, y), `sources` in its input images."""
+    """A Pixel Processor whose function samples its input `index` in `mode` at (x, y), `images` in its input images."""
     pp, fg = cell(g)
-    with_images(pp, sources)
+    with_images(pp, images)
     fg.setOutputNode(sampling(fg, definition, index, mode, constant(fg, x, y)), True)
     return pp
 
@@ -1479,8 +1635,8 @@ def measure_sampling(g: SDSBSCompGraph) -> None:
 
 def image_inputs(n: SDNode) -> str:
     """`n`'s input images as getProperties lists them, each with its connections: 'input 1, input:1 0'."""
-    listed = [p for p in n.getProperties(IN) if p.isConnectable() and p.getId().split(':')[0] == 'input']
-    return ', '.join('%s %d' % (p.getId(), len(n.getPropertyConnections(p))) for p in listed)
+    inputs = [p for p in n.getProperties(IN) if p.isConnectable() and p.getId().split(':')[0] == 'input']
+    return ', '.join('%s %d' % (p.getId(), len(n.getPropertyConnections(p))) for p in inputs)
 
 
 def connected(g: SDGraph, definition: str, source: SDNode, count: int) -> SDNode:
@@ -1496,14 +1652,14 @@ def measure_image_inputs(g: SDSBSCompGraph) -> None:
     for kind, definition in (('a Pixel Processor', 'pixelprocessor'), ('a Value Processor', 'valueprocessor')):
         processor: SDNode = g.newNode('sbs::compositing::' + definition)
         held = prop(processor, 'input')
-        made = []
+        results = []
         for pid in ('input:1', 'input', 'input1'):
             try:
                 processor.newProperty(pid, cast(SDType, held.getType()), IN)
-                made.append('%s made' % pid)
+                results.append('%s made' % pid)
             except (Exception, APIException) as e:
-                made.append('%s %s' % (pid, raised(e)))
-        print("%s: newProperty, of its input's type | %s" % (kind, ' | '.join(made)))
+                results.append('%s %s' % (pid, raised(e)))
+        print("%s: newProperty, of its input's type | %s" % (kind, ' | '.join(results)))
         print('%s: its input, isVariadic | %s' % (kind, held.isVariadic()))
         print('%s: a new one | %s' % (kind, image_inputs(processor)))
         for pid in ('input', 'input:1'):
@@ -1522,8 +1678,8 @@ def measure_image_inputs(g: SDSBSCompGraph) -> None:
         first = connected(g, definition, u, 2)
         first.deletePropertyConnections(prop(first, 'input'))
         print('%s: input disconnected, input:1 kept | %s' % (kind, image_inputs(first)))
-        listed = image_inputs(connected(g, definition, u, 40)).split(', ')
-        print('%s: 40 connected | %d listed, the last %s' % (kind, len(listed), listed[-1]))
+        inputs = image_inputs(connected(g, definition, u, 40)).split(', ')
+        print('%s: 40 connected | %d listed, the last %s' % (kind, len(inputs), inputs[-1]))
     vp = connected(g, 'valueprocessor', u, 2)
     kept = connected(g, 'pixelprocessor', u, 3)
     ids = kept.getIdentifier(), vp.getIdentifier()

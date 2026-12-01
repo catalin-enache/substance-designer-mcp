@@ -63,6 +63,7 @@ from .graph_inputs import (
     _fx_map_functions,
     _graph_inputs,
     _is_processor_program,
+    _names_read,
     _new_function_graph,
     _take_back_function,
 )
@@ -86,13 +87,14 @@ class _FunctionNode(TypedDict):
 
 
 class _Function(TypedDict):
-    """A compiled expression (function_compiler.Function): its type, its nodes, the index of its output node, and the
-    input images it samples."""
+    """A compiled expression (function_compiler.Function): its type, its nodes, the index of its output node, the input
+    images it samples and the variables it reads."""
 
     type: str
     nodes: list[_FunctionNode]
     output: int
     samples: list[int]
+    variables: list[str]
 
 
 # what a function is built for: a Pixel or Value Processor's own function, or a parameter's
@@ -109,12 +111,13 @@ class _End(TypedDict):
 class _Resource(TypedDict):
     """A function graph of the package, as an expression calls it (function_compiler.Resource): its inputs by id, in
     order; its output node's type, None without an output node of one type; the package's function graphs it calls;
-    the indices of its caller's input images it samples."""
+    the indices of its caller's input images it samples; the variables it reads."""
 
     inputs: dict[str, _Typed]
     output: str | None
     calls: list[str]
     samples: list[int]
+    variables: list[str]
 
 
 class _Target(TypedDict):
@@ -140,10 +143,11 @@ class _Target(TypedDict):
 
 class _Reach(TypedDict):
     """A node's function calling a function graph, directly or through others: the node as graph/node, the parameter,
-    and the node's input images as _Target gives a processor's, None for a parameter's function."""
+    the function's kind, and the node's input images as _Target gives a processor's, None for a parameter's function."""
 
     where: str
     parameter: str
+    kind: _Kind
     images: list[bool] | None
 
 
@@ -224,10 +228,14 @@ def _function_parameter(
             % (node_id, _definition_id(node), other_way)
         )
     prop = _parameter(node, node_id, pid)
-    kind: _Kind = 'parameter'
+    return node, prop, _function_kind(node, prop)
+
+
+def _function_kind(node: SDNode, prop: SDProperty) -> _Kind:
+    """The kind of the function on `node`'s parameter `prop`: a Pixel or Value Processor's own, or a parameter's."""
     if _is_processor_program(node, prop):
-        kind = 'perpixel' if pid == 'perpixel' else 'function'
-    return node, prop, kind
+        return 'perpixel' if prop.getId() == 'perpixel' else 'function'
+    return 'parameter'
 
 
 def _input_values(node: SDNode) -> tuple[list[SDProperty], dict[str, _End | None]]:
@@ -285,9 +293,9 @@ def _calls(fg: SDGraph, pkg: SDPackage) -> list[str]:
 
 
 def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:
-    """What a call of the function graph `fn` needs: its inputs, its output's type, what it calls and the input images
-    it samples. A function graph has no output of its own: a call gives its output node's type (GUIDE.md, Function
-    graphs of the package)."""
+    """What a call of the function graph `fn` needs: its inputs, its output's type, what it calls, the input images it
+    samples and the variables it reads. A function graph has no output of its own: a call gives its output node's type
+    (GUIDE.md, Function graphs of the package)."""
     outputs = _output_nodes(fn)
     listed = _output_types(outputs[0]) if len(outputs) == 1 else []  # unread, it is no output of one type
     return {
@@ -295,6 +303,7 @@ def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:
         'output': listed[0] if len(listed) == 1 else None,
         'calls': _calls(fn, pkg),
         'samples': _sampled(fn),
+        'variables': _variables_read(fn),
     }
 
 
@@ -315,6 +324,12 @@ def _sampled(fn: SDGraph) -> list[int]:
             if isinstance(held, tuple) and isinstance(held[0], int) and held[0] >= 0:
                 indices.add(held[0])
     return sorted(indices)
+
+
+def _variables_read(fn: SDGraph) -> list[str]:
+    """The variables `fn`'s own get_* nodes read: each name starting with `$`. Its inputs are read by id, which never
+    starts with `$`: Designer makes an input named `$x` as `_x` (GUIDE.md, Function graphs of the package)."""
+    return sorted(name for name in _names_read(fn) if name.startswith('$'))
 
 
 def _functions_read(pkg: SDPackage) -> dict[str, _Resource]:
@@ -341,7 +356,14 @@ def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tupl
                     if name in calls:
                         found.append('%s.%s' % (where, p.getId()))
                     if _reaches(calls, name, functions):
-                        reaching.append({'where': where, 'parameter': p.getId(), 'images': _images(node, p)})
+                        reaching.append(
+                            {
+                                'where': where,
+                                'parameter': p.getId(),
+                                'kind': _function_kind(node, p),
+                                'images': _images(node, p),
+                            }
+                        )
                 inner += [
                     '%s/%s.%s' % (where, i, p.getId())
                     for i, p, fg in _fx_map_functions(node)

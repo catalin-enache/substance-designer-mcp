@@ -220,12 +220,23 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
     (0, 0) and (0.69, 0.31) at pixel (5, 2), read at 8 bits. `get_float2` reads `$size` as (8, 8) and `$sizelog2` as
     (3, 3), and `get_integer1` reads `$tiling` as 3. In a Value Processor's function of that graph, `$pos` reads (0, 0)
     and `$size` (8, 8). In a parameter's (a blend's `opacitymult`), `$size` reads (8, 8), and `$pos` isn't the pixel's:
-    at pixel (5, 2), where a Pixel Processor's reads (0.69, 0.31), it reads something else. So `$pos` is the pixel's
-    only in a Pixel Processor's function and the function graphs one calls. `set_function` refuses it in a Value
-    Processor's function and in a parameter's. It takes it in a function graph's, which can't know its callers, and a
-    call to that function graph from either of those isn't checked. Adobe's system-variables page gives these types, and
-    a float for `$time`, which isn't measured. Adobe's page lists `$depth` and `$number` under the FX-Map, and
-    Designer's own packages read them only in FX-Map graphs.
+    at pixel (5, 2), where a Pixel Processor's reads (0.69, 0.31), it reads something else. A function graph reading
+    `$pos` reads (0, 0) when the Value Processor's function calls it, and not the pixel's when `opacitymult` does. So
+    `$pos` is the pixel's only in a Pixel Processor's function and the function graphs one calls.
+    `set_function` refuses it in a Value Processor's function and in a parameter's, and a call there of a function
+    graph reading it. Its result names such callers of a function graph made to read it. Adobe's system-variables page
+    gives these types, and a float for `$time`, which isn't measured. Adobe's page lists `$depth`,
+    `$depthpow2` and `$number` under the FX-Map, and Designer's own packages read them only in FX-Map graphs. Three
+    more variables were read in that graph with the getter of Adobe's type, in a Pixel Processor's function, a Value
+    Processor's and `opacitymult`, and read the same in all three. `set_function` reads the first two:
+    - `$physicalsize`, with `get_float3`, reads the graph's `physical_size` annotation: (40, 80, 120) once set to it,
+      and (0, 0, 0) before, in a Value Processor's function;
+    - `$pixelratio`, with `get_integer1`, reads the node's own `$pixelratio` parameter: 0 made Absolute at `stretch`,
+      and 1 at `square`. At each node's default inheritance it reads 1: relative to its parent on a Pixel or Value
+      Processor, to its input on a blend;
+    - `$normalformat`, with `get_integer1`, reads 0 with Designer's default settings, as `$notavariable`, a name
+      Designer doesn't have, does. Adobe's system-variables page says it has no effect in Designer. `set_function`
+      refuses it by name.
   - **Types:** an `add`'s first connection settles its inputs and output: a float2 into its `a`, or into its `b`, makes
     `a`, `b` and the output float2. **A connection of the wrong type is made anyway, raising nothing**, such
     as a float into that `add`'s `b`, or into `samplecol`'s float2 `pos`: the input then holds that one connection.
@@ -318,10 +329,13 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
       `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it returns;
     - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
       int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
-      a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given. Its body reads one with a `get_*` node
-      whose `__constant__` is the input's id, as a graph input is read: measured with float, float2, int and bool
-      inputs. Read there, `$pos`, `$size`, `$sizelog2` and `$tiling` read as in the calling Pixel Processor (a 4 px
-      one measured);
+      a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads
+      one with a `get_*` node whose `__constant__` is the input's id, as a graph input is read: measured with float,
+      float2, int and bool inputs. Read there in a 4 px graph, called from a Pixel Processor, a Value Processor's
+      function or `opacitymult`, `$size`, `$sizelog2`, `$tiling` and `$pixelratio` read as in the caller's own function
+      (`$pixelratio` at stretch only from a Pixel Processor), and `$physicalsize` reads (0, 0, 0): `set_function`
+      refuses it there, and any call of a function graph reading it. `$pos` reads as in a calling Pixel Processor, but
+      (0, 0) called from a Value Processor's function, and not the pixel's from a parameter's (Variables, above);
     - a function graph has no output of its own: a call gives its output node's type (a float, float4, bool and int
       measured), which follows that node as it changes;
     - `fg.newInstanceNode(fn)` makes an `sbs::function::instance` node: one input per input of `fn`, of the same id and
