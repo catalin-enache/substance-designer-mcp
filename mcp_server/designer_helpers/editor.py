@@ -7,6 +7,7 @@ from .core import (
     QtWidgets,
     SDApplicationPath,
     SDGraph,
+    SDNode,
     SDSBSCompGraph,
     Sequence,
     _current_graph,
@@ -29,6 +30,7 @@ from .core import (
 from .describe import _package_uids, _unload_new_packages
 from .edits import _graph_node, _node, atomic_definition_ids
 from .functions import _function_graph
+from .graph_inputs import _fx_map_graph
 from .layout import _frame_area, _nodes_bbox
 from .screenshots import _PANEL_AREAS, _graph_view, _visible_dock
 
@@ -251,7 +253,8 @@ def open_graph(
     """Open a graph in Designer's graph editor, or the function graph `function` of its package; fit the view to a
     frame, nodes or a rectangle, or centre it on one node; by default fit the whole graph. openResourceInEditor opens a
     function graph of the package, but a node's function it opens as the node's graph (the functions category's facts),
-    so the server refuses that one."""
+    so the server refuses that one. No call opens an FX-Map's own graph (the fx_maps category's facts), so centred on an
+    FX-Map node, or fitted to nodes including one, it says so (_say_fx_maps_not_opened)."""
     graph = find_graph(identifier)
     g: SDGraph = _function_graph(graph, function) if function else graph
     leave_home_screen()  # otherwise the graph opens behind it
@@ -261,6 +264,7 @@ def open_graph(
     print('opened function graph' if function else 'opened', g.getIdentifier())
     if node_ids or frame is not None or rect is not None:
         _fit_view_to(g, node_ids, frame, rect)
+        _say_fx_maps_not_opened(g, [_graph_node(g, nid) for nid in node_ids or []])
         return
     if not node_id:
         # every node and frame, by wheel zoom: Designer's own "Fit in view (selection)" fits only the
@@ -288,6 +292,20 @@ def open_graph(
         ui.focusGraphNode(views[0], node)
         _process_events()
         print('focused node %s %s' % (node.getIdentifier(), node_kind(node)))
+        _say_fx_maps_not_opened(g, [node])
+
+
+def _say_fx_maps_not_opened(g: SDGraph, nodes: list[SDNode]) -> None:
+    """Prints, for each FX-Map among `nodes`, nodes of g open_graph showed, that its own graph isn't opened, and how
+    to read it instead."""
+    for node in nodes:
+        if _fx_map_graph(node) is not None:
+            nid = node.getIdentifier()
+            print(
+                "Node %s is an FX-Map. Its own graph isn't opened from Python: openResourceInEditor opens the graph "
+                'holding it instead. describe_graph(graph=%r, node_id=%r) lists it, or the user opens it in Designer.'
+                % (nid, g.getIdentifier(), nid)
+            )
 
 
 def create_graph(name: str, save_path: str | None = None, size_log2: int = 11) -> None:

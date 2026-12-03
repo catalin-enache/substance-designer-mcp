@@ -29,8 +29,8 @@ change of an agent's default model is proposed to the user first.
 ## The lead's loop
 
 **PLAN.md** (AGENTS.md, Working on this project) may not be there yet. If it isn't, research the branch's work first,
-with analysts, and write it in steps, each in full detail, with what is done, what is left and, in a section Waiting
-for the user, the decisions waiting. The user reads the whole plan and approves it before the developer starts: the loop runs only after that. Keep it
+with analysts, and write it in steps, each in full detail, with what is done, what is left, a section Where things
+stand (AGENTS.md: updated before each commit) and, in a section Waiting for the user, the decisions waiting. The user reads the whole plan and approves it before the developer starts: the loop runs only after that. Keep it
 current: a step done, a risk found, and the lead's choices (**The loop is the lead's**, below). PLAN.md is the
 branch's memory and dies with the branch (the user, 2026-11-19). It may be committed on the branch, but never enters
 `main`.

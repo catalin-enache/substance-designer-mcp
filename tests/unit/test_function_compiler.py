@@ -8,6 +8,8 @@ import pytest
 
 from function_compiler import (
     DEFINITIONS,
+    EVERY_KIND,
+    VARIABLES,
     Constant,
     ExpressionError,
     Function,
@@ -15,6 +17,7 @@ from function_compiler import (
     Resource,
     compile_expression,
     name_refusal,
+    variable_refusal,
 )
 
 # the graph inputs the expressions read, by id
@@ -308,20 +311,28 @@ def test_length_and_normalize_read_their_vector_once() -> None:
 
 
 @pytest.mark.parametrize(
-    ('variable', 'getter', 'type_'),
+    ('variable', 'getter', 'type_', 'kind'),
     [
-        # Adobe's system-variables page; all but $time measured too (the functions category, check_system_variables)
-        ('$pos', 'get_float2', 'float2'),
-        ('$size', 'get_float2', 'float2'),
-        ('$sizelog2', 'get_float2', 'float2'),
-        ('$tiling', 'get_integer1', 'int'),
-        ('$time', 'get_float1', 'float'),
-        ('$physicalsize', 'get_float3', 'float3'),
-        ('$pixelratio', 'get_integer1', 'int'),
+        # Adobe's system-variables page. Measured too: all but $time by the functions category (check_system_variables),
+        # $time by fx_maps' check_what_the_other_variables_read_in_an_fx_map
+        ('$pos', 'get_float2', 'float2', 'perpixel'),
+        ('$size', 'get_float2', 'float2', 'perpixel'),
+        ('$sizelog2', 'get_float2', 'float2', 'perpixel'),
+        ('$tiling', 'get_integer1', 'int', 'perpixel'),
+        ('$time', 'get_float1', 'float', 'perpixel'),
+        ('$physicalsize', 'get_float3', 'float3', 'perpixel'),
+        ('$pixelratio', 'get_integer1', 'int', 'perpixel'),
+        # an FX-Map's, read with these getters in an FX-Map's functions by the fx_maps category
+        # (check_what_an_fx_maps_variables_read), as Designer's own packages do
+        ('$depth', 'get_float1', 'float', 'fxmap'),
+        ('$depthpow2', 'get_float1', 'float', 'fxmap'),
+        ('$number', 'get_float1', 'float', 'fxmap'),
+        # the graph's physical size there too (check_what_the_other_variables_read_in_an_fx_map; REVIEW.md SRV-302)
+        ('$physicalsize', 'get_float3', 'float3', 'fxmap'),
     ],
 )
-def test_a_variable_is_read_with_the_get_node_of_its_type(variable: str, getter: str, type_: str) -> None:
-    f = compiled(variable, kind='perpixel')
+def test_a_variable_is_read_with_the_get_node_of_its_type(variable: str, getter: str, type_: str, kind: Kind) -> None:
+    f = compiled(variable, kind=kind)
     assert (tree(f), f['type'], f['variables']) == ('%s[%s]' % (getter, variable), type_, [variable])
 
 
@@ -349,7 +360,7 @@ def test_pos_is_refused_where_it_isnt_the_pixels(kind: Kind, where: str) -> None
     assert tree(compiled('$physicalsize.z * float($pixelratio)', {}, kind=kind)) == (
         'mul(swizzle1[2](get_float3[$physicalsize]), tofloat(get_integer1[$pixelratio]))'
     )
-    # so does $tiling (REVIEW.md TST-1135), and $time, which isn't measured, compiles there too (TST-1134)
+    # so does $tiling (REVIEW.md TST-1135), and $time, which reads 0 in Designer, compiles there too (TST-1134)
     assert compiled('float($tiling) + $time', {}, kind=kind)['variables'] == ['$tiling', '$time']
 
 
@@ -387,9 +398,10 @@ def test_a_call_to_a_function_graph_reading_pos_is_refused_where_it_isnt_the_pix
     )
 
 
-# a Pixel Processor's, and a function graph's (no kind), whose callers set_function names (_set_resource)
-@pytest.mark.parametrize('kind', ['perpixel', None])
-def test_pos_is_read_in_a_pixel_processors_function_and_a_function_graphs(kind: Kind | None) -> None:
+# a Pixel Processor's, an FX-Map's, where it is the frame's centre (the fx_maps category), and a function graph's (no
+# kind), whose callers set_function names (_set_resource)
+@pytest.mark.parametrize('kind', ['perpixel', 'fxmap', None])
+def test_pos_is_read_in_a_pixel_processors_an_fx_maps_and_a_function_graphs_function(kind: Kind | None) -> None:
     assert tree(compiled('$pos.x', {}, kind=kind)) == 'swizzle1[0](get_float2[$pos])'
     f = compiled('near().x + a().y + plain()', {}, READING, kind=kind)
     assert (tree(f), f['variables']) == (
@@ -420,7 +432,7 @@ def test_physicalsize_is_refused_in_a_function_graphs_expression() -> None:
     ]
 
 
-@pytest.mark.parametrize('kind', ['perpixel', 'function', 'parameter', None])
+@pytest.mark.parametrize('kind', EVERY_KIND)
 @pytest.mark.parametrize('call', ['size()', 'through()'], ids=['directly', 'through a call'])
 def test_a_call_to_a_function_graph_reading_physicalsize_is_refused_from_any_function(
     kind: Kind | None, call: str
@@ -430,29 +442,49 @@ def test_a_call_to_a_function_graph_reading_physicalsize_is_refused_from_any_fun
     )
 
 
-@pytest.mark.parametrize('kind', ['perpixel', 'function', 'parameter', None])
-@pytest.mark.parametrize(
-    ('variable', 'message'),
-    [
-        ('$depth', "`$depth` is an FX-Map's variable, which no function this tool builds can read"),
-        (
-            '$normalformat',
-            "`$normalformat` is Designer's variable, but it reads 0 in Designer, where Adobe says it has no effect: "
-            'give its value through a graph input',
-        ),
-    ],
-)
-def test_an_fx_maps_variable_and_one_reading_0_are_refused_in_every_kind(  # REVIEW.md SRV-292
-    variable: str, message: str, kind: Kind | None
-) -> None:
-    assert refused(variable, {}, kind=kind) == 'column 1: ' + message
-
-
-def test_a_call_to_a_function_graph_reading_an_fx_maps_variable_is_refused() -> None:
-    assert refused('depth()', {}, READING, kind='perpixel') == (
-        "column 1: `depth()` calls depth, which reads `$depth`, and `$depth` is an FX-Map's variable, which no "
-        'function this tool builds can read'
+@pytest.mark.parametrize('kind', EVERY_KIND)
+def test_a_variable_reading_0_is_refused_in_every_kind(kind: Kind | None) -> None:  # REVIEW.md SRV-292
+    assert refused('$normalformat', {}, kind=kind) == (
+        "column 1: `$normalformat` is Designer's variable, but it reads 0 in Designer, where Adobe says it has no "
+        'effect: give its value through a graph input'
     )
+
+
+# how an FX-Map's variable is refused outside an FX-Map's function, and in a function graph's. Each names
+# set_fx_map's functions, which read it, apart from the FX-Map node's own, which are a parameter's (REVIEW.md SRV-301,
+# SRV-309)
+FX_MAP_ONLY = (
+    "`%s` is an FX-Map's variable, which only set_fx_map's functions read: those of an FX-Map's Quadrants, Switches "
+    "and Iterates, not the FX-Map node's own"
+)
+FX_MAP_GRAPH = (
+    "`%s` is an FX-Map's variable, which no function graph may read, even one set_fx_map's functions call: read it "
+    'in that function, and give it to the function graph through an input'
+)
+
+
+# a function graph's expression refuses them with FX_MAP_GRAPH: test_each_mistake_is_refused_naming_its_place_and_...
+@pytest.mark.parametrize('kind', [k for k in EVERY_KIND if k not in ('fxmap', None)])
+@pytest.mark.parametrize('variable', ['$depth', '$depthpow2', '$number'])
+def test_an_fx_maps_variable_is_refused_outside_an_fx_maps_function(  # REVIEW.md SRV-292
+    variable: str, kind: Kind
+) -> None:
+    assert refused(variable, {}, kind=kind) == 'column 1: ' + FX_MAP_ONLY % variable
+
+
+# from an FX-Map's function too: none of the 954 function graphs of Designer 16.0.7's library reads one (a scan of
+# 2026-12-02, run outside the repository)
+@pytest.mark.parametrize('kind', EVERY_KIND)
+def test_a_call_to_a_function_graph_reading_an_fx_maps_variable_is_refused(kind: Kind | None) -> None:
+    assert refused('depth()', {}, READING, kind=kind) == (
+        'column 1: `depth()` calls depth, which reads `$depth`, and ' + FX_MAP_GRAPH % '$depth'
+    )
+
+
+def test_an_fx_maps_function_refuses_no_variable_a_function_graph_reads() -> None:
+    # so set_function leaves an FX-Map's functions out of the callers it checks (_misread_by_callers)
+    read = [v for v in VARIABLES if variable_refusal(v, None) is None]
+    assert read and [v for v in read if variable_refusal(v, 'fxmap')] == []
 
 
 def test_a_variable_and_a_graph_input_named_like_it_are_told_apart() -> None:
@@ -532,7 +564,10 @@ FUNCTIONS = (
     'length, lerp, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
 )
 GRAMMAR = ' is not part of the grammar'
-THE_VARIABLES = '; the variables are $physicalsize, $pixelratio, $pos, $size, $sizelog2, $tiling, $time'
+THE_VARIABLES = (
+    '; the variables are $depth, $depthpow2, $number, $physicalsize, $pixelratio, $pos, $size, $sizelog2, $tiling, '
+    '$time'
+)
 STATEMENT = (
     ' is not part of the grammar: a statement binds one name (`name = value`), and the last one gives the result'
 )
@@ -571,10 +606,11 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
             "column 1: `$normalformat` is Designer's variable, but it reads 0 in Designer, where Adobe says it has no "
             'effect: give its value through a graph input',
         ),
-        # an FX-Map's: Adobe's system-variables page, and every read of them in Designer's own packages
-        ('$depth', "column 1: `$depth` is an FX-Map's variable, which no function this tool builds can read"),
-        ('$depthpow2', "column 1: `$depthpow2` is an FX-Map's variable, which no function this tool builds can read"),
-        ('$number * 2', "column 1: `$number` is an FX-Map's variable, which no function this tool builds can read"),
+        # an FX-Map's, here in a function graph's expression (no kind): Adobe's system-variables page, and every read
+        # of them in Designer's own packages
+        ('$depth', 'column 1: ' + FX_MAP_GRAPH % '$depth'),
+        ('$depthpow2', 'column 1: ' + FX_MAP_GRAPH % '$depthpow2'),
+        ('$number * 2', 'column 1: ' + FX_MAP_GRAPH % '$number'),
         ('$ pos', "column 1: `$` starts a variable's name, such as $pos"),
         ('f$pos', "column 2: `$` starts a variable's name, such as $pos"),
         ('$pos = f; $pos', "column 1: `$pos` is Designer's variable: it can't be bound"),
@@ -996,18 +1032,18 @@ def test_a_call_samples_what_its_function_graph_samples_through_the_others_it_ca
 @pytest.mark.parametrize(
     ('expression', 'images', 'message'),
     [
-        # only a Pixel or Value Processor's function has input images: a parameter's has none
+        # only a Pixel or Value Processor's function, or an FX-Map's, has input images: a parameter's has none
         (
             'sample(0, $pos)',
             False,
-            "column 1: `sample(0, $pos)` samples an input image, and only a Pixel or Value Processor's function has "
-            'input images, or a function graph it calls',
+            "column 1: `sample(0, $pos)` samples an input image, and only a Pixel or Value Processor's function, or an "
+            "FX-Map's (set_fx_map), has input images, or a function graph it calls",
         ),
         (
             'soft($pos)',
             False,
             "column 1: `soft($pos)` calls soft, which samples input image 1, and only a Pixel or Value Processor's "
-            'function has input images',
+            "function, or an FX-Map's (set_fx_map), has input images",
         ),
         # the index: a whole number from 0
         (

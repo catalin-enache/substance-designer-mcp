@@ -97,8 +97,9 @@ class _Function(TypedDict):
     variables: list[str]
 
 
-# what a function is built for: a Pixel or Value Processor's own function, or a parameter's
-_Kind = Literal['perpixel', 'function', 'parameter']
+# what a function is built for: a Pixel or Value Processor's own function, a parameter's, or one on a parameter of a
+# node inside an FX-Map (function_compiler.Kind)
+_Kind = Literal['perpixel', 'function', 'parameter', 'fxmap']
 
 
 class _End(TypedDict):
@@ -184,7 +185,9 @@ def _target_of(
     Raises if the parameter is missing, a connector (_function_parameter), or of a type no function gives."""
     node, prop, kind = _function_parameter(g, node_id, parameter)
     value = _typed(prop)
-    if kind == 'parameter' and value['getter'] is None:
+    # a parameter's: set_function's node is never one inside an FX-Map, whose kind, fxmap, is set_fx_map's (REVIEW.md
+    # TST-1188)
+    if kind not in ('perpixel', 'function') and value['getter'] is None:
         raise RuntimeError('parameters of type %s cannot take a function from this tool' % value['type'])
     values, fed = _input_values(node)
     outputs = node.getProperties(SDPropertyCategory.Output) if kind == 'function' else []  # what it may drive
@@ -232,10 +235,13 @@ def _function_parameter(
 
 
 def _function_kind(node: SDNode, prop: SDProperty) -> _Kind:
-    """The kind of the function on `node`'s parameter `prop`: a Pixel or Value Processor's own, or a parameter's."""
+    """The kind of the function on `node`'s parameter `prop`: a Pixel or Value Processor's own, a parameter's, or one on
+    a parameter of a node inside an FX-Map, whose definition starts with sbs::fxmap:: (the fx_maps category,
+    check_what_an_fx_maps_graph_holds). No tool gives it a node inside an FX-Map: set_fx_map gives its functions the
+    kind fxmap itself (REVIEW.md TST-1188)."""
     if _is_processor_program(node, prop):
         return 'perpixel' if prop.getId() == 'perpixel' else 'function'
-    return 'parameter'
+    return 'fxmap' if _definition_id(node).startswith('sbs::fxmap::') else 'parameter'
 
 
 def _input_values(node: SDNode) -> tuple[list[SDProperty], dict[str, _End | None]]:

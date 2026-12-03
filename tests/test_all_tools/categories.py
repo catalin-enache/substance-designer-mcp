@@ -15,6 +15,7 @@ from test_all_tools.editor_panels_and_fit import checks as editor_panels_and_fit
 from test_all_tools.example import checks as example
 from test_all_tools.facts import checks as facts
 from test_all_tools.functions import checks as functions
+from test_all_tools.fx_maps import checks as fx_maps
 from test_all_tools.graph_edit_create import checks as graph_edit_create
 from test_all_tools.graph_edit_output_fields import checks as graph_edit_output_fields
 from test_all_tools.graph_edit_wire import checks as graph_edit_wire
@@ -65,6 +66,10 @@ CATEGORIES: list[Step] = [
     # undo history
     batch.run,
     safeguards.run,  # 23 s: refusals and failure paths
+    # 22 s (2026-12-02, a scratch run, with its server's start: 22.2 s; the `returns` part's two calls 1.4 s and 1.2 s,
+    # of their 120 s): the Designer facts of an FX-Map's own graph, its nodes, links, variables, undo, a save and a
+    # reload, and what the editor opens of it
+    fx_maps.run,
     graph_edit_wire.run,  # 21 s: connect/move/disconnect/delete ops, execute_designer_code, describe_graph, preview_node
     # 16 s (2026-11-23, two scratch runs, with their server's start: 15.5 s, 16.7 s): open_graph,
     # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Parameters panel,

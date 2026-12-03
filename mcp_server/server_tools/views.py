@@ -387,7 +387,8 @@ def open_graph(
     to one step more than the area. Or centre it on node_id. Prints the zoom and the visible area in graph units; "could not fit" instead of "fitted" when the
     view can't show the whole area (Designer's zoom stops at 5 %). With function, it opens a function graph of the
     package the same way. A node's function can't be opened (Designer's editor opens the node's graph instead):
-    describe_graph shows it."""
+    describe_graph shows it. An FX-Map's own graph can't be opened either. Centred on an FX-Map node, or fitted to
+    nodes including one, the result says so and names describe_graph, which lists it."""
     if parameter:  # with node_id or without, as either would be refused next (REVIEW.md SRV-206)
         raise ToolError(
             NO_PARAMETER

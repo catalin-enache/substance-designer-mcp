@@ -30,7 +30,7 @@ from sd.api.sbs.sdsbsfunctiongraph import SDSBSFunctionGraph as SDSBSFunctionGra
 from sd.api.sdapplication import SDApplication, SDApplicationPath as SDApplicationPath
 from sd.api.sdbasetypes import float2
 from sd.api.sdconnection import SDConnection
-from sd.api.sddefinition import SDDefinition
+from sd.api.sddefinition import SDDefinition as SDDefinition
 from sd.api.sdgraph import SDGraph as SDGraph
 from sd.api.sdnode import SDNode as SDNode
 from sd.api.sdpackage import SDPackage as SDPackage

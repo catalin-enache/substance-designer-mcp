@@ -8,7 +8,7 @@ import pytest
 from test_function_text import V2, F, G, function, node
 
 from conftest import fake_bridge, server
-from function_compiler import Function, Kind
+from function_compiler import ONLY_PROCESSORS, Function, Kind
 from function_shown import Shown, normalized, shown
 from function_text import NO_FORM
 from server_tools.discovery import _FunctionRead
@@ -75,15 +75,13 @@ def test_a_function_whose_text_compiles_back_to_it_is_shown_as_its_text() -> Non
 
 def test_the_text_says_what_setting_it_back_changes() -> None:
     read = function(2, F, F_AGAIN, node('add', 'float', a=0, b=1), node('const_float1', 'float', 0.5))
+    # what setting it back does, a clause the caller's sentence ends with (REVIEW.md SRV-303)
     assert shown_of(read) == (
         'f + f',
-        'Setting the expression below back with set_function makes one get node of each name (1 fewer) and drops 1 '
-        'node that feeds nothing the output reads.',
+        'makes one get node of each name (1 fewer) and drops 1 node that feeds nothing the output reads',
     )
     stray = function(1, F, node('neg', 'float', a=0), node('neg', 'float', a=0), G)
-    assert shown_of(stray)[1] == (
-        'Setting the expression below back with set_function drops 2 nodes that feed nothing the output reads.'
-    )
+    assert shown_of(stray)[1] == 'drops 2 nodes that feed nothing the output reads'
 
 
 def test_a_node_the_grammar_cant_write_is_named_by_its_designer_id() -> None:
@@ -98,7 +96,7 @@ def test_a_node_the_grammar_cant_write_is_named_by_its_designer_id() -> None:
     )
     assert shown_of(read, ['30', '41', '31', '33', '32']) == (
         None,
-        "Its nodes follow, as set_function's expression can't write node 32 (sequence): %s." % NO_FORM,
+        "set_function's expression can't write node 32 (sequence): %s" % NO_FORM,
     )
 
 
@@ -107,8 +105,8 @@ def test_get_nodes_with_different_getters_are_named_with_the_reason() -> None:
     read = function(3, F, other, node('swizzle1', 'float', 0, vector=1), node('add', 'float', a=0, b=2))
     assert shown_of(read) == (
         None,
-        "Its nodes follow, as set_function's expression can't write node 11 (get_float2): it reads `f` with "
-        'get_float2, where another get node reads it with get_float1, and an expression reads a name with one node.',
+        "set_function's expression can't write node 11 (get_float2): it reads `f` with get_float2, where another get "
+        'node reads it with get_float1, and an expression reads a name with one node',
     )
 
 
@@ -116,16 +114,16 @@ def test_a_text_compiling_to_other_nodes_shows_the_nodes() -> None:
     # an add of two floats read as a float2: f + g compiles to a float
     assert shown_of(function(2, F, G, node('add', 'float2', a=0, b=1))) == (
         None,
-        'Its nodes follow, as the expression written for them compiles back to other nodes.',
+        'the expression written for them compiles back to other nodes',
     )
 
 
 def test_a_text_that_doesnt_compile_back_shows_the_nodes_with_the_error() -> None:
     # a parameter's function has no input image to sample, which function_text doesn't know
-    text, line = shown_of(SAMPLED, kind='parameter', images=False)
+    text, why = shown_of(SAMPLED, kind='parameter', images=False)
     assert text is None
-    assert line.startswith("Its nodes follow, as the expression written for them doesn't compile back: ")
-    assert "only a Pixel or Value Processor's function has input images" in line and line.endswith('.')
+    assert why.startswith("the expression written for them doesn't compile back: ")
+    assert ONLY_PROCESSORS in why and not why.endswith('.')
 
 
 # describe_function's answer, its first lines and its nodes as the helper prints them
@@ -208,9 +206,7 @@ def test_describe_graph_lists_the_nodes_under_the_reason(monkeypatch: pytest.Mon
 def test_describe_graph_compiles_a_parameters_function_with_no_input_image(monkeypatch: pytest.MonkeyPatch) -> None:
     # a parameter's function has none to sample, as set_function compiles it: the kind tells
     read = SAMPLED
-    assert "only a Pixel or Value Processor's function has input images" in described(
-        monkeypatch, read, kind='parameter'
-    )
+    assert ONLY_PROCESSORS in described(monkeypatch, read, kind='parameter')
     assert described(monkeypatch, read).endswith("as set_function's expression:\nsample(0, v2)")
 
 
@@ -263,6 +259,16 @@ def test_describe_graph_shows_pos_in_a_pixel_processors_function(monkeypatch: py
     assert described(monkeypatch, POS).endswith("as set_function's expression:\n$pos")
 
 
+def test_describe_graph_shows_an_fx_maps_variables_in_an_fx_maps_function(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the kind the read gives reaches the writer and the compiler, as for $pos (REVIEW.md TST-1143). describe_graph's
+    # node is never one inside an FX-Map: fx_map_list.written writes an FX-Map's functions (test_fx_map_list.py;
+    # TST-1188)
+    read = function(
+        2, node('get_float1', 'float', '$number'), node('get_float1', 'float', '$depth'), node('add', 'float', a=0, b=1)
+    )
+    assert described(monkeypatch, read, kind='fxmap').endswith("as set_function's expression:\n$number + $depth")
+
+
 @pytest.mark.parametrize(
     ('kind', 'reads'),
     [
@@ -286,12 +292,15 @@ def test_describe_graph_lists_pos_where_it_isnt_the_pixels(
 
 
 @pytest.mark.parametrize(
-    ('kind', 'defining'), [('function', None), (None, 'sampled')], ids=['a Value Processor', 'a function graph']
+    ('kind', 'defining'),
+    [('function', None), ('fxmap', None), (None, 'sampled')],
+    ids=['a Value Processor', 'an FX-Map', 'a function graph'],
 )
 def test_describe_graph_shows_a_sample_where_input_images_are(
     monkeypatch: pytest.MonkeyPatch, kind: Kind | None, defining: str | None
 ) -> None:
-    # a Value Processor's function samples its own input images, and a function graph its callers' (REVIEW.md TST-1143)
+    # a Value Processor's function samples its own input images, and a function graph its callers' (REVIEW.md
+    # TST-1143). The fxmap row is a kind describe_graph's node never has: test_fx_map_list.py tests written's (TST-1188)
     t = described(monkeypatch, SAMPLED, defining=defining, kind=kind)
     assert t.endswith("as set_function's expression:\nsample(0, v2)")
 

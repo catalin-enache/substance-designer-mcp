@@ -44,6 +44,7 @@ PARTS = (
     'graph_inputs',
     'functions',
     'describe_functions',
+    'fx_maps',
     'batch',
     'sweep',
     'layout',

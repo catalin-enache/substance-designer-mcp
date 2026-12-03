@@ -48,6 +48,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
   `describe_graph(function=...)`, which shows it as `set_function`'s expression when it can, edit that text, and give it
   back to `set_function`.
+- **Build or change an FX-Map's graph:** `set_fx_map`. To change one, read it with
+  `describe_graph(node_id=<the FX-Map node>)`, edit that node list, and give it back to `set_fx_map`.
 - **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then `add_frame`
   per logical section and `add_comment` for non-obvious choices.
   - **Portals when the wires get cluttered.** Check with `screenshot_designer('graph')` after `open_graph`. Signs: one
@@ -227,7 +229,7 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
     `$pos` is the pixel's only in a Pixel Processor's function and the function graphs one calls.
     `set_function` refuses it in a Value Processor's function and in a parameter's, and a call there of a function
     graph reading it. Its result names such callers of a function graph made to read it. Adobe's system-variables page
-    gives these types, and a float for `$time`, which isn't measured. Adobe's page lists `$depth`,
+    gives these types, and a float for `$time`, which reads 0 (the `fx_maps` checks). Adobe's page lists `$depth`,
     `$depthpow2` and `$number` under the FX-Map, and Designer's own packages read them only in FX-Map graphs. Three
     more variables were read in that graph with the getter of Adobe's type, in a Pixel Processor's function, a Value
     Processor's and `opacitymult`, and read the same in all three. `set_function` reads the first two:
@@ -363,7 +365,8 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
     has that is the next one wanted, so that calls keep their connections into those, and it names what calls it when
     its inputs or output change.
   - **Sampling an image** (the `sampling` part of the `functions` checks): `samplecol` gives a float4, and `samplelum`
-    a float, of a Pixel Processor's input image at `pos` (a Value Processor's: the last bullet):
+    a float, of a Pixel Processor's input image at `pos` (a Value Processor's: the last bullet; an FX-Map's:
+    `set_fx_map`'s `fx_map`):
     - `__constant__` is an int2: the input's index (0 for `input`, 1 for `input:1`...), then the mode. The mode is 1
       for bilinear (else nearest) plus 2 for clamp (else repeat), measured on a 4 px image at -0.1, 0.3, 0.7 and 1.1:
       along x with both nodes, along y with `samplecol`. A new node's is (0, 0): nearest, repeating. It holds an index

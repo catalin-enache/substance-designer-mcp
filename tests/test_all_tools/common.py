@@ -757,6 +757,7 @@ class Ctx:
     sbs: str  # where the self-test graph was saved
     stats_before: str  # node_stats of lv, before set_link_display
     slow_colour: str  # the Uniform Color of the 3D view checks' slow graph (editor_panels_and_fit)
+    fx: str  # an FX-Map node (fx_maps)
 
     def __init__(self, c: Call, s: ClientSession, scratch: str, helper_source: str, was_running: bool) -> None:
         self.c, self.s, self.scratch, self.helper_source, self.was_running = c, s, scratch, helper_source, was_running

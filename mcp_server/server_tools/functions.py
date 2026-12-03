@@ -37,11 +37,13 @@ Values: numbers, int or float as their use needs (alone, a float); true, false; 
 a float4, an enum an int); the node's input values by #name, each a value connected into it (apply_edits' connect to \
 input "#name"), such as a Value Processor's; a function graph's own inputs by id, in its own expression; Designer's \
 variables $pos (float2: in a Pixel Processor's function and the function graphs it calls, the pixel's centre over \
-the size, so 0 to 1, y from the top row; refused in a Value Processor's or a parameter's function, where it isn't \
-the pixel's), $size (float2: the size in pixels), $sizelog2 (float2: its log2), $tiling (int), $time (float), \
+the size, so 0 to 1, y from the top row; in set_fx_map's functions, as its fx_map says; refused in a Value \
+Processor's or a parameter's function, where it isn't the pixel's), $size (float2: the size in pixels), $sizelog2 \
+(float2: its log2), $tiling (int), $time (float: reads 0), \
 $physicalsize (float3: the graph's physical size; refused in a function graph, where it reads (0, 0, 0)) and \
 $pixelratio (int: the node's own $pixelratio, 0 stretch, 1 square; in a function graph, the calling node's). $depth, \
-$depthpow2 and $number are an FX-Map's, refused, and so is $normalformat, which reads 0 in Designer. A call of a \
+$depthpow2 and $number are an FX-Map's: only set_fx_map's functions read them. $normalformat, which reads 0 in \
+Designer, is refused. A call of a \
 function graph is refused when a variable it reads, directly or through its calls, is refused in the caller's \
 function or in a function graph's.
 float(), int(), float2() to float4() and int2() to int4(): a cast of one value, or components that add up, such as \
@@ -55,8 +57,9 @@ the power x), lerp(a, b, x), dot, rand(max) (from 0 to max; in a Pixel Processor
 pixel), cartesian(rho, theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs \
 by identifier, such as paint(uv, 0.5), their arguments of their inputs' types, in order. A function graph can't call \
 itself, directly or through others.
-Sampling, in a Pixel or Value Processor's function and the function graphs it calls: sample(index, pos) reads the \
-node's input image index (0 for input, 1 for input:1...) at pos, a float2 from (0, 0) at the top-left to (1, 1), as a \
+Sampling, in a Pixel or Value Processor's function, in set_fx_map's, and in the function graphs they call: \
+sample(index, pos) reads the node's input image index (0 for input, 1 for input:1...; in set_fx_map's, the FX-Map \
+node's, 0 for inputpattern) at pos, a float2 from (0, 0) at the top-left to (1, 1), as a \
 float4; sample_lum(index, pos) gives its grey, the mean of R, G and B, a float. By name: filter='nearest' (the \
 default) or 'bilinear', wrap='repeat' (the default) or 'clamp'. index is a whole number, 0 or more.
 Every name and type is checked before anything is built, and a mistake names its column."""
@@ -96,7 +99,9 @@ class _Target(TypedDict):
     package: str  # its package's file, or for one never saved its UID
     node: str
     parameter: str
-    kind: Kind  # a Pixel or Value Processor's own function, or a parameter's
+    # a Pixel or Value Processor's own function, or a parameter's: set_function's node is never one inside an FX-Map,
+    # whose kind, fxmap, is set_fx_map's (REVIEW.md TST-1188)
+    kind: Kind
     value: _Typed  # the parameter's
     colorswitch: bool | None  # a Pixel Processor's
     inputs: dict[str, _Typed]  # the graph's, by id, and the node's input values, by #name
@@ -186,7 +191,7 @@ def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
 
 
 def _refusal(target: _Target, result: str) -> str | None:
-    """Why the target can't take a function giving `result`, or None when it can."""
+    """Why the target can't take a function giving `result`, or None when it can (a parameter's: _parameter_refusal)."""
     where = '%s.%s' % (target['node'], target['parameter'])
     if target['kind'] == 'perpixel':
         if result in PIXEL:
@@ -201,7 +206,11 @@ def _refusal(target: _Target, result: str) -> str | None:
             "%s: the expression gives %s, and a Value Processor's function takes a bool, an int to int4 or a float to "
             'float4.' % (where, with_article(result))
         )
-    value = target['value']
+    return _parameter_refusal(where, target['value'], result)
+
+
+def _parameter_refusal(where: str, value: _Typed, result: str) -> str | None:
+    """Why the parameter `where`, of the type `value`, can't take a function giving `result`, or None when it can."""
     need = _function_type(value)
     if result == need:
         return None
@@ -235,7 +244,7 @@ def _value_refusal(target: _Target, function: Function) -> str | None:
     node = target['node']
     for name in _values_read(function):
         source, own = target['fed'][name], target['inputs'][name]['type']
-        if source is None and target['kind'] == 'parameter':
+        if source is None and target['kind'] not in ('perpixel', 'function'):  # a parameter's (TST-1188)
             return '%s.%s has nothing connected: %s.' % (node, name, CONNECT % name)
         if source is not None and source['type'] != own:
             return (
@@ -314,8 +323,8 @@ def _unsampled_by_callers(function: str, reaching: list[_Reach], samples: list[i
 def _misread_by_callers(function: str, reaching: list[_Reach], variables: list[str]) -> list[str]:
     """A line for each node's function calling the function graph `function`, directly or through others, whose kind
     refuses a variable `function` reads (`variables`; variable_refusal): `$pos` in a Value Processor's function or a
-    parameter's, as a function graph's own expression refuses the others. An FX-Map's inner nodes aren't in `reaching`,
-    and ROADMAP item 115 is to let an FX-Map's parameters read `$pos`."""
+    parameter's, as a function graph's own expression refuses the others. An FX-Map's inner nodes aren't in `reaching`:
+    their kind, fxmap, refuses no variable that a function graph's own expression reads."""
     lines = []
     for r in reaching:
         refused = next(((v, why) for v in variables if (why := variable_refusal(v, r['kind']))), None)
@@ -376,10 +385,12 @@ def _set_resource(expression: str, function: str, inputs: dict[str, str] | None,
             'call reads 0 for an input it lost, and gives the new output.'
             % (function, joined_with(callers, 'and'), 's' if len(callers) == 1 else '')
         )
-    if changed and fx_map_callers:  # set_function can't reach an FX-Map's inner node (REVIEW.md HLP-239)
+    # an FX-Map's inner node, which set_fx_map reaches, building only a changed expression (REVIEW.md HLP-239, SRV-315)
+    if changed and fx_map_callers:
         lines.append(
-            "%s's inputs or output changed, and %s, in an FX-Map, call%s it, which set_function can't reach: tell the "
-            'user to give each its function again in Designer.'
+            "%s's inputs or output changed, and %s, in an FX-Map, call%s it: a call reads 0 for an input it lost, and "
+            "gives the new output. Read each FX-Map with describe_graph, its node_id the id after the graph's, and "
+            "give set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
             % (function, joined_with(fx_map_callers, 'and'), 's' if len(fx_map_callers) == 1 else '')
         )
     lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])

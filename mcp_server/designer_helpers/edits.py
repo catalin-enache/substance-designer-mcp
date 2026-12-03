@@ -79,8 +79,9 @@ def _graph_node(g: SDGraph, node_id: str | None) -> SDNode:
     return node
 
 
-def _parameter(node: SDSBSCompNode, node_id: str | None, pid: str) -> SDProperty:
-    """The parameter `pid` of a node: refused when the node has none of that id, or has an input connector of it."""
+def _parameter(node: SDNode, node_id: str | None, pid: str) -> SDProperty:
+    """The parameter `pid` of a node, an FX-Map's inner one too: refused when the node has none of that id, or has an
+    input connector of it."""
     prop = node.getPropertyFromId(pid, SDPropertyCategory.Input)
     if prop is None:
         raise RuntimeError('%r is not a parameter of node %s; see describe_node' % (pid, node_id))

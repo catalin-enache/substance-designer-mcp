@@ -213,7 +213,8 @@ The lead's context is the scarce resource: it holds the conversation with the us
   (`.claude/agents/reviewer.md`, Follow-up chains). The reviews here went 22, 14, then 7 findings before converging.
 - **Compare models before choosing one,** with the same brief and every suspicion settled, then count per model.
 - **Commits are the safety net.** The lead commits on the branch before each review and after each round of fixes. No
-  agent has a write guard, so a mistaken write lands on committed work at worst.
+  agent has a write guard, so a mistaken write lands on committed work at worst. The plan is updated before each
+  commit too (AGENTS.md).
 - **Keep what the product's own agents read apart.** In this repository, the docs an agent reads to use the product
   were left untouched by all of this, and that work is mostly started from other folders.
 

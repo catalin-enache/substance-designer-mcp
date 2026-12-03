@@ -13,6 +13,7 @@ import typing
 from unittest import mock
 
 import pytest
+from test_set_function import fields
 
 from server_tools.functions import _Resource
 
@@ -437,13 +438,8 @@ def test_the_function_read_is_printed_as_the_server_reads_it(reading: types.Modu
     # the helpers can't import the server's types, so they hold their own: the same fields, each of the same type, as
     # test_set_function.py compares _Function (REVIEW.md TST-1144). The nodes' constants are left out: fmt reads them as
     # a recursive type of its own, wider than the compiler's, which plain can't follow
-    from test_set_function import plain
-
     from function_compiler import Function, Node
     from server_tools import discovery
-
-    def fields(typed: object, left_out: str) -> dict[str, object]:
-        return {k: plain(v) for k, v in typing.get_type_hints(typed).items() if k != left_out}
 
     assert fields(reading._FunctionRead, 'function') == fields(discovery._FunctionRead, 'function')
     assert typing.get_type_hints(reading._FunctionRead)['function'] == reading._NodesRead | None
@@ -452,6 +448,33 @@ def test_the_function_read_is_printed_as_the_server_reads_it(reading: types.Modu
     assert typing.get_args(typing.get_type_hints(reading._NodesRead)['nodes']) == (reading._NodeRead,)
     assert typing.get_type_hints(Function)['nodes'] == list[Node]
     assert fields(reading._NodeRead, 'constant') == fields(Node, 'constant')
+
+
+def test_the_fx_map_read_is_printed_as_the_server_reads_it(reading: types.ModuleType) -> None:
+    # as _FunctionRead's, the helpers' FX_MAP_READ and the server's hold the same fields (ROADMAP item 115, step 3).
+    # The parameters' values and the functions' nodes are left out: fmt reads them as a recursive type of its own
+    from fx_map_list import FunctionRead, NodeRead
+
+    from server_tools import discovery
+
+    assert fields(reading._FxMapRead, 'nodes') == fields(discovery._FxMapRead, 'nodes')
+    assert typing.get_args(typing.get_type_hints(reading._FxMapRead)['nodes']) == (str, reading._FxNodeRead)
+    assert typing.get_type_hints(discovery._FxMapRead)['nodes'] == dict[str, NodeRead]
+    assert fields(reading._FxNodeRead, 'parameters', 'functions') == fields(NodeRead, 'parameters', 'functions')
+    assert typing.get_args(typing.get_type_hints(reading._FxNodeRead)['functions']) == (str, reading._FxFunctionRead)
+    assert typing.get_type_hints(NodeRead)['functions'] == dict[str, FunctionRead]
+    assert fields(reading._FxFunctionRead, 'function') == fields(FunctionRead, 'function')
+    assert typing.get_type_hints(reading._FxFunctionRead)['function'] == reading._NodesRead | None
+
+
+def test_each_kind_of_function_has_its_name(faked_helpers: types.ModuleType) -> None:
+    # the helpers can't import the compiler's kinds, so they hold their own, the same (REVIEW.md HLP-365); and
+    # describe_function names a node's function by its kind (_FUNCTION_OF), which would raise on a kind it lacks
+    from function_compiler import Kind
+
+    kinds = typing.get_args(faked_helpers._Kind)
+    assert kinds == typing.get_args(Kind.__value__)
+    assert faked_helpers._FUNCTION_OF.keys() == set(kinds)
 
 
 @pytest.mark.parametrize(
@@ -473,3 +496,34 @@ def test_a_function_whose_package_cant_be_read_says_why(
     read = reading._function_read(g, fg, node_id, None, function)
     assert read['function'] is None
     assert read['why'] == "what set_function compiles it with couldn't be read (an unreadable function graph)"
+
+
+def test_an_fx_maps_functions_whose_package_cant_be_read_say_why(reading: types.ModuleType) -> None:
+    # an FX-Map's read reached the package's function graphs with no test (REVIEW.md HLP-366): one that raises, as
+    # _function_read's (HLP-362), leaves each function of the FX-Map with no nodes, and why. Its nodes are listed as
+    # describe_graph lists a function's, for list_nodes (SRV-304)
+    def unread(*args: object) -> None:
+        raise reading.APIException('an unreadable function graph')
+
+    k = _function_node('9', 'get_float1', 'k')
+    g, fg = _graph_of([k], k)
+    opacity = mock.MagicMock(**{'getId.return_value': 'opacity', 'isConnectable.return_value': False})
+    inner = mock.MagicMock(definition='sbs::fxmap::paramset')
+    inner.getIdentifier.return_value = '5'
+    inner.getProperties.return_value = [opacity]
+    vars(reading).update(
+        _functions_read=unread,
+        _graph_inputs=lambda g: [],
+        _driving_graph=lambda n, prop: fg,
+        _function_node_line=lambda n: 'line of %s' % n.getIdentifier(),
+    )
+    read = reading._fx_map_read(g, [inner], '5')
+    assert (read['root'], read['functions'], read['nodes']['5']['parameters']) == ('5', {}, {})
+    assert read['nodes']['5']['functions'] == {
+        'opacity': {
+            'function': None,
+            'ids': ['9'],
+            'why': "what set_function compiles it with couldn't be read (an unreadable function graph)",
+            'lines': ['line of 9'],
+        }
+    }

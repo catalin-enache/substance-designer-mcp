@@ -13,7 +13,7 @@ back to the same nodes:
 
 Otherwise it gives why the text isn't shown: the node function_text can't write, by its Designer identifier, the
 compiler's error, or that the text compiles to other nodes. describe_graph then lists the nodes instead
-(server_tools/discovery.py).
+(server_tools/discovery.py), and an FX-Map's node list keeps the function as Designer holds it (fx_map_list.py).
 """
 
 from collections.abc import Mapping, Sequence
@@ -21,8 +21,6 @@ from typing import NamedTuple
 
 from function_compiler import ExpressionError, Function, Kind, Node, Resource, compile_expression
 from function_text import FunctionTextError, function_text, same_function
-
-NODES = 'Its nodes follow, as %s.'  # the line before the nodes, saying why no text is shown
 
 
 class Normalized(NamedTuple):
@@ -36,8 +34,9 @@ class Normalized(NamedTuple):
 
 
 class Shown(NamedTuple):
-    """How describe_graph shows a function: `text`, set_function's expression, or None for its nodes. `line` says what
-    setting the text back changes ('' for nothing), or why the nodes are shown."""
+    """How describe_graph shows a function: `text`, set_function's expression, or None for its nodes. `line` is a
+    clause that ends the caller's sentence: with a text, what setting it back changes ('' for nothing); without one,
+    why."""
 
     text: str | None
     line: str
@@ -81,26 +80,25 @@ def shown(
 ) -> Shown:
     """How describe_graph shows `function`, read from Designer, its nodes' identifiers `ids`: the text of its normal
     form when compile_expression, given `inputs`, `functions`, `defining`, `images` and `kind`, compiles that text back
-    to the same nodes, with what setting it back changes; else None and why."""
+    to the same nodes, with what setting it back changes; else None and why, as a clause."""
     normal = normalized(function)
     try:
         text = function_text(normal.function, inputs, functions, kind, defining)
     except FunctionTextError as e:
         node = ids[normal.places[e.index]]
-        return Shown(
-            None, NODES % ("set_function's expression can't write node %s (%s): %s" % (node, e.definition, e.reason))
-        )
+        return Shown(None, "set_function's expression can't write node %s (%s): %s" % (node, e.definition, e.reason))
     try:
         again = compile_expression(text, inputs, functions, defining, images, kind)
     except ExpressionError as e:
-        return Shown(None, NODES % ("the expression written for them doesn't compile back: %s" % str(e).rstrip('.')))
+        return Shown(None, "the expression written for them doesn't compile back: %s" % str(e).rstrip('.'))
     if not same_function(again, normal.function):
-        return Shown(None, NODES % 'the expression written for them compiles back to other nodes')
+        return Shown(None, 'the expression written for them compiles back to other nodes')
     return Shown(text, _changes(normal))
 
 
 def _changes(normal: Normalized) -> str:
-    """The line saying what setting the normal form's text back changes in Designer: '' for nothing."""
+    """What setting the normal form's text back changes in Designer, as a clause ('makes one get node of each name (1
+    fewer)'): '' for nothing."""
     changes = []
     if normal.merged:
         changes.append('makes one get node of each name (%d fewer)' % normal.merged)
@@ -110,4 +108,4 @@ def _changes(normal: Normalized) -> str:
             'drops %d node%s that feed%s nothing the output reads'
             % (normal.dropped, '' if one else 's', 's' if one else '')
         )
-    return 'Setting the expression below back with set_function %s.' % ' and '.join(changes) if changes else ''
+    return ' and '.join(changes)

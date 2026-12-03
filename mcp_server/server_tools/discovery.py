@@ -8,11 +8,12 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from typing import Annotated, TypedDict, cast
 
+from fx_map_list import Read, listed, written
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from function_compiler import Function, Kind
-from function_shown import NODES, shown
+from function_shown import shown
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
 from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _callable, _Resource, _Typed, _types
@@ -33,8 +34,9 @@ def describe_graph(
     node_ids: Annotated[
         list[str] | None,
         Field(
-            description="A few nodes to focus on, the graph's, or with node_id or function the function's, listed as "
-            'nodes instead of its expression (ids that name no node are listed as not found).'
+            description="A few nodes to focus on, the graph's, or with node_id or function the function's or the "
+            "FX-Map's, listed as nodes instead of its expression or node list (ids that name no node are listed as not "
+            'found).'
         ),
     ] = None,
     include_params: Annotated[
@@ -47,12 +49,18 @@ def describe_graph(
             'past 16 show as their count, unless node_ids focuses on the node.'
         ),
     ] = False,
-    limit: Annotated[int, Field(description='Caps how many nodes are listed (the rest are counted).')] = 400,
+    limit: Annotated[
+        int,
+        Field(
+            description="Caps how many nodes are listed (the rest are counted). An FX-Map's node list holds every "
+            "node: limit cuts only the graph's nodes that list_nodes adds after it."
+        ),
+    ] = 400,
     node_id: Annotated[
         str | None,
         Field(
             description="Shows this node's function instead of the graph: a Pixel or Value Processor's own, or with "
-            "parameter any parameter's."
+            "parameter any parameter's. An FX-Map node with no parameter shows its graph as set_fx_map's node list."
         ),
     ] = None,
     parameter: Annotated[
@@ -72,9 +80,10 @@ def describe_graph(
     list_nodes: Annotated[
         bool,
         Field(
-            description="With node_id or function: after the function's text, lists its nodes as Designer holds them, "
-            'each with its id, position and links. A function shown with no text lists them anyway. Not with '
-            'node_ids, which lists only the nodes asked for.'
+            description="With node_id or function: after the function's text, or an FX-Map's node list, lists its "
+            "nodes as Designer holds them, each with its id, position and links, and after an FX-Map's, the nodes of "
+            "each function its list keeps. A node's function or a function graph shown with no text lists them "
+            'anyway. Not with node_ids, which lists only the nodes asked for.'
         ),
     ] = False,
     selected: Annotated[
@@ -130,7 +139,13 @@ def describe_graph(
     they follow the text too. A node's function also says each input value (#name) it reads and what feeds it, so that
     one left reading another type, or nothing, shows. A function on a $ parameter, but $randomseed, says when the
     parameter isn't Absolute: set_function makes it Absolute, which changes what a function on $outputsize or $format
-    computes. With selected, it lists the nodes the user selected in the editor, or says none is.
+    computes. With node_id an FX-Map node and no parameter, it shows the FX-Map's graph instead: its node count and
+    root, then the graph as set_fx_map's node list (its fx_map), each node by its Designer id, a child under several
+    inputs named at each: edit it and give it back to set_fx_map. A function no expression writes is {"kept": true},
+    kept as Designer holds it, and a line before the list says why. A line there also says what building a function
+    from its expression changes in its nodes, which set_fx_map does only for a changed expression. Two nodes may share
+    one parameter set, which the list can't show: a change of one changes the other. With selected, it lists the nodes
+    the user selected in the editor, or says none is.
     With frame, it lists the nodes in that frame, and its first line names the frame and their count.
     With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
     back the walk went. With summary, it gives the graph's overview instead of its nodes."""
@@ -206,31 +221,62 @@ class _FunctionRead(TypedDict):
     kind: Kind | None  # None for a function graph's
 
 
-LISTED = 'Its nodes, as Designer holds them:'  # the line between a function's text and its nodes, with list_nodes
+class _FxMapRead(Read):
+    """What describe_function prints after FX_MAP_READ= for an FX-Map node (designer_helpers/describe_functions.py,
+    which prints the same keys): its graph (fx_map_list.Read), and the graph's inputs and the package's function graphs,
+    which its functions read and call."""
+
+    inputs: dict[str, _Typed]
+    functions: dict[str, _Resource]
+
+
+# the line between a function's text, or an FX-Map's node list, and its nodes, with list_nodes
+LISTED = 'Its nodes, as Designer holds them:'
+NODES = 'Its nodes follow, as %s.'  # the line before a function's nodes, saying why no text is shown (function_shown)
+SET_BACK = 'Setting the expression below back with set_function %s.'  # what that changes, when it changes the nodes
+AS_LIST = "its graph as set_fx_map's node list:"  # the line before an FX-Map's node list
 
 
 def _function_described(answer: str, defining: str | None, list_nodes: bool) -> str:
     """describe_function's answer as describe_graph gives it, for the function graph `defining` or a node's function:
     its first lines, then the function as set_function's expression when that text compiles back to the same nodes
-    (function_shown.shown), and its nodes after LISTED if `list_nodes`; else the line saying why and its nodes. An
-    answer with no FUNCTION_READ line, such as one for node_ids, is given as it is."""
+    (function_shown.shown), and its nodes after LISTED if `list_nodes`; else the line saying why and its nodes. For an
+    FX-Map node, its graph as a node list (_fx_map_described). An answer with no FUNCTION_READ or FX_MAP_READ line, such
+    as one for node_ids, is given as it is."""
+    fx_map = re.search(r'^FX_MAP_READ=(\{.*\})$\n?', answer, re.M)
+    if fx_map:
+        return _fx_map_described(answer, fx_map, list_nodes)
     found = re.search(r'^FUNCTION_READ=(\{.*\})$\n?', answer, re.M)
     if not found:
         return answer
     read: _FunctionRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
     function, kind = read['function'], read['kind']
-    # a parameter's function has no input images to sample, a processor's has, and a function graph samples its callers'
+    # a parameter's function has no input images to sample, a processor's has, and a function graph samples its
+    # callers'. The node is never one inside an FX-Map: fx_map_list.written writes an FX-Map's functions (REVIEW.md
+    # TST-1188)
     images = kind != 'parameter'
     text, line = (
-        (None, NODES % read['why'])
+        (None, read['why'] or '')
         if function is None
         else shown(function, read['ids'], _types(read['inputs']), _callable(read['functions']), kind, defining, images)
     )
     if text is None:
-        return head + line + '\n' + listing
+        return head + NODES % line + '\n' + listing
     nodes = '\n%s\n%s' % (LISTED, listing) if list_nodes else ''
-    return head + (line + '\n' if line else '') + "as set_function's expression:\n" + text + nodes
+    return head + (SET_BACK % line + '\n' if line else '') + "as set_function's expression:\n" + text + nodes
+
+
+def _fx_map_described(answer: str, found: re.Match[str], list_nodes: bool) -> str:
+    """describe_function's answer for an FX-Map node, its FX_MAP_READ line `found`, as describe_graph gives it: its
+    first line; the lines on its functions, why each kept one is kept, and what building each from its expression
+    changes; then its graph as a node list (fx_map_list.py). With `list_nodes`, its nodes follow after LISTED, then
+    each kept function's nodes."""
+    read: _FxMapRead = json.loads(found.group(1))
+    head, listing = answer[: found.start()], answer[found.end() :]
+    fx_map, lines, kept_nodes = written(read, _types(read['inputs']), _callable(read['functions']))
+    nodes = '\n%s\n%s%s' % (LISTED, listing, ''.join(kept_nodes)) if list_nodes else ''
+    return head + ''.join(line + '\n' for line in lines) + AS_LIST + '\n' + listed(fx_map) + nodes
 
 
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)

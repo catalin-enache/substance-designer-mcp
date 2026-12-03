@@ -174,6 +174,15 @@ def _float32(value: float) -> float:
     return ctypes.c_float(value).value
 
 
+def float_text(value: float) -> str:
+    """The finite float `value` with the fewest digits giving back its 32 bits, as Designer stores floats in 32 bits.
+    A whole one is written as an int where that is shorter: 100, not 1e+02 (REVIEW.md SRV-297)."""
+    kept = _float32(value)
+    texts = ('%.*g' % (digits, kept) for digits in range(1, 10))
+    text = next(t for t in texts if _float32(float(t)) == kept)  # 9 digits give back any float32
+    return min(text, '%d' % kept, key=len) if kept.is_integer() else text
+
+
 def _within(written: _Written, lowest: int) -> str:
     """The text of `written`, in parentheses if its precedence is below `lowest`."""
     text, precedence = written
@@ -311,13 +320,9 @@ class _Writer:
                 raise self._refused(k, 'it holds %d, a negative int, %s' % (number, NEGATIVE))
             text = '%d' % number
         else:
-            kept = _float32(number)
-            if not math.isfinite(kept):
+            if not math.isfinite(_float32(number)):
                 raise self._refused(k, 'it holds %r, which no number of the grammar writes' % number)
-            texts = ('%.*g' % (digits, kept) for digits in range(1, 10))
-            text = next(t for t in texts if _float32(float(t)) == kept)  # 9 digits give back any float32
-            if kept.is_integer():
-                text = min(text, '%d' % kept, key=len)  # 100, not 1e+02 (REVIEW.md SRV-297)
+            text = float_text(number)
         return text, UNARY if text.startswith('-') else ATOM
 
     def _get(self, k: int) -> _Written:

@@ -7,7 +7,9 @@ scripting part before writing code that runs inside Designer.
 
 Push, or merge into `main`, only when the user asks; the repository is public. The lead commits on a branch other than
 `main` as often as it sees fit, without asking, and before each review (the `project-code-review` skill, Scope). A
-commit to `main` waits for the user's request. No other agent commits (the user, 2026-11-19).
+commit to `main` waits for the user's request. No other agent commits (the user, 2026-11-19). Before each commit on a
+branch with a PLAN.md, the lead updates its section Where things stand with where the work is, so that a compaction,
+which can come without warning, loses at most the work since the last commit (the user, 2026-12-02).
 **There is no CI and none is planned**: don't add GitHub Actions or other CI.
 
 ## Working on this project

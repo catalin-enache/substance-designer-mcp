@@ -302,11 +302,16 @@ def _take_back_function(
         pass
 
 
+def _fx_map_graph(node: SDNode) -> SDGraph | None:
+    """An FX-Map node's own graph, an SDSBSFxMapGraph; None for another node."""
+    if _definition_id(node) != 'sbs::compositing::fxmaps':
+        return None
+    return cast(SDGraph | None, node.getReferencedResource())
+
+
 def _fx_map_functions(node: SDNode) -> list[tuple[str, SDProperty, SDGraph]]:
     """An FX-Map node's inner functions, which read its graph's inputs: (the inner node's id, parameter, function)."""
-    if _definition_id(node) != 'sbs::compositing::fxmaps':
-        return []
-    fx_graph = cast(SDGraph | None, node.getReferencedResource())
+    fx_graph = _fx_map_graph(node)
     inner_nodes = _nodes(fx_graph) if fx_graph is not None else []
     return [(inner.getIdentifier(), prop, fg) for inner in inner_nodes for prop, fg in _functions_of(inner)]
 

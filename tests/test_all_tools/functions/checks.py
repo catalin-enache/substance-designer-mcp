@@ -1870,7 +1870,7 @@ async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> Non
         (
             "a sample in a parameter's function",
             {'expression': 'sample(0, $pos)', 'node_id': ctx.lv, 'parameter': 'leveloutlow'},
-            "only a Pixel or Value Processor's function has input images",
+            "only a Pixel or Value Processor's function, or an FX-Map's (set_fx_map), has input images",
             ctx.lv,
         ),
         (

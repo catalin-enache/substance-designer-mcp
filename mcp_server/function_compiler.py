@@ -15,9 +15,9 @@ columns stay the text's:
 - numbers, which take the type their context needs, int or float, in each component; alone, a float. `true`, `false`;
 - graph inputs by their id, the node's input values by their `#name`, and Designer's variables (VARIABLES), each read
   by one get_* node. A variable is refused where it doesn't give its value (REFUSED, by the kind of function): an
-  FX-Map's (FX_MAP) and those reading 0 (READS_ZERO) everywhere, `$pos` in a Value Processor's or a parameter's
-  function, and `$physicalsize` in a function graph's. So is a call of a function graph reading one, directly or
-  through its calls, where the caller or a function graph can't read it;
+  FX-Map's (FX_MAP) everywhere but in an FX-Map's functions, those reading 0 (READS_ZERO) everywhere, `$pos` in a
+  Value Processor's or a parameter's function, and `$physicalsize` in a function graph's. So is a call of a function
+  graph reading one, directly or through its calls, where the caller or a function graph can't read it;
 - float() to int4(): a cast of one value of that size, or a vector of components that add up to it;
 - swizzles, `.x` to `.wzyx` and `.r` to `.abgr`;
 - `+ - * / %`, unary `-`, comparisons, `and`, `or`, `not` and `a if condition else b`. A float or a number times a
@@ -28,10 +28,10 @@ columns stay the text's:
   node (Resource). A function graph's own expression reads its inputs by id, and can't call itself, directly or
   through others;
 - sample(index, pos) and sample_lum(index, pos), with filter= and wrap= by name (SAMPLE_MODES): a samplecol or
-  samplelum node reading a Pixel or Value Processor's input image `index` at pos. Only those processors' functions
-  have input images, and a function graph samples its caller's (GUIDE.md, Sampling an image). So a processor's
-  function and a function graph's (`images`) sample any index an int holds, and a parameter's function none, its
-  calls included. Which input sampled has nothing connected is set_function's to say: the function reads (0, 0, 0, 0)
+  samplelum node reading a Pixel or Value Processor's input image `index` at pos, or, in an FX-Map's function, the
+  FX-Map node's (the fx_maps category, check_what_an_fx_map_draws). Only those functions have input images, and a
+  function graph samples its caller's (GUIDE.md, Sampling an image). So a processor's function, an FX-Map's and a
+  function graph's (`images`) sample any index an int holds, and a parameter's function none, its calls included. Which input sampled has nothing connected is set_function's to say: the function reads (0, 0, 0, 0)
   there until an image is connected, and Designer lists each input once the one before it is connected (GUIDE.md, A
   processor's input images).
 
@@ -129,10 +129,12 @@ DEFINITIONS: dict[str, Definition] = {
     **{'get_%s' % t: Definition({'__constant__': ('string',)}, (t,)) for t in ('bool', 'string')},
 }
 
-# Designer's variables a function reads, by their type (Adobe's system-variables page; the functions category measures
-# all but $time). FX_MAP's are an FX-Map's: Adobe's page lists them there, and Designer's own packages read them only
-# in FX-Maps. READS_ZERO's read 0, as a name Designer doesn't have does, and Adobe's page says they have no effect in
-# Designer (GUIDE.md, Variables)
+# Designer's variables a function reads, by their type (Adobe's system-variables page). The functions category measures
+# all but $time and FX_MAP's. FX_MAP's are an FX-Map's: Adobe's page lists them there, and Designer's own packages read
+# them only in FX-Maps, with get_float1, as the fx_maps category does (check_what_an_fx_maps_variables_read).
+# READS_ZERO's read 0, as a name Designer doesn't have does, and Adobe's page says they have no effect in Designer
+# (GUIDE.md, Variables)
+FX_MAP = ('$depth', '$depthpow2', '$number')
 VARIABLES = {
     '$pos': 'float2',
     '$size': 'float2',
@@ -141,24 +143,46 @@ VARIABLES = {
     '$time': 'float',
     '$physicalsize': 'float3',
     '$pixelratio': 'int',
+    **dict.fromkeys(FX_MAP, 'float'),
 }
-FX_MAP = ('$depth', '$depthpow2', '$number')
 READS_ZERO = ('$normalformat',)
-# a node's function: a Pixel Processor's perpixel, a Value Processor's function, or a parameter's
-type Kind = Literal['perpixel', 'function', 'parameter']
+# a node's function: a Pixel Processor's perpixel, a Value Processor's function, a parameter's, or one on a parameter of
+# a node inside an FX-Map (fxmap)
+type Kind = Literal['perpixel', 'function', 'parameter', 'fxmap']
 # every function this tool builds: a node's, by its kind, and a function graph's own expression (None). Taken from
 # Kind, so that a kind added there is in every row built from it (REVIEW.md SRV-292)
 EVERY_KIND: tuple[Kind | None, ...] = (*get_args(Kind.__value__), None)
 PIXELS = "`$pos` isn't the pixel's position in %s: use it in a Pixel Processor's function"
+# FX_MAP's refusals name the nodes inside an FX-Map apart from the FX-Map node, whose own functions are a parameter's
+# (REVIEW.md SRV-301)
+FX_MAP_ONLY = (
+    "`%s` is an FX-Map's variable, which only set_fx_map's functions read: those of an FX-Map's Quadrants, Switches "
+    "and Iterates, not the FX-Map node's own"
+)
+FX_MAP_GRAPH = (
+    "`%s` is an FX-Map's variable, which no function graph may read, even one set_fx_map's functions call: read it "
+    'in that function, and give it to the function graph through an input'
+)
 # Where each variable is refused, by the kind of function reading it, and the message of that read. A call is refused
 # when its function graph reads, directly or through its calls, a variable refused in a function graph's expression or
 # in the caller's kind (_called). Each row's basis (GUIDE.md, Variables):
 # - `$pos` isn't the pixel's in a Value Processor's function or a parameter's, nor in a function graph either calls:
-#   measured (the functions category, check_system_variables);
+#   measured (the functions category, check_system_variables). An FX-Map's function reads it as its frame's centre
+#   (the fx_maps category, check_what_an_fx_maps_variables_read), and so does a function graph a Quadrant's calls,
+#   measured at depth 1 (check_what_the_other_variables_read_in_an_fx_map): neither is refused it;
 # - `$physicalsize` reads (0, 0, 0) in a function graph, whoever calls it: measured (check_function_resources;
 #   REVIEW.md SRV-291);
-# - FX_MAP's are refused in every kind as Adobe's page lists them under the FX-Map, and READS_ZERO's as they were
-#   measured reading 0 in a node's function (check_system_variables)
+# - FX_MAP's are read only in an FX-Map's function, as Adobe's page lists them under the FX-Map. There they read what
+#   the fx_maps category measured (check_what_an_fx_maps_variables_read). A function graph is refused them, even one an
+#   FX-Map's function calls: none of the 954 function graphs of Designer 16.0.7's library reads one (a scan of
+#   2026-12-02, run outside the repository), so that case isn't measured. On the parameters server_tools/fx_maps.py's
+#   WARNED lists, a function doesn't give each copy and each node its own. The kind doesn't tell the parameter, so it
+#   isn't refused them: set_fx_map warns of a changed or new one reading one there;
+# - READS_ZERO's are refused in every kind, as they were measured reading 0 in a node's function
+#   (check_system_variables);
+# - the kind fxmap is refused nothing more: `$size`, `$sizelog2`, `$tiling`, `$time`, `$physicalsize` and
+#   `$pixelratio` read in a Quadrant's function at depth 1 what they read in a Pixel Processor's of the graph
+#   (check_what_the_other_variables_read_in_an_fx_map; REVIEW.md SRV-300)
 REFUSED: dict[str, dict[Kind | None, str]] = {
     '$pos': {
         'function': PIXELS % "a Value Processor's function, where it reads (0, 0)",
@@ -169,9 +193,7 @@ REFUSED: dict[str, dict[Kind | None, str]] = {
         "calls it: read it in the node's function, and give it to the function graph through an input"
     },
     **{
-        name: dict.fromkeys(
-            EVERY_KIND, "`%s` is an FX-Map's variable, which no function this tool builds can read" % name
-        )
+        name: {kind: (FX_MAP_GRAPH if kind is None else FX_MAP_ONLY) % name for kind in EVERY_KIND if kind != 'fxmap'}
         for name in FX_MAP
     },
     **{
@@ -242,8 +264,8 @@ def compile_expression(
     such as 'float2' or 'int'; an input value's id is its `#name`) and calling the package's function graphs
     `functions`, by identifier, every name and type checked. `defining` is the function graph whose expression this
     is: then `inputs` are its own, and a call reaching it again is refused. `images` says the function has input images
-    to sample: a Pixel or Value Processor's, or a function graph's, which samples its caller's. A parameter's function
-    has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is refused
+    to sample: a Pixel or Value Processor's, an FX-Map's, which samples the FX-Map node's, or a function graph's, which
+    samples its caller's. A parameter's function has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is refused
     where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or for None.
     Raises ExpressionError on the first mistake, naming its place."""
     return _Compiler(expression, inputs, functions or {}, defining, images, kind).compiled()
@@ -340,7 +362,8 @@ NONE_HERE = '`%s` is an input value, and a function graph has none: it reads its
 STATEMENT = (
     ' is not part of the grammar: a statement binds one name (`name = value`), and the last one gives the result'
 )
-ONLY_PROCESSORS = "only a Pixel or Value Processor's function has input images"  # a sample anywhere else
+# a sample anywhere else
+ONLY_PROCESSORS = "only a Pixel or Value Processor's function, or an FX-Map's (set_fx_map), has input images"
 INDEX = "an input image's index"
 INT_MAX = 2**31 - 1  # the largest index __constant__ holds (GUIDE.md, Sampling an image; REVIEW.md SRV-201)
 WHOLE = ': write a whole number, 0 for input, 1 for input:1...'

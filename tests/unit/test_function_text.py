@@ -7,7 +7,7 @@ import ctypes
 import json
 
 import pytest
-from test_function_compiler import CALLS, CONSTRUCTS, INPUTS, PACKAGE, SAMPLED, compiled, tree
+from test_function_compiler import CALLS, CONSTRUCTS, FX_MAP_GRAPH, INPUTS, PACKAGE, SAMPLED, compiled, tree
 
 from function_compiler import DEFINITIONS, Constant, Function, Kind, Node, Resource
 from function_text import FORMS, FunctionTextError, function_text, same_function
@@ -287,7 +287,7 @@ NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongl
         # get nodes
         (
             function(0, node('get_float1', 'float', '$depth')),
-            "node 0 (get_float1): `$depth` is an FX-Map's variable, which no function this tool builds can read",
+            'node 0 (get_float1): ' + FX_MAP_GRAPH % '$depth',
         ),
         (
             function(0, node('get_float1', 'float', '$nope')),
@@ -365,6 +365,12 @@ def test_a_variable_is_refused_where_the_function_reading_it_cant() -> None:
         "value: use it in a Pixel Processor's function"
     )
     assert function_text(f, {}, {}, 'perpixel', None) == '$pos'
+
+
+def test_an_fx_maps_variables_are_written_in_an_fx_maps_function() -> None:
+    # the kind lets the writer, and the compiler it checks the text with, read them
+    text = '$depth * $depthpow2 + $number + $pos.x'
+    assert written(text, {}, kind='fxmap') == text
 
 
 def test_a_name_an_expression_cant_write_is_refused() -> None:

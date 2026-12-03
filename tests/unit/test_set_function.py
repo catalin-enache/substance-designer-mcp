@@ -62,10 +62,15 @@ FORMAT = target('parameter', '$format', {'type': 'sbs::compositing::format', 'ge
 
 
 class Faked:
-    """The bridge answering the read with `answer`, and `_edit`'s calls kept (call, undo label), answered with what the
-    build helper prints."""
+    """The bridge answering the read with `answer`, and `_edit`'s calls kept (call, undo label), answered with `built`,
+    what the build helper prints."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        answer: str,
+        built: str = '7.perpixel: built 3 function nodes, its output a float4',
+    ) -> None:
         self.reads: list[str] = []
         self.edits: list[tuple[str, str]] = []
 
@@ -75,7 +80,7 @@ class Faked:
 
         def edit(call: str, label: str) -> str:
             self.edits.append((call, label))
-            return '7.perpixel: built 3 function nodes, its output a float4'
+            return built
 
         fake_bridge(monkeypatch, bridge)
         patch_server(monkeypatch, '_edit', edit)
@@ -128,9 +133,12 @@ def test_an_input_value_fed_another_type_is_refused_naming_both(monkeypatch: pyt
     )
 
 
-def test_a_parameter_refuses_an_input_value_with_nothing_connected(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a parameter's function reading a float one computed no value (GUIDE.md, Input values)
-    assert refused(monkeypatch, {**FLOAT, 'fed': {'#v': None}}, '#v') == (
+@pytest.mark.parametrize('kind', ['parameter', 'fxmap'])
+def test_a_parameter_refuses_an_input_value_with_nothing_connected(monkeypatch: pytest.MonkeyPatch, kind: Kind) -> None:
+    # a parameter's function reading a float one computed no value (GUIDE.md, Input values). set_function's node is
+    # never one inside an FX-Map: the fxmap row is set_fx_map's kind, kept as every Kind is spelled out (REVIEW.md
+    # TST-1188)
+    assert refused(monkeypatch, {**FLOAT, 'kind': kind, 'fed': {'#v': None}}, '#v') == (
         "7.#v has nothing connected: connect a value into it first (apply_edits' connect to input '#v'). Nothing was "
         'built.'
     )
@@ -415,8 +423,8 @@ def test_a_call_to_a_function_graph_reading_pos_is_refused_where_it_isnt_the_pix
 
 def test_a_parameters_function_samples_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert refused(monkeypatch, LEVELS, 'sample(0, $pos)') == (
-        "column 1: `sample(0, $pos)` samples an input image, and only a Pixel or Value Processor's function has input "
-        'images, or a function graph it calls. Nothing was built.'
+        "column 1: `sample(0, $pos)` samples an input image, and only a Pixel or Value Processor's function, or an "
+        "FX-Map's (set_fx_map), has input images, or a function graph it calls. Nothing was built."
     )
 
 
@@ -588,7 +596,7 @@ def image(pid: str, connections: int) -> mock.MagicMock:
     ids=['two connected', 'a gap', 'none', 'only input:1', "a parameter's"],
 )
 def test_the_target_reads_which_input_images_are_connected(
-    faked_helpers: types.ModuleType, kind: str, listed: list[tuple[str, int]], images: list[bool] | None
+    faked_helpers: types.ModuleType, kind: Kind, listed: list[tuple[str, int]], images: list[bool] | None
 ) -> None:
     h = faked_helpers
     node, prop = mock.MagicMock(), mock.MagicMock()
@@ -605,6 +613,44 @@ def test_the_target_reads_which_input_images_are_connected(
         _graph_inputs=lambda g: [],
     )
     assert h._target_of(FakeGraph('G', mock.MagicMock()), '7', prop.getId())[2]['images'] == images
+
+
+@pytest.mark.parametrize(
+    ('definition', 'parameter', 'kind'),
+    [
+        ('sbs::compositing::pixelprocessor', 'perpixel', 'perpixel'),
+        ('sbs::compositing::valueprocessor', 'function', 'function'),
+        ('sbs::compositing::pixelprocessor', '$outputsize', 'parameter'),
+        ('sbs::compositing::blend', 'opacitymult', 'parameter'),
+        # the FX-Map node itself, not a node inside it (REVIEW.md TST-1173)
+        ('sbs::compositing::fxmaps', '$outputsize', 'parameter'),
+        # an FX-Map's Quadrant, Switch and Iterate: what its variables read there (the fx_maps category)
+        ('sbs::fxmap::paramset', 'opacity', 'fxmap'),
+        ('sbs::fxmap::markov2', 'switch', 'fxmap'),
+        ('sbs::fxmap::addnode', 'numberadded', 'fxmap'),
+    ],
+)
+def test_a_functions_kind_is_told_by_its_node_and_parameter(
+    faked_helpers: types.ModuleType, definition: str, parameter: str, kind: Kind
+) -> None:
+    node = mock.MagicMock(**{'getDefinition.return_value.getId.return_value': definition})
+    prop = mock.MagicMock(**{'getId.return_value': parameter})
+    assert faked_helpers._function_kind(node, prop) == kind
+
+
+@pytest.mark.parametrize('kind', ['parameter', 'fxmap'])
+def test_a_parameter_of_a_type_no_function_gives_is_refused(faked_helpers: types.ModuleType, kind: Kind) -> None:
+    # the fxmap row is set_fx_map's kind, which set_function's node never has, kept as every Kind is spelled out
+    # (REVIEW.md TST-1188)
+    h = faked_helpers
+    node, prop = mock.MagicMock(), mock.MagicMock()
+    vars(h).update(
+        _function_parameter=lambda g, node_id, parameter: (node, prop, kind),
+        _typed=lambda p: {'type': 'SDTypeCurve', 'getter': None},
+    )
+    with pytest.raises(RuntimeError) as e:
+        h._target_of(FakeGraph('G', mock.MagicMock()), '7', 'curveluminance')
+    assert str(e.value) == 'parameters of type SDTypeCurve cannot take a function from this tool'
 
 
 @pytest.mark.parametrize(
@@ -892,6 +938,11 @@ def plain(annotation: object) -> object:
     return annotation
 
 
+def fields(typed: object, *left_out: str) -> dict[str, object]:
+    """A TypedDict's fields as values to compare (plain), but those `left_out`."""
+    return {k: plain(v) for k, v in typing.get_type_hints(typed).items() if k not in left_out}
+
+
 def test_the_build_reads_the_compilers_function_and_the_reads_target_as_they_are(helpers: types.ModuleType) -> None:
     # the helpers can't import the compiler's types or the server's, so they hold their own: the same fields, each of
     # the same type
@@ -1151,10 +1202,12 @@ def test_a_function_graph_whose_inputs_or_output_change_names_what_calls_it(
     ), said
 
 
-# what set_function says of an FX-Map's call, which it can't reach (REVIEW.md HLP-239)
+# what set_function says of an FX-Map's call, which set_fx_map reaches, building only a changed expression (REVIEW.md
+# HLP-239, SRV-315)
 FX_MAP_SAID = (
-    "paint's inputs or output changed, and G/9/3.opacity, in an FX-Map, calls it, which set_function can't reach: tell "
-    'the user to give each its function again in Designer.'
+    "paint's inputs or output changed, and G/9/3.opacity, in an FX-Map, calls it: a call reads 0 for an input it lost, "
+    "and gives the new output. Read each FX-Map with describe_graph, its node_id the id after the graph's, and give "
+    "set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
 )
 
 
@@ -1176,10 +1229,10 @@ FX_MAP_SAID = (
     ],
     ids=['and a node', 'alone'],
 )
-def test_a_call_from_an_fx_map_is_named_for_the_user_to_set_in_designer(
+def test_a_call_from_an_fx_map_is_named_to_set_again_with_set_fx_map(
     monkeypatch: pytest.MonkeyPatch, callers: list[str], said: list[str]
 ) -> None:
-    # set_function can't reach an FX-Map's inner node (REVIEW.md HLP-239)
+    # set_function can't reach an FX-Map's inner node, which set_fx_map does (REVIEW.md HLP-239, SRV-310)
     faked_resource(monkeypatch, resource_target({'paint': PAINT}, callers, ['G/9/3.opacity']))
     lines = server.set_function('float4(uv, 0, 1)', function='paint', inputs={'uv': 'float2'}).splitlines()
     assert lines[1:] == said
@@ -1202,8 +1255,8 @@ def test_a_function_graph_sampling_an_input_its_callers_lack_says_so(monkeypatch
     said = server.set_function('sample(1, uv)', function='paint', inputs={'uv': 'float2'})
     assert said.splitlines()[1:] == [
         "paint is called from G/7.perpixel, and G/7.input:1 %s (apply_edits' connect)." % UNTIL,
-        "G/9.opacity calls paint, which samples an input image, and only a Pixel or Value Processor's function has "
-        'input images: give G/9.opacity another function with set_function.',
+        "G/9.opacity calls paint, which samples an input image, and only a Pixel or Value Processor's function, or an "
+        "FX-Map's (set_fx_map), has input images: give G/9.opacity another function with set_function.",
     ]
     faked_resource(monkeypatch, resource_target({}, reaching=reaching))
     assert '\n' not in server.set_function('0.5', function='paint', inputs={'uv': 'float2'})  # sampling nothing
@@ -1238,8 +1291,7 @@ def test_a_function_graph_reading_pos_names_the_callers_where_it_isnt_the_pixels
 ) -> None:
     # a node's function calling it, directly or through others, reads $pos there as (0, 0) if it is a Value
     # Processor's, and not as the pixel's if it is a parameter's (REVIEW.md SRV-219): a Pixel Processor's is named for
-    # nothing, and an FX-Map's inner node isn't in `reaching`, as ROADMAP item 115 is to allow `$pos` in an FX-Map's
-    # parameters
+    # nothing, and an FX-Map's inner node isn't in `reaching`, as its function reads `$pos` too (_misread_by_callers)
     reaching: list[_Reach] = [
         {'where': 'G/7', 'parameter': 'perpixel', 'kind': 'perpixel', 'images': [True]},
         {'where': 'G/8', 'parameter': 'function', 'kind': 'function', 'images': []},

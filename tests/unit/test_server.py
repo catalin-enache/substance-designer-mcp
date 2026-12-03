@@ -146,6 +146,8 @@ HINTS: dict[str, Hints] = {
     'set_graph_size': (False, True, True, False),
     'remove_graph_input': (False, True, True, False),
     'set_function': (False, True, True, False),
+    # a list sent again sets a shared set's other node back (REVIEW.md SRV-323)
+    'set_fx_map': (False, True, False, False),
     'execute_designer_code': (False, True, False, True),
     'run_designer_script': (False, True, False, True),
     'save_package': (False, True, True, False),
