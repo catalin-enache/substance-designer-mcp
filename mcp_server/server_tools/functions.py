@@ -141,11 +141,11 @@ NOTHING = ' Nothing was built.'
 NODE_OR_FUNCTION = "Give node_id, for a node's function, or function, for a function graph of the package"
 NO_PARAMETER = "parameter is a node's: a function graph has none."
 
-# the results a Pixel Processor computes a value of: any other type computes black (GUIDE.md, Building a function graph)
+# the results a Pixel Processor computes a value of: any other type computes black (GUIDE.md, Processors: perpixel)
 PIXEL = ('float', 'float4')
 # the results a Value Processor's function takes
 VALUE = ('bool', *NUMBERS)
-# how a Pixel Processor shows its result, by colorswitch and the result's type (GUIDE.md, Building a function graph;
+# how a Pixel Processor shows its result, by colorswitch and the result's type (GUIDE.md, Processors: perpixel;
 # a colour image into a blend's opacity: Library node facts)
 SHOWN = {
     (True, 'float'): 'colorswitch is on: the output is a colour image, the float in R, G and B. '

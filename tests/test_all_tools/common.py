@@ -303,8 +303,8 @@ CLEAN = dedent("""\
 # - The Undo lands as Designer next processes events after the trigger, a few tens of ms later, and takes the step on
 #   top then, not the one checked: a step made in that window, by the same callback or a job starting 30 ms or more
 #   later, was the one undone, 8 of 8 (REVIEW.md TST-873). In the user's Designer, a step of theirs made then would be
-#   undone. The self-test presses Edit > Undo to test Ctrl+Z itself, outside undo_edits on purpose (GUIDE.md's Undo
-#   rule), and the user takes that window (2026-11-25: "not a problem for me").
+#   undone. The self-test presses Edit > Undo to test Ctrl+Z itself, outside undo_edits on purpose (the Undo rule
+#   of GUIDE.md), and the user takes that window (2026-11-25: "not a problem for me").
 # - The app in front as macOS says it is read by the self-test's client (REVIEW.md TST-650): nothing runs a process in
 #   Designer around the Undo (undo/edit_menu.py says what lsappinfo run there did).
 UNDO_REDO = dedent("""\
@@ -658,6 +658,41 @@ class Call(Protocol):
     # A Coroutine, which asyncio.create_task takes. It yields object: what it yields goes to the event loop, never read
     # here.
     def __call__(self, name: str, args: ToolArgs | None = None, /) -> Coroutine[object, None, CallToolResult]: ...
+
+
+def calls(s: ClientSession) -> Call:
+    """The tool calls over the session `s`, as ctx.c makes them over the run's."""
+    return lambda name, args=None: s.call_tool(name, args or {})
+
+
+GUIDE_END = '\n\n---\n'  # between the guide's text and what get_guide says after it
+
+
+def receipt_in(t: str) -> str:
+    """The receipt a text of get_guide ends with."""
+    found = re.search(r"get_guide\(receipt='([^']+)'\)\Z", t)
+    if found is None:
+        raise ValueError("get_guide's text ends with no receipt: %r" % t[-200:])
+    return found.group(1)
+
+
+def sections_in(t: str) -> list[str]:
+    """The sections of the scripting part, as get_guide('scripting') lists them."""
+    return re.findall(r'(?m)^- (.*)$', t.rsplit(GUIDE_END, 1)[-1])
+
+
+async def read_guide(c: Call, scripting: bool = True) -> list[str]:
+    """The guide read as an agent reads it, so that the tools run: the core and its receipt handed back. With
+    `scripting`, also every section of the scripting part and its receipt, without which the code tools refuse. The
+    texts read: the core, then the scripting part's list, then each section."""
+    texts = [text(await c('get_guide'))]
+    await c('get_guide', {'receipt': receipt_in(texts[0])})
+    if scripting:
+        texts.append(text(await c('get_guide', {'part': 'scripting'})))
+        for section in sections_in(texts[1]):
+            texts.append(text(await c('get_guide', {'part': 'scripting', 'section': section})))
+        await c('get_guide', {'receipt': receipt_in(texts[-1])})
+    return texts
 
 
 Ops = list[dict[str, Json]]  # apply_edits' ops, as the checks build them

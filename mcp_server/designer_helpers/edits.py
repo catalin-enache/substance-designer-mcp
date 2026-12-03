@@ -93,9 +93,9 @@ def _parameter(node: SDNode, node_id: str | None, pid: str) -> SDProperty:
 def _made_absolute(target: SDSBSCompNode | SDSBSCompGraph, prop: SDProperty) -> bool:
     """Makes a $ parameter of a node or the graph Absolute, every one but $randomseed alike. Measured for two: inherited,
     $format and $outputsize ignore a value (REVIEW.md HLP-24), and a function on $format is ignored, one on $outputsize
-    read as an offset (GUIDE.md, Building a function graph). $randomseed counts while inherited too (added to its
-    parent's seed), and only then follows the graph's seed and a .sbsar's control (REVIEW.md HLP-25, HLP-27). Returns
-    whether it made `prop` Absolute."""
+    read as an offset (GUIDE.md, Functions: A function on a `$` parameter). $randomseed counts while inherited too
+    (added to its parent's seed), and only then follows the graph's seed and a .sbsar's control (REVIEW.md HLP-25,
+    HLP-27). Returns whether it made `prop` Absolute."""
     from sd.api.sdproperty import SDPropertyInheritanceMethod
 
     if not _absolute_on_set(prop.getId()) or not hasattr(target, 'setPropertyInheritanceMethod'):
@@ -532,7 +532,8 @@ def _input_value(src: SDNode, from_node: str | None, out_id: str, dst: SDNode, t
     """Makes `dst`'s input value `name` (a `#`, a letter, then letters, digits or _, as set_function reads it) of the
     type of `src`'s output `out_id`, unless `dst` has it already. Returns what connect's line adds. Refuses an output
     that isn't a value, such as an image, and an input value of another type: Designer connects either, raising
-    nothing, and a function reading it computes a wrong value (GUIDE.md, Building a function graph)."""
+    nothing, and a function reading it computes a wrong value (GUIDE.md, Input values and function graphs: Input
+    values)."""
     if not re.fullmatch(r'#[A-Za-z][A-Za-z0-9_]*', name):
         raise RuntimeError(
             'input value %r: a # and a letter, then letters, digits or _, the name set_function reads it by' % name

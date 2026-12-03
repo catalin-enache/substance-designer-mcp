@@ -399,8 +399,8 @@ def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead 
 
 
 def _constant_read(n: SDNode, pkg: SDPackage) -> Shown:
-    """Node n's __constant__, its floats as Designer holds them in 32 bits (GUIDE.md, Building a function graph,
-    Reading one back); an instance's, which has none, the identifier of the function graph of `pkg` it calls, or the
+    """Node n's __constant__, its floats as Designer holds them in 32 bits (GUIDE.md, Functions: Reading one
+    back); an instance's, which has none, the identifier of the function graph of `pkg` it calls, or the
     URL of another package's, which names none of `pkg`'s; None for a node with neither."""
     if _definition_id(n) == _INSTANCE:
         ref = n.getReferencedResource()

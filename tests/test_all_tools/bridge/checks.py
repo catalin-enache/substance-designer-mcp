@@ -11,7 +11,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from textwrap import dedent
 from typing import cast
 
@@ -29,6 +29,8 @@ from test_all_tools.common import (
     Ctx,
     JsonSent,
     Reply,
+    ToolArgs,
+    calls,
     cancel_from_second_client,
     check,
     helpers_source,
@@ -36,7 +38,9 @@ from test_all_tools.common import (
     lan_address,
     raw_request,
     read_greeting,
+    receipt_in,
     sd_run,
+    sections_in,
     skip,
     text,
 )
@@ -327,51 +331,120 @@ async def check_the_resource_serves_the_guide(ctx: Ctx) -> None:
     """The resource designer://agents-guide serves mcp_server/GUIDE.md."""
     res = await ctx.s.read_resource('designer://agents-guide')
     guide = cast(TextResourceContents, res.contents[0]).text  # served as text
+    with open(os.path.join(common.BUNDLE, 'mcp_server', 'GUIDE.md'), encoding='utf-8') as f:
+        file = f.read()
     check(
         'mcp resource',
         'agents-guide serves the whole of GUIDE.md',
-        guide.startswith('# GUIDE.md') and '## sd API gotchas' in guide,
-        guide[:40],
+        guide == file,
+        '%d chars, the file %d' % (len(guide), len(file)),
     )
 
 
+# the words that tell the guide gate's refusals apart (server_tools/guide_reading.py): all of them say 'receipt'
+CORE_NOT_READ = 'the core of the Designer guide has not been read'
+CORE_NOT_CONFIRMED = 'you have not confirmed that you read the core'
+SCRIPTING_NOT_CONFIRMED = "you have not confirmed that you read the guide's scripting part"
+
+
 async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
-    """A tool refuses until get_guide() was called, and one running code until get_guide('scripting') was too, before
-    anything reaches Designer; cancel_designer_job never refuses. A session of its own: the run's has read both parts."""
+    """A tool refuses until the core of the guide is read and its receipt handed back, and one running code until every
+    section of the scripting part is too, before anything reaches Designer. None of the refusals made here holds either
+    receipt, and cancel_designer_job never refuses. A session of its own: the run's has confirmed both parts."""
     G_ = 'get_guide'
-    SETS_MARK = 'import builtins; builtins._mcp_gate_ran = 1'
+    SETS_MARK = {'code': 'import builtins; builtins._mcp_gate_ran = 1'}
     READS_MARK = "import builtins; print('ran', getattr(builtins, '_mcp_gate_ran', 0)); builtins._mcp_gate_ran = 0"
-    CORE, SCRIPTING = 'get_guide()', "get_guide('scripting')"
     async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
-        res = await s.call_tool('list_snapshots', {'graph': 'no_such_graph'})
-        check(G_, 'a tool refuses until the guide is read', bool(res.is_error) and CORE in text(res), text(res))
-        res = await s.call_tool('screenshot_designer', {'panel': 'graph'})
-        refused = bool(res.is_error) and CORE in text(res)
-        check(G_, 'an image tool refuses too', refused, 'image' if res.content[0].type == 'image' else text(res))
-        res = await s.call_tool('execute_designer_code', {'code': SETS_MARK})
-        says_both = CORE in text(res) and SCRIPTING in text(res)
-        check(G_, 'code refused with neither part read, naming both', bool(res.is_error) and says_both, text(res))
-        res = await s.call_tool('cancel_designer_job', {})
+        c = calls(s)
+        refusals: list[str] = []
+
+        async def refuses(name: str, tool: str, args: ToolArgs, *says: str, never: Sequence[str] = ()) -> None:
+            res = await c(tool, args)
+            t = text(res) if res.is_error else 'not refused: %s' % text(res)
+            refusals.append(t)
+            unsaid = not any(kept in t for kept in never)
+            check(G_, name, bool(res.is_error) and all(said in t for said in says) and unsaid, t)
+
+        await refuses(
+            'a tool refuses until the guide is read',
+            'list_snapshots',
+            {'graph': 'no_such_graph'},
+            CORE_NOT_READ,
+            'get_guide()',
+        )
+        await refuses('an image tool refuses too', 'screenshot_designer', {'panel': 'graph'}, CORE_NOT_READ)
+        listed = text(await c('get_guide', {'part': 'scripting'}))
+        sections = sections_in(listed)
+        quoted = [repr(section) for section in sections]
+        check(G_, 'the scripting part lists its sections', len(sections) > 1 and '\n## ' not in listed, listed[-150:])
+        await refuses(
+            'code refused with nothing read, naming the core and each section',
+            'execute_designer_code',
+            SETS_MARK,
+            CORE_NOT_READ,
+            *quoted,
+        )
+        res = await c('cancel_designer_job')
         check(G_, 'cancel_designer_job works with nothing read', not res.is_error, text(res))
-        await s.call_tool('get_guide', {})
-        res = await s.call_tool('designer_status', {})
-        check(G_, 'other tools work once the core is read', not res.is_error, text(res))
-        res = await s.call_tool('execute_designer_code', {'code': SETS_MARK})
+
+        core = receipt_in(text(await c('get_guide')))
+        await refuses('a tool refuses until the receipt is handed back', 'designer_status', {}, CORE_NOT_CONFIRMED)
+        await refuses('refuses a receipt it never gave', 'get_guide', {'receipt': 'core-0'}, 'core-0', 'get_guide()')
+        await refuses('a tool still refuses after it', 'designer_status', {}, CORE_NOT_CONFIRMED)
+        t = text(await c('get_guide', {'receipt': core}))
+        check(G_, 'the receipt handed back, asks to tell the user', 'Tell the user' in t, t)
+        res = await c('designer_status')
+        check(G_, 'other tools work once the core is confirmed', not res.is_error, text(res))
+
+        await refuses('refuses an unknown part', 'get_guide', {'part': 'nope'}, 'scripting')
+        await refuses(
+            'refuses a section without the scripting part',
+            'get_guide',
+            {'section': sections[0]},
+            "get_guide('scripting', section=%r)" % sections[0],
+        )
+        await refuses(
+            "refuses a section the guide doesn't have, giving the list",
+            'get_guide',
+            {'part': 'scripting', 'section': 'nope'},
+            *quoted,
+        )
+        both = {'part': 'scripting', 'section': sections[0], 'receipt': 'core-0'}
+        await refuses('refuses a receipt given with a section', 'get_guide', both, 'a call of its own')
+        await refuses('code refused, no section read yet', 'execute_designer_code', SETS_MARK, *quoted)
+        for section in sections[1:]:
+            t = text(await c('get_guide', {'part': 'scripting', 'section': section.upper()}))
         check(
             G_,
-            'code refused until the scripting part is read',
-            bool(res.is_error) and SCRIPTING in text(res),
-            text(res),
+            'a section ends with the one not read yet',
+            'Not read yet: %s' % quoted[0] in t.splitlines()[-1],
+            t[-150:],
         )
-        res = await s.call_tool('get_guide', {'part': 'nope'})
-        check(G_, 'refuses an unknown part', bool(res.is_error) and 'scripting' in text(res), text(res))
-        t = text(await s.call_tool('get_guide', {'part': 'scripting'}))
-        check(G_, 'the scripting part', t.startswith('# Scripting') and '## sd API gotchas' in t, t[:60])
-        check(G_, 'the scripting part asks to confirm', 'tell the user' in t.splitlines()[-1], t.splitlines()[-1])
-        t = text(await s.call_tool('execute_designer_code', {'code': READS_MARK}))
-        check(G_, 'code runs once it is read, and the refused code never ran', 'ran 0' in t, t)
-        t = text(await s.call_tool('execute_designer_code', {'code': 'raise ValueError("boom")'}))
+        await refuses(
+            'code refused with one section missing, naming it alone',
+            'execute_designer_code',
+            SETS_MARK,
+            quoted[0],
+            never=quoted[1:],
+        )
+        t = text(await c('get_guide', {'part': 'scripting', 'section': sections[0]}))
+        try:
+            scripting = receipt_in(t)
+        except ValueError as e:  # a section above wasn't served: the category's other checks still run
+            check(G_, 'the last section read ends with the receipt', False, str(e))
+            return
+        await c('get_guide', {'receipt': core})  # the core's opens nothing more
+        await refuses(
+            'code refused until its receipt is handed back', 'execute_designer_code', SETS_MARK, SCRIPTING_NOT_CONFIRMED
+        )
+        gave = [t for t in refusals if core in t or scripting in t]
+        check(G_, 'no refusal gives a receipt away', not gave, '%d refusals; %s' % (len(refusals), gave))
+        t = text(await c('get_guide', {'receipt': scripting}))
+        check(G_, "the scripting part's receipt handed back, asks to tell the user", 'Tell the user' in t, t)
+        t = text(await c('execute_designer_code', {'code': READS_MARK}))
+        check(G_, 'code runs once it is confirmed, and the refused code never ran', 'ran 0' in t, t)
+        t = text(await c('execute_designer_code', {'code': 'raise ValueError("boom")'}))
         check(G_, "a failing script's error reaches the agent", 'boom' in t, t)
 
 

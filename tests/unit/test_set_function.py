@@ -110,7 +110,8 @@ def test_the_expression_is_read_compiled_and_built_in_one_undo_step(monkeypatch:
 
 
 def test_the_nodes_input_values_are_read_by_their_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a Value Processor connected into the node's #v drives its parameter (GUIDE.md, Building a function graph)
+    # a Value Processor connected into the node's #v drives its parameter (GUIDE.md, Input values and function graphs:
+    # Input values)
     fake = faked(monkeypatch, FLOAT)
     server.set_function('#v * tint.x', '7', 'opacity')
     [(call, _)] = fake.edits
@@ -241,7 +242,7 @@ BLACK = 'which a Pixel Processor computes as black. It takes a float or a float4
 def test_a_pixel_processor_takes_a_float_or_a_float4(
     monkeypatch: pytest.MonkeyPatch, expression: str, refusal: str | None
 ) -> None:
-    # the other types compute black, raising nothing (GUIDE.md, Building a function graph)
+    # the other types compute black, raising nothing (GUIDE.md, Processors: perpixel)
     assert refused(monkeypatch, PIXEL, expression) == refusal
 
 
@@ -307,7 +308,7 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
 def test_a_parameter_takes_its_own_type(
     monkeypatch: pytest.MonkeyPatch, read: _Target, expression: str, refusal: str | None
 ) -> None:
-    # Designer would connect another type and compute a wrong value (GUIDE.md, Building a function graph)
+    # Designer would connect another type and compute a wrong value (GUIDE.md, Functions: Types)
     assert refused(monkeypatch, read, expression) == refusal
 
 
@@ -873,8 +874,8 @@ def absolute() -> object:
 def test_a_dollar_parameter_is_made_absolute_once_its_function_is_built(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], read: _Target, expression: str, said: str
 ) -> None:
-    # inherited, a function on $format is ignored, and one on $outputsize is an offset (GUIDE.md, Building a function
-    # graph; REVIEW.md HLP-225)
+    # inherited, a function on $format is ignored, and one on $outputsize is an offset (GUIDE.md, Functions: A function
+    # on a `$` parameter; REVIEW.md HLP-225)
     vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, read)
     helpers.prop.getId.return_value = read['parameter']
     order: list[str] = []

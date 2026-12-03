@@ -42,8 +42,8 @@ processes by name. To stop a run that hangs, call TaskStop with the task's ID (b
 - **The final check on Windows** runs as the suite does there (`tests/test_all_tools/__main__.py`'s docstring): one run
   in one Designer, the user's if it is open, else one the suite starts and leaves open. Run `pytest` at the same time,
   as a background command (the `live-check` skill, The suites). Don't quit that Designer: report it as left running.
-- **Call `get_guide()` before any Designer tool,** and follow its rules: never print the bridge token, never reload
-  the plugin while Designer runs.
+- **Call `get_guide()` before any Designer tool,** hand back its receipt, and follow its rules: never print the bridge
+  token, never reload the plugin while Designer runs.
 - **One agent drives a Designer at a time.** Use the port the brief gives. The session's Designer tools reach the
   Designer on the default port: use them only when the brief says that Designer is yours.
 - **A probe works in a package of its own,** with a graph name no other probe uses, unloaded at the end.

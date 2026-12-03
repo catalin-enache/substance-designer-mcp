@@ -266,7 +266,7 @@ async def check_what_a_pass_over_a_graphs_nodes_reads(ctx: Ctx) -> None:
 
 
 async def check_compute_takes_a_fixed_time(ctx: Ctx) -> None:
-    """graph.compute() takes at least about 0.9 s whatever the graph, with nothing changed too (GUIDE.md, sd API): why
+    """graph.compute() takes at least about 0.9 s whatever the graph, with nothing changed too (GUIDE.md, Images): why
     function_states reads many cells after one compute. Measured as a floor: above 0.5 s for each compute of a 3-node
     4x4 graph, recomputed unchanged, and of a larger one."""
     c = ctx.c

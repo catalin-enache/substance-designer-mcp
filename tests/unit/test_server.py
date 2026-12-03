@@ -928,15 +928,13 @@ NO_SUCH_KEY = 'xyzzy'
 
 @pytest.mark.parametrize('tool', sorted(HINTS))
 def test_an_argument_a_tool_doesnt_have_is_refused_before_designer(
-    monkeypatch: pytest.MonkeyPatch, sent: list[str], tool: str
+    monkeypatch: pytest.MonkeyPatch, unread: None, sent: list[str], tool: str
 ) -> None:
     """The arguments' validation used to drop a key no parameter has, so a misspelled option was never given and the
     call ran without it (ROADMAP item 132). The refusal names the tool's parameters, as its schema lists them. It
     comes before the guide gate, here unread, which keeps any gated tool from running if the refusal failed. The two
-    ungated tools stay harmless: get_guide returns the guide and sets this session's flags, which monkeypatch puts back,
-    and cancel_designer_job's request goes to the fake _control below."""
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
+    ungated tools stay harmless: get_guide returns the guide to this test's reader, and cancel_designer_job's request
+    goes to the fake _control below."""
 
     def control(cmd: str, wait: float, port: int | None = None) -> str:  # cancel_designer_job's, never gated
         sent.append(cmd)

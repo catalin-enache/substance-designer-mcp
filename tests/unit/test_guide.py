@@ -1,14 +1,15 @@
-"""The guide reaches every session: short instructions (MCP clients cut long ones; Claude Code at
-4,096 characters) that point to get_guide(), which returns the core of mcp_server/GUIDE.md; get_guide('scripting') the rest. AGENTS.md holds what
-contributors need; each file has its own size limit."""
+"""The guide reaches every session: short instructions (MCP clients cut long ones; Claude Code at 4,096 characters) that
+point to get_guide(), which returns the core of mcp_server/GUIDE.md, and the sections of its scripting part one by one.
+The tools refuse until the agent hands back the receipt of the part they need. AGENTS.md holds what contributors need;
+each file has its own size limit."""
 
-import asyncio
 import functools
-import json
 import os
 import posixpath
 import re
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import pytest
 from doc_pointers import AFTER_FILE, TO_PART, dangling_pointers, labels
@@ -30,14 +31,15 @@ from docs_text import (
     without_code,
 )
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult
 from test_server import CLAUDE_CODE_LIMIT, _described, _tools
 
+import server_tools
 from conftest import ROOT, fake_bridge, patch_server, server
 from server_tools import scripting
 
 AGENTS_MD_BUDGET = 15_000  # bytes (test_agents_md_stays_within_its_budget)
 GUIDE_CORE_BUDGET = 14_000  # characters (test_the_core_of_the_guide_stays_within_its_budget)
+GUIDE_SECTION_BUDGET = 15_000  # characters (test_each_section_of_the_guide_stays_within_its_budget)
 # the sections of each file, by the audience that reads it
 GUIDE_SECTIONS = (
     "## Rules that protect the user's work",
@@ -46,14 +48,26 @@ GUIDE_SECTIONS = (
     '## First sd pitfalls',
     '## Library node facts (Designer 16)',
 )
-SCRIPTING_SECTIONS = ('## sd API gotchas', '## Designer UI (Qt)', '## Example')
+SCRIPTING_SECTIONS = (
+    '## Nodes and graphs',
+    '## Packages and files',
+    '## Values',
+    '## Images',
+    '## Functions',
+    '## Processors',
+    '## Input values and function graphs',
+    '## FX-Maps',
+    '## Designer UI (Qt)',
+    '## Example',
+)
 AGENTS_SECTIONS = (
     '## Working on this project',
     '### Running the tests',
     '### Delegating to subagents',
     '### Deploying and diagnosing',
 )
-# what the guide holds, as a link to it names it: its sections and the bold paragraphs other files point to
+# what the guide holds, as a link to it names it: its sections, one it had until 2026-12-03 (sd API) included, and the
+# bold paragraphs other files point to
 MOVED = (
     r'Rules|rules|Which tool|Undo|Environment facts|sd API|Designer UI|Library node|Example'
     r'|Portals|Output nodes|Graph size|Screenshots|Quitting'
@@ -74,6 +88,47 @@ def _parts() -> tuple[str, str]:
     return parts[0].rstrip('\n') + '\n', parts[1]
 
 
+def _scripting_sections() -> dict[str, str]:
+    """The sections of the guide's scripting part, as GUIDE.md's headings name them, each with its text."""
+    texts: list[str] = re.split(r'(?m)^(?=## )', _parts()[1])[1:]
+    return {text.split('\n', 1)[0].removeprefix('## '): text for text in texts}
+
+
+def _receipt(text: str) -> str:
+    """The receipt a text of get_guide ends with: the last thing in it, so a client that cuts it never shows the receipt
+    without the rest."""
+    found = re.search(r"get_guide\(receipt='([^']+)'\)\Z", text)
+    assert found, text[-300:]
+    return found.group(1)
+
+
+def _read_the_core() -> str:
+    """The core read as an agent reads it, not confirmed: its receipt."""
+    return _receipt(server.get_guide())
+
+
+def _read_every_section() -> str:
+    """Every section of the scripting part read, not confirmed: the receipt."""
+    return _receipt([server.get_guide('scripting', section=name) for name in _scripting_sections()][-1])
+
+
+def _refusal(call: Callable[[], object]) -> str:
+    """What a call is refused with."""
+    with pytest.raises(ToolError) as refused:
+        call()
+    return str(refused.value)
+
+
+def _quoted(names: Iterable[str]) -> str:
+    """Names as get_guide and the gate list them."""
+    return ', '.join(map(repr, names))
+
+
+def _refused_code() -> str:
+    """What a tool that runs raw code is refused with."""
+    return _refusal(lambda: server.execute_designer_code('print(1)'))
+
+
 def test_instructions_fit_and_ask_for_the_guide_on_first_use() -> None:
     text = server.INSTRUCTIONS
     assert len(text) < CLAUDE_CODE_LIMIT
@@ -82,41 +137,175 @@ def test_instructions_fit_and_ask_for_the_guide_on_first_use() -> None:
         'Do not call get_guide() or any other tool from this server unless the user asks for work in Designer' in text
     )
     assert 'Right before your first Designer tool call in this session, call get_guide()' in text
+    assert "get_guide(receipt='<the receipt>'): the other tools refuse until you have" in text
     assert 'tell the user' in text
     assert 'AGENTS.md' not in text, 'the guide is GUIDE.md now'
-    assert "get_guide('scripting')" in text
+    assert "get_guide('scripting') lists its sections. Read every one" in text
     assert 'tell the user in one line that you have read the scripting part' in text
 
 
-def test_get_guide_returns_the_core_of_the_guide_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
+def test_get_guide_returns_the_core_of_the_guide_file_ending_with_its_receipt(unread: None) -> None:
     core, _ = _parts()
     text = server.get_guide()
-    assert text.startswith(core) and server._session['guide_read']
+    assert text.startswith(core)
     assert 'End of the core of the Designer guide (%d characters, complete)' % len(core) in text
-    assert 'tell the user' in text.splitlines()[-1]
-    assert not server._session['scripting_read'], 'the core says nothing of the scripting part'
+    assert _receipt(text) and 'tell the user' not in text.splitlines()[-1].lower(), (
+        'that comes with the receipt handed back'
+    )
     assert not headings(text) & set(SCRIPTING_SECTIONS)
 
 
-def test_the_scripting_part_is_served_on_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    _, scripting = _parts()
+def test_the_scripting_part_alone_gives_its_introduction_and_lists_its_sections(unread: None) -> None:
+    introduction = _parts()[1].split('\n## ', 1)[0].rstrip('\n')
     text = server.get_guide('scripting')
-    assert text.startswith(scripting) and server._session['scripting_read']
-    assert 'End of the scripting part of the Designer guide (%d characters, complete)' % len(scripting) in text
-    assert 'tell the user in one line that you have read the scripting part' in text.splitlines()[-1]
-    assert not server._session['guide_read'], 'the rules are in the core'
+    assert text.startswith(introduction + '\n\n---\n')
+    listed = text.removeprefix(introduction)
+    assert re.findall(r'(?m)^- (.*)$', listed) == list(_scripting_sections())
+    assert "get_guide('scripting', section='<name>')" in listed and 'receipt=' not in text
+    assert not headings(text), "no section's text"
 
 
-def test_an_unknown_part_is_refused_and_counts_as_nothing_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
+def test_the_sections_served_are_the_scripting_part_whole(unread: None) -> None:
+    # none is lost or cut, whatever the headings: two of one name, or one in a code block, would lose text
+    served = {name: server.get_guide('scripting', section=name) for name in _scripting_sections()}
+    assert ['## ' + name for name in served] == re.findall(r'(?m)^## .*$', without_code(_parts()[1]))
+    introduction = server.get_guide('scripting')
+    texts = [text.rsplit('\n\n---\n', 1)[0] for text in (introduction, *served.values())]
+    assert '\n\n'.join(texts) == _parts()[1].rstrip('\n')
+
+
+def test_a_section_is_served_by_its_heading_whatever_the_capitals(unread: None) -> None:
+    for name, body in _scripting_sections().items():
+        for asked in (name, name.lower(), name.upper()):
+            text = server.get_guide('scripting', section=asked)
+            assert text.startswith(body.rstrip('\n')), asked
+            assert 'End of the section %r (%d characters, complete)' % (name, len(body.rstrip('\n'))) in text
+            assert 'tell the user' not in text.splitlines()[-1].lower(), 'once for the part, not for each section'
+
+
+def test_a_section_ends_with_those_not_read_yet_and_the_last_one_with_the_receipt(unread: None) -> None:
+    names = list(_scripting_sections())
+    assert len(names) > 2
+    left = names[:]
+    # from the last to the first, each read twice
+    for name in names[::-1]:
+        left.remove(name)
+        for _ in range(2):
+            text = server.get_guide('scripting', section=name)
+            if left:
+                end = text.splitlines()[-1]
+                assert 'Not read yet: %s.' % _quoted(left) in end and 'receipt=' not in text
+            else:
+                assert _receipt(text)
+
+
+def test_a_section_read_again_says_what_the_session_was_given_not_what_its_reader_has(unread: None) -> None:
+    # REVIEW.md SRV-326: a subagent shares the session's reader, and a compaction may cut the sections out of the context
+    receipt = _read_every_section()
+    for _ in range(2):  # the part's receipt not handed back yet, then handed back
+        text = server.get_guide('scripting', section=next(iter(_scripting_sections())))
+        assert text.endswith(
+            'Every section has been given in this session. Raw code runs once you have read them all and handed back '
+            "this receipt: get_guide(receipt='%s')" % receipt
+        )
+        server.get_guide(receipt=receipt)
+
+
+def test_an_unknown_part_is_refused_and_counts_as_nothing_read(unread: None) -> None:
     with pytest.raises(ToolError, match="'core' or 'scripting'"):
         server.get_guide('nope')
-    assert not server._session['guide_read'] and not server._session['scripting_read']
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_READ
+
+
+def test_a_section_the_guide_doesnt_have_is_refused_with_the_list(unread: None) -> None:
+    refused = _refusal(lambda: server.get_guide('scripting', section='no such section'))
+    names = _quoted(_scripting_sections())
+    assert refused == (
+        "the scripting part has no section 'no such section': call get_guide('scripting', section='<name>') with one of "
+        + names
+    )
+    assert names in _refused_code(), 'nothing counts as read'
+
+
+def test_a_section_without_the_scripting_part_is_refused_saying_the_call(unread: None) -> None:
+    name = next(iter(_scripting_sections()))
+    refused = _refusal(lambda: server.get_guide(section=name))
+    assert "call get_guide('scripting', section=%r)" % name in refused
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_READ, 'the core counts as not read'
+    assert repr(name) in _refused_code(), 'nor the section'
+
+
+def test_a_receipt_given_with_a_section_is_refused_and_does_neither(unread: None) -> None:
+    receipt = _read_the_core()
+    name = next(iter(_scripting_sections()))
+    refused = _refusal(lambda: server.get_guide('scripting', section=name, receipt=receipt))
+    assert "get_guide(receipt='<the receipt>')" in refused and 'a call of its own' in refused
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_CONFIRMED
+    assert repr(name) in _refused_code()
+
+
+def test_an_empty_section_or_receipt_is_not_given(unread: None) -> None:
+    # a client filling optional fields with empty values (REVIEW.md SRV-147)
+    assert server.get_guide('core', section='', receipt='') == server.get_guide()
+    assert server.get_guide('scripting', section='', receipt='') == server.get_guide('scripting')
+
+
+@pytest.mark.parametrize('receipt', ['nope', 'core', 'scripting', '<the receipt>'])
+def test_a_wrong_receipt_confirms_nothing(unread: None, receipt: str) -> None:
+    _read_the_core()
+    _read_every_section()
+    refused = _refusal(lambda: server.get_guide(receipt=receipt))
+    assert repr(receipt) in refused and 'get_guide()' in refused and "get_guide('scripting')" in refused
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_CONFIRMED
+    assert _refused_code() == '%s %s' % (server.CORE_NOT_CONFIRMED, server.SCRIPTING_NOT_CONFIRMED)
+
+
+def test_the_receipts_are_new_for_each_reader_and_the_same_for_each_read(
+    monkeypatch: pytest.MonkeyPatch, unread: None
+) -> None:
+    core, scripting = _read_the_core(), _read_every_section()
+    assert core != scripting
+    for receipt in (core, scripting):
+        server.get_guide(receipt=receipt)
+    # read again with the gate open, as after a compaction
+    assert (_read_the_core(), _read_every_section()) == (core, scripting)
+    assert server.get_guide(receipt=core) and server.get_guide(receipt=scripting)
+    patch_server(monkeypatch, '_READER', server.Reader())  # another server process
+    assert not {core, scripting} & {_read_the_core(), _read_every_section()}
+    for receipt in (core, scripting):
+        assert repr(receipt) in _refusal(functools.partial(server.get_guide, receipt=receipt))
+
+
+def test_the_cores_receipt_opens_every_tool_but_the_two_that_run_raw_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None
+) -> None:
+    patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path))
+    _read_every_section()
+    answer = server.get_guide(receipt=_read_the_core())
+    assert 'Tell the user in one line that you have read the Designer guide' in answer
+    assert 'execute_designer_code and run_designer_script' in answer
+    # the sections may be read already, only their receipt not handed back (REVIEW.md SRV-325), and an agent that runs no
+    # code of its own needs neither (REVIEW.md SRV-327)
+    assert (
+        'before writing code for them, hand back its receipt if you have read it, else read it: '
+        "get_guide('scripting')." in answer
+    )
+    assert server.list_snapshots() == 'No snapshots.'
+    assert _refused_code() == server.SCRIPTING_NOT_CONFIRMED
+
+
+def test_the_scripting_receipt_opens_no_tool_without_the_cores(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None
+) -> None:
+    patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path))
+    fake_bridge(monkeypatch, lambda code: 'printed')
+    answer = server.get_guide(receipt=_read_every_section())
+    assert 'Tell the user in one line that you have read the scripting part' in answer
+    assert 'hand back its receipt if you have read it, else read it: get_guide().' in answer
+    assert _refusal(server.list_snapshots) == _refused_code() == server.CORE_NOT_READ
+    assert 'Every tool now runs.' in server.get_guide(receipt=_read_the_core())
+    assert server.list_snapshots() == 'No snapshots.'
+    assert server.execute_designer_code('print(1)') == 'printed'
 
 
 def test_the_pitfalls_everyone_hits_are_in_the_core() -> None:
@@ -126,50 +315,59 @@ def test_the_pitfalls_everyone_hits_are_in_the_core() -> None:
 
 
 def test_the_core_says_what_a_blend_of_a_grey_image_and_a_colour_one_gives() -> None:
-    # ROADMAP item 127: a grey source over a colour destination gave the destination, black, with no error. The cases
-    # measured, with their check, stay in the scripting part, which the core points to
-    core, scripting = _parts()
-    facts = flat(section(core, '## Library node facts (Designer 16)'))
+    # ROADMAP item 127: a grey source over a colour destination gave the destination, black, with no error
+    facts = flat(section(_parts()[0], '## Library node facts (Designer 16)'))
     assert "gives its `destination`'s type" in facts
     assert 'a `source` of the other type blends as a zero of that type' in facts
-    assert 'the scripting part, A blend of a grey image and a colour one' in facts
-    assert '**A blend of a grey image and a colour one** ("designer facts"' in flat(scripting)
+
+
+@pytest.mark.parametrize('label', ["A blend's opacity", 'A blend of a grey image and a colour one'])
+def test_the_core_names_the_section_holding_the_cases_measured_of_a_blend(label: str) -> None:
+    # the cases, with their check, stay in the scripting part. An agent that only uses the tools can read that section
+    # alone, by the call the core gives
+    core, scripting = _parts()
+    facts = flat(section(core, '## Library node facts (Designer 16)'))
+    assert "The cases measured: %s, in `get_guide('scripting', section='Images')`." % label in facts
+    assert '**%s** ("designer facts"' % label in flat(section(scripting, '## Images'))
+
+
+def test_every_section_a_doc_names_is_one_the_guide_has() -> None:
+    # a doc names a section by the call that reads it ("section='Images'"), where its capitals are ignored. The sections
+    # of the scripting part name each other in words ("the section Functions")
+    sections = tuple(_scripting_sections())
+    asked = [(doc, name) for doc, text in repo_docs() for name in re.findall(r"section='(\w[^']*)'", flat(text))]
+    assert 'mcp_server/GUIDE.md' in dict(asked)
+    assert not [(doc, name) for doc, name in asked if name.casefold() not in map(str.casefold, sections)]
+    in_words: list[str] = re.findall(r'\bthe section ([A-Z].{,60})', flat(_parts()[1]))
+    assert in_words and not [words for words in in_words if not words.startswith(sections)]
 
 
 # open whatever was read: stopping a runaway script must never wait for a guide
 OPEN_TOOLS = {'get_guide', 'cancel_designer_job'}
 
 
-def test_every_tool_is_refused_until_the_guide_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    # the gate comes first, so no arguments are needed; every tool the server registers, image tools included
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', True)
+@pytest.mark.parametrize('read', [False, True], ids=['nothing read', 'read, its receipt not handed back'])
+def test_every_tool_is_refused_until_the_core_is_confirmed(unread: None, read: bool) -> None:
+    # the gate comes first, so no arguments are needed; every tool the server registers, image tools included. Reading
+    # isn't enough: an agent sends get_guide() and a gated call in one message, written before it has the text
+    server.get_guide(receipt=_read_every_section())
+    if read:
+        _read_the_core()
     names = set(_tools()[1]) - OPEN_TOOLS
     assert len(names) > 30
     for name in sorted(names):
-        with pytest.raises(ToolError) as refused:
-            getattr(server, name)()
-        assert str(refused.value) == server.GUIDE_NOT_READ, name
+        refused = _refusal(getattr(server, name))
+        assert refused == (server.CORE_NOT_CONFIRMED if read else server.CORE_NOT_READ), name
 
 
-def test_a_tool_works_once_the_guide_is_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path))
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    server.get_guide()
-    assert server.list_snapshots() == 'No snapshots.', 'only the code tools ask for the scripting part'
-
-
-def test_cancelling_a_job_never_waits_for_the_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cancelling_a_job_never_waits_for_the_guide(monkeypatch: pytest.MonkeyPatch, unread: None) -> None:
     patch_server(monkeypatch, '_control', lambda *a, **k: 'cancelled')
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
     assert server.cancel_designer_job() == 'cancelled'
 
 
 @pytest.mark.parametrize('tool', ['execute_designer_code', 'run_designer_script'])
-def test_code_is_refused_before_it_runs_until_the_scripting_part_is_read(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str
+def test_code_is_refused_before_it_runs_until_every_section_is_read_and_confirmed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None, tool: str
 ) -> None:
     sent: list[str] = []
 
@@ -188,39 +386,86 @@ def test_code_is_refused_before_it_runs_until_the_scripting_part_is_read(
             else scripting.run_designer_script(str(script))
         )
 
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError) as refused:
-        run()
-    assert str(refused.value) == server.SCRIPTING_NOT_READ and not sent
-    server.get_guide('scripting')
+    server.get_guide(receipt=_read_the_core())
+    server.get_guide('scripting')  # the introduction and the list: no section counts as read
+    left = list(_scripting_sections())
+    text = ''
+    while left:
+        assert _refusal(run) == server.SECTIONS_NOT_READ % _quoted(left)
+        text = server.get_guide('scripting', section=left.pop(0))
+    assert _refusal(run) == server.SCRIPTING_NOT_CONFIRMED and not sent
+    # the usual order, the core confirmed first (REVIEW.md TST-1190)
+    assert 'Every tool now runs.' in server.get_guide(receipt=_receipt(text))
     assert run() == 'printed' and sent
 
 
-def test_one_refusal_names_both_parts_when_neither_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_refusal_says_all_that_is_missing_of_both_parts(unread: None) -> None:
     # one round trip, not one per part
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError) as refused:
-        server.execute_designer_code('print(1)')
-    assert server.GUIDE_NOT_READ in str(refused.value) and server.SCRIPTING_NOT_READ in str(refused.value)
+    unread_sections = server.SECTIONS_NOT_READ % _quoted(_scripting_sections())
+    assert _refused_code() == '%s %s' % (server.CORE_NOT_READ, unread_sections)
+
+
+@pytest.mark.parametrize(
+    ('missing', 'call'),
+    [
+        (server.CORE_NOT_READ, 'get_guide()'),
+        (server.CORE_NOT_CONFIRMED, "get_guide(receipt='<the receipt>')"),
+        (server.SECTIONS_NOT_READ, "get_guide('scripting', section='<name>')"),
+        (server.SCRIPTING_NOT_CONFIRMED, "get_guide(receipt='<the receipt>')"),
+    ],
+)
+def test_each_refusal_says_the_call_to_make(missing: str, call: str) -> None:
+    assert call in missing
+
+
+def test_no_refusal_holds_a_receipt(unread: None) -> None:
+    # it would open the gate to an agent that never had the text
+    def refusals() -> list[str]:
+        return [
+            _refusal(server.list_snapshots),
+            _refused_code(),
+            _refusal(lambda: server.get_guide('nope')),
+            _refusal(lambda: server.get_guide(section='x')),
+            _refusal(lambda: server.get_guide('scripting', section='x')),
+            _refusal(lambda: server.get_guide('scripting', section='x', receipt='y')),
+            _refusal(lambda: server.get_guide(receipt='y')),
+        ]
+
+    said = refusals()
+    receipts = {_read_the_core()}
+    said += refusals()
+    receipts.add(_read_every_section())
+    said += refusals()
+    assert len(receipts) == 2
+    assert not [text for text in said for receipt in receipts if receipt in text]
+
+
+def test_the_servers_code_names_no_section_of_the_scripting_part() -> None:
+    # the headings of GUIDE.md are the only list of them. Quoted, as a list in code or a call in a message gives a name:
+    # a section may be named by a plain word
+    written = [cast(str, module.__file__) for module in (server_tools.guide, server_tools.guide_reading)]
+    texts = [Path(path).read_text(encoding='utf-8') for path in written] + [server.INSTRUCTIONS]
+    assert not [
+        name for name in _scripting_sections() for text in texts if re.search('[\'"]%s[\'"]' % re.escape(name), text)
+    ]
 
 
 def test_the_resource_serves_the_guide_file() -> None:
     assert server.agents_guide() == guide_md()
 
 
-def test_guide_fits_in_one_tool_result() -> None:
-    # Past 50,000 characters, Claude Code saves a tool's result to a file and gives the agent its path instead of the
-    # text (its docs, https://code.claude.com/docs/en/mcp.md, "MCP output limits and warnings"). Agents are told to read
-    # the whole scripting part before writing code, so whoever grows it past the bound trims it, or moves detail out of
-    # it. The bound measures the SDK's structured content, {"result": ...} in JSON, longer than its text block, as JSON
-    # escapes each newline. On 2026-11-30, get_guide('scripting') reached an agent in Claude Code inline, as that JSON
-    # alone, about 47,900 characters, with no text block and no file path. Both together, about 95,000, would have gone
-    # to a file, so Claude Code counts the copy it delivers. ensure_ascii=False counts it as JavaScript's JSON.stringify
-    # does, which Claude Code runs on
-    result = asyncio.run(server.server.call_tool('get_guide', {'part': 'scripting'}))
-    assert isinstance(result, CallToolResult) and result.structured_content
-    assert len(json.dumps(result.structured_content, ensure_ascii=False)) < 50000
+def test_each_section_of_the_guide_stays_within_its_budget(unread: None) -> None:
+    # agents are told to read every section before writing code, each in a call of its own, and a client may not give a
+    # long result whole. Past 50,000 characters, Claude Code saves it to a file and gives the agent the file's path (its
+    # docs, https://code.claude.com/docs/en/mcp.md, "MCP output limits and warnings"). On 2026-12-03, after ROADMAP item
+    # 134's split by topic, the largest section was Functions, 10,362 characters
+    for name in (None, *_scripting_sections()):
+        size = len(server.get_guide('scripting', section=name))
+        assert size <= GUIDE_SECTION_BUDGET, (
+            '%s of the scripting part of GUIDE.md is %d characters as get_guide returns it, over its budget of %d: '
+            'split it by subtopic, each with a heading of its own'
+            % ('The introduction' if name is None else 'The section %r' % name, size, GUIDE_SECTION_BUDGET)
+        )
 
 
 def test_the_core_of_the_guide_stays_within_its_budget() -> None:
@@ -592,6 +837,12 @@ def test_no_link_points_to_agents_md_for_what_moved_to_a_rule() -> None:
         ('DECISIONS.md', '(%s, the 3D screenshot entry)', False),
         ('DECISIONS.md', '(%s, Projects rules)', True),
         ('DECISIONS.md', '%s, "No job starts sooner than 20 ms"', True),
+        # a section of the guide, alone or with a part of it, and a part's bold label alone (REVIEW.md TST-1194)
+        ('mcp_server/GUIDE.md', '(%s, Images)', False),
+        ('mcp_server/GUIDE.md', '(%s, Functions: Types)', False),
+        ('mcp_server/GUIDE.md', '(%s, Function nodes: Types)', True),
+        ('mcp_server/GUIDE.md', '(%s, Functions: Kinds)', True),
+        ('mcp_server/GUIDE.md', '(%s, Sampling an image)', False),
     ],
 )
 def test_the_pointer_finder_finds_a_name_its_file_lacks(file: str, sentence: str, dangles: bool) -> None:
@@ -599,17 +850,26 @@ def test_the_pointer_finder_finds_a_name_its_file_lacks(file: str, sentence: str
     # stale forms, it finds those naming a section AGENTS.md no longer has. Those naming a section AGENTS.md still has,
     # with the content moved out, are MOVED_OUT's, as are those naming no section and those naming the part in prose,
     # as far as MOVED_OUT's comment says
-    found = dangling_pointers(sentence.replace('%s', file), file, labels(read(file)))
+    name = Path(file).name
+    found = dangling_pointers(sentence.replace('%s', name), name, labels(read(file)))
     assert bool(found) == dangles, found
 
 
-@pytest.mark.parametrize('file', ['AGENTS.md', 'DECISIONS.md'])
+def test_a_bold_label_is_never_paired_from_the_stars_of_inline_code() -> None:
+    # REVIEW.md TST-1198: a `**` in code paired with the next label's, and every label after it was read wrong
+    assert labels('- `2 ** x` is a power\n- **Types:** an `add`\n- **Swizzles:** an int') == {'Types', 'Swizzles'}
+
+
+@pytest.mark.parametrize('file', ['AGENTS.md', 'DECISIONS.md', 'mcp_server/GUIDE.md'])
 def test_every_pointer_names_a_section_its_file_has(file: str) -> None:
-    # a pointer names the section by a heading or a bold label of the file (`doc_pointers.py`). Pointers into the
-    # skills, the rules, README.md and GUIDE.md aren't read: they name a step or a point of a list as well
+    # a pointer names the section by a heading or a bold label of the file (`doc_pointers.py`), so a heading renamed
+    # fails here until its pointers follow (ROADMAP item 134; REVIEW.md TST-1194). Pointers into the skills, the rules
+    # and README.md aren't read: they name a step or a point of a list as well
     known = labels(read(file))
     dangling = [
-        '%s: %s' % (name, found) for name, text in repo_texts() for found in dangling_pointers(text, file, known)
+        '%s: %s' % (name, found)
+        for name, text in repo_texts()
+        for found in dangling_pointers(text, Path(file).name, known)
     ]
     assert not dangling, dangling
 
@@ -842,7 +1102,7 @@ def test_the_default_of_grayscale_conversion_advanced_is_given_once() -> None:
     _, tools = _tools()
     said = flat(tools['analyze_reference'])
     assert '(not Grayscale Conversion Advanced)' in said and 'Desaturation' not in said
-    assert 'Its default is Desaturation.' in flat(section(_parts()[1], '## sd API gotchas'))
+    assert 'Its default is Desaturation.' in flat(section(_parts()[1], '## Images'))
 
 
 def test_designer_status_says_the_library_packages_the_tools_loaded_are_listed() -> None:
@@ -967,9 +1227,9 @@ def test_no_part_of_the_guide_describes_triggering_undo_another_way() -> None:
 def test_the_scripting_part_says_where_library_graphs_are_and_how_loaded_ones_count() -> None:
     # REVIEW.md TST-828: some of Designer's library packages are in subfolders of `packages`, and a loaded one is among
     # the user packages, as the API has no flag for it (`_is_library_package`, designer_helpers/core.py)
-    gotchas = flat(section(_parts()[1], '## sd API gotchas'))
-    assert '`app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its subfolders' in gotchas
-    assert 'A loaded library package is among `getUserPackages()` too' in gotchas
+    facts = flat(section(_parts()[1], '## Nodes and graphs'))
+    assert '`app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its subfolders' in facts
+    assert 'A loaded library package is among `getUserPackages()` too' in facts
 
 
 def test_the_core_names_the_seed_and_the_values_of_matching_tile_masks() -> None:
@@ -988,7 +1248,8 @@ def test_the_file_level_pattern_comes_with_the_inheritance_numbers() -> None:
     assert 'RelativeToInput 0' in scripting and 'A .sbs `<relativeTo>`: 0 absolute' in scripting
     assert 'RelativeToInput 0' not in core
     # REVIEW.md TST-215: with the pattern, not among the Qt notes
-    assert 'RelativeToInput 0' in section(_parts()[1], '## sd API gotchas')
+    files = section(_parts()[1], '## Packages and files')
+    assert 'RelativeToInput 0' in files and '**file-level edit pattern**' in files
     # REVIEW.md TST-222: an instance with no input isn't relative to input by default
     assert 'relative to input on a blur, relative to parent on an instance with no input' in scripting
 
@@ -1018,7 +1279,10 @@ def test_the_texts_say_which_part_of_the_guide_a_call_returns() -> None:
     assert 'every tool but cancel_designer_job' in flat(server.get_guide.__doc__ or '')
     assert 'until then those two refuse' in flat(guide_md())
     assert "`get_guide('scripting')`" in agents_md()[:600]
+    # REVIEW.md TST-1193
+    assert 'the tools refuse until you hand back the receipt each part gives' in flat(agents_md())[:700]
     readme = flat(read('README.md'))
+    assert 'The core ends with a receipt, and so does the last section read of the other part.' in readme
     assert 'the server sends it to the agent automatically' not in readme
     assert 'the server serves the guide to the agent' in readme
 
@@ -1166,72 +1430,70 @@ def test_no_doc_says_every_measured_fact_is_in_the_guide() -> None:
 def test_the_docs_rule_says_which_part_of_the_guide_a_fact_goes_in() -> None:
     # REVIEW.md TST-220: facts in the wrong part are how TST-203 and TST-205 came about
     assert (
-        'the core if an agent using only the tools needs it or every script hits it on the first try, otherwise under `# Scripting`'
-        in flat(rule('docs.md'))
+        'the core if an agent using only the tools needs it or every script hits it on the first try, otherwise under '
+        '`# Scripting`, in the section of its topic, or in a new `##` section when none fits' in flat(rule('docs.md'))
     )
 
 
-@pytest.mark.parametrize('part', ['core', 'scripting'])
+def _broken_guide(monkeypatch: pytest.MonkeyPatch, path: Path, content: bytes | None) -> None:
+    """The server's guide file made `content`, or missing with None."""
+    if content is not None:
+        path.write_bytes(content)
+    patch_server(monkeypatch, 'GUIDE_MD', str(path))
+
+
+GUIDE_CALLS: dict[str, dict[str, str]] = {
+    'core': {},
+    'scripting': {'part': 'scripting'},
+    'section': {'part': 'scripting', 'section': 'A section'},
+}
+
+
+@pytest.mark.parametrize('call', GUIDE_CALLS)
+@pytest.mark.parametrize(
+    'content', [None, b'# GUIDE.md\n\xff\xfe\n# Scripting\n\n## A section\n\nbody\n'], ids=['missing', 'not text']
+)
 def test_a_guide_that_cant_be_read_is_refused_and_opens_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, part: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None, content: bytes | None, call: str
 ) -> None:
-    # REVIEW.md SRV-102
-    patch_server(monkeypatch, 'GUIDE_MD', str(tmp_path / 'missing.md'))
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError, match=r'GUIDE\.md'):
-        server.get_guide(part)
-    assert not server._session['guide_read'] and not server._session['scripting_read']
+    # REVIEW.md SRV-102, SRV-104
+    _broken_guide(monkeypatch, tmp_path / 'GUIDE.md', content)
+    assert "GUIDE.md can't be read" in _refusal(functools.partial(server.get_guide, **GUIDE_CALLS[call]))
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_READ
+    assert "GUIDE.md can't be read" in _refused_code(), 'the sections missing are unknown: never none'
     assert 'GUIDE.md' in server.agents_guide(), 'the resource only says so'
 
 
-def test_a_guide_without_its_scripting_part_opens_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # REVIEW.md SRV-102
-    guide = tmp_path / 'GUIDE.md'
-    guide.write_text('# GUIDE.md\n\nonly a core\n')
-    patch_server(monkeypatch, 'GUIDE_MD', str(guide))
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError, match=r'GUIDE\.md'):
-        server.get_guide('scripting')
-    assert not server._session['scripting_read']
+@pytest.mark.parametrize(
+    'content',
+    [
+        '# GUIDE.md\n\nonly a core\n',
+        '# GUIDE.md\n\na core\n# Scripting: raw code\n\n',
+        '# GUIDE.md\n\na core\n\n## Of the core\n\nrules\n# Scripting: raw code\n\nan introduction\n',
+    ],
+)
+def test_a_guide_with_no_section_for_raw_code_opens_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None, content: str
+) -> None:
+    # REVIEW.md SRV-102, SRV-104
+    server.get_guide(receipt=_read_the_core())
+    _broken_guide(monkeypatch, tmp_path / 'GUIDE.md', content.encode())
+    for call in ('scripting', 'section'):
+        refused = _refusal(functools.partial(server.get_guide, **GUIDE_CALLS[call]))
+        assert 'GUIDE.md has no scripting section' in refused
+        assert 'the tools refuse' not in refused, 'the other tools still work here'  # REVIEW.md SRV-105
+    assert 'GUIDE.md has no scripting section' in _refused_code(), 'no section left to read is not every section read'
+    assert _receipt(server.get_guide()), 'the core is still served'
 
 
 @pytest.mark.parametrize('content', ['', '\n \n', '\n# Scripting: only this part\n', '# Scripting: only this part\n'])
-def test_a_guide_without_its_core_opens_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str) -> None:
+def test_a_guide_without_its_core_opens_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, unread: None, content: str
+) -> None:
     # REVIEW.md SRV-103
-    guide = tmp_path / 'GUIDE.md'
-    guide.write_text(content)
-    patch_server(monkeypatch, 'GUIDE_MD', str(guide))
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    with pytest.raises(ToolError, match=r'GUIDE\.md'):
-        server.get_guide('core')
-    assert not server._session['guide_read']
-    assert 'GUIDE.md' in server.agents_guide(), 'the resource only says so'
-
-
-def test_a_scripting_part_with_no_text_opens_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    # REVIEW.md SRV-104
-    guide = tmp_path / 'GUIDE.md'
-    guide.write_text('# GUIDE.md\n\na core\n# Scripting: raw code\n\n')
-    patch_server(monkeypatch, 'GUIDE_MD', str(guide))
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError, match=r'GUIDE\.md') as refusal:
-        server.get_guide('scripting')
-    assert not server._session['scripting_read']
-    assert 'the tools refuse' not in str(refusal.value), 'the other tools still work here'  # REVIEW.md SRV-105
-
-
-@pytest.mark.parametrize('part', ['core', 'scripting'])
-def test_a_guide_that_isnt_text_opens_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, part: str) -> None:
-    # REVIEW.md SRV-104
-    guide = tmp_path / 'GUIDE.md'
-    guide.write_bytes(b'# GUIDE.md\n\xff\xfe\n# Scripting\n\nbody\n')
-    patch_server(monkeypatch, 'GUIDE_MD', str(guide))
-    monkeypatch.setitem(server._session, 'guide_read', False)
-    monkeypatch.setitem(server._session, 'scripting_read', False)
-    with pytest.raises(ToolError, match=r'GUIDE\.md'):
-        server.get_guide(part)
-    assert not server._session['guide_read'] and not server._session['scripting_read']
+    _broken_guide(monkeypatch, tmp_path / 'GUIDE.md', content.encode())
+    assert 'GUIDE.md has no core' in _refusal(lambda: server.get_guide('core'))
+    assert _refusal(server.list_snapshots) == server.CORE_NOT_READ
     assert 'GUIDE.md' in server.agents_guide(), 'the resource only says so'
 
 
@@ -1303,6 +1565,11 @@ def test_the_guide_and_agents_md_point_to_each_other() -> None:
         ('userId', 'server_tools/layout.py'),
         ('close_btn', 'designer_helpers/editor.py'),
         ('Copy Render to Clipboard', 'designer_helpers/screenshots.py'),
+        # ROADMAP item 134, the scripting part
+        ('_given_keys', 'designer_helpers/edits.py'),
+        ('_shown_keys', 'designer_helpers/core.py'),
+        ('_3d_shown', 'designer_helpers/scene3d.py'),
+        ('untested against Designer', 'server_tools/measure.py'),
     ],
 )
 def test_what_only_a_maintainer_needs_lives_with_the_code(fact: str, module: str) -> None:
@@ -1314,6 +1581,29 @@ def test_what_only_a_maintainer_needs_lives_with_the_code(fact: str, module: str
 @pytest.mark.parametrize('module', ['server_tools/lifecycle.py', 'server_tools/layout.py'])
 def test_the_guide_says_where_the_details_went(module: str) -> None:
     assert '`%s`' % module in guide_md()
+
+
+@pytest.mark.parametrize(
+    ('name', 'fact'),
+    [
+        # REVIEW.md TST-1199, TST-1204: what an agent's own code for the 3D view trips on
+        (
+            'Designer UI (Qt)',
+            "Do neither in a script: a Save overwrites the user's default 3D state, and a load replaces the view they have",
+        ),
+        ('Designer UI (Qt)', 'The AOV goes through the menu of the 3D view\'s "3D render AOVs" button'),
+        # REVIEW.md TST-1200: Designer's layouts, whatever a tool decodes
+        ('Images', '`RGB*`, `BGR8`, `BGRA8` and `LUMALPHA*`'),
+        # REVIEW.md TST-1201: `sweep_param` makes the graph's seed Absolute while it runs
+        ('Nodes and graphs', "A `$randomseed` (graph or node) is the `set` op's exception"),
+        # REVIEW.md TST-1203: not only Designer's own variables read 0 there
+        ('FX-Maps', "on a quadrant's `patterntype`, all four read 0, and so does a variable the iterate above sets"),
+        ('FX-Maps', "Measured with the read on a quadrant's `opacity`"),
+    ],
+)
+def test_what_an_agents_own_code_needs_stays_in_the_guide(name: str, fact: str) -> None:
+    # facts that left the guide, or were never in it, as if only a maintainer needed them (ROADMAP item 134)
+    assert fact in flat(section(_parts()[1], '## ' + name))
 
 
 def test_no_link_points_to_agents_md_for_what_moved_to_the_guide() -> None:

@@ -343,7 +343,7 @@ def test_scripts_and_tool_output_are_read_as_utf8_whatever_the_locale(tmp_path: 
         dedent("""\
             import sys; sys.path.insert(0, %r); sys.path.insert(0, %r)
             import server, server_tools.scripting
-            server._session.update(guide_read=True, scripting_read=True)  # or the tool refuses
+            server._reader().confirmed.update(('core', 'scripting'))  # or the tool refuses
             # where the tool looks it up
             server_tools.scripting._bridge = lambda code, path=None, timeout=None: code
             sent = server.run_designer_script(%r)

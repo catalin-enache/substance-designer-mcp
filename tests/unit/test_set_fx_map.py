@@ -418,7 +418,7 @@ def test_a_value_beside_an_expression_is_refused() -> None:
 
 
 def test_a_kept_functions_value_is_given_as_listed_or_left_out() -> None:
-    # setting a value deletes the parameter's function (GUIDE.md, sd API gotchas)
+    # setting a value deletes the parameter's function (GUIDE.md, Functions: Exposing a parameter)
     left_out = edited({'6': {'type': 'quadrant', 'functions': {'patternrotation': KEPT}}})
     assert plan_of(left_out) == NOTHING_CHANGED
     assert refusal(

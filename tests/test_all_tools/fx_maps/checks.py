@@ -2,8 +2,9 @@
 measured in fx_maps/designer_scripts/fx_map_graphs.py, each part in a package of its own, closed again; the undo of an
 edit inside one, on the FX-Map the preparation adds to the self-test graph (preparations.py); what the editor opens of
 one; describe_graph showing one's graph as a node list, on an FX-Map the script adds to the self-test graph; and
-set_fx_map building and changing one (the lists it is given: node_lists.py). The docstring of
-mcp_server/designer_helpers/fx_maps.py states each fact with its check."""
+set_fx_map building and changing one (the lists it is given: node_lists.py). GUIDE.md, FX-Maps, states the facts an
+agent's code needs, each with the script's part that measures it, and the docstring of
+mcp_server/designer_helpers/fx_maps.py the others, each with its check."""
 
 import json
 from textwrap import dedent
@@ -416,11 +417,11 @@ async def check_what_each_parameters_function_returns(ctx: Ctx) -> None:
 async def check_what_an_fx_map_draws(ctx: Ctx) -> None:
     """What an FX-Map draws (part `drawing`), at depth 1 read in the top-left, top-right, bottom-left and bottom-right
     quarters: a pattern of opacity 1 at each depth; a Quadrant's four inputs; one Quadrant under two parents,
-    drawn under each; a Switch with a child under each input, switch false then true; one opacity, stored and from a
-    function, in a colour and in a grey FX-Map; two copies of one Quadrant in each blendingmode, by its int, in a colour
-    FX-Map and in a grey one, their opacities from a function and their fourth components below 1 (BLENDS); the
-    FX-Maps' hurst, as made; and samplecol and samplelum in a Quadrant's function, reading the FX-Map's input image at
-    $pos."""
+    drawn under each; the pixels a square covers by its patternsize and frameoffset, at depths 0 to 2 and under an
+    Iterate; a Switch with a child under each input, switch false then true; one opacity, stored and from a function, in
+    a colour and in a grey FX-Map; two copies of one Quadrant in each blendingmode, by its int, in a colour FX-Map and
+    in a grey one, their opacities from a function and their fourth components below 1 (BLENDS); the FX-Maps' hurst, as
+    made; and samplecol and samplelum in a Quadrant's function, reading the FX-Map's input image at $pos."""
     c = ctx.c
     t = text(await designer_script(c, 'fx_maps/fx_map_graphs', part='drawing'))
     expect(
@@ -437,6 +438,16 @@ async def check_what_an_fx_map_draws(ctx: Ctx) -> None:
             "one Quadrant under an Iterate on the root's output0 and a Switch on its output3": (
                 'square, none, none, square'
             ),
+            # its size shrinks with its frame, of 64, 32 and 16 px, whose centre is (32, 32), (16, 48) and (8, 56). Its
+            # offset stays 16 px, a quarter of the image
+            'a square of patternsize (0.25, 0.5) and frameoffset (0.25, -0.25), the pixels it covers at the root': (
+                'x 40 to 55, y 0 to 31'
+            ),
+            "that square under the root's output2": 'x 28 to 35, y 24 to 39',
+            'that square under the output2 of a Quadrant there': 'x 22 to 25, y 36 to 43',
+            # an Iterate leaves its child's frame as it is
+            'that square under an Iterate at the root': 'x 40 to 55, y 0 to 31',
+            "that square under an Iterate under the root's output2": 'x 28 to 35, y 24 to 39',
             'a Switch, a square of opacity 0.25 under its output0 and one of 0.75 under its output1, switch false': (
                 '0.250'
             ),

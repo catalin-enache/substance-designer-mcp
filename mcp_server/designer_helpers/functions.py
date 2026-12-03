@@ -3,11 +3,11 @@ package. function_target and function_resource_target are what set_function read
 set_function_resource build (server_tools/functions.py compiles the expression between the read and the build).
 
 Both builds go through _built_beside: the new nodes are put beside the old ones, the output node moved to them, then
-the old ones deleted. That way keeps a node's connections and other parameters (GUIDE.md, Building a function graph),
-and a function graph of the package stays the one its callers' instance nodes reference. A failure before the output
-node moves leaves the old function as it was. One while the old nodes are deleted leaves the new function working, and
-some of the old nodes unused beside it: a function graph of the package has its inputs as they were then, which the
-new function may not read.
+the old ones deleted. That way keeps a node's connections and other parameters (GUIDE.md, Processors: Replacing a Pixel
+Processor's function), and a function graph of the package stays the one its callers' instance nodes reference. A
+failure before the output node moves leaves the old function as it was. One while the old nodes are deleted leaves the
+new function working, and some of the old nodes unused beside it: a function graph of the package has its inputs as they
+were then, which the new function may not read.
 
 On a node, a $ parameter but $randomseed is then made Absolute, as apply_edits' set makes it: inherited, a function on
 $format is ignored, and one on $outputsize is an offset (measured for these two).
@@ -315,8 +315,7 @@ def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:
 
 
 def _output_types(n: SDNode) -> list[str]:
-    """The types a function node's output lists, by id: one once its inputs settle it (GUIDE.md, Building a function
-    graph)."""
+    """The types a function node's output lists, by id: one once its inputs settle it (GUIDE.md, Functions: Types)."""
     return _type_ids(n.getPropertyFromId('unique_filter_output', SDPropertyCategory.Output))
 
 

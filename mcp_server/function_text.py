@@ -17,7 +17,7 @@ The text is written from the output node:
   constant node of that type wherever they are. So `-float(2)` is a neg node of a constant, where `-2` is a number, and
   `v2 * float2(2, 2)` a mul node, where `v2 * 2` builds a mulscalar node;
 - a float is written with the fewest digits giving back its 32 bits, as Designer stores floats in 32 bits (GUIDE.md,
-  Building a function graph, Reading one back). A whole one is written as an int where that is shorter: 100, not
+  Functions: Reading one back). A whole one is written as an int where that is shorter: 100, not
   1e+02;
 - parentheses go where Python's precedence needs them.
 

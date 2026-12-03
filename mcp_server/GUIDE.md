@@ -1,7 +1,7 @@
 # GUIDE.md: notes for AI agents driving Substance Designer
 
-`get_guide()` serves this part, the core, which every Designer session reads. `get_guide('scripting')` serves the part
-for raw `sd` and Qt code, at the end.
+`get_guide()` serves this part, the core, which every Designer session reads. The part for raw `sd` and Qt code, at the
+end, is served section by section: `get_guide('scripting')` lists them.
 
 ## Rules that protect the user's work
 
@@ -57,8 +57,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
     `set_link_display(mode='portal')`, typically `fanout_at_least=4` plus `longer_than=1000`, screenshot again, and keep
     short local wires visible.
 - **Bigger logic:** `run_designer_script` (a script on disk, preferred for anything long) or `execute_designer_code`;
-  `cancel_designer_job` aborts. Read `get_guide('scripting')` first and confirm to the user: until then those two refuse
-  to run.
+  `cancel_designer_job` aborts. First read every section of the guide's scripting part, which `get_guide('scripting')`
+  lists, and hand back its receipt: until then those two refuse to run.
 - **Output:** `save_package`; `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats);
   `preview_maps` for rendered files.
 - **Diagnose:** `read_designer_log` when the bridge misbehaves.
@@ -107,61 +107,43 @@ Fallback without MCP: `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--
   the opacity. A colour one gave the `destination`, as opacity 0, also with R = G = B. Grey and colour are the image's
   type, LUM or RGBA, as `node_stats` names its format. A Pixel Processor's float with `colorswitch` on, its default,
   is RGBA, and so is the bitmap of an RGB PNG. The bitmap of an 8-bit grey PNG is LUM, a mask as it is. For a mask,
-  turn a Pixel Processor's `colorswitch` off, or add Grayscale Conversion. The cases measured: the scripting part, A
-  blend's opacity.
+  turn a Pixel Processor's `colorswitch` off, or add Grayscale Conversion. The cases measured: A blend's opacity, in
+  `get_guide('scripting', section='Images')`.
 - Atomic `blend` of a grey image and a colour one: it gives its `destination`'s type, and a `source` of the other type
   blends as a zero of that type. So a grey `source` over a colour `destination` gives the `destination`, in every
-  `blendingmode` but switch. The cases measured: the scripting part, A blend of a grey image and a colour one.
+  `blendingmode` but switch. The cases measured: A blend of a grey image and a colour one, in
+  `get_guide('scripting', section='Images')`.
 
 # Scripting: raw `sd` and Qt code
 
-Served by `get_guide('scripting')`: read it before writing code for `execute_designer_code` or `run_designer_script`.
-The rules and the first pitfalls are in the core, `get_guide()`. Changing this project itself:
-[AGENTS.md](../AGENTS.md).
+Read every section of this part before writing code for `execute_designer_code` or `run_designer_script`. The rules and
+the first pitfalls are in the core, `get_guide()`. Changing this project itself: [AGENTS.md](../AGENTS.md).
 
-## sd API gotchas
+## Nodes and graphs
 
 - No `pysbs` (the Automation Toolkit is enterprise-licensed): everything goes through the in-app `sd` API via the
   bridge, plus `sbscooker`/`sbsrender`.
 - Code runs on Designer's main thread, so the UI freezes while a script runs. Keep scripts finite.
+- **The abort of a timeout or `cancel_designer_job`** comes from a trace hook in the plugin. A script catching
+  `BaseException` swallows it: don't.
+- **An abort landing where Python only reports an exception** (a finalizer such as every sd object's `__del__`, a
+  weakref callback, a Qt slot) is raised again at the next traced event (in the script, a module it imports or a loop
+  driven from C), also when the finalizer raises an error of its own or runs long.
 - Atomic nodes: `graph.newNode('sbs::compositing::<name>')`, output connector `unique_filter_output`. Common inputs:
   `input1` (levels, blur, normal, warp, directionalwarp, transformation…), blend `source` / `destination` / `opacity`,
   warp `inputgradient`, directionalwarp `inputintensity`, output node `inputNodeOutput`.
-- Library graphs in a script: they are in `app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its
+- **Library graphs in a script:** they are in `app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its
   subfolders; `pkgMgr.loadUserPackage(path)` loads one (check `getPackages()` first to reuse an open one), then
   `pkg.findResourceFromUrl('<graph id>')` and `graph.newInstanceNode(resource)`. A loaded library package is among
   `getUserPackages()` too: the API has no flag for it. The tools refuse to change a library graph, but your own code
   isn't checked: Designer takes an edit to a library graph, and a package using it sees it at once (seen by hand).
 - Instance (library) nodes: connector ids are the library graph's identifiers (bevel: in `input`, outs `height` /
   `normal`; tile_generator: out `TileGenerator`).
-- Property types matter (`node.getPropertyFromId(id, SDPropertyCategory.Input).getType()`): levels `levelin*/levelout*`
-  are **float4**; uniform `outputcolor` is **ColorRGBA**; `blendingmode`, `$format`, `$tiling` are **enums** (set via an
-  enumerator's `getDefaultValue()` or `SDValueEnum.sFromValueId(type, id)`). `apply_edits`' `set` op converts for you
-  and validates before changing anything.
-- `$format` enum ids: `8_bits_per_channel`, `16_bits_per_channel`, `hdr_low_precision`, `hdr_high_precision` (type
-  `sbs::compositing::format`).
-- Bitmaps: `SDResourceBitmap.sNewFromFile(pkg, path, EmbedMethod.X)` + `graph.newInstanceNode(res)` gives an atomic
-  `bitmap` node (out `unique_filter_output`, param `bitmapresourcepath` = `pkg:///<resource id>`). The `EmbedMethod`
-  docstrings in `sdresource.py` are shifted by one: `Linked` references the original file; `CopiedAndLinked` copies it
-  into `<package>.resources/` with an `XXXXXX-` prefix (before the package's first save, into
-  `<QDir.tempPath()>/Adobe/Adobe Substance 3D Designer/` (Designer's own temp folder), moved on saving; copies there
-  stay after an unsaved package closes, and a later copy of a taken name gets `1-`, `2-`... in front); `BinaryEmbedded`
-  raises `NotSupported`. The node's `$outputsize` is the log2 of each of the image's sides, rounded up, and the image
-  is stretched to that size with a bilinear filter, not padded: a 50x10 image computed 64x16, its two halves meeting
-  at x 32 with two pixels blended. A side computes 8192 px at most, even where `$outputsize` reads 14, the image shrunk
-  to it: a 9000x10 image computed 8192x16, two pixels blended at its halves' boundary ("designer facts", the `bitmaps`
-  check of bitmap sizes). A JPEG's EXIF orientation is applied (3, 6 and 8 measured, and a multi-picture JPEG's, saved
-  as .jpg), and a PNG's (eXIf) and a TIFF's are kept in the stored frame (the `bitmaps` check of orientations). How
-  the reference tools read a file's orientation: their `reference_region`'s description.
-- **Pixel buffers:** a texture's raw buffer, which `node_stats` reads: little-endian, uint8 / uint16 / float16 / float32
-  per `getPixelFormat()`, row stride `getRowPitch()`. Outputs seen so far are `RGBA*` or `LUM*` (even an imported RGB
-  JPG or grey+alpha PNG computes as `RGBA8`); the other `SBSPixelFormat` layouts (`RGB*`, `BGR8`, `BGRA8`,
-  `LUMALPHA*`) are decoded too, untested against Designer.
-- **The abort of a timeout or `cancel_designer_job`** comes from a trace hook in the plugin. A script catching
-  `BaseException` swallows it: don't.
-- **An abort landing where Python only reports an exception** (a finalizer such as every sd object's `__del__`, a
-  weakref callback, a Qt slot) is raised again at the next traced event (in the script, a module it imports or a loop
-  driven from C), also when the finalizer raises an error of its own or runs long.
+- Slider ranges exist only for **library** node parameters, as annotations (`min`, `max`, `step`, `clamp`) on the
+  referenced graph's input property. Atomic nodes have none.
+- **Connections are reported from the queried node's side:** for `c` in `node.getPropertyConnections(prop)`,
+  `getOutputPropertyNode()` / `getOutputProperty()` is `node`/`prop` itself and `getInputPropertyNode()` is the
+  **other** node, whatever direction the data flows.
 - **Output nodes:** annotation `usages` = `SDValueArray` of `SDValueUsage.sNew(SDUsage.sNew('baseColor', 'RGBA',
   'sRGB'))`; annotations `identifier` / `label` via `SDValueString`. The identifier becomes the exported/rendered file
   name; `apply_edits` sets all three. In your own code Designer checks little: a new output gets a name of its own
@@ -172,231 +154,68 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
   connector and computes black, with no error and not marked modified. A new instance wired from the new name computes
   right again, with default parameters. Renaming back with that graph open doesn't help: the connector and the link go
   too.
-- **Connections are reported from the queried node's side:** for `c` in `node.getPropertyConnections(prop)`,
-  `getOutputPropertyNode()` / `getOutputProperty()` is `node`/`prop` itself and `getInputPropertyNode()` is the
-  **other** node, whatever direction the data flows.
-- `graph.compute()` computes the nodes feeding an **output node**, and takes about 0.9 s however small the graph, with
-  nothing changed since the last one too (measured: a 3-node 4×4 graph and a 63-node one): build what you need to read,
-  compute once, then read every node. `node.getPropertyValue(outputProp).get()` is then an `SDTexture`. A node feeding no output got no texture in a fresh
-  graph but did in the self-test's busier one, so rely on neither: attach a temporary output node, as `preview_node` and
-  `node_stats` do.
-- Exposing a parameter = a graph input via `graph.newProperty(id, type, SDPropertyCategory.Input)` (annotations `label`,
-  `min`, `max`, `step`, `group`…) plus a function graph on the node parameter (`node.newPropertyGraph(prop,
-  'SDSBSFunctionGraph')`) whose output node is `sbs::function::get_<type>` with `__constant__` = the input id
-  (`get_float1..4`, `get_integer1..4`, `get_bool`, `get_string`). Use the parameter's own type; enums → int. What a
-  function graph on a parameter does (float4 and enum parameters of atomic nodes, float4 of an instance node, "designer
-  facts"; only a graph with an output node drives the value, and `fg.getOutputNodes()` tells, also after a reload):
+- **Graph size** is set with `graph.setInputPropertyValueFromId('$outputsize', SDValueInt2.sNew(int2(11, 11)))`;
+  `setDefaultParentSize()` takes **pixels**. A node's `$format` and an absolute `$outputsize` only take effect with
+  inheritance set to Absolute. The graph's own `$format` too (a new graph's follows its parent: 16 bits
+  left a generator at RGBA8 until made Absolute). `apply_edits`' `set` op and `sweep_param` set Absolute for these. A
+  `$randomseed` (graph or node) is the `set` op's exception, its inheritance left as it is: inherited, its value is
+  added to its parent's seed (a render's, or the graph's), and only an inherited graph seed stays a control of the
+  cooked .sbsar; made Absolute, it stops following its parent. **Changing a parameter's inheritance doesn't keep its
+  value** (on a node's `$outputsize` and the graph's `$randomseed`, both directions; back to inherited gave the
+  default): set the inheritance first, then the value. Compare computed pixels with a tolerance: two computes of one
+  setting differed by 2/65535, and raw buffers carry row padding.
+- Frames: `SDGraphObjectFrame.sNew(graph)` with `setTitle`, `setPosition` (top-left), `setSize`, `setColor`,
+  `setDescription`; comments: `SDGraphObjectComment.sNew(graph)` or `sNewAsChild(node)` with `setDescription`; list them
+  with `graph.getGraphObjects()`.
 
-  | Function graph | Output follows | `setPropertyValue` | `deletePropertyGraph` | The tools |
-  |---|---|---|---|---|
-  | None | stored value | sets it | - | set, sweep, expose |
-  | Empty | stored value | sets it, **deletes the graph** | stored value stays reset | set, sweep, expose (reuses it) |
-  | Nodes, no output node | stored value | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse, and say it drives nothing; `set_function` replaces it |
-  | Nodes and an output node | the function | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse; `set_function` replaces it |
+## Packages and files
 
-  `$` parameters differ: `deletePropertyGraph` switches any of them back to the node's default inheritance (relative to
-  input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the inheritance
-  back, then set the value, as `remove_graph_input` does. At Absolute, `$outputsize` with an empty function or none
-  reaching an output node follows its input or parent, not the stored value. Setting an int on an enum parameter is
-  accepted whatever it is, and a value beyond the enum's can't be read back (`get()` raises). Adding a function graph
-  resets the stored value to the default. `newPropertyGraph` on a parameter that has one returns it, nodes kept. A graph
-  has one output node: `setOutputNode(k, True)` moves it to `k`, leaving the old function unused in the graph. A `get`
-  node not feeding the output has no effect (`list_graph_inputs` leaves it out of `drives:`). An FX-Map's own graph
-  (`node.getReferencedResource()`, no identifier) holds functions that read the graph's inputs too: its output follows
-  such an input, and the tools count and list them. A function on the graph's own parameter drives it too (measured on
-  `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those from the package's file, as last
-  saved. Removing an input that a connected `get` reads changes the output with no error, so `remove_graph_input`
-  refuses while a function other than a plain binding (one `get`, its output) names it.
-- **Building a function graph** ("designer facts", the `functions` checks):
-  - **The definitions:** `app.getModuleMgr().getModuleFromId('sbs::function').getDefinitions()` lists 85. Each has
-    its inputs and one output, `unique_filter_output`. Read a property's types with `getTypes()`. `getType()` gives
-    only the first: `int` for an unconnected `add`, which lists all eight number types. Every input but `__constant__`
-    connects.
-  - **Input ids:** `a` and `b` on operators and comparisons, `a` alone on one-argument functions. `mulscalar` takes `a`
-    and `scalar`, `lerp` `a`, `b` and `x`, `ifelse` `condition`, `ifpath` and `elsepath`, `cartesian` `rho` and
-    `theta`. Vectors take `componentsin` and `componentslast`, swizzles `vector`, the casts (`tofloat*`, `toint*`)
-    `value`, `samplecol` and `samplelum` `pos`. `atan2` takes one float2, `a`. There is no `clamp`, `length`,
-    `normalize`, `step`, `frac`, `asin` or `acos`.
-  - **`atan2`** of a float2 (x, y) gives atan2(y, x) in radians: (1, 0) gives 0, (0, 1) π/2, (-1, 0) π and (0, -1)
-    -π/2. So y is the second component, a `vector2`'s `componentslast`.
-  - **Variables:** a `get_*` node whose `__constant__` is a variable's name reads it. In a Pixel Processor of an 8 px
-    graph, `get_float2` reads `$pos` as the pixel's centre over the size, y from the top row: (0.06, 0.06) at pixel
-    (0, 0) and (0.69, 0.31) at pixel (5, 2), read at 8 bits. `get_float2` reads `$size` as (8, 8) and `$sizelog2` as
-    (3, 3), and `get_integer1` reads `$tiling` as 3. In a Value Processor's function of that graph, `$pos` reads (0, 0)
-    and `$size` (8, 8). In a parameter's (a blend's `opacitymult`), `$size` reads (8, 8), and `$pos` isn't the pixel's:
-    at pixel (5, 2), where a Pixel Processor's reads (0.69, 0.31), it reads something else. A function graph reading
-    `$pos` reads (0, 0) when the Value Processor's function calls it, and not the pixel's when `opacitymult` does. So
-    `$pos` is the pixel's only in a Pixel Processor's function and the function graphs one calls.
-    `set_function` refuses it in a Value Processor's function and in a parameter's, and a call there of a function
-    graph reading it. Its result names such callers of a function graph made to read it. Adobe's system-variables page
-    gives these types, and a float for `$time`, which reads 0 (the `fx_maps` checks). Adobe's page lists `$depth`,
-    `$depthpow2` and `$number` under the FX-Map, and Designer's own packages read them only in FX-Map graphs. Three
-    more variables were read in that graph with the getter of Adobe's type, in a Pixel Processor's function, a Value
-    Processor's and `opacitymult`, and read the same in all three. `set_function` reads the first two:
-    - `$physicalsize`, with `get_float3`, reads the graph's `physical_size` annotation: (40, 80, 120) once set to it,
-      and (0, 0, 0) before, in a Value Processor's function;
-    - `$pixelratio`, with `get_integer1`, reads the node's own `$pixelratio` parameter: 0 made Absolute at `stretch`,
-      and 1 at `square`. At each node's default inheritance it reads 1: relative to its parent on a Pixel or Value
-      Processor, to its input on a blend;
-    - `$normalformat`, with `get_integer1`, reads 0 with Designer's default settings, as `$notavariable`, a name
-      Designer doesn't have, does. Adobe's system-variables page says it has no effect in Designer. `set_function`
-      refuses it by name.
-  - **Types:** an `add`'s first connection settles its inputs and output: a float2 into its `a`, or into its `b`, makes
-    `a`, `b` and the output float2. **A connection of the wrong type is made anyway, raising nothing**, such
-    as a float into that `add`'s `b`, or into `samplecol`'s float2 `pos`: the input then holds that one connection.
-    That `add` of a float2 and a float computes the float2 alone, so check the types before connecting. `gt` takes int
-    or float and gives a bool. `ifelse` lists eleven types until `ifpath` is connected, then takes its type. `dot` of a
-    float2 gives a float, and `mulscalar` of a float3 a float3.
-  - **Constants:** `__constant__` takes the value class of the node's type: `SDValueFloat` on `const_float1`,
-    `SDValueFloat2` to `SDValueFloat4` on `const_float2` to `const_float4`, and so on for `const_int*` (`SDValueInt`
-    on `const_int1`), `const_bool` and `const_string`. Another class raised `APIException` `InvalidType`: an
-    `SDValueFloat` on `const_float2`, an `SDValueInt` on `const_float1`.
-  - **Swizzles:** `swizzle1`'s `__constant__` is an int, 0 for x up to 3 for w. `swizzle2` to `swizzle4` take an int2
-    to int4, one index per component of the result: (2, 0) gives (z, x), (2, 0, 1) gives (z, x, y), and (3, 2, 1, 0)
-    gives (w, z, y, x).
-  - **Reading one back:** `getNodes()` lists the nodes in the order they were built. `get()` of a `__constant__` gave
-    a float, int, bool or str, and an `int2` or `float2` of `x` and `y`, the only vectors read. A float comes back in
-    32 bits: 0.1234567891 and 0.12345679 both give 0.12345679104328156. An instance node has no `__constant__`. The
-    resource it references has the function graph's identifier, and the URL `pkg:///<identifier>?dependency=<n>`.
-  - **Vectors:** `vector3` and `vector4` put `componentsin` first. `vector3` takes a float or a float2 on each input,
-    `vector4` a float, a float2 or a float3. Sizes that don't add up connect too, raising nothing: the missing
-    components compute 0, and the extra ones are dropped.
-  - **What nodes compute**, of asymmetric constants, against Python's values:
-    - as Python does: the order of `vector2` to `vector4`, `ivector2` to `ivector4`, the swizzles and the `iswizzle`s;
-      `sub`, `div`, `pow`, `mod` and `lerp` (`x` weighs `b`), and `sub`, `div`, `pow`, `mod`, `min` and `max` of two
-      float2 component by component; `lr`, `lreq`, `gt`, `gteq`, `eq` and `noteq` as `<`, `<=`, `>`, `>=`, `==` and
-      `!=`; `and`, `or` and `not`. Float `mod` of -0.3 by 1 gives 0.7, as Python's `%`;
-    - so do `abs`, `sqrt`, `sin`, `cos`, `tan` (angles in radians), `exp`, `log` (the natural one), `log2`, `pow2` as
-      `2 ** x`, `floor` and `ceil` (-0.3 gives -1 and 0), `neg`, `min`, `max` and `dot` of floats. `rand` of 0.1 gave
-      a value from 0 to 0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel: more than 8
-      among the 16 pixels of a 4 px graph;
-    - `ifelse` takes `ifpath` when the condition is true. `cartesian` takes (rho, theta), theta in radians. `mul` of
-      two float2 multiplies them component by component. `toint1` to `toint4` truncate (1.7 gives 1, 2.5 gives 2), and
-      so does `div` of the ints 7 and 2 (3);
-    - **a negative int computes a wrong value** (measured on macOS arm64): `lr` of -1 and 1 is false, `div` of 7 by
-      -2, `mod` of -7 by 3 and `neg` of 3 give 0, and a constant -7 cast to a float gives 5 or more, as does `sub` of
-      the ints 2 and 5. `toint1` of a negative float gives 0. Signed values need floats.
-  - **A processor's function:** a new Pixel or Value Processor has none: `getPropertyGraph` and
-    `getReferencedResource()` give None. `newPropertyGraph(prop, 'SDSBSFunctionGraph')` makes it.
-  - **`perpixel`** lists float4 whatever `colorswitch` says (on by default), also once its function's output node is a
-    float, with `colorswitch` on or off. What that output computes:
-    - `colorswitch` on gives a colour texture (RGBA8 in an 8-bit graph): a float4 is the colour, a float its value in
-      R, G and B, alpha 1;
-    - `colorswitch` off gives a grayscale one (LUM8 in an 8-bit graph): a float is the value, a float4 the mean of its
-      R, G and B, alpha left out;
-    - a float2, a float3, a bool, or an int to int4 computes black either way, raising nothing. Of these number and
-      bool types, only a float or a float4 makes a value.
-  - **A Value Processor's** `function` lists bool, int to int4 and float to float4. Its output takes the type of its
-    function's output node: float with none, then float2, bool, int3 or float4 as that node changed.
-  - **Replacing a Pixel Processor's function** keeps the node's connections, its `$randomseed` and an Absolute
-    `$outputsize`, and computes the new function, each of three ways:
-    - new nodes built beside the old ones, the output node moved to them, then the old ones deleted;
-    - the old nodes deleted, then new ones built;
-    - `deletePropertyGraph` on `perpixel`, then `newPropertyGraph`. Unlike a `$` parameter's own function (above),
-      deleting `perpixel`'s left the `$outputsize` inheritance as it was.
-  - **A function on a `$` parameter** of a uniform colour in a 64 px graph: at the uniform's default inheritance,
-    RelativeToParent, one on `$outputsize` gives an offset (the int2 (1, 1) computed 128 px), and one on `$format` is
-    ignored (the int 1 left RGBA8). Made Absolute after the function is built, the function stays and both take effect:
-    2 px, and RGBA16. `set_function` makes them Absolute, as `apply_edits`' `set` does.
-  - **A Pixel Processor's size:** its `$outputsize` defaults to RelativeToParent 0,0, so it computes at the graph's
-    size, not its input's: 64 px in a 64 px graph from an 8 px input, where a levels node computes 8 px. RelativeToInput
-    sizes it from the graph too: 64 px at 0,0, 128 px at 1,1. Only Absolute gives it a size of its own.
-  - **Input values** carry a value from one node into another's functions:
-    - `node.newProperty('#x', SDTypeFloat.sNew(), SDPropertyCategory.Input)` makes one: a connector of that type,
-      which `getProperties` lists. A name without `#` gets one added (`y` gives `#y`). The type of a Value Processor's
-      output makes one of that type, for each of the nine it gives (bool, int to int4, float to float4);
-    - on an instance of a library graph (`contrast_luminosity_grayscale`), `apply_edits`' `connect` into `#v` makes it
-      on the node alone: the library graph has no `#v` after it, and its package doesn't read as modified. The node's
-      `Luminosity`, its function reading `#v`, followed the Value Processor: 0, then 0.3;
-    - `vp.newPropertyConnectionFromId('unique_filter_output', node, '#x')` connects into it, and a second connection
-      replaces the first. Connecting into `x` raises `ItemNotFound`;
-    - a `get_*` node whose `__constant__` is `#x` reads the node's own `#x`: in a parameter's function (a blend's
-      `opacitymult` followed the Value Processor, 0.25 then 0.75), in a Pixel Processor's `perpixel` and in a Value
-      Processor's `function`. In a Pixel Processor, a name the node lacks reads 0. In a Pixel Processor's `perpixel`
-      and a Value Processor's `function`, a float `#x` with nothing connected, never or after a disconnect, reads 0
-      too: each read + 0.5 gave 0.5. Other types aren't measured;
-    - **a mismatch connects and computes a wrong value, raising nothing:**
-      - an image, or a float2, into a float `#x` made `opacitymult` compute 1, not the value. So did a `#x` with
-        nothing connected, never or after a disconnect, read in `opacitymult`'s function;
-      - a float `#x` read with `get_float2`, in a `vector4` with (0, 1), gave (0, 1, 0, 0);
-      - when the Value Processor's output changes type, the connection stays and `#x` keeps its own type. Reading it
-        then computed 1 too.
+- **Saving a package that uses a graph of a never-saved package opens a modal "Save Dependency" file dialog**
+  (`savePackage`, `savePackageAs`, `saveCopyOfPackageAs`, measured): the call waits for a person, a timer calling
+  `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first; in a script, check
+  `pkg.getDependencies()` for an empty `getFilePath()`. A saved dependency with unsaved changes opens none. A
+  never-saved package closed while in use stays such a dependency until the nodes using it are deleted; a package's own
+  graphs aren't listed. A dependency whose file is gone has a path and `getPackage()` `None`, and saves with no dialog.
+- `pkgMgr.saveCopyOfPackageAs(pkg, path)` writes a copy without changing the package's path or saved state (what
+  snapshots use); `savePackageAs` changes both. `SDPackage.isModified()` tells whether a package has unsaved changes. To
+  close earlier builds of a generated graph, unload every user package containing its identifier.
+- `SDPackage.getUID()` is the file's `<fileUID>`: unchanged by saving or Save As, and shared by a copy of the file
+  loaded again and by a `saveCopyOfPackageAs` copy. A .sbs whose package-level `<fileUID>` (the first, before
+  `<dependencies>`) is rewritten loads with the new UID. A package using another's graph stores the dependency by file
+  name, its `<fileUID>` `"0"`, so a package whose UID changes (a snapshot restored over it) still serves it. Tell
+  packages apart by file first. `mHandle` differs for every Python object wrapping the same package, so it identifies
+  nothing.
+- **Portals** are a per-connection display flag (`<displayType v="1"/>` in a node's own `<connections>/<connection>` in
+  the .sbs; function graphs on parameters have their own connections, leave those alone) that the API can't read or set,
+  so `set_link_display` uses the **file-level edit pattern** (Designer's own Dot-node portals:
+  `server_tools/layout.py`). Use it for other things the API can't do: snapshot the live graph and copy the saved file,
+  decide on the copy (no change → no save), save, edit the .sbs XML, then unload, load and reopen as **three separate
+  bridge calls** (back to back, Designer once crashed while tearing down the old views; returning to its event loop
+  between the steps lets that finish: the bridge runs it between two calls, and an unload's widgets were all gone by
+  the next call, so no pause is needed; measured in Designers an agent started, hidden and on screen, not the active
+  app). If it recurs, read the newest crash dump's crashing module first.
+  A package whose graphs were **never opened in a view** has nothing to tear down, so a script that builds one can save,
+  edit and reload it in one call (the example script does, for its portals). Afterwards, check with `diff_graph` plus
+  `node_stats`.
+- **Inheritance numbers differ between the API and the file.** API `SDPropertyInheritanceMethod`: RelativeToInput 0,
+  RelativeToParent 1, Absolute 2. A .sbs `<relativeTo>`: 0 absolute, 1 relative to parent, 2 relative to input; the
+  default isn't stored (parent for a graph; a node's is its own, relative to input on a blur, relative to parent on an
+  instance with no input).
 
-      So `apply_edits`' `connect` refuses an image or a value of another type, and `set_function` reads `#x` with the
-      getter of its type. `set_function` also refuses a `#name` fed another type, one with nothing connected in a
-      parameter's function, and a Value Processor's result of another type than an input value it drives. In a
-      processor's own function, it says that a `#name` has nothing connected, and that a float one reads 0;
-    - the drive survives a save with `savePackageAs` (what `save_package` calls given a path) and a reload: `#x`, its
-      connection and the function. After the reload, the blend read the value saved, not one changed after the save,
-      and followed the Value Processor;
-    - one Undo of `apply_edits`' connect into a new `#x` removes the connection and `#x`, and Redo brings both back
-      (the `undo` category).
-  - **Function graphs of the package** (the `resources` part of the `functions` checks):
-    - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. An identifier the package has already
-      gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph.
-      `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it returns;
-    - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
-      int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
-      a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads
-      one with a `get_*` node whose `__constant__` is the input's id, as a graph input is read: measured with float,
-      float2, int and bool inputs. Read there in a 4 px graph, called from a Pixel Processor, a Value Processor's
-      function or `opacitymult`, `$size`, `$sizelog2`, `$tiling` and `$pixelratio` read as in the caller's own function
-      (`$pixelratio` at stretch only from a Pixel Processor), and `$physicalsize` reads (0, 0, 0): `set_function`
-      refuses it there, and any call of a function graph reading it. `$pos` reads as in a calling Pixel Processor, but
-      (0, 0) called from a Value Processor's function, and not the pixel's from a parameter's (Variables, above);
-    - a function graph has no output of its own: a call gives its output node's type (a float, float4, bool and int
-      measured), which follows that node as it changes;
-    - `fg.newInstanceNode(fn)` makes an `sbs::function::instance` node: one input per input of `fn`, of the same id and
-      type, in its order, and the output `unique_filter_output`. `getReferencedResource()` gives `fn`. It computes
-      `fn` with the values connected in a Pixel Processor's `perpixel`, a Value Processor's `function`, a parameter's
-      function (a blend's `opacitymult`) and another function graph. An input left unconnected reads 0, (0, 0, 0) for a
-      float3;
-    - replacing `fn`'s nodes the way a node's function is replaced (built beside, the output moved, the old nodes
-      deleted) after a compute, a call computes the new function. The call follows `fn`'s inputs at once: one added
-      shows on it, and one deleted, or deleted and made again of another type, goes with the call's connection into
-      it. The connections into the others stay, one after an input deleted too. An input made again is listed last.
-      After such a change, some of the call's inputs listed no types until a save and a reload. The call follows a
-      change of `fn`'s output's type too;
-    - the call survives a save with `savePackageAs` and a reload;
-    - one Undo of `set_function`'s `function` removes the function graph it made, and one Undo of a replacement brings
-      back its inputs and nodes before; Redo brings each back (the `undo` category).
+## Values
 
-    `set_function`'s `function` builds one so: once the output node has moved, it keeps each input a function graph
-    has that is the next one wanted, so that calls keep their connections into those, and it names what calls it when
-    its inputs or output change.
-  - **Sampling an image** (the `sampling` part of the `functions` checks): `samplecol` gives a float4, and `samplelum`
-    a float, of a Pixel Processor's input image at `pos` (a Value Processor's: the last bullet; an FX-Map's:
-    `set_fx_map`'s `fx_map`):
-    - `__constant__` is an int2: the input's index (0 for `input`, 1 for `input:1`...), then the mode. The mode is 1
-      for bilinear (else nearest) plus 2 for clamp (else repeat), measured on a 4 px image at -0.1, 0.3, 0.7 and 1.1:
-      along x with both nodes, along y with `samplecol`. A new node's is (0, 0): nearest, repeating. It holds an index
-      up to 2147483647; 2147483648 wraps around to -2147483648;
-    - `pos` is a float2 in `$pos`'s frame: (0, 0) the top-left corner, (1, 1) the bottom-right. Sampled at `$pos`, a
-      pixel reads the input's same pixel (two measured);
-    - `samplelum` gives the mean of R, G and B, as `perpixel` does with `colorswitch` off;
-    - an index with nothing connected, beyond the inputs or between two connected ones, reads (0, 0, 0, 0): 70,
-      2147483647 and -1 with `input` alone connected too, Designer answering after them. Index 39 of 40 inputs
-      connected reads `input:39`;
-    - a Value Processor's function samples its own input images: index 0 and 1 measured, nearest and repeating. A
-      function graph samples its caller's: called from a Pixel Processor, and from a Value Processor.
-
-    `set_function`'s `sample` and `sample_lum` build them, refusing a sample in a parameter's function, which has no
-    input images, and an index above 2147483647. A sample of an input with nothing connected is built, and the result
-    says it reads (0, 0, 0, 0) until an image is connected. A function graph's result says so for each node whose own
-    function calls it, directly or through other function graphs; an FX-Map's inner nodes aren't read.
-  - **A processor's input images** (the `image_inputs` part): a Pixel or Value Processor's second and later inputs are
-    `input:1`, `input:2`...:
-    - `newProperty` makes none: `input:1`, `input` and `input1`, of the input's type, raise `InvalidType`, and
-      `isVariadic()` of `input` gives False;
-    - `newPropertyConnectionFromId` connects into an input once the node lists it. A new node lists `input`, and a
-      connection into the last one listed adds the next one, empty. One into an input not listed raises
-      `ItemNotFound`. After 40 connections, `input:40` is listed next. A disconnected input stays listed while a later
-      one is connected; once the later ones are disconnected too, the list ends with one empty input after the last
-      connected;
-    - the connections survive a save and a reload.
-
-    So `apply_edits`' `connect` reaches `input:1` once `input` is connected, and its refusal of an input not listed
-    names the one to connect first.
+- **Imports:** most classes of the API are each in a module of its name in lower case: `SDValueFloat2` in
+  `sd.api.sdvaluefloat2`, `SDSBSFunctionGraph` in `sd.api.sbs.sdsbsfunctiongraph`. `float2`, `int2`, `ColorRGBA` and
+  the like are in `sd.api.sdbasetypes`, and `SDPropertyCategory` and `SDPropertyInheritanceMethod` in
+  `sd.api.sdproperty`. A value class's `sNew` makes a value, such as `SDValueInt.sNew(5)` and
+  `SDValueFloat2.sNew(float2(0.5, 1))`, and `node.setPropertyValue(prop, value)` sets it.
+- Property types matter (`node.getPropertyFromId(id, SDPropertyCategory.Input).getType()`): levels `levelin*/levelout*`
+  are **float4**; uniform `outputcolor` is **ColorRGBA**; `blendingmode`, `$format`, `$tiling` are **enums** (set via an
+  enumerator's `getDefaultValue()` or `SDValueEnum.sFromValueId('sbs::compositing::format', '8_bits_per_channel')`, two
+  strings: the type's `getId()` and that of one of its `getEnumerators()`). `apply_edits`' `set` op converts for you and
+  validates before changing anything.
+- `$format` enum ids: `8_bits_per_channel`, `16_bits_per_channel`, `hdr_low_precision`, `hdr_high_precision` (type
+  `sbs::compositing::format`).
 - **Gradient Map keys and Curve points** ("designer facts", the `params` check of keys; Undo, the `undo` category).
   Measured on a 16 px ramp in 32-bit float:
   - **The types:** a gradient's `gradientrgba` is an `SDTypeArray<sbs::compositing::gradient_key_rgba>`, whose
@@ -437,14 +256,36 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
       x -0.2 made the pixel at 0 compute 0, off the line through the points;
     - which arrays act on a grey input and on a colour one: `apply_edits`' `ops`, its `set` op.
 
-  `apply_edits`' `set` and `fmt` follow these facts: `designer_helpers/edits.py` (`_given_keys`) and `core.py`
-  (`_shown_keys`).
+  `apply_edits`' `set` builds these keys and points from plain lists.
+
+## Images
+
+- Bitmaps: `SDResourceBitmap.sNewFromFile(pkg, path, EmbedMethod.X)` + `graph.newInstanceNode(res)` gives an atomic
+  `bitmap` node (out `unique_filter_output`, param `bitmapresourcepath` = `pkg:///<resource id>`). The `EmbedMethod`
+  docstrings in `sdresource.py` are shifted by one: `Linked` references the original file; `CopiedAndLinked` copies it
+  into `<package>.resources/` with an `XXXXXX-` prefix (before the package's first save, into
+  `<QDir.tempPath()>/Adobe/Adobe Substance 3D Designer/` (Designer's own temp folder), moved on saving; copies there
+  stay after an unsaved package closes, and a later copy of a taken name gets `1-`, `2-`... in front); `BinaryEmbedded`
+  raises `NotSupported`. The node's `$outputsize` is the log2 of each of the image's sides, rounded up, and the image
+  is stretched to that size with a bilinear filter, not padded: a 50x10 image computed 64x16, its two halves meeting
+  at x 32 with two pixels blended. A side computes 8192 px at most, even where `$outputsize` reads 14, the image shrunk
+  to it: a 9000x10 image computed 8192x16, two pixels blended at its halves' boundary ("designer facts", the `bitmaps`
+  check of bitmap sizes). A JPEG's EXIF orientation is applied (3, 6 and 8 measured, and a multi-picture JPEG's, saved
+  as .jpg), and a PNG's (eXIf) and a TIFF's are kept in the stored frame (the `bitmaps` check of orientations).
+- **Pixel buffers:** a texture's raw buffer, which `node_stats` reads: little-endian, uint8 / uint16 / float16 / float32
+  per `getPixelFormat()`, row stride `getRowPitch()`. Outputs seen so far are `RGBA*` or `LUM*` (even an imported RGB
+  JPG or grey+alpha PNG computes as `RGBA8`). `SBSPixelFormat` has other layouts, none seen so far: `RGB*`, `BGR8`,
+  `BGRA8` and `LUMALPHA*`.
+- `graph.compute()` computes the nodes feeding an **output node**, and takes about 0.9 s however small the graph, with
+  nothing changed since the last one too (measured: a 3-node 4×4 graph and a 63-node one): build what you need to read,
+  compute once, then read every node. `node.getPropertyValue(outputProp).get()` is then an `SDTexture`. A node feeding no output got no texture in a fresh
+  graph but did in the self-test's busier one, so rely on neither: attach a temporary output node, as `preview_node` and
+  `node_stats` do.
 - **The greys of a colour image** ("designer facts", the `bitmaps` check of greys), measured in 32-bit float:
   - Grayscale Conversion's default `channelsweights`, (0.33, 0.33, 0.33, 0) as `describe_node` shows them, compute the
     mean of R, G and B, and so do those values set: red gave 0.3333 and white 1. Other weights are taken as given,
     not divided by their sum: (0.34, 0.33, 0.33, 0), summing to 1, gave 0.34 on red, and (0.5, 0.5, 0.5, 0) and
-    (0.1, 0.1, 0.1, 0) gave 1.5 and 0.3 on white. `analyze_reference` reads its palette on the mean. Its
-    description says how its keys map a photo's own grey.
+    (0.1, 0.1, 0.1, 0) gave 1.5 and 0.3 on white.
   - Grayscale Conversion Advanced's `grayscale_type`: 0 Desaturation, the mean of the largest and the smallest of R, G
     and B; 1 Luma, Rec.601's weights (0.299, 0.587, 0.114); 2 Average, the mean; 3 Max; 4 Min. Its default is
     Desaturation.
@@ -475,54 +316,283 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
   `uniform` 0.5 there. Each differed from the blend of a `source` 0.3 of the `destination`'s type. Designer drew the
   link of a LUM16 grey `source` into an RGBA8 colour `destination` red and dotted, and solid once the `destination`
   was grey (seen once, in a demo).
-- **Graph size** is set with `graph.setInputPropertyValueFromId('$outputsize', SDValueInt2.sNew(int2(11, 11)))`;
-  `setDefaultParentSize()` takes **pixels**. A node's `$format` and an absolute `$outputsize` only take effect with
-  inheritance set to Absolute. The graph's own `$format` too (a new graph's follows its parent: 16 bits
-  left a generator at RGBA8 until made Absolute). `apply_edits`' `set` op and `sweep_param` set Absolute for these. A
-  `$randomseed` (graph or node) is the exception: inherited, its value is added to its parent's seed (a render's, or the
-  graph's), and only an inherited graph seed stays a control of the cooked .sbsar; made Absolute, it stops following its
-  parent. So the `set` op leaves a seed's inheritance as it is; to fix one on purpose, change it in code. **Changing a
-  parameter's inheritance doesn't keep its value** (on a node's `$outputsize` and the graph's `$randomseed`, both
-  directions; back to inherited gave the default): set the inheritance first, then the value (`sweep_param` restores in
-  that order). Compare computed pixels with a tolerance: two computes of one setting differed by 2/65535, and raw
-  buffers carry row padding.
-- Frames: `SDGraphObjectFrame.sNew(graph)` with `setTitle`, `setPosition` (top-left), `setSize`, `setColor`,
-  `setDescription`; comments: `SDGraphObjectComment.sNew(graph)` or `sNewAsChild(node)` with `setDescription`; list them
-  with `graph.getGraphObjects()`.
-- Slider ranges exist only for **library** node parameters, as annotations (`min`, `max`, `step`, `clamp`) on the
-  referenced graph's input property. Atomic nodes have none.
-- **Saving a package that uses a graph of a never-saved package opens a modal "Save Dependency" file dialog**
-  (`savePackage`, `savePackageAs`, `saveCopyOfPackageAs`, measured): the call waits for a person, a timer calling
-  `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first; in a script, check
-  `pkg.getDependencies()` for an empty `getFilePath()`. A saved dependency with unsaved changes opens none. A
-  never-saved package closed while in use stays such a dependency until the nodes using it are deleted; a package's own
-  graphs aren't listed. A dependency whose file is gone has a path and `getPackage()` `None`, and saves with no dialog.
-- `pkgMgr.saveCopyOfPackageAs(pkg, path)` writes a copy without changing the package's path or saved state (what
-  snapshots use); `savePackageAs` changes both. `SDPackage.isModified()` tells whether a package has unsaved changes. To
-  close earlier builds of a generated graph, unload every user package containing its identifier.
-- `SDPackage.getUID()` is the file's `<fileUID>`: unchanged by saving or Save As, and shared by a copy of the file loaded
-  again and by a `saveCopyOfPackageAs` copy. A .sbs whose package-level `<fileUID>` (the first, before
-  `<dependencies>`) is rewritten loads with the new UID: how snapshots of unsaved packages get their own. A package
-  using another's graph stores the dependency by file name, its `<fileUID>` `"0"`, so a package whose UID changes (a
-  snapshot restored over it) still serves it. Tell packages apart by file first. `mHandle` differs for every Python
-  object wrapping the same package, so it identifies nothing.
-- **Portals** are a per-connection display flag (`<displayType v="1"/>` in a node's own `<connections>/<connection>` in
-  the .sbs; function graphs on parameters have their own connections, leave those alone) that the API can't read or set,
-  so `set_link_display` uses the **file-level edit pattern** (Designer's own Dot-node portals:
-  `server_tools/layout.py`). Use it for other things the API can't do: snapshot the live graph and copy the saved file,
-  decide on the copy (no change → no save), save, edit the .sbs XML, then unload, load and reopen as **three separate
-  bridge calls** (back to back, Designer once crashed while tearing down the old views; returning to its event loop
-  between the steps lets that finish: the bridge runs it between two calls, and an unload's widgets were all gone by
-  the next call, so no pause is needed; measured in Designers an agent started, hidden and on screen, not the active
-  app). If it recurs, read the newest crash dump's crashing module first
-  (in this repository: `scripts/read_crash_dump.py`).
-  A package whose graphs were **never opened in a view** has nothing to tear down, so a script that builds one can save,
-  edit and reload it in one call (the example script does, for its portals). Afterwards, check with `diff_graph` plus
-  `node_stats`.
-- **Inheritance numbers differ between the API and the file.** API `SDPropertyInheritanceMethod`: RelativeToInput 0,
-  RelativeToParent 1, Absolute 2. A .sbs `<relativeTo>`: 0 absolute, 1 relative to parent, 2 relative to input; the
-  default isn't stored (parent for a graph; a node's is its own, relative to input on a blur, relative to parent on an
-  instance with no input).
+
+## Functions
+
+Building a function graph, from The definitions on: "designer facts", the `functions` checks.
+
+- **Exposing a parameter** = a graph input via `graph.newProperty(id, type, SDPropertyCategory.Input)` (annotations
+  `label`, `min`, `max`, `step`, `group`…) plus a function graph on the node parameter (`node.newPropertyGraph(prop,
+  'SDSBSFunctionGraph')`) whose output node is `sbs::function::get_<type>` with `__constant__` = the input id
+  (`get_float1..4`, `get_integer1..4`, `get_bool`, `get_string`). Use the parameter's own type; enums → int. What a
+  function graph on a parameter does (float4 and enum parameters of atomic nodes, float4 of an instance node, "designer
+  facts"; only a graph with an output node drives the value, and `fg.getOutputNodes()` tells, also after a reload):
+
+  | Function graph | Output follows | `setPropertyValue` | `deletePropertyGraph` | The tools |
+  |---|---|---|---|---|
+  | None | stored value | sets it | - | set, sweep, expose |
+  | Empty | stored value | sets it, **deletes the graph** | stored value stays reset | set, sweep, expose (reuses it) |
+  | Nodes, no output node | stored value | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse, and say it drives nothing; `set_function` replaces it |
+  | Nodes and an output node | the function | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse; `set_function` replaces it |
+
+  `$` parameters differ: `deletePropertyGraph` switches any of them back to the node's default inheritance (relative to
+  input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the inheritance
+  back, then set the value, as `remove_graph_input` does. At Absolute, `$outputsize` with an empty function or none
+  reaching an output node follows its input or parent, not the stored value. Setting an int on an enum parameter is
+  accepted whatever it is, and a value beyond the enum's can't be read back (`get()` raises). Adding a function graph
+  resets the stored value to the default. `newPropertyGraph` on a parameter that has one returns it, nodes kept. A graph
+  has one output node: `setOutputNode(k, True)` moves it to `k`, leaving the old function unused in the graph. A `get`
+  node not feeding the output has no effect. An FX-Map's own graph (the section FX-Maps) holds functions that read the
+  graph's inputs too: its output follows such an input. A function on the graph's own parameter drives it too (measured
+  on `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those from the package's file, as last
+  saved. Removing an input that a connected `get` reads changes the output with no error, so use
+  `remove_graph_input`, which looks for such a `get` first.
+- **The definitions:** `app.getModuleMgr().getModuleFromId('sbs::function').getDefinitions()` lists 85. Each has
+  its inputs and one output, `unique_filter_output`. Read a property's types with `getTypes()`. `getType()` gives
+  only the first: `int` for an unconnected `add`, which lists all eight number types. Every input but `__constant__`
+  connects. `fg.newNode('sbs::function::add')` makes a node in the function graph `fg`, and
+  `m.newPropertyConnectionFromId('unique_filter_output', n, 'a')` puts `m`'s result into `n`'s input `a`.
+- **Input ids:** `a` and `b` on operators and comparisons, `a` alone on one-argument functions. `mulscalar` takes `a`
+  and `scalar`, `lerp` `a`, `b` and `x`, `ifelse` `condition`, `ifpath` and `elsepath`, `cartesian` `rho` and
+  `theta`. Vectors take `componentsin` and `componentslast`, swizzles `vector`, the casts (`tofloat*`, `toint*`)
+  `value`, `samplecol` and `samplelum` `pos`. `atan2` takes one float2, `a`. There is no `clamp`, `length`,
+  `normalize`, `step`, `frac`, `asin` or `acos`.
+- **`atan2`** of a float2 (x, y) gives atan2(y, x) in radians: (1, 0) gives 0, (0, 1) π/2, (-1, 0) π and (0, -1)
+  -π/2. So y is the second component, a `vector2`'s `componentslast`.
+- **Variables:** a `get_*` node whose `__constant__` is a variable's name reads it. In a Pixel Processor of an 8 px
+  graph, `get_float2` reads `$pos` as the pixel's centre over the size, y from the top row: (0.06, 0.06) at pixel
+  (0, 0) and (0.69, 0.31) at pixel (5, 2), read at 8 bits. `get_float2` reads `$size` as (8, 8) and `$sizelog2` as
+  (3, 3), and `get_integer1` reads `$tiling` as 3. In a Value Processor's function of that graph, `$pos` reads (0, 0)
+  and `$size` (8, 8). In a parameter's (a blend's `opacitymult`), `$size` reads (8, 8), and `$pos` isn't the pixel's:
+  at pixel (5, 2), where a Pixel Processor's reads (0.69, 0.31), it reads something else. A function graph reading
+  `$pos` reads (0, 0) when the Value Processor's function calls it, and not the pixel's when `opacitymult` does. So
+  `$pos` is the pixel's only in a Pixel Processor's function and the function graphs one calls. Adobe's
+  system-variables page gives these types, and a float for `$time`, which reads 0 (the `fx_maps` checks). Adobe's page
+  lists `$depth`, `$depthpow2` and `$number` under the FX-Map (the section FX-Maps), and Designer's own packages read
+  them only in FX-Map graphs. Three more variables were read in that 8 px graph with the getter of Adobe's type, in a
+  Pixel Processor's function, a Value Processor's and `opacitymult`, and read the same in all three:
+  - `$physicalsize`, with `get_float3`, reads the graph's `physical_size` annotation: (40, 80, 120) once set to it,
+    and (0, 0, 0) before, in a Value Processor's function;
+  - `$pixelratio`, with `get_integer1`, reads the node's own `$pixelratio` parameter: 0 made Absolute at `stretch`,
+    and 1 at `square`. At each node's default inheritance it reads 1: relative to its parent on a Pixel or Value
+    Processor, to its input on a blend;
+  - `$normalformat`, with `get_integer1`, reads 0 with Designer's default settings, as `$notavariable`, a name
+    Designer doesn't have, does. Adobe's system-variables page says it has no effect in Designer.
+- **Types:** an `add`'s first connection settles its inputs and output: a float2 into its `a`, or into its `b`, makes
+  `a`, `b` and the output float2. **A connection of the wrong type is made anyway, raising nothing**, such
+  as a float into that `add`'s `b`, or into `samplecol`'s float2 `pos`: the input then holds that one connection.
+  That `add` of a float2 and a float computes the float2 alone, so check the types before connecting. `gt` takes int
+  or float and gives a bool. `ifelse` lists eleven types until `ifpath` is connected, then takes its type. `dot` of a
+  float2 gives a float, and `mulscalar` of a float3 a float3.
+- **Constants:** `__constant__` takes the value class of the node's type: `SDValueFloat` on `const_float1`,
+  `SDValueFloat2` to `SDValueFloat4` on `const_float2` to `const_float4`, and so on for `const_int*` (`SDValueInt`
+  on `const_int1`), `const_bool`, and `SDValueString` on `const_string`, the `get_*` nodes and `set` (`set` by the
+  `fx_maps` checks). `n.setInputPropertyValueFromId('__constant__', value)` sets it. Another class raised
+  `APIException` `InvalidType`: an `SDValueFloat` on `const_float2`, an `SDValueInt` on `const_float1`.
+- **Swizzles:** `swizzle1`'s `__constant__` is an int, 0 for x up to 3 for w. `swizzle2` to `swizzle4` take an int2
+  to int4, one index per component of the result: (2, 0) gives (z, x), (2, 0, 1) gives (z, x, y), and (3, 2, 1, 0)
+  gives (w, z, y, x).
+- **Reading one back:** `getNodes()` lists the nodes in the order they were built. `get()` of a `__constant__` gave
+  a float, int, bool or str, and an `int2` or `float2` of `x` and `y`, the only vectors read. A float comes back in
+  32 bits: 0.1234567891 and 0.12345679 both give 0.12345679104328156. An instance node has no `__constant__`. The
+  resource it references has the function graph's identifier, and the URL `pkg:///<identifier>?dependency=<n>`.
+- **Vectors:** `vector3` and `vector4` put `componentsin` first. `vector3` takes a float or a float2 on each input,
+  `vector4` a float, a float2 or a float3. Sizes that don't add up connect too, raising nothing: the missing
+  components compute 0, and the extra ones are dropped.
+- **What nodes compute**, of asymmetric constants, against Python's values:
+  - as Python does: the order of `vector2` to `vector4`, `ivector2` to `ivector4`, the swizzles and the `iswizzle`s;
+    `sub`, `div`, `pow`, `mod` and `lerp` (`x` weighs `b`), and `sub`, `div`, `pow`, `mod`, `min` and `max` of two
+    float2 component by component; `lr`, `lreq`, `gt`, `gteq`, `eq` and `noteq` as `<`, `<=`, `>`, `>=`, `==` and
+    `!=`; `and`, `or` and `not`. Float `mod` of -0.3 by 1 gives 0.7, as Python's `%`;
+  - so do `abs`, `sqrt`, `sin`, `cos`, `tan` (angles in radians), `exp`, `log` (the natural one), `log2`, `pow2` as
+    `2 ** x`, `floor` and `ceil` (-0.3 gives -1 and 0), `neg`, `min`, `max` and `dot` of floats. `rand` of 0.1 gave
+    a value from 0 to 0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel: more than 8
+    among the 16 pixels of a 4 px graph;
+  - `ifelse` takes `ifpath` when the condition is true. `cartesian` takes (rho, theta), theta in radians. `mul` of
+    two float2 multiplies them component by component. `toint1` to `toint4` truncate (1.7 gives 1, 2.5 gives 2), and
+    so does `div` of the ints 7 and 2 (3);
+  - **a negative int computes a wrong value** (measured on macOS arm64): `lr` of -1 and 1 is false, `div` of 7 by
+    -2, `mod` of -7 by 3 and `neg` of 3 give 0, and a constant -7 cast to a float gives 5 or more, as does `sub` of
+    the ints 2 and 5. `toint1` of a negative float gives 0. Signed values need floats.
+- **A function on a `$` parameter** of a uniform colour in a 64 px graph: at the uniform's default inheritance,
+  RelativeToParent, one on `$outputsize` gives an offset (the int2 (1, 1) computed 128 px), and one on `$format` is
+  ignored (the int 1 left RGBA8). Made Absolute after the function is built, the function stays and both take effect:
+  2 px, and RGBA16. `set_function` makes them Absolute, as `apply_edits`' `set` does.
+
+## Processors
+
+The facts of this section: "designer facts", the `functions` checks.
+
+- **A processor's function:** a new Pixel or Value Processor has none: `getPropertyGraph` and
+  `getReferencedResource()` give None. `newPropertyGraph(prop, 'SDSBSFunctionGraph')` makes it.
+- **`perpixel`** lists float4 whatever `colorswitch` says (on by default), also once its function's output node is a
+  float, with `colorswitch` on or off. What that output computes:
+  - `colorswitch` on gives a colour texture (RGBA8 in an 8-bit graph): a float4 is the colour, a float its value in
+    R, G and B, alpha 1;
+  - `colorswitch` off gives a grayscale one (LUM8 in an 8-bit graph): a float is the value, a float4 the mean of its
+    R, G and B, alpha left out;
+  - a float2, a float3, a bool, or an int to int4 computes black either way, raising nothing. Of these number and
+    bool types, only a float or a float4 makes a value.
+- **A Value Processor's** `function` lists bool, int to int4 and float to float4. Its output takes the type of its
+  function's output node: float with none, then float2, bool, int3 or float4 as that node changed.
+- **Replacing a Pixel Processor's function** keeps the node's connections, its `$randomseed` and an Absolute
+  `$outputsize`, and computes the new function, each of three ways:
+  - new nodes built beside the old ones, the output node moved to them, then the old ones deleted;
+  - the old nodes deleted, then new ones built;
+  - `deletePropertyGraph` on `perpixel`, then `newPropertyGraph`. Unlike a `$` parameter's own function (the section
+    Functions), deleting `perpixel`'s left the `$outputsize` inheritance as it was.
+- **A Pixel Processor's size:** its `$outputsize` defaults to RelativeToParent 0,0, so it computes at the graph's
+  size, not its input's: 64 px in a 64 px graph from an 8 px input, where a levels node computes 8 px. RelativeToInput
+  sizes it from the graph too: 64 px at 0,0, 128 px at 1,1. Only Absolute gives it a size of its own.
+- **Sampling an image** (the `sampling` part of the `functions` checks): `samplecol` gives a float4, and `samplelum`
+  a float, of a Pixel Processor's input image at `pos` (a Value Processor's: the last bullet; an FX-Map's:
+  `set_fx_map`'s `fx_map`):
+  - `__constant__` is an int2: the input's index (0 for `input`, 1 for `input:1`...), then the mode. The mode is 1
+    for bilinear (else nearest) plus 2 for clamp (else repeat), measured on a 4 px image at -0.1, 0.3, 0.7 and 1.1:
+    along x with both nodes, along y with `samplecol`. A new node's is (0, 0): nearest, repeating. It holds an index
+    up to 2147483647; 2147483648 wraps around to -2147483648;
+  - `pos` is a float2 in `$pos`'s frame: (0, 0) the top-left corner, (1, 1) the bottom-right. Sampled at `$pos`, a
+    pixel reads the input's same pixel (two measured);
+  - `samplelum` gives the mean of R, G and B, as `perpixel` does with `colorswitch` off;
+  - an index with nothing connected, beyond the inputs or between two connected ones, reads (0, 0, 0, 0): 70,
+    2147483647 and -1 with `input` alone connected too, Designer answering after them. Index 39 of 40 inputs
+    connected reads `input:39`;
+  - a Value Processor's function samples its own input images: index 0 and 1 measured, nearest and repeating. A
+    function graph samples its caller's: called from a Pixel Processor, and from a Value Processor.
+
+  `set_function`'s `sample` and `sample_lum` build them, refusing a sample in a parameter's function, which has no
+  input images.
+- **A processor's input images** (the `image_inputs` part): a Pixel or Value Processor's second and later inputs are
+  `input:1`, `input:2`...:
+  - `newProperty` makes none: `input:1`, `input` and `input1`, of the input's type, raise `InvalidType`, and
+    `isVariadic()` of `input` gives False;
+  - `newPropertyConnectionFromId` connects into an input once the node lists it. A new node lists `input`, and a
+    connection into the last one listed adds the next one, empty. One into an input not listed raises
+    `ItemNotFound`. After 40 connections, `input:40` is listed next. A disconnected input stays listed while a later
+    one is connected; once the later ones are disconnected too, the list ends with one empty input after the last
+    connected;
+  - the connections survive a save and a reload.
+
+  `apply_edits`' `connect` connects into these inputs too, in the same order.
+
+## Input values and function graphs
+
+The facts of this section: "designer facts", the `functions` checks.
+
+- **Input values** carry a value from one node into another's functions:
+  - `node.newProperty('#x', SDTypeFloat.sNew(), SDPropertyCategory.Input)` makes one: a connector of that type,
+    which `getProperties` lists. A name without `#` gets one added (`y` gives `#y`). The type of a Value Processor's
+    output makes one of that type, for each of the nine it gives (bool, int to int4, float to float4);
+  - on an instance of a library graph (`contrast_luminosity_grayscale`), `apply_edits`' `connect` into `#v` makes it
+    on the node alone: the library graph has no `#v` after it, and its package doesn't read as modified. The node's
+    `Luminosity`, its function reading `#v`, followed the Value Processor: 0, then 0.3;
+  - `vp.newPropertyConnectionFromId('unique_filter_output', node, '#x')` connects into it, and a second connection
+    replaces the first. Connecting into `x` raises `ItemNotFound`;
+  - a `get_*` node whose `__constant__` is `#x` reads the node's own `#x`: in a parameter's function (a blend's
+    `opacitymult` followed the Value Processor, 0.25 then 0.75), in a Pixel Processor's `perpixel` and in a Value
+    Processor's `function`. In a Pixel Processor, a name the node lacks reads 0. In a Pixel Processor's `perpixel`
+    and a Value Processor's `function`, a float `#x` with nothing connected, never or after a disconnect, reads 0
+    too: each read + 0.5 gave 0.5. Other types aren't measured;
+  - **a mismatch connects and computes a wrong value, raising nothing:**
+    - an image, or a float2, into a float `#x` made `opacitymult` compute 1, not the value. So did a `#x` with
+      nothing connected, never or after a disconnect, read in `opacitymult`'s function;
+    - a float `#x` read with `get_float2`, in a `vector4` with (0, 1), gave (0, 1, 0, 0);
+    - when the Value Processor's output changes type, the connection stays and `#x` keeps its own type. Reading it
+      then computed 1 too.
+
+    The tools check these types: `apply_edits`' `connect` makes `#x` and connects into it, and `set_function` reads it;
+  - the drive survives a save with `savePackageAs` (what `save_package` calls given a path) and a reload: `#x`, its
+    connection and the function. After the reload, the blend read the value saved, not one changed after the save,
+    and followed the Value Processor;
+  - one Undo of `apply_edits`' connect into a new `#x` removes the connection and `#x`, and Redo brings both back
+    (the `undo` category).
+- **Function graphs of the package** (the `resources` part of the `functions` checks):
+  - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. An identifier the package has already
+    gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph.
+    `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it returns;
+  - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
+    int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
+    a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads
+    one with a `get_*` node whose `__constant__` is the input's id, as a graph input is read: measured with float,
+    float2, int and bool inputs. Read there in a 4 px graph, called from a Pixel Processor, a Value Processor's
+    function or `opacitymult`, `$size`, `$sizelog2`, `$tiling` and `$pixelratio` read as in the caller's own function
+    (`$pixelratio` at stretch only from a Pixel Processor), and `$physicalsize` reads (0, 0, 0). `$pos` reads as in a
+    calling Pixel Processor, but (0, 0) called from a Value Processor's function, and not the pixel's from a parameter's
+    (the section Functions, Variables);
+  - a function graph has no output of its own: a call gives its output node's type (a float, float4, bool and int
+    measured), which follows that node as it changes;
+  - `fg.newInstanceNode(fn)` makes an `sbs::function::instance` node: one input per input of `fn`, of the same id and
+    type, in its order, and the output `unique_filter_output`. `getReferencedResource()` gives `fn`. It computes
+    `fn` with the values connected in a Pixel Processor's `perpixel`, a Value Processor's `function`, a parameter's
+    function (a blend's `opacitymult`) and another function graph. An input left unconnected reads 0, (0, 0, 0) for a
+    float3;
+  - replacing `fn`'s nodes the way a node's function is replaced (built beside, the output moved, the old nodes
+    deleted) after a compute, a call computes the new function. The call follows `fn`'s inputs at once: one added
+    shows on it, and one deleted, or deleted and made again of another type, goes with the call's connection into
+    it. The connections into the others stay, one after an input deleted too. An input made again is listed last.
+    After such a change, some of the call's inputs listed no types until a save and a reload. The call follows a
+    change of `fn`'s output's type too;
+  - the call survives a save with `savePackageAs` and a reload;
+  - one Undo of `set_function`'s `function` removes the function graph it made, and one Undo of a replacement brings
+    back its inputs and nodes before; Redo brings each back (the `undo` category).
+
+  `set_function`'s `function` makes or replaces a function graph so.
+
+## FX-Maps
+
+The facts of this section: "designer facts", the `fx_maps` checks, the part measuring each in brackets.
+
+- **First, `set_fx_map`:** it makes and changes an FX-Map's nodes, links, root, values and functions, refusing a cycle
+  or a wrong type. Its `fx_map` says what the nodes draw. Write code for what it can't: move a node
+  already there (`setPosition`), or make or change a function `set_function`'s grammar has no form for, such as one with
+  a `while` node, or with a `set` and a `sequence`, which passes a value to the nodes below (A variable of its own).
+- **The graph** (`graph`) of an `sbs::compositing::fxmaps` node `fx` is `fg = fx.getReferencedResource()`. A new one's
+  only node, `fg.getNodes()[0]`, is a quadrant and the root. `fg.newNode(definition)` makes a node. Its inputs take its
+  children (`drawing`, `variables`):
+
+  | Type | Definition | Inputs |
+  |---|---|---|
+  | quadrant | `sbs::fxmap::paramset` | `output0` to `output3`: the quarters of its frame, row by row from the top left |
+  | switch | `sbs::fxmap::markov2` | `output0`, drawn while `switch` is false; `output1`, while true |
+  | iterate | `sbs::fxmap::addnode` | `output1`, drawn `numberadded` times; `output0`, `set_fx_map`'s `background`, may stay empty |
+  | dot | `sbs::fxmap::passthrough` | `output` |
+
+- **Links** (`links`): `child.newPropertyConnectionFromId('unique_filter_output', parent, 'output1')`. A child may go
+  under several inputs and parents. A second link into an input replaces the first. `fg.deleteNode(n)` removes
+  `n`'s links. `n.deletePropertyConnections(prop)` takes `n` from all its parents when `prop` is its output. When
+  `prop` is an input, it empties it (the check of `set_fx_map` changing one in place).
+- **The root** (`links`): `fg.setOutputNode(n, True)` makes `n` the only root. Deleting the root leaves none.
+- **A cycle crashes Designer.** Linking a node under its own descendant raises nothing, and the next compute crashes (a
+  probe, not a check). Before a link, check that the child is neither the parent nor above it: the
+  `getInputPropertyNode()` of each connection of a node's output is a node above. To rearrange nodes, unlink them first.
+- **Parameters** (`graph`), set as any node's (the section Values):
+  - a quadrant's: float4 `opacity`; float2 `patternsize`, `frameoffset`, `branchoffset`; float `patternrotation`,
+    `patternsuppl`; int `imageindex`; bool `imagepremul`; enums `patterntype`, `blendingmode`, `imagefiltering`;
+  - a switch's bool `switch`, an iterate's int `numberadded`, and on all three int `randomseed`, bool `randominherited`;
+  - a new quadrant's `patterntype` is `null`, drawing nothing. `SDValueEnum.sFromValueId('sbs::fxmap::patterntype',
+    'square')` makes it fill its frame;
+  - `patternsize` is the pattern's width and height, as fractions of its frame. The frame is the whole image at the
+    root. Each quadrant above halves its width and height, and an iterate doesn't. `frameoffset` moves the pattern from
+    the frame's centre, by fractions of the whole image at any depth, y down (`drawing`);
+  - **`blendingmode` reads as another enum,** the blend node's, whose `max` sets 5. Set it with the ids of
+    `'sbs::fxmap::blendingmode'`: `addsub` (0), `max` (1) and `alphablend` (2).
+- **Nodes may share one parameter set** (`shared`), and no tool tells which: an `opacity` set on one was the other's
+  too, and so was a function on its `patternsize`. After changing a node you didn't make, read the others.
+- **A function on a parameter** is built as on any node's (the section Functions). It gives the parameter's type, an int
+  for an enum. It reads the inputs of the compositing graph that holds `fx`, and four variables (`variables`):
+  - `$number`, a float: the copy the nearest iterate above draws, from 0, and 0 below no iterate. With `patternsize`
+    (0.25, 1), a `frameoffset` of (($number + 0.5) / 4 - 0.5, 0) put 4 copies side by side, left to right;
+  - `$depth`, a float: the quadrants above the node. `$depthpow2`: 1 / 2^`$depth`;
+  - `$pos`, a float2: the centre of the node's frame in the whole image, 0 to 1, y from the top. In the copies of an
+    iterate at the root it reads (0.5, 0.5), whatever their `frameoffset`;
+  - on a quadrant's `patterntype`, all four read 0, and so does a variable the iterate above sets (`patterntype`). On
+    its `blendingmode`, `imagepremul` and `imagefiltering`, and on any `randominherited`, every copy and node drew with
+    the same value, as they would if Designer ignored the function (`returns`).
+- **A variable of its own** (`set_and_get`): a function's output may be a `sequence`. Its `seqin` is a `set`
+  (`__constant__` the name, `value` the value), its `seqlast` the parameter's value. Functions of the nodes below read
+  the name with a `get_float1`, and a name never set reads 0. Measured with the read on a quadrant's `opacity`, and the
+  `set` in a `switch`, a `numberadded` and a square's `opacity`. In a quadrant with no pattern, `branchoffset` and
+  `patterntype` passed it on, `opacity` and `patternsize` didn't.
 
 ## Designer UI (Qt)
 
@@ -551,9 +621,9 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
   `getGraphFromGraphViewID`), `getGraphNodeBBox`, `setExplorerSelection`. `openResourceInEditor` opens a function
   graph of the package too: it is then the current graph, and the graph panel's title is its identifier. A node's
   function (a Pixel Processor's `perpixel`, a levels node's `leveloutlow`) it opens as the node's graph instead, also
-  from a function graph open (the `editor` part of the `functions` checks), so `open_graph` refuses one. The dock's "Fit in view (selection)" (F) fits
-  the selection, or everything when nothing is selected; `open_graph` fits every node, frame and free comment by wheel
-  zoom instead.
+  from a function graph open (the `editor` part of the `functions` checks). The dock's "Fit in view (selection)" (F)
+  fits the selection, or everything when nothing is selected; `open_graph` fits every node, frame and free comment by
+  wheel zoom instead.
 - **The editor's selection**, which `describe_graph(selected=True)` reads ("designer facts", the `editor_open_and_zoom`
   checks of the selection getters):
   - `getQtForPythonUIMgr().getCurrentGraphSelectedNodes()` gives the selected nodes, a Dot too.
@@ -587,24 +657,22 @@ The rules and the first pitfalls are in the core, `get_guide()`. Changing this p
 - **Never install a Python event filter on the application** (`QApplication.instance().installEventFilter`): it is
   called with Qt's own long-lived objects too (the pixmap cache, for its timer), which get Python wrappers, and
   Designer aborts as it quits, after Python has shut down (a filter on 40 s, then a quit: a crash dump in PySide's
-  clean-up; without it, none; measured 2026-11-12). Filter the widget you mean and remove the filter when done, as
-  the watch of the 3D view's frames does (`designer_helpers/frames3d.py`).
+  clean-up; without it, none; measured 2026-11-12). Filter the widget you mean and remove the filter when done.
 - **Screenshots:** `QWidget.grab()` on Designer's widgets only. **Never use `QScreen.grabWindow`**, not even with
   Designer's own window id: on macOS both copy the screen area, capturing whatever covers Designer (the user's other
   apps). Widget capture can't see the GPU-drawn 3D view: use `screenshot_designer('3d')`. Never use "Save Render...":
   its modal file dialog blocks the bridge.
-- **The 3D view** has no API: `screenshot_designer('3d', ...)` drives its menus and the Explorer's context menu (opened
-  on the Explorer's tree only; the warning above about the graph view stands, and an open menu holds the bridge until it
-  closes). Its camera, mesh, tiling, environment and shader model go through the view's own state file, which the Scene
-  menu saves and loads; the shot writes it and puts it back, the user's view with it. A mesh file of the user's own is
-  written there by its URL, which loads it with no file dialog. The 3D view's AOV goes through the menu of its toolbar's
-  "3D render AOVs" button, which lists none under OpenGL, before the view's first frame, or for a while after a renderer
-  switch. What Designer does in the 3D view, measured: `designer_helpers/view3d.py`, `scene3d.py` and `state3d.py`.
-  `as_text` reads the view without a render, from that file and from the 3D view's menus and title (how: `scene3d.py`,
-  `_3d_shown`). How to tell when the view has drawn a change (its paints and its overlay's sample count), instead of
-  waiting a fixed time: `designer_helpers/frames3d.py`. How to tell when Designer's engine has computed an edit (the
-  status bar's progress label), which a shot of the 3D view, the 2D view, the graph or the window waits for:
-  `designer_helpers/engine.py`; those panels meanwhile: `designer_helpers/screenshots.py`.
+- **The 3D view** has no API. `screenshot_designer('3d', ...)` drives its menus to set it up and render it, then puts
+  the user's view back, and its `as_text` says what the view shows, with no render. The shot opens a context menu on the
+  Explorer's tree only: the warning above about the graph view stands. An open menu holds the bridge until it closes.
+  The view's camera, mesh, tiling, environment and shader model go through its own state file, which the Scene menu
+  saves (Save Current State As Default) and loads (Reset Scene). Do neither in a script: a Save overwrites the user's
+  default 3D state, and a load replaces the view they have. The shot does both, then puts both back. The AOV goes
+  through the menu of the 3D view's "3D render AOVs" button, which lists none under OpenGL, before the view's first
+  frame, or for a while after a renderer switch. What Designer does in the 3D view, measured:
+  `designer_helpers/view3d.py`, `scene3d.py` and `state3d.py`. How to tell when the view has drawn a change (its paints
+  and its overlay's sample count), instead of waiting a fixed time: `designer_helpers/frames3d.py`. How to tell when
+  Designer's engine has computed an edit (the status bar's progress label): `designer_helpers/engine.py`.
 - Dock titles change with content, so find panels by object name: `areaA_` explorer, `areaB_` graph, `areaC_`
   parameters, `areaD_` 3D view, `areaE_` 2D view, `areaF_` console (hidden by default; Windows > Console), `areaG_`
   library.

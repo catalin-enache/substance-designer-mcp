@@ -57,6 +57,7 @@ from test_all_tools.category_run import run_category  # noqa: E402
 from test_all_tools.common import (  # noqa: E402
     BUNDLE,
     CLEAN,
+    GUIDE_END,
     PARAMS,
     SAME_GRAPH_BACK,
     SCRATCH_PREFIX,
@@ -66,6 +67,7 @@ from test_all_tools.common import (  # noqa: E402
     Ctx,
     Step,
     agents_designers,
+    calls,
     check,
     crash_dumps,
     designer_here,
@@ -75,6 +77,7 @@ from test_all_tools.common import (  # noqa: E402
     hide_designer,
     library_packages,
     new_crash_dumps,
+    read_guide,
     remove_test_snapshots,
     restore_library_packages,
     results,
@@ -107,7 +110,7 @@ async def run(
         raise RuntimeError('a unit test reached a real run of the self-test: fake run()')
     async with stdio_client(PARAMS) as (r, w), ClientSession(r, w) as s:
         init = await s.initialize()
-        c: Call = lambda name, args=None: s.call_tool(name, args or {})  # noqa: E731 (typed by Call)
+        c = calls(s)
         tools = sorted(t.name for t in (await s.list_tools()).tools)
         print('server instructions: %d chars; tools: %d\n' % (len(init.instructions or ''), len(tools)))
         if worker == 'lifecycle':  # it starts from a Designer of its own and ends with none (lifecycle/checks.py)
@@ -118,8 +121,7 @@ async def run(
         if start_checks:
             await check_the_guide(c, init.instructions or '')
         else:
-            await c('get_guide')  # tools refuse until it is called
-            await c('get_guide', {'part': 'scripting'})  # the code tools until this one is
+            await read_guide(c)  # tools refuse until it is
         helper_source = helpers_source()  # sent ahead of snippets that call the helpers
         # a worker's Designer is its own, decided by the parent (workers.py)
         was_running = STATE['was_running'] = False if worker else await already_running(c)
@@ -152,7 +154,8 @@ async def run(
 
 
 async def check_the_guide(c: Call, instructions: str) -> None:
-    """The guide: short instructions point to get_guide(); tools refuse until it is called, and work after."""
+    """The guide: short instructions point to get_guide(); a tool refuses until it is read, its receipts handed back, and
+    works after; the texts read are GUIDE.md's. What refuses on the way: bridge's check_the_guide_gates_the_tools."""
     check(
         'get_guide',
         'instructions fit (4,096 chars), guide on first use',
@@ -168,22 +171,17 @@ async def check_the_guide(c: Call, instructions: str) -> None:
     )
     with open(os.path.join(BUNDLE, 'mcp_server', 'GUIDE.md'), encoding='utf-8') as f:
         core, _, scripting = f.read().partition('\n# Scripting')
-    t = text(await c('get_guide'))
+    texts = await read_guide(c)
+    read, *parts = [t.rsplit(GUIDE_END, 1)[0].rstrip('\n') for t in texts]
+    check('get_guide', 'returns the core of GUIDE.md', read == core.rstrip('\n'), '%d chars' % len(texts[0]))
     check(
         'get_guide',
-        'returns the core of GUIDE.md, asks to confirm',
-        t.startswith(core.rstrip('\n')) and 'tell the user' in t.splitlines()[-1],
-        '%d chars' % len(t),
+        'returns the scripting part of GUIDE.md section by section',
+        '\n\n'.join(parts) == '# Scripting' + scripting.rstrip('\n'),
+        '%d sections, %s chars' % (len(parts) - 1, ', '.join(str(len(t)) for t in texts[1:])),
     )
     t = text(await c('list_snapshots', {'graph': 'no_such_graph'}))
     check('get_guide', 'the tool works afterwards', t == 'No snapshots for no_such_graph.', t)
-    t = text(await c('get_guide', {'part': 'scripting'}))  # the code tools refuse until it is read
-    check(
-        'get_guide',
-        'returns the scripting part of GUIDE.md, asks to confirm',
-        scripting.strip() in t and 'tell the user' in t.splitlines()[-1],
-        '%d chars' % len(t),
-    )
 
 
 async def check_the_start(c: Call, t: str, was_running: bool, helper_source: str) -> None:

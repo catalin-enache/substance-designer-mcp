@@ -20,7 +20,7 @@ checks, but for the moves (below):
     `!`, `(`, `)`, `*`, `~`, `,` and `:` imported as written, and were saved back so (REVIEW.md HLP-300, HLP-308,
     HLP-310). `#`, `|` and a space are checked live (facts' check of a mesh file framed by Frame); the others were
     measured by runners' probes (2026-11-27), not checked. A load of another mesh's id keeps the file's camera:
-    Designer doesn't frame the new mesh;
+    Designer doesn't frame the new mesh. A mesh file of the user's own loads so with no file dialog;
   - `tiling`: the `___usd___tiling` of the material the mesh uses. Each material holds one, a material Materials > Add
     added too, which `material_mapping_table` maps no part of the mesh to (_used_material). A mesh of the Scene menu's
     uses Default (DEFAULT_MATERIAL), whatever else the table holds: the Plane loaded over the project's OBJ's state

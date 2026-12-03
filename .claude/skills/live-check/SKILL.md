@@ -39,7 +39,7 @@ every check passed, 1 a check failed, 2 no environment (the user's Designer, a l
 failed) or no clean-up. A plugin change needs `install.py` and a restart of that Designer first (`alone.close()`, then the next run
 starts one). If `alone.run` can't do what a check needs, ask the user to improve it, saying what is missing, and
 meanwhile write the script from zero doing what it does: the check function itself; a fresh MCP session,
-`stdio_client(common.PARAMS)` as `__main__.py` does; `get_guide` first, both parts; a Designer an agent started; graphs named
+`stdio_client(common.PARAMS)` as `__main__.py` does; `common.read_guide` first; a Designer an agent started; graphs named
 starting `mcp_selftest`, removed in a `finally` (`common.CLEAN`, then the library packages put back with
 `common.library_packages` / `common.restore_library_packages`, then the self-test graph's snapshots deleted).
 
@@ -72,8 +72,8 @@ dump goes in the watch's `later()`, so a dump written late isn't deleted with it
 seen failing and passing):
 
 - **The run's start checks** (`--first`; which category runs them: `workers.py`'s docstring): the `get_guide` checks
-  (instructions' length, the refusal before it is called and the tool working after, the core and the scripting part
-  returned), Designer started, and the Home screen check (no panel visible while it shows), measurable only right
+  (instructions' length, the refusal before it is called and the tool working after, the core and the scripting part's
+  sections returned), Designer started, and the Home screen check (no panel visible while it shows), measurable only right
   after a fresh start, since Home can't be shown again once closed.
 - **What the pool's parent checks** (`workers.py`): every worker's quit and the crash dumps (`check_the_quits`), every
   tool exercised over all the workers (and which were all skipped), the `unit tests` check, Designer's preferences

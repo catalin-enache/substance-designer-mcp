@@ -53,9 +53,11 @@ from test_all_tools.common import (
     Ctx,
     NoListing,
     Step,
+    calls,
     designer_here,
     helpers_source,
     hide_designer,
+    read_guide,
     remove_test_snapshots,
     text,
     users_designer_running,
@@ -169,8 +171,7 @@ async def run_with(
     preparation and setup, the server on `port` if given; the exit code as the module says. With own_designer the
     checks start and end their Designer themselves: none is started for them and none is left to clean up; _refusal
     decides whether they run, as for the others (the module docstring)."""
-    await c('get_guide')  # tools refuse until it is called
-    await c('get_guide', {'part': 'scripting'})  # the code tools refuse until this one is
+    await read_guide(c)  # tools refuse until it is
     # only bridge/checks.py's checks read ctx.s; with no session (unit tests) they fail at once
     ctx = Ctx(c=c, s=cast(ClientSession, s), scratch=scratch, helper_source=helpers_source(), was_running=False)
     before = _failures()
@@ -226,7 +227,7 @@ async def close_with(c: Call) -> int:
     """Ends a Designer an agent started on common.PORT, then removes that port's runs' folders once no Designer may be
     on it (another run's, on its own port, doesn't count). 1 when a crash dump appeared as it quit (named, with how to
     read it), else 0."""
-    await c('get_guide')  # or quit_designer would be refused
+    await read_guide(c, scripting=False)  # or quit_designer would be refused
     status = await c('designer_status')
     code = 0
     # one that doesn't answer (an older plugin's protocol, REVIEW.md SRV-82) is asked too: quit_designer ends one an
@@ -264,8 +265,7 @@ async def _session(job: Callable[[Call, ClientSession], Awaitable[int]], port: i
     """job over a fresh MCP server (server_params), so changes to server_tools/ and the helpers are in it."""
     async with stdio_client(server_params(port)) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
-        c: Call = lambda name, args=None: s.call_tool(name, args or {})  # noqa: E731 (typed by Call)
-        return await job(c, s)
+        return await job(calls(s), s)
 
 
 def run(*checks: Step, setup: Step | None = None, port: int | None = None, own_designer: bool = False) -> int:

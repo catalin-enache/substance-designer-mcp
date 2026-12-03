@@ -486,8 +486,8 @@ def _type(prop: SDProperty) -> SDType:
 
 
 def _type_ids(prop: SDProperty | None) -> list[str]:
-    """Every type a property takes, by id: getType() gives only the first (GUIDE.md, Building a function graph). [] when
-    there is no property, or the types can't be read: sd's stub allows None for them (REVIEW.md HLP-237)."""
+    """Every type a property takes, by id: getType() gives only the first (GUIDE.md, Functions: The definitions). []
+    when there is no property, or the types can't be read: sd's stub allows None for them (REVIEW.md HLP-237)."""
     try:
         return [t.getId() for t in prop.getTypes() or []] if prop is not None else []
     except (Exception, APIException):

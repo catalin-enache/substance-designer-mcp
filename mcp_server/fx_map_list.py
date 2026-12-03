@@ -30,8 +30,8 @@ read it, before any change, so that the build only applies those differences:
   agent changing one leaves the other's old value in the list, which, set too, would undo the change;
 - a function given as listed is kept, as is one given KEPT, and only a changed or new one is compiled (by the tool,
   server_tools/fx_maps.py). A function the list leaves out is deleted, and its parameter then set. Setting a
-  parameter's value deletes its function in Designer (GUIDE.md, sd API gotchas), so a parameter keeping its function
-  takes no other value;
+  parameter's value deletes its function in Designer (GUIDE.md, Functions: Exposing a parameter), so a parameter keeping
+  its function takes no other value;
 - each input whose child differs is set, and so is the root."""
 
 import json

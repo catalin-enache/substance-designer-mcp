@@ -1,6 +1,6 @@
 """function_compiler: an expression compiled into the function nodes Designer builds (ROADMAP item 9), the grammar's
-constructs and its refusals. Designer connects a wrong type silently and computes a wrong value (GUIDE.md, Building a
-function graph), so every compiled function is checked whole against the definitions' table (`compiled`). The
+constructs and its refusals. Designer connects a wrong type silently and computes a wrong value (GUIDE.md, Functions:
+Types), so every compiled function is checked whole against the definitions' table (`compiled`). The
 tests compiling calls of function graphs that call each other, in a loop and in a diamond, are the exception: they read
 only the calls' tree (`tree`)."""
 

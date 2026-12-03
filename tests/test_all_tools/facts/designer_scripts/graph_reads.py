@@ -67,8 +67,8 @@ try:
     nodes['bitmap'] = cast(SDNode, g.newInstanceNode(bitmap))  # sd types it optional; a resource gives a node
     nodes['svg'] = cast(SDNode, g.newInstanceNode(SDResourceSVG.sNew(pkg, int2(64, 64))))
     nodes['blend'].newProperty('#v', SDTypeFloat.sNew(), SDPropertyCategory.Input)
-    # a processor refers to its function graph only once it has one (GUIDE.md, Building a function graph), each given
-    # an output node here, as in a real graph
+    # a processor refers to its function graph only once it has one (GUIDE.md, Processors: A processor's function), each
+    # given an output node here, as in a real graph
     for name, program in (('value processor', 'function'), ('pixel processor', 'perpixel')):
         node = nodes[name]
         prop = cast(SDProperty, node.getPropertyFromId(program, SDPropertyCategory.Input))

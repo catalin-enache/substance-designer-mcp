@@ -2,7 +2,7 @@
 
 compile_expression(expression, inputs, functions, defining, images, kind) returns a Function: the result's type, the nodes
 to build, each fed only by earlier ones, and the input images it samples. Every name, and the type of every connection, is checked against DEFINITIONS
-first, as Designer connects a wrong type silently and computes a wrong value (GUIDE.md, Building a function graph).
+first, as Designer connects a wrong type silently and computes a wrong value (GUIDE.md, Functions: Types).
 A mistake raises ExpressionError, naming its place in the expression and what was expected there.
 
 The grammar is Python's expressions, parsed with `ast`, each `$` and each `#` of a name read as `_` so that the

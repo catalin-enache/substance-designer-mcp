@@ -24,6 +24,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import BeforeValidator, Field, JsonValue, WithJsonSchema
 
+from .guide_reading import _reader
+
 PORT = int(os.environ.get('SD_BRIDGE_PORT', '9877'))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from project_constants import (  # noqa: E402  (the plugin's name and the bridge's messages live there)
@@ -67,33 +69,10 @@ SBSCOOKER = _find_tool('sbscooker')
 SBSRENDER = _find_tool('sbsrender')
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # mcp_server/
-GUIDE_MD = os.path.join(HERE, 'GUIDE.md')
 sys.path.insert(0, HERE)  # designer_helpers/, a folder of parts joined into one script
 from designer_helpers import source as _helpers_source  # noqa: E402
 
 HELPERS = _helpers_source()
-
-
-def _agent_guide(part: str | None = None) -> str:
-    """The guide file, whole or its 'core' or 'scripting' part: the file's level-1 Scripting heading divides them.
-    Raises ToolError if it can't be read, as a guide that wasn't read must not count as read."""
-    restore = 'mcp_server/GUIDE.md %s: restore it (git checkout), then call get_guide again.'
-    try:
-        with open(GUIDE_MD, encoding='utf-8') as f:
-            text = f.read()
-    except (OSError, UnicodeDecodeError) as e:
-        raise ToolError(restore % "can't be read") from e
-    heading = re.search(r'(?m)^# Scripting.*$', text)
-    core = text[: heading.start()] if heading else text
-    if not core.strip():
-        raise ToolError(restore % 'has no core')
-    if part is None:
-        return text
-    if part == 'core':
-        return core.rstrip('\n') + '\n'
-    if heading is None or not text[heading.end() :].strip():
-        raise ToolError(restore % 'has no scripting part')
-    return text[heading.start() :]
 
 
 # Claude Code cuts a server's instructions at 4,096 characters (measured: the guide arrived cut
@@ -105,19 +84,12 @@ INSTRUCTIONS = (
     'tool from this server unless the user asks for work in Designer. Right before your first '
     'Designer tool call in this session, call get_guide() and read the whole result: it is the core '
     "of the guide, with the rules that protect the user's work (Undo, the bridge token, "
-    'quitting Designer, snapshots) and the first sd pitfalls. Then tell the user in one line that you '
+    'quitting Designer, snapshots) and the first sd pitfalls. Hand back the receipt it ends with, '
+    "get_guide(receipt='<the receipt>'): the other tools refuse until you have. Then tell the user in one line that you "
     'have read the Designer guide, and continue (if Designer is not running, ask the user to open it). '
-    "Before writing raw sd or Qt code, also call get_guide('scripting'), read the whole result, then "
-    'tell the user in one line that you have read the scripting part. Undo your own work with undo_edits, and only '
-    'with it.'
-)
-GUIDE_NOT_READ = (
-    'Not run: the Designer guide has not been read in this session. Call get_guide() and '
-    "read it first: it has the rules that protect the user's work."
-)
-SCRIPTING_NOT_READ = (
-    "Not run: the scripting part of the Designer guide has not been read in this session. Call get_guide('scripting') "
-    'and read it first: it has the sd API and Designer UI pitfalls.'
+    "Before writing raw sd or Qt code, also read the scripting part: get_guide('scripting') lists its sections. Read "
+    'every one, hand back the receipt the last one ends with, then tell the user in one line that you have read the '
+    'scripting part. Undo your own work with undo_edits, and only with it.'
 )
 
 
@@ -202,8 +174,6 @@ class _Server(MCPServer[object]):
 
 server = _Server(name='substance-designer', instructions=INSTRUCTIONS)
 _session: dict[str, bool] = {
-    'guide_read': False,
-    'scripting_read': False,
     # set_link_display reloaded a package, which leaves steps of Designer's own (server_tools/undo.py)
     'package_reloaded': False,
 }  # one server process per client session (stdio)
@@ -289,9 +259,9 @@ def _tool(
     gated: bool = True,
     finite: bool = True,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """server.tool(), refusing to run until the guide was read: any tool until get_guide() was called and, with
-    `scripting`, a tool that runs code the caller wrote until get_guide('scripting') was too, so that nothing reaches
-    Designer first. `gated=False` for a tool that must always work. `finite`: a number that isn't (JSON's 1e999,
+    """server.tool(), refusing to run until the guide was read and confirmed (guide_reading.py): any tool until the core
+    was and, with `scripting`, a tool that runs code the caller wrote until the scripting part was too, so that nothing
+    reaches Designer first. `gated=False` for a tool that must always work. `finite`: a number that isn't (JSON's 1e999,
     Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is, since written
     into a helper call with %r it comes out as a name Designer doesn't know (REVIEW.md SRV-119); False for a tool that
     sends its values as JSON. It also records the tool's parameters in `server.parameters`, by which the server
@@ -329,11 +299,7 @@ def _tool(
         @functools.wraps(fn)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             if gated:
-                missing = [] if _session['guide_read'] else [GUIDE_NOT_READ]
-                if scripting and not _session['scripting_read']:
-                    missing.append(SCRIPTING_NOT_READ)
-                if missing:
-                    raise ToolError(' '.join(missing))
+                _reader().require(scripting)
             if finite:
                 for name, value in signature.bind_partial(*args, **kwargs).arguments.items():
                     found = _not_finite(value, name)

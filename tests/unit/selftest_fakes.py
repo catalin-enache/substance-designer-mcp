@@ -2,6 +2,7 @@
 
 - fresh(name): a module of the self-test, imported afresh with the others.
 - tool_result(text, error): a stand-in for a CallToolResult.
+- guide_answer(args): what get_guide answers.
 - code_of(args): the code in a tool call's arguments.
 - FakeCall: the type of a fake of the self-test's tool call.
 - Designer: a fake Designer that gives every call the same answer.
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, Unpack, cast, ru
 
 import pytest
 
-from conftest import SELFTEST_DIR
+from conftest import SELFTEST_DIR, server
 from project_constants import ToolArgs
 
 if TYPE_CHECKING:  # for the checker only: fresh() imports the self-test's modules afresh, test by test
@@ -48,6 +49,12 @@ def fresh(name: str) -> ModuleType:  # a module imported by name: PyCharm can't 
 def tool_result(text: str, error: bool = False) -> SimpleNamespace:
     """What stands for a CallToolResult: one text, and whether the tool failed."""
     return SimpleNamespace(content=[SimpleNamespace(type='text', text=text)], is_error=error)
+
+
+def guide_answer(args: ToolArgs | None) -> SimpleNamespace:
+    """get_guide's result: the server's own, so that what reads the guide in the self-test (common.read_guide) is tested
+    on the texts it gets from the server."""
+    return tool_result(server.get_guide(**(args or {})))
 
 
 def code_of(args: ToolArgs | None) -> str:

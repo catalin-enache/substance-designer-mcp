@@ -1,5 +1,5 @@
 """The pointers a text gives into a doc's sections, for the test that each names a section the doc has
-(test_guide.py). Its pointers into AGENTS.md take these forms, and the same for DECISIONS.md:
+(test_guide.py). Its pointers into AGENTS.md take these forms, and the same for DECISIONS.md and GUIDE.md:
 
 - "(AGENTS.md, Running the tests)", "`AGENTS.md`, Running the tests", "AGENTS.md (Running the tests)" and
   "AGENTS.md's Running the tests";
@@ -30,8 +30,9 @@ TRAILING = '.:,"\' '
 
 
 def labels(markdown: str) -> set[str]:
-    """The headings and bold spans of `markdown`, code blocks left out, each without its trailing punctuation."""
-    text = without_code(markdown)
+    """The headings and bold spans of `markdown`, code blocks left out, each without its trailing punctuation. A `**` in
+    inline code, such as `2 ** x`, opens no bold span."""
+    text = re.sub(r'`[^`\n]*`', lambda code: code.group(0).replace('**', ''), without_code(markdown))
     found: list[str] = re.findall(r'(?m)^#+\s+(.+)$', text) + re.findall(r'\*\*(.+?)\*\*', flat(text))
     return {label.rstrip(TRAILING) for label in found}
 

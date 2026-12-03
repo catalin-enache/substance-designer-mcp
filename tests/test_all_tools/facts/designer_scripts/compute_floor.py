@@ -1,5 +1,5 @@
 """Runs inside Designer: graph.compute() takes about the same time however small the graph, and with nothing changed
-since the last one (checks.py; GUIDE.md, sd API). A package of its own, unloaded at the end. Prints the seconds of three
+since the last one (checks.py; GUIDE.md, Images). A package of its own, unloaded at the end. Prints the seconds of three
 computes of a 3-node 4x4 graph (its size printed), then of one more with 60 nodes added and computed once."""
 
 import time

@@ -15,9 +15,9 @@ _function_kind as KIND (checks.py, WITH_HELPERS). ARGS: part, the facts it measu
 - `kind`: the helpers' kind of a Quadrant's, a Switch's and an Iterate's function;
 - `set_and_get`: a variable of the function's own, set in one node's function and read in a Quadrant below it;
 - `patterntype`: what a function on a Quadrant's patterntype is given, and what it reads;
-- `drawing`: a pattern's opacity at each depth, a Quadrant's four inputs, one Quadrant under two parents, a Switch's
-  two children, an opacity stored and from a function, the blending modes by their int in a colour and a grey FX-Map,
-  the FX-Maps' hurst, and sampling the FX-Map's input image;
+- `drawing`: a pattern's opacity at each depth, a Quadrant's four inputs, one Quadrant under two parents, the pixels a
+  square covers by its patternsize and frameoffset, a Switch's two children, an opacity stored and from a function, the
+  blending modes by their int in a colour and a grey FX-Map, the FX-Maps' hurst, and sampling the FX-Map's input image;
 - `undo_state` and `undo_edit`: the state of the FX-Map ARGS['node'] of the graph ARGS['graph'], before and after an
   edit inside its graph, which the check then undoes;
 - `listed`: an FX-Map, which describe_graph's check of the node list reads, added to the graph ARGS['graph'], with the
@@ -42,7 +42,7 @@ point before it is decoded. A Switch's or an Iterate's own function shows what i
 `probe`, set there and read with a get_float1 or get_float2 in the Quadrant below it (part `set_and_get`). The `others`
 part shows each component c as (c + 1) / 256, which keeps the graph's size below 1.
 
-What the checks measure, each fact with its check: the docstring of mcp_server/designer_helpers/fx_maps.py."""
+What the checks measure: GUIDE.md, FX-Maps, and the docstring of mcp_server/designer_helpers/fx_maps.py."""
 
 import array
 import ctypes
@@ -438,9 +438,20 @@ def print_reads(pixels: Pixels, scales: dict[Place, SDNode], cells: list[Cell]) 
         print('%s | %s' % (label, ', '.join(decoded(kind, rgb) for rgb in read_on(pixels, fx, scales[place], place))))
 
 
+def drew_at(pixels: Pixels, fx: SDNode, x: int, y: int) -> bool:
+    return pixels.at(fx, x, y)[0] > 0.01
+
+
 def drawn(pixels: Pixels, fx: SDNode, place: Place) -> str:
     """Whether `fx` drew at each point of `place`: square or none."""
-    return ', '.join('square' if pixels.at(fx, x, y)[0] > 0.01 else 'none' for x, y in POINTS[place])
+    return ', '.join('square' if drew_at(pixels, fx, x, y) else 'none' for x, y in POINTS[place])
+
+
+def covered(pixels: Pixels, fx: SDNode) -> str:
+    """The first and last column and row of the pixels `fx` drew in, of the 64 px graph's. Raises if it drew in none."""
+    drew = [(x, y) for x, y in product(range(64), repeat=2) if drew_at(pixels, fx, x, y)]
+    xs, ys = zip(*drew, strict=True)
+    return 'x %d to %d, y %d to %d' % (min(xs), max(xs), min(ys), max(ys))
 
 
 def links_of(n: SDNode, names: dict[str, str], category: SDPropertyCategory) -> list[str]:
@@ -1055,6 +1066,26 @@ def measure_drawing(g: SDSBSCompGraph) -> None:
     link(q, switch, 'output0')
     link(copies, root, 'output0')
     link(switch, root, 'output3')
+    # one square, smaller than its frame and off its centre, by the nodes above it, the nearest first, each with the
+    # input its child is under
+    quarter, copied = (QUADRANT, 'output2'), (ITERATE, 'output1')
+    chains: dict[str, list[tuple[str, str]]] = {
+        'a square of patternsize (0.25, 0.5) and frameoffset (0.25, -0.25), the pixels it covers at the root': [],
+        "that square under the root's output2": [quarter],
+        'that square under the output2 of a Quadrant there': [quarter, quarter],
+        'that square under an Iterate at the root': [copied],
+        "that square under an Iterate under the root's output2": [copied, quarter],
+    }
+    offsets: dict[str, SDNode] = {}
+    for label, chain in chains.items():
+        fx, fg, _ = fx_map(g)
+        top = square(fg, (0.25, 0.5), frameoffset=SDValueFloat2.sNew(float2(0.25, -0.25)))
+        for definition, input_id in chain:
+            above = new_node(fg, definition)
+            link(top, above, input_id)
+            top = above
+        fg.setOutputNode(top, True)
+        offsets[label] = fx
     blends: list[tuple[str, SDNode, bool]] = []
     light, dark = (0.2, 0.2, 0.2, 0.6), (0.1, 0.1, 0.1, 0.3)
     for colour, mode, (first, second) in product((True, False), (0, 1, 2), ((light, dark), (dark, light))):
@@ -1129,6 +1160,8 @@ def measure_drawing(g: SDSBSCompGraph) -> None:
         "one Quadrant under an Iterate on the root's output0 and a Switch on its output3 | %s"
         % drawn(pixels, fx_shared, DEPTH_1)
     )
+    for label, fx in offsets.items():
+        print('%s | %s' % (label, covered(pixels, fx)))
     for label, fx in opacities:  # a colour FX-Map's four values, a grey one's one
         print('%s | %s' % (label, ', '.join('%.3f' % v for v in pixels.at(fx, 32, 32))))
     for on, fx in switches:

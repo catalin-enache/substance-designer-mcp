@@ -47,6 +47,7 @@ from test_all_tools.common import (
     new_dumps,
     normal_close,
     raw_request,
+    read_guide,
     skip,
     text,
 )
@@ -504,8 +505,7 @@ async def check_a_designer_of_its_own(ctx: Ctx) -> bool:
     a Designer started here, so it holds nothing an earlier check left and is the last one started (the hand-over check).
     One an agent started is replaced; one no agent started is left alone and nothing runs. Whether they can run."""
     c = ctx.c
-    await c('get_guide')
-    await c('get_guide', {'part': 'scripting'})
+    await read_guide(c)
     name = 'the lifecycle checks start from a Designer of their own'
     status = await c('designer_status')
     if not status.is_error:

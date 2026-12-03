@@ -49,7 +49,8 @@ _PIXEL_TYPES: dict[str, tuple[PixelType, float]] = {
 
 
 # Designer's SBSPixelFormat names: channel prefix -> (channel count, order to put them in RGB(A)/L(A)).
-# Longest prefixes first: LUMALPHA before LUM, RGBA before RGB.
+# Longest prefixes first: LUMALPHA before LUM, RGBA before RGB. Outputs seen so far are RGBA* or LUM* (GUIDE.md, Pixel
+# buffers): the other layouts (RGB*, BGR8, BGRA8, LUMALPHA*) are decoded untested against Designer.
 _PIXEL_LAYOUTS: list[tuple[str, int, list[int]]] = [
     ('LUMALPHA', 2, [0, 1]),
     ('LUM', 1, [0]),

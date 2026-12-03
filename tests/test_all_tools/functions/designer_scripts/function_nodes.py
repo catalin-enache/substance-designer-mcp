@@ -27,7 +27,7 @@ nodes, and the processors that hold them, do. ARGS: part, the facts it measures:
   a parameter's function: the graph the editor has current then, and the title of its graph panel.
 
 The part builds its cells in a package of its own, reads them after one graph.compute() (about 0.9 s however small
-the graph: GUIDE.md, sd API; the `variables` part has a second, for its first read), prints one line per fact, and
+the graph: GUIDE.md, Images; the `variables` part has a second, for its first read), prints one line per fact, and
 closes the package. A cell is a node read after the
 compute, most often a Pixel Processor whose function makes what its line says. A cell's pixel (0, 0) is read with two
 decimals."""

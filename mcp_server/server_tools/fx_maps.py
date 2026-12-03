@@ -1,7 +1,8 @@
 """An FX-Map's graph: set_fx_map (ROADMAP item 115). A read in Designer gives the FX-Map's graph, each node type's
 parameters, the graph's inputs and the package's function graphs; the server checks the node list against it and works
 out what differs (fx_map_list.planned), compiles each changed or new function (function_compiler.py), then one undo
-step applies the differences (designer_helpers/fx_maps.py, whose docstring holds what Designer does in an FX-Map)."""
+step applies the differences (designer_helpers/fx_maps.py). What Designer does in an FX-Map's graph: GUIDE.md, FX-Maps,
+and the docstring of designer_helpers/fx_maps.py."""
 
 import json
 from collections.abc import Mapping
@@ -101,7 +102,9 @@ $pos, as measured on every parameter of the three types, but on two sets of para
 those four read 0; the other variables weren't measured there. On its blendingmode, imagepremul, imagefiltering and \
 randominherited, and a switch's and an iterate's randominherited, every copy and every node gets the same value. A \
 changed or new function reading one of the four there is built, and the result warns of it. A randomseed function choosing between seeds by $number gave each copy its own seed; int($number), a seed \
-per copy, is unsettled. In a colour FX-Map (the FX-Map node's colorswitch on), a pattern \
+per copy, is unsettled. patternsize is the pattern's width and height, as fractions of its frame (the whole image, its \
+width and height halved by each quadrant above), and frameoffset moves it from the frame's centre, by fractions of \
+the whole image at any depth, y down. In a colour FX-Map (the FX-Map node's colorswitch on), a pattern \
 draws each channel of its opacity times its fourth, its alpha. In a grey one, a stored opacity draws the mean of its \
 first three components, and one from a function its fourth. blendingmode: addsub adds each pattern's colour times \
 its alpha (in grey, the value it draws) to what is drawn below it, and in colour its alpha goes over what is drawn; \

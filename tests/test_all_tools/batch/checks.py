@@ -21,6 +21,7 @@ from test_all_tools.common import (
     Ctx,
     ToolArgs,
     added_id,
+    calls,
     cancel_from_second_client,
     check,
     described,
@@ -28,6 +29,7 @@ from test_all_tools.common import (
     graph_in_editor,
     own_step,
     positions,
+    read_guide,
     script_path,
     sd_run,
     skip,
@@ -765,7 +767,7 @@ async def check_undo_edits_takes_search_nodes_scan_along_uncounted(ctx: Ctx) -> 
         packages.append(await call_text(ctx, 'execute_designer_code', {'code': PACKAGES}))
         async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
             await s.initialize()
-            await s.call_tool('get_guide', {})
+            await read_guide(calls(s), scripting=False)
             add = {'op': 'add', 'definition': 'blur', 'position': [2100, 1200]}
             await s.call_tool('apply_edits', {'ops': [add], **ctx.G})
             await s.call_tool('search_nodes', {'query': 'levels'})

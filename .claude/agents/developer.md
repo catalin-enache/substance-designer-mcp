@@ -77,9 +77,9 @@ report why. The unit is then wrong, not the check.
 
 ## Designer
 
-- **Read the guide before anything that runs in Designer:** call `get_guide()` before any Designer tool, and
-  `get_guide('scripting')` before `sd` or Qt code, and follow their rules: never print the bridge token, never reload
-  the plugin while Designer runs.
+- **Read the guide before anything that runs in Designer:** call `get_guide()` before any Designer tool. Before `sd` or
+  Qt code, also read every section `get_guide('scripting')` lists. Hand back each part's receipt, and follow their
+  rules: never print the bridge token, never reload the plugin while Designer runs.
 - **Use only a Designer an agent started.** `alone.run` refuses the user's. If the user's Designer is open, stop and
   report: the lead asks them to close it. Never quit it.
 - **One agent drives a Designer at a time.** Use the port the brief gives. The session's Designer tools reach the

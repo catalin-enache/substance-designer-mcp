@@ -6,77 +6,56 @@ left out, deletes the functions left out, sets the values, builds the functions 
 a node's), sets the inputs that changed, then the root. A failure raises, and the call's rollback takes its undo step
 back (server_tools/core.py, _with_undo).
 
-What Designer does in an FX-Map's graph, measured by the fx_maps checks (Designer 16.0.7, macOS, 2026-12-02, in
-Designers an agent started; tests/test_all_tools/fx_maps/checks.py, most in its script fx_map_graphs.py). Each fact
-names the check that measures it:
+What an agent's own code needs to know of an FX-Map's graph is in GUIDE.md, FX-Maps: its nodes, links, root and
+parameters, a cycle, nodes sharing parameters, and what a function there reads and passes on. What follows is the rest,
+for whoever changes this project, measured by the fx_maps checks (Designer 16.0.7, macOS, 2026-12-02, in Designers an
+agent started; tests/test_all_tools/fx_maps/checks.py, most in its script fx_map_graphs.py). Each fact names the check
+that measures it:
 
-- **The graph** (check_what_an_fx_maps_graph_holds). An `sbs::compositing::fxmaps` node is an `SDSBSCompNode`. Its
-  `getReferencedResource()` is its graph, an `SDSBSFxMapGraph` with no identifier and no inputs. The graph's
-  `getNodeDefinitions()` lists four definitions:
-  - `sbs::fxmap::paramset`, the Quadrant: inputs `output0` to `output3`;
-  - `sbs::fxmap::markov2`, the Switch: inputs `output0` and `output1`;
-  - `sbs::fxmap::addnode`, the Iterate: inputs `output0` and `output1`;
-  - `sbs::fxmap::passthrough`, the Dot: input `output`.
-
-  `newNode` makes each one, an `SDSBSFxMapNode`. Another definition, `sbs::compositing::blur`, raises
-  `InvalidArgument`. No input has a type, and each node's output is `unique_filter_output`, of the type `Undefined`. A
-  new FX-Map holds one Quadrant, which is its root (`getOutputNodes()`). `SDSBSFxMapGraph` and `SDSBSFxMapNode` add
-  no method of their own: sd's `sd/api/sbs/sdsbsfxmapgraph.py` and `sdsbsfxmapnode.py` define `__init__` only.
+- **The graph** (check_what_an_fx_maps_graph_holds). An FX-Map node is an `SDSBSCompNode`. Its graph is an
+  `SDSBSFxMapGraph`, with no identifier and no inputs, whose `getNodeDefinitions()` lists the four definitions. Each
+  node in it is an `SDSBSFxMapNode`. Both classes add no method of their own: sd's `sd/api/sbs/sdsbsfxmapgraph.py` and
+  `sdsbsfxmapnode.py` define `__init__` only. `newNode` of another definition, `sbs::compositing::blur`, raises
+  `InvalidArgument`. No input has a type, and each node's output is of the type `Undefined`.
 - **The parameters** (check_what_an_fx_maps_graph_holds lists each one with its type and default). They are those of
-  Designer's docs (`documentation/pythonapi/.../sbs_fxmap.rst.txt`), but for the type of the Quadrant's
-  `blendingmode`. It reads `sbs::compositing::blendingmode`, the blend node's enum of 12 ids, not the docs'
-  `sbs::fxmap::blendingmode`. The ids of `sbs::fxmap::blendingmode` set `addsub` 0, `max` 1 and `alphablend` 2, and
-  the id `max` of `sbs::compositing::blendingmode` sets 5. `patterntype` lists 19 ids, from `null` 0 and `square` 2 to
-  `hemisphere` 18. So set_fx_map sets an enum by its int (fx_map_list.BLENDING_MODES). It reads each type's
-  parameters from the definitions the graph lists, with no node made: their ids, types and defaults are a new node's,
-  but for `blendingmode`'s type, `sbs::fxmap::blendingmode` on the definition and `sbs::compositing::blendingmode` on
-  the node, each of default 0 (check_what_an_fx_maps_graph_holds).
-- **Connections** (check_linking_an_fx_maps_nodes):
-  - `child.newPropertyConnectionFromId('unique_filter_output', parent, 'output1')` puts a child under its parent, and
-    `getPropertyConnections` reads it on both ends;
-  - one child goes under two parents, and under all four inputs of one Quadrant, raising nothing;
-  - a second connection into an input replaces the first;
-  - an input the node lacks, such as a Quadrant's `output7` or a Dot's `output0`, raises `ItemNotFound`;
-  - `deleteNode` of a connected node removes its connections at both ends, and `deletePropertyConnections` on a
-    node's output removes them at its parents. On a parent's input, it removes the child under it
-    (check_set_fx_map_changes_an_fx_map_in_place).
-- **The root** (check_linking_an_fx_maps_nodes). `setOutputNode(n, True)` makes `n` the root, the only one.
-  `setOutputNode(n, False)` leaves none, and so does deleting the root.
-- **A cycle** (the runner's probe, 2026-12-02, REVIEW.md HLP-368; no check repeats it, as it crashes Designer).
-  Linking a child under its own descendant raises nothing and leaves the cycle, which describe_graph still reads. A
-  compute while it stands crashes Designer (SIGBUS, in `Pfx::Linker::Detail::DecodeCN::decodeFxMapBranch`). So
-  set_fx_map refuses a list holding one, and empties every input it sets before linking any (_linked).
+  Designer's docs (`documentation/pythonapi/.../sbs_fxmap.rst.txt`), but for the type of the Quadrant's `blendingmode`,
+  which the docs give as `sbs::fxmap::blendingmode` (GUIDE.md, FX-Maps: Parameters). `patterntype` lists 19 ids, from
+  `null` 0 and `square` 2 to `hemisphere` 18. set_fx_map sets an enum by its int (fx_map_list.BLENDING_MODES). It reads
+  each type's parameters from the definitions the graph lists, with no node made: their ids, types and defaults are a
+  new node's, but for `blendingmode`'s type, `sbs::fxmap::blendingmode` on the definition and
+  `sbs::compositing::blendingmode` on the node, each of default 0.
+- **Connections** (check_linking_an_fx_maps_nodes; GUIDE.md, FX-Maps: Links). `getPropertyConnections` reads a link on
+  both ends. One child goes under all four inputs of one Quadrant too, raising nothing. An input the node lacks, such as
+  a Quadrant's `output7` or a Dot's `output0`, raises `ItemNotFound`. `deletePropertyConnections` on a parent's input is
+  measured by check_set_fx_map_changes_an_fx_map_in_place.
+- **The root** (check_linking_an_fx_maps_nodes; GUIDE.md, FX-Maps: The root). `setOutputNode(n, False)` leaves none.
+- **A cycle** (the runner's probe, 2026-12-02, REVIEW.md HLP-368; no check repeats it, as it crashes Designer; GUIDE.md,
+  FX-Maps: A cycle crashes Designer). While the cycle stands, describe_graph still reads the graph. The crash is a
+  SIGBUS, in `Pfx::Linker::Detail::DecodeCN::decodeFxMapBranch`. So set_fx_map refuses a list holding a cycle, and
+  empties every input it sets before linking any (_linked).
 - **Designer's own packages.** A scan of the 549 .sbs files of Designer 16.0.7's library (`Contents/Resources/packages`
   and its `materials` folder) found 306 FX-Maps in 193 of them, holding 2,142 nodes. It was run on 2026-12-02 by a
   script outside the repository, and no check repeats it:
   - 29 FX-Maps put one node under two parents or more (39 such nodes);
   - 167 put one node under several inputs of one parent, and of no other parent (1,006 such nodes);
   - 94 have nodes sharing one parameter set (534 nodes sharing 182 sets).
-- **Nodes sharing one parameter set** (check_nodes_sharing_one_parameter_set). A .sbs stores each node of an FX-Map
-  (`paramsGraphNode`) apart from its parameters (`paramsGraphData`), which the node's `data` names. Loaded through the
-  API, two nodes sharing one set keep their own ids, and share the parameters the check sets:
-  - a value set on one's `opacity` is the other's;
-  - a function made on one's `patternsize` is the other's;
-  - a save keeps them sharing;
-  - once one is deleted, the other keeps that value and that function.
-
-  A node `newNode` makes has a set of its own (check_an_fx_maps_graph_after_a_save_and_a_reload). No sd call tells
-  two nodes sharing one set apart, so set_fx_map changes only what differs from the list, and a value set on one of
-  them stays set on both (check_set_fx_map_changes_an_fx_map_in_place).
-- **What the variables read** (check_what_an_fx_maps_variables_read, fx_maps/readings.py). At the root and at
-  depths 1 and 2, each variable reads the same in a Quadrant's function, a Switch's and an Iterate's. In an Iterate's
-  copies, it reads the same in a Quadrant's and a Switch's. A Switch and an Iterate add no depth: their children sit
-  where they do.
-  - `$depth` is the depth below Quadrants: 0 at the root and in an Iterate's copies there, 1 in a Quadrant's
-    children, 2 in theirs.
-  - `$depthpow2` is 1 / 2^depth: 1, 0.5 and 0.25.
-  - `$number` is the copy of the nearest Iterate above: 0 to 3 in 4 copies, and 0 below no Iterate. An Iterate's own
-    function reads the copy of the Iterate above it: an Iterate whose `numberadded` was int($number) + 1, in 4 copies,
-    drew 10 copies. A Quadrant below two Iterates reads the inner one's copy. A Quadrant under a Quadrant, in an
-    Iterate's 4 copies, reads the copy too: its $number + 1 summed to 10.
-  - `$pos` is the centre of the node's frame, from 0 to 1, y from the top. It reads (0.5, 0.5) at the root and in
-    each copy, whatever the copy's `frameoffset`. At depth 1 it reads each quarter's centre, (0.25, 0.25) for the
-    child under `output0`. At depth 2 it read the centre of each of the five sixteenths read.
+- **Nodes sharing one parameter set** (check_nodes_sharing_one_parameter_set; GUIDE.md, FX-Maps: Nodes may share one
+  parameter set). A .sbs stores each node of an FX-Map (`paramsGraphNode`) apart from its parameters
+  (`paramsGraphData`), which the node's `data` names. The check shares one set between two nodes, sets a value on one's
+  `opacity` and makes a function on the other's `patternsize`. Loaded through the API, the two keep their own ids. A
+  save keeps them sharing, and once one is deleted, the other keeps that value and that function. A node `newNode` makes
+  has a set of its own (check_an_fx_maps_graph_after_a_save_and_a_reload). No sd call was found that tells two nodes
+  sharing one set apart, so set_fx_map changes only what differs from the list, and a value set on one of them stays
+  set on both (check_set_fx_map_changes_an_fx_map_in_place).
+- **What the variables read** (check_what_an_fx_maps_variables_read, fx_maps/readings.py; GUIDE.md, FX-Maps: A function
+  on a parameter). At the root and at depths 1 and 2, each variable reads the same in a Quadrant's function, a Switch's
+  and an Iterate's. In an Iterate's copies, it reads the same in a Quadrant's and a Switch's. A Switch and an Iterate
+  add no depth: their children sit where they do. What the check reads beyond the guide's values:
+  - `$number` in an Iterate's own function is the copy of the Iterate above: an Iterate whose `numberadded` was
+    int($number) + 1, in 4 copies, drew 10 copies. A Quadrant below two Iterates reads the inner one's copy. A Quadrant
+    under a Quadrant, in an Iterate's 4 copies, reads the copy too: its $number + 1 summed to 10;
+  - `$pos` at depth 1 reads each quarter's centre, (0.25, 0.25) for the child under `output0`. At depth 2 it read the
+    centre of each of the five sixteenths read.
 
   Each of the four, compiled with the kind fxmap and built by set_fx_map on a Quadrant's `opacity`, reads at each place
   what the `variables` part's raw functions read there (check_set_fx_map_builds_functions_reading_each_variable).
@@ -100,9 +79,9 @@ names the check that measures it:
   - by the other three, at two places at depth 1 and one at depth 2.
 
   Each copy gets its own `$number`, and each node its own `$depth`, `$depthpow2` and `$pos`, on every parameter of
-  the three types but those server_tools/fx_maps.py's WARNED lists. There every copy and every node gets the same
-  value. A function Designer ignored, or one drawing nothing, would read so too. set_fx_map warns of a changed or new
-  function reading one of the four variables there.
+  the three types but those server_tools/fx_maps.py's WARNED lists, as GUIDE.md does (FX-Maps: A function on a
+  parameter). There every copy and every node gets the same value. A function Designer ignored, or one drawing nothing,
+  would read so too. set_fx_map warns of a changed or new function reading one of the four variables there.
 
   The check asserts the seeds' strips too: a `randomseed` function choosing between seeds 0 and 3 by `$number` gave
   each copy its own seed. `int($number)`, a seed per copy, is unsettled, and set_fx_map doesn't warn of it. An earlier
@@ -120,11 +99,8 @@ names the check that measures it:
   None reads one on a parameter WARNED lists, though 45 functions are on `patterntype`, 39 on `blendingmode`, 30 on
   `imagefiltering` and 1 on `imagepremul`. The scan doesn't count a read through a function graph's call, or through
   a variable a function sets.
-- **A function's own variables** (check_variables_of_a_functions_own_in_an_fx_map). A variable set in a node's
-  function, a `sequence` of a `set` and then the parameter's value, is read in the functions of the nodes below it:
-  from a Switch's `switch`, from an Iterate's `numberadded`, through a second Iterate, and from a Quadrant's
-  `opacity`. A name never set reads 0. In a Quadrant with no pattern, a variable set in the `opacity` or `patternsize`
-  function reaches no node below, and one set in the `branchoffset` or `patterntype` function does.
+- **A function's own variables** (check_variables_of_a_functions_own_in_an_fx_map): GUIDE.md, FX-Maps: A variable of
+  its own. The check sets a float, 0.75, and reads one set in an Iterate's `numberadded` below a second Iterate too.
 - **A function on `patterntype`** (check_a_function_on_patterntype). The Quadrant takes its result: one giving 2 drew
   a square, the stored value null. It reads as 0 each variable measured, wherever the Quadrant sits: `$number` in each
   copy, `$depth` and `$pos` at depth 1, `$depthpow2` at the root, and a variable the Iterate above sets to 1. So
@@ -133,15 +109,14 @@ names the check that measures it:
   input of 2 drew a square (check_what_each_parameters_function_returns).
 - **What it draws** (check_what_an_fx_map_draws), each FX-Map's `hurst` reading 1 as made, in a colour FX-Map but
   where a grey one is said:
-  - a Quadrant's `output0` to `output3` draw in the top-left, top-right, bottom-left and bottom-right quarters of its
-    frame;
+  - the node types' inputs (GUIDE.md, FX-Maps: The graph). With a square of opacity 0.25 under a Switch's `output0` and
+    one of 0.75 under its `output1`, the Switch at the root drew 0.25 while `switch` was false, then 0.75. An Iterate's
+    `output1` is read in its copies (check_what_an_fx_maps_variables_read);
+  - `patternsize` and `frameoffset` (GUIDE.md, FX-Maps: Parameters), by the pixels a square covers at the root, at
+    depths 1 and 2, and under an Iterate at the root and at depth 1 (2026-12-03);
   - a pattern of opacity 1 drew 1 at the root and in an Iterate's copies, 0.5 at depth 1, and 0.333 at depth 2, the
     Quadrants above drawing nothing;
   - one Quadrant under two parents, an Iterate and a Switch, is drawn under each;
-  - a Switch draws the node under its `output0` while `switch` is false, and the one under its `output1` while it is
-    true. With a square of opacity 0.25 under `output0` and one of 0.75 under `output1`, a Switch at the root drew
-    0.25, then 0.75. An Iterate draws the node under its `output1` once in each copy
-    (check_what_an_fx_maps_variables_read);
   - the opacity, one square of (0.1, 0.2, 0.9, 0.5) at the root:
     - in a colour FX-Map, stored or from a function alike, each channel is drawn times the fourth component, and alpha
       is the fourth: (0.05, 0.1, 0.45, 0.5);

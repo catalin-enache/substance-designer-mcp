@@ -411,7 +411,7 @@ def describe_node(definition: str) -> None:
 def _describe_function_node(found: _FunctionDefinition) -> None:
     """describe_node of a function node, read from its definition in Designer's sbs::function module: its label and
     description, then its output and its inputs, each with every type it takes (getTypes(): getType() gives only the
-    first; GUIDE.md, Building a function graph), an input's label, and a constant's default."""
+    first; GUIDE.md, Functions: The definitions), an input's label, and a constant's default."""
     description = ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', found.description)).split())  # REVIEW.md HLP-246
     shown = ': ' + description if description else ''
     print('function node %s "%s"%s' % (found.sd_definition.getId(), found.label, shown))

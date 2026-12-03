@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Unpack
 
 import pytest
 from docs_text import flat
-from selftest_fakes import fresh, tool_result
+from selftest_fakes import fresh, guide_answer, tool_result
 
 import project_constants
-from conftest import SELFTEST_DIR, RunOptions
+from conftest import SELFTEST_DIR, RunOptions, server
 from project_constants import ToolArgs, agent_designer_file, agent_folder_name
 
 if TYPE_CHECKING:  # for the checker only: each test imports the self-test's modules afresh (fresh())
@@ -360,8 +360,8 @@ STARTED = 'Designer started in 7s, on port 9877: idle'
 
 
 class _Designer:
-    """c(name, args) for lifecycle's own preparation: designer_status answers `status` (an error when None, as with no
-    Designer running), launch_designer `launch`."""
+    """c(name, args) for lifecycle's own preparation: get_guide answers as the server does, designer_status `status` (an
+    error when None, as with no Designer running), launch_designer `launch`."""
 
     def __init__(self, status: str | None, launch: str = STARTED, launch_error: bool = False) -> None:
         self.status, self.launch, self.launch_error = status, launch, launch_error
@@ -369,6 +369,8 @@ class _Designer:
 
     async def __call__(self, name: str, args: ToolArgs | None = None) -> SimpleNamespace:  # a CallToolResult
         self.calls.append((name, args or {}))
+        if name == 'get_guide':
+            return guide_answer(args)
         if name == 'designer_status':
             return tool_result(self.status or 'no Designer', error=self.status is None)
         if name == 'launch_designer':
@@ -388,11 +390,13 @@ def _prepared(lifecycle: ModuleType, c: _Designer) -> bool:
     return ready
 
 
-def test_lifecycle_reads_the_guide_itself_first() -> None:
-    # nothing of the suite before it: every tool refuses until get_guide, and the code tools until its scripting part
+def test_lifecycle_reads_the_guide_itself_first(unread: None) -> None:
+    # nothing of the suite before it: every tool refuses until the core is confirmed, and the code tools until the
+    # scripting part is
     c = _Designer(None)
     assert _prepared(fresh('lifecycle.checks'), c)
-    assert c.calls[:2] == [('get_guide', {}), ('get_guide', {'part': 'scripting'})]
+    assert set(c.names()[: c.names().index('designer_status')]) == {'get_guide'}
+    assert server._reader().confirmed == {'core', 'scripting'}
 
 
 def test_lifecycle_starts_a_designer_when_none_runs() -> None:

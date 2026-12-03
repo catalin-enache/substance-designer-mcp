@@ -16,8 +16,9 @@ from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from selftest_fakes import code_of, fresh, tool_result
+from selftest_fakes import code_of, fresh, guide_answer, tool_result
 
+from conftest import server
 from project_constants import ToolArgs
 
 if TYPE_CHECKING:  # for the checker only: each test imports the self-test's modules afresh (_alone())
@@ -47,8 +48,9 @@ def _alone() -> ModuleType:  # a module imported by name: PyCharm can't see its 
 
 
 class FakeDesigner:
-    """c(name, args) for alone's calls: designer_status answers `status` (an error when None, as with no Designer
-    running), launch_designer `launch`, execute_designer_code an empty library list or the clean-up's answer."""
+    """c(name, args) for alone's calls: get_guide answers as the server does, designer_status `status` (an error when
+    None, as with no Designer running), launch_designer `launch`, execute_designer_code an empty library list or the
+    clean-up's answer."""
 
     def __init__(self, status: str | None, launch: str = 'Designer started in 12 s.') -> None:
         self.status, self.launch = status, launch
@@ -56,6 +58,8 @@ class FakeDesigner:
 
     async def __call__(self, name: str, args: ToolArgs | None = None) -> SimpleNamespace:
         self.calls.append((name, args or {}))
+        if name == 'get_guide':
+            return guide_answer(args)
         if name == 'designer_status':
             return tool_result('Designer is not reachable', True) if self.status is None else tool_result(self.status)
         if name == 'launch_designer':
@@ -110,7 +114,8 @@ def test_checks_with_their_own_designer_get_none_started_and_no_clean_up() -> No
 
     assert _run_own_designer(alone, c, own) == 0
     assert ran == ['checks']
-    assert c.names() == ['get_guide', 'get_guide', 'designer_status']  # whose Designer runs: asked, nothing started
+    # whose Designer runs: asked, nothing started
+    assert [name for name in c.names() if name != 'get_guide'] == ['designer_status']
     assert not [f for f in alone.common.results.values() if not all(f)]
 
 
@@ -316,12 +321,18 @@ def test_an_agents_designer_is_used_as_it_is() -> None:
     assert _run(alone, c) == 0 and 'launch_designer' not in c.names()
 
 
-def test_both_parts_of_the_guide_are_read_first_so_no_tool_is_refused() -> None:
+def test_both_parts_of_the_guide_are_confirmed_first_so_no_tool_is_refused(unread: None) -> None:
     alone = _alone()
     c = FakeDesigner(AGENTS)
     _run(alone, c)
-    assert c.names()[0] == 'get_guide'
-    assert c.calls[1] == ('get_guide', {'part': 'scripting'}), 'the code tools refuse until it is read'
+    assert server._reader().confirmed == {'core', 'scripting'}
+    assert set(c.names()[: c.names().count('get_guide')]) == {'get_guide'}, 'before any other tool'
+
+
+def test_a_guide_text_with_no_receipt_stops_the_run() -> None:
+    # every tool would refuse, each check failing for a reason of its own
+    with pytest.raises(ValueError, match='ends with no receipt'):
+        _alone().common.receipt_in("get_guide(receipt='core-1') and more")
 
 
 def test_a_failing_check_gives_exit_code_1_and_passing_ones_0() -> None:
@@ -442,7 +453,7 @@ def test_each_run_gets_a_fresh_folder_inside_one_root(tmp_path: Path, monkeypatc
 
 
 def test_close_quits_and_removes_the_folders_once_designer_has_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unread: None
 ) -> None:
     alone = _alone()
     monkeypatch.setitem(vars(alone), 'SCRATCH_ROOT', str(tmp_path / 'root'))
@@ -451,7 +462,8 @@ def test_close_quits_and_removes_the_folders_once_designer_has_ended(
     c = FakeDesigner(AGENTS)
     asyncio.run(alone.close_with(c))
     assert 'quit_designer' in c.names() and os.path.isdir(tmp_path / 'root')  # still running: kept
-    assert c.names()[0] == 'get_guide'  # or quit_designer would be refused
+    assert set(c.names()[: c.names().index('designer_status')]) == {'get_guide'}  # or quit_designer would be refused
+    assert server._reader().confirmed == {'core'}
     monkeypatch.setitem(vars(alone), 'designer_here', lambda: False)
     asyncio.run(alone.close_with(FakeDesigner(AGENTS)))
     assert not os.path.exists(tmp_path / 'root')

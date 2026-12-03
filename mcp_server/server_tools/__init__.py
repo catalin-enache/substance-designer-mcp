@@ -9,6 +9,7 @@ from . import (
     functions,
     fx_maps,
     guide,
+    guide_reading,
     image_reading,
     layout,
     lifecycle,
@@ -23,6 +24,7 @@ from . import (
 )
 
 MODULES = (
+    guide_reading,
     core,
     guide,
     lifecycle,

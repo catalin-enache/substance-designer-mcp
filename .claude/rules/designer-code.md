@@ -30,10 +30,11 @@ points here). How they fit together: README.md, How it works.
 - **The server** (`mcp_server/server.py`) only starts it and re-exports the names of `mcp_server/server_tools/`, one
   module per area (`core` holds the bridge and the `_tool` decorator; a new module goes into `MODULES` in its
   `__init__.py`). Its unit tests patch a name with `patch_server` (`.claude/rules/unit-tests.md`).
-- The server (`server_tools/core.py`) loads the guide from `mcp_server/GUIDE.md`: keep it there. Its
-  instructions (`INSTRUCTIONS` in `server_tools/core.py`) must stay under 4,096 characters, and every tool but
-  `cancel_designer_job` refuses to run until `get_guide()` has been called in the session, and the two code tools until
-  `get_guide('scripting')` has too (unit tests check them).
+- The server (`server_tools/guide_reading.py`) loads the guide from `mcp_server/GUIDE.md`: keep it there. Its
+  instructions (`INSTRUCTIONS` in `server_tools/core.py`) must stay under 4,096 characters. Every tool but `get_guide`
+  and `cancel_designer_job` refuses to run until the session has read the guide's core and handed back its receipt. The
+  two code tools also refuse until it has read every section of the scripting part, GUIDE.md's `##` headings after
+  `# Scripting`, and handed back that part's receipt. Unit tests check all of this.
 - **The bridge protocol** is defined in the plugin's docstring. `server_tools/core.py`, `client/sd_run.py` and the
   self-test's `raw_request` (`tests/test_all_tools/common.py`) all speak it: change them together with the plugin,
   and raise `BRIDGE_PROTOCOL` (`project_constants.py`) and the plugin's `PROTOCOL` with any change to it. Its messages' types (`Request`,

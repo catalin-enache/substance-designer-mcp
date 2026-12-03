@@ -1,9 +1,10 @@
 # AGENTS.md: changing this project
 
 For AI agents working on this repository. Driving Substance Designer (the tools, the rules that protect the user's
-work, the `sd` API and Designer facts) is in [mcp_server/GUIDE.md](mcp_server/GUIDE.md): `get_guide()` serves its core, `get_guide('scripting')` the `sd` API part.
-Read its rules before touching the bridge, the token or the plugin, or running anything against Designer, and its
-scripting part before writing code that runs inside Designer.
+work, the `sd` API and Designer facts) is in [mcp_server/GUIDE.md](mcp_server/GUIDE.md): `get_guide()` serves its core,
+`get_guide('scripting')` lists the sections of its `sd` API part, and the tools refuse until you hand back the receipt
+each part gives. Read its rules before touching the bridge, the token or the plugin, or running anything against
+Designer, and every section of its scripting part before writing code that runs inside Designer.
 
 Push, or merge into `main`, only when the user asks; the repository is public. The lead commits on a branch other than
 `main` as often as it sees fit, without asking, and before each review (the `project-code-review` skill, Scope). A

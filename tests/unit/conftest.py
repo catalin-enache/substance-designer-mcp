@@ -437,12 +437,19 @@ def temp_folders(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def fresh_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tools refuse until get_guide() was called, so tests run as a session that has read the guide, both parts
+    """Tools refuse until the guide is read and confirmed, so tests run as a session that has confirmed both parts
     (test_guide.py covers the rest), and that has reloaded no package and remembers no call's undo step."""
-    monkeypatch.setitem(server._session, 'guide_read', True)
-    monkeypatch.setitem(server._session, 'scripting_read', True)
+    reader = server.Reader()
+    reader.confirmed.update(('core', 'scripting'))
+    patch_server(monkeypatch, '_READER', reader)
     monkeypatch.setitem(server._session, 'package_reloaded', False)  # a test's reload doesn't reach the next
     patch_server(monkeypatch, 'STEPS', [])  # nor do the names of its calls' undo steps (core.py, STEPS)
+
+
+@pytest.fixture
+def unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session that has read nothing of the guide yet, with receipts of its own."""
+    patch_server(monkeypatch, '_READER', server.Reader())
 
 
 @pytest.fixture

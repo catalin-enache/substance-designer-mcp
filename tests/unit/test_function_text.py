@@ -1,7 +1,7 @@
 """function_text: a function written back as set_function's expression (ROADMAP item 117), and same_function, which
 compares two functions up to node order. Each text is checked by compiling it back (`written`): the compiler builds
 the nodes it was written from, as same_function compares them. A function read from Designer holds its floats in 32
-bits (GUIDE.md, Building a function graph), which `read` gives a compiled one."""
+bits (GUIDE.md, Functions: Reading one back), which `read` gives a compiled one."""
 
 import ctypes
 import json

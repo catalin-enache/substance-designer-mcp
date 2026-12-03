@@ -160,7 +160,7 @@ def _driving_graph(node: SDNode, prop: SDProperty) -> SDGraph | None:
     """The function graph on a parameter that the tools must not overwrite, or None. An empty one
     (no nodes) drives nothing and holds nothing, so the stored value counts ($outputsize differs: GUIDE.md). One with nodes but no
     output node drives nothing either (_has_output), but setting the value would delete its nodes,
-    so it is returned too. The states are measured: GUIDE.md, sd API gotchas."""
+    so it is returned too. The states are measured: GUIDE.md, Functions: Exposing a parameter."""
     try:
         fg: SDGraph | None = node.getPropertyGraph(prop)
     except (Exception, APIException):
