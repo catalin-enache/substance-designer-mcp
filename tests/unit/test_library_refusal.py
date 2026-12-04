@@ -17,13 +17,10 @@ from conftest import FakeGraph
 
 LIBRARY = '/app/packages/bevel.sbs'
 WAY = (
-    "With it in focus in Designer's editor (the user opens it; open_graph can't reach it), read tools work with "
-    'no graph given, and snapshot_graph with no graph keeps a copy'
+    "While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
+    'snapshot_graph keeps a copy'
 )
-BY_NAME = (
-    "No open user graph is named 'bevel'; a loaded Designer library graph is, and tools don't find those by name "
-    'or edit them. '
-)
+BY_NAME = "No user graph is named 'bevel', only a graph of Designer's library. "
 
 
 def package(file: str, *graphs: str) -> mock.MagicMock:
@@ -35,7 +32,7 @@ def package(file: str, *graphs: str) -> mock.MagicMock:
 
 @pytest.fixture
 def helpers(faked_helpers: types.ModuleType) -> types.ModuleType:
-    """The helpers as sent to Designer, a library package and a user's one open, the library graph in the editor."""
+    """The helpers as sent to Designer, a library package and a user's one open, the library graph bevel in the editor."""
     module = faked_helpers
     library, mine = package(LIBRARY, 'bevel', 'shared'), package('/p/mine.sbs', 'G', 'shared')
     vars(module)['_PM'] = mock.MagicMock()
@@ -58,16 +55,28 @@ def real_check(helpers: types.ModuleType) -> Callable[[mock.MagicMock], bool]:
     return cast(Callable[[mock.MagicMock], bool], namespace['_is_library_package'])
 
 
+def closed(helpers: types.ModuleType) -> types.ModuleType:
+    """With no graph in the editor."""
+    vars(helpers)['_current_graph'] = lambda: None
+    return helpers
+
+
 REFUSALS = [
-    ('a library graph by name', lambda h: h.find_graph('bevel'), BY_NAME),
-    ('saving by name', lambda h: h._package_of('bevel'), BY_NAME),
+    ('a library graph by name', lambda h: closed(h).find_graph('bevel'), BY_NAME),
+    ('saving by name', lambda h: closed(h)._package_of('bevel'), BY_NAME),
+    ('saving the open one by name', lambda h: h._package_of('bevel'), LIBRARY + " belongs to Designer's library; not "),
     ('saving by file', lambda h: h._package_of(LIBRARY), LIBRARY + " belongs to Designer's library; not saving it"),
     (
         'saving the editor graph',
         lambda h: h._package_of(None),
         LIBRARY + " belongs to Designer's library; not saving it",
     ),
-    ('the file edit by name', lambda h: h.package_file_of('bevel'), BY_NAME),
+    ('the file edit by name', lambda h: closed(h).package_file_of('bevel'), BY_NAME),
+    (
+        'the file edit of the open one by name',
+        lambda h: h.package_file_of('bevel'),
+        "Graph 'bevel' belongs to Designer's library; its file is not edited. ",
+    ),
     (
         'the file edit, editor graph',
         lambda h: h.package_file_of(None),
@@ -100,6 +109,18 @@ def test_a_name_in_no_package_is_still_just_not_found(helpers: types.ModuleType)
         helpers.find_graph('nope')
 
 
+def test_the_open_library_graph_is_found_by_its_name_as_by_none(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-371: once several agents work, a call names its graph, and no tool could read this one any more
+    assert helpers.find_graph('bevel') is helpers.find_graph(None) is helpers._current_graph()
+
+
+def test_a_graph_of_a_node_in_the_editor_says_what_it_is(helpers: types.ModuleType) -> None:
+    # REVIEW.md SRV-337: Designer gives a Pixel Processor's own function no identifier
+    vars(helpers)['_current_graph'] = lambda: mock.Mock(**{'getIdentifier.return_value': ''})
+    with pytest.raises(RuntimeError, match=r"The graph open in the UI \(a node's own\) is not a compositing graph"):
+        helpers.find_graph(None)
+
+
 def test_the_users_graph_wins_over_a_library_graph_of_the_same_name(helpers: types.ModuleType) -> None:
     assert helpers.find_graph('shared').getPackage().getFilePath() == '/p/mine.sbs'
 
@@ -107,35 +128,37 @@ def test_the_users_graph_wins_over_a_library_graph_of_the_same_name(helpers: typ
 # REVIEW.md HLP-55: with no graph given, the editor's graph can be a library one. Designer takes the edit (the
 # package counts as modified, and another package's instance of the graph sees it at once; measured)
 EDITS = [
-    ('apply_edits', lambda h: h.apply_edits(None, [])),
-    ('move_nodes', lambda h: h.move_nodes(None, {})),
-    ('set_params', lambda h: h.set_params(None, '1', {})),
-    ('add_node', lambda h: h.add_node(None, 'levels')),
-    ('connect', lambda h: h.connect(None, '1', '2', 'input1')),
-    ('disconnect', lambda h: h.disconnect(None, '1', 'input1')),
-    ('delete_nodes', lambda h: h.delete_nodes(None, ['1'])),
-    ('import_bitmap', lambda h: h.import_bitmap(None, __file__)),
-    ('expose_param', lambda h: h.expose_param(None, '1', 'p')),
-    ('remove_graph_input', lambda h: h.remove_graph_input(None, 'i')),
-    ('set_graph_size', lambda h: h.set_graph_size(None, 10)),
-    ('arrange_graph', lambda h: h.arrange_graph(None)),
-    ('add_frame', lambda h: h.add_frame(None, ['1'], 't')),
-    ('add_comment', lambda h: h.add_comment(None, 't')),
-    ('sweep_param', lambda h: h.sweep_param(None, '1', 'p', [1], '/tmp')),
-    ('function_target', lambda h: h.function_target(None, '1', None)),
-    ('set_function', lambda h: h.set_function(None, {}, {})),
-    ('function_resource_target', lambda h: h.function_resource_target(None, 'f')),
-    ('set_function_resource', lambda h: h.set_function_resource(None, {}, [], {})),
+    ('apply_edits', lambda h, g: h.apply_edits(g, [])),
+    ('move_nodes', lambda h, g: h.move_nodes(g, {})),
+    ('set_params', lambda h, g: h.set_params(g, '1', {})),
+    ('add_node', lambda h, g: h.add_node(g, 'levels')),
+    ('connect', lambda h, g: h.connect(g, '1', '2', 'input1')),
+    ('disconnect', lambda h, g: h.disconnect(g, '1', 'input1')),
+    ('delete_nodes', lambda h, g: h.delete_nodes(g, ['1'])),
+    ('import_bitmap', lambda h, g: h.import_bitmap(g, __file__)),
+    ('expose_param', lambda h, g: h.expose_param(g, '1', 'p')),
+    ('remove_graph_input', lambda h, g: h.remove_graph_input(g, 'i')),
+    ('set_graph_size', lambda h, g: h.set_graph_size(g, 10)),
+    ('arrange_graph', lambda h, g: h.arrange_graph(g)),
+    ('add_frame', lambda h, g: h.add_frame(g, ['1'], 't')),
+    ('add_comment', lambda h, g: h.add_comment(g, 't')),
+    ('sweep_param', lambda h, g: h.sweep_param(g, '1', 'p', [1], '/tmp')),
+    ('function_target', lambda h, g: h.function_target(g, '1', None)),
+    ('set_function', lambda h, g: h.set_function(g, {}, {})),
+    ('function_resource_target', lambda h, g: h.function_resource_target(g, 'f')),
+    ('set_function_resource', lambda h, g: h.set_function_resource(g, {}, [], {})),
 ]
 
 
 @pytest.mark.parametrize(('name', 'edit'), EDITS, ids=[e[0] for e in EDITS])
 def test_no_edit_reaches_a_library_graph_in_the_editor(
-    helpers: types.ModuleType, name: str, edit: Callable[[types.ModuleType], object]
+    helpers: types.ModuleType, name: str, edit: Callable[[types.ModuleType, str | None], object]
 ) -> None:
-    with pytest.raises(RuntimeError) as raised:
-        edit(helpers)
-    assert str(raised.value) == "Graph 'bevel' belongs to Designer's library, and tools don't edit it. " + WAY, name
+    for graph in (None, 'bevel'):
+        with pytest.raises(RuntimeError) as raised:
+            edit(helpers, graph)
+        refusal = "Graph 'bevel' belongs to Designer's library, and tools don't edit it. " + WAY
+        assert str(raised.value) == refusal, (name, graph)
 
 
 def test_every_helper_either_edits_through_the_check_or_only_reads(helpers: types.ModuleType) -> None:

@@ -343,7 +343,6 @@ def test_scripts_and_tool_output_are_read_as_utf8_whatever_the_locale(tmp_path: 
         dedent("""\
             import sys; sys.path.insert(0, %r); sys.path.insert(0, %r)
             import server, server_tools.scripting
-            server._reader().confirmed.update(('core', 'scripting'))  # or the tool refuses
             # where the tool looks it up
             server_tools.scripting._bridge = lambda code, path=None, timeout=None: code
             sent = server.run_designer_script(%r)
@@ -457,6 +456,8 @@ def test_designer_status_answers_while_a_job_runs(monkeypatch: pytest.MonkeyPatc
     fake_bridge(monkeypatch, package_list)
     text = server.designer_status()
     assert 'running for 412.0s' in text and not queued and 'package list' in text
+    # REVIEW.md HLP-371: an agent that must name its graph asks for the open one
+    assert 'open graph' in text and 'ask again once it has ended' in text
 
 
 # --- launch_designer's states (ROADMAP item 25), one test per row:

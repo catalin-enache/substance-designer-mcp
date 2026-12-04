@@ -4,7 +4,6 @@ node_stats(against=...) is tested here too, through the same fake bridge, which 
 of one, its own pixels."""
 
 import ast
-import asyncio
 import json
 import os
 import types
@@ -19,7 +18,7 @@ import pytest
 from mcp.server.mcpserver import Image
 from PIL import Image as PILImage
 
-from conftest import fake_bridge, server, undone
+from conftest import call_tool, fake_bridge, server, undone
 from server_tools import views
 
 
@@ -332,7 +331,7 @@ def test_node_stats_against_grey_with_alpha_against_grey_compares_their_grey(
 
 def test_a_negative_tolerance_is_refused_before_anything_reaches_designer(sent: list[str]) -> None:
     with pytest.raises(server.ToolError, match=r'validation error(.|\n)*tolerance'):
-        asyncio.run(server.server.call_tool('node_stats', {'node_id': '1', 'against': '2', 'tolerance': -0.1}))
+        call_tool('node_stats', {'node_id': '1', 'against': '2', 'tolerance': -0.1})
     assert sent == []
 
 

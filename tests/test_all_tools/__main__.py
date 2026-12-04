@@ -154,8 +154,8 @@ async def run(
 
 
 async def check_the_guide(c: Call, instructions: str) -> None:
-    """The guide: short instructions point to get_guide(); a tool refuses until it is read, its receipts handed back, and
-    works after; the texts read are GUIDE.md's. What refuses on the way: bridge's check_the_guide_gates_the_tools."""
+    """The guide: short instructions point to get_guide(); a tool refuses until it is read, and works after; the texts
+    read are GUIDE.md's. What refuses on the way: bridge's check_the_guide_gates_the_tools."""
     check(
         'get_guide',
         'instructions fit (4,096 chars), guide on first use',

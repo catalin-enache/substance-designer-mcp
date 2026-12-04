@@ -13,6 +13,18 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import stdio_client
 
 from test_all_tools import common
+from test_all_tools.batch.agents import (
+    AGENT_SAID,
+    OTHER_SAID,
+    OWN_SAID,
+    READ_SAID,
+    SCRIPT_S,
+    Agent,
+    at_once,
+    said_steps,
+    undo_list,
+    undo_top,
+)
 from test_all_tools.batch.failed_calls import ERROR, call_text, compared, during_rollback, rolled_back
 from test_all_tools.common import (
     GRAPH_OF,
@@ -37,9 +49,6 @@ from test_all_tools.common import (
     until_job_running,
 )
 
-# s at most for the scripts run with sd_run: above their rollback's own limit of 60 s, so that one waiting it out
-# still reports (REVIEW.md TST-845)
-SCRIPT_S = 2 * 60 + 10
 # code that adds a node to the self-test graph: a change for a failing call to take back
 NEW_NODE = "g.newNode('sbs::compositing::uniform')\n"  # one node added to the graph `g`
 ADD = GRAPH_OF % TEST_GRAPH + NEW_NODE
@@ -73,7 +82,6 @@ def said_step() -> str:
 
 SAID_STEP = said_step()
 # the mark after a read's step in undo_edits' reply, or none: with SAID_STEP, a step's label and its mark
-READ_SAID = " (a read of this session's: it changed nothing)"
 READ_MARK = '(%s)?' % re.escape(READ_SAID)
 # keeps the self-test graph where TIMED_OUT finds it, as CURRENT_GRAPH keeps the user's
 BIND_GRAPH = GRAPH_OF % TEST_GRAPH + 'import sys; sys._selftest_timed_graph = g\n'
@@ -240,6 +248,10 @@ async def run(ctx: Ctx) -> None:
     await check_undo_edits_takes_back_the_sessions_last_calls(ctx)
     await check_undo_edits_takes_back_a_step_redone(ctx)
     await check_undo_edits_names_another_clients_step_on_top_until_include_others(ctx)
+    await check_undo_edits_takes_back_the_calling_agents_steps_alone(ctx)
+    await check_undo_edits_takes_back_another_agents_step_alone(ctx)
+    await check_undo_edits_takes_back_no_step_that_landed_after_the_refusal(ctx)
+    await check_undo_edits_takes_back_no_step_sent_together_with_it(ctx)
     await check_undo_edits_takes_a_reads_step_along_uncounted(ctx)
     await check_undo_edits_takes_describe_nodes_steps_along_uncounted(ctx)
     await check_undo_edits_takes_search_nodes_scan_along_uncounted(ctx)
@@ -638,8 +650,7 @@ async def check_undo_edits_names_another_clients_step_on_top_until_include_other
         before = await described(ctx)
         seen.refused = await call_text(ctx, 'undo_edits', {})
         seen.kept = await described(ctx) == before
-        found = re.search(r'sit on top of the calls asked for: (.*)\. Ask the user', seen.refused)
-        seen.others = re.findall(r"'([^']+)'", found.group(1)) if found else []
+        seen.others = re.findall(r"'([^']+)'" + re.escape(OTHER_SAID), seen.refused)
         if seen.others_ran != [True, True] or len(seen.others) != 2:
             return ERROR + 'include_others not sent: the refusal named %s' % seen.others
         r_ = await c('undo_edits', {'include_others': True})
@@ -664,7 +675,7 @@ async def check_undo_edits_names_another_clients_step_on_top_until_include_other
         not t.startswith(ERROR)
         and same
         and len(others) == 2
-        and ', '.join("'%s' (not this session's)" % other for other in others) in t
+        and ', '.join("'%s'%s" % (other, OTHER_SAID) for other in others) in t
         and re.findall(SAID_STEP, t) == ['Claude: apply 1 edits'],
         ('' if same else 'the graph changed | ') + t.strip()[-300:],
     )
@@ -679,6 +690,128 @@ class _Refusal:
     refused: str = ''
     others: list[str] = field(default_factory=list)  # the steps the refusal named
     kept: bool = False
+
+
+async def check_undo_edits_takes_back_the_calling_agents_steps_alone(ctx: Ctx) -> None:
+    """Three agents of one session, each with the codes of its own reading of the guide, edit the self-test graph in
+    turn, and one of them makes a read that leaves a step. undo_edits takes back the steps of the agent that calls it
+    and the read's, whichever agent made that, and no others: each undo takes exactly the steps it names off the top of
+    Designer's Undo list. An edit of another agent on top or between, or another client's, refuses it, named by its kind,
+    the list as it was. include_others then takes them too, sent only when the refusal named exactly those two steps, so
+    a step made meanwhile, such as the user's, is never undone (as TST-888 guards the check before). The graph ends as it
+    was. The nodes a failure leaves are deleted after."""
+
+    async def in_turn() -> str:
+        async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            main, one, other = await Agent.of(s, ctx.G, 3)
+            mains = await main.edit()
+            ones = await one.edit()
+            others = await other.edit()
+            read = await other.look()
+            newest = await one.edit()
+            everyones = {newest: AGENT_SAID, others: AGENT_SAID, ones: AGENT_SAID, mains: OWN_SAID}
+            await main.refused("other agents' edits on top of its own", {'count': 4}, everyones)
+            between = {newest: OWN_SAID, others: AGENT_SAID}
+            await one.refused("another agent's edit between its own", {'count': 2}, between)
+            await one.takes_back('its newest step', {}, {newest: ''})
+            await other.takes_back('its edit under a read', {}, {read: READ_SAID, others: ''})
+            ran = await asyncio.to_thread(sd_run, '-c', ADD)
+            client = undo_top()[0] if ran.returncode == 0 else 'none, ' + ran.stderr
+            through = {client: OTHER_SAID, ones: AGENT_SAID, mains: OWN_SAID}
+            if await main.refused("another client's step too", {'count': 2}, through):
+                args: ToolArgs = {'count': 2, 'include_others': True}
+                await main.takes_back('what it named, with include_others', args, {**through, mains: ''})
+        return ''
+
+    _, same = await compared(ctx, in_turn)
+    check('undo_edits', "three agents' steps taken back, the graph as before them", same)
+
+
+async def check_undo_edits_takes_back_another_agents_step_alone(ctx: Ctx) -> None:
+    """Three agents of one session: a main one that has made no edit, and two that have each made one. The main agent's
+    undo_edits names the newest, and with include_others takes back that one alone, the other's edit still there. Then the
+    main agent makes an edit and another is made on top of it: the same two calls take back the one on top, and the main
+    agent's own stays (REVIEW.md SRV-338). It stays too when the one named is gone by the second call (SRV-339). Both
+    agents then take back what is left of their own, the graph as before."""
+
+    async def one_of_them() -> str:
+        async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            main, one, other = await Agent.of(s, ctx.G, 3)
+            ones = await one.edit()
+            others = await other.edit()
+            include: ToolArgs = {'include_others': True}
+            await main.refused("another agent's edit, with none of its own", {}, {others: AGENT_SAID})
+            await main.takes_back("another agent's edit", include, {others: AGENT_SAID})
+            mains = await main.edit()
+            newest = await one.edit()
+            await main.refused("another agent's edit, on top of its own", {}, {newest: AGENT_SAID})
+            await main.takes_back('the edit on top of its own', include, {newest: AGENT_SAID})
+            newest = await one.edit()
+            await main.refused("another agent's edit again", {}, {newest: AGENT_SAID})
+            await one.takes_back('its edit meanwhile', {}, {newest: ''})
+            await main.refused('its own edit, which no refusal named', include, {mains: OWN_SAID})
+            await main.takes_back('its own, asked for plainly', {}, {mains: ''})
+            await one.takes_back('the edit left to it', {}, {ones: ''})
+        return ''
+
+    _, same = await compared(ctx, one_of_them)
+    check('undo_edits', "another agent's steps taken back one at a time, the graph as before them", same)
+
+
+async def check_undo_edits_takes_back_no_step_that_landed_after_the_refusal(ctx: Ctx) -> None:
+    """Two agents of one session. undo_edits of the first is refused over the second's edit. The second then makes
+    another, and include_others is refused too, naming both, the Undo list as it was: it takes back only what the last
+    refusal named (REVIEW.md SRV-334). Sent again, it takes back both and the first agent's own, the graph as before."""
+
+    async def landed_between() -> str:
+        async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            one, other = await Agent.of(s, ctx.G, 2)
+            ones, others = await one.edit(), await other.edit()
+            await one.refused('what no refusal named yet', {'include_others': True}, {others: AGENT_SAID})
+            since = await other.edit()
+            both = {since: AGENT_SAID, others: AGENT_SAID}
+            args: ToolArgs = {'count': 3, 'include_others': True}
+            if await one.refused('an edit made after the refusal', args, {**both, ones: OWN_SAID}):
+                await one.takes_back('what the last refusal named', args, {**both, ones: ''})
+        return ''
+
+    _, same = await compared(ctx, landed_between)
+    check('undo_edits', "two agents' steps taken back once named, the graph as before them", same)
+
+
+async def check_undo_edits_takes_back_no_step_sent_together_with_it(ctx: Ctx) -> None:
+    """Two agents of one session. The first's undo_edits and the second's edit both wait in Designer's queue when the
+    first of them runs (agents.at_once). With the undo first, it takes back its agent's step alone, and the second's edit
+    is there after. With the edit first, the undo names its step and undoes nothing. Both agents then take back what is
+    left of their own, the graph as before."""
+
+    async def in_both_orders() -> str:
+        async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            one, other = await Agent.of(s, ctx.G, 2)
+            for undo_first in (True, False):
+                ones = await one.edit()
+                undo, edit = one.call('undo_edits', {}), other.add()
+                order = [undo, edit] if undo_first else [edit, undo]
+                t = text((await at_once(ctx.scratch, *order))[order.index(undo)])
+                steps, _ = undo_list()
+                if undo_first:
+                    right = t.startswith("Undid 1 step, newest first: '%s'. " % ones) and ones not in steps
+                else:
+                    right = 'newest first: %s. ' % said_steps({steps[0]: AGENT_SAID}) in t and steps[1] == ones
+                there = other.node in positions(await described(ctx))
+                first = 'the undo first' if undo_first else 'the edit first'
+                check('undo_edits', "another agent's edit sent together with it stays, " + first, right and there, t)
+                await other.call('undo_edits', {})
+                if ones in steps:
+                    await one.call('undo_edits', {})
+        return ''
+
+    _, same = await compared(ctx, in_both_orders)
+    check('undo_edits', 'each agent takes back its own after, the graph as before', same)
 
 
 async def check_undo_edits_takes_a_reads_step_along_uncounted(ctx: Ctx) -> None:
@@ -767,11 +900,12 @@ async def check_undo_edits_takes_search_nodes_scan_along_uncounted(ctx: Ctx) -> 
         packages.append(await call_text(ctx, 'execute_designer_code', {'code': PACKAGES}))
         async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
             await s.initialize()
-            await read_guide(calls(s), scripting=False)
-            add = {'op': 'add', 'definition': 'blur', 'position': [2100, 1200]}
-            await s.call_tool('apply_edits', {'ops': [add], **ctx.G})
-            await s.call_tool('search_nodes', {'query': 'levels'})
-            r_ = await s.call_tool('undo_edits', {})
+            c = calls(s)
+            await read_guide(c, scripting=False)
+            add: ToolArgs = {'op': 'add', 'definition': 'blur', 'position': [2100, 1200]}
+            await c('apply_edits', {'ops': [add], **ctx.G})
+            await c('search_nodes', {'query': 'levels'})
+            r_ = await c('undo_edits')
         packages.append(await call_text(ctx, 'execute_designer_code', {'code': PACKAGES}))
         return (ERROR if r_.is_error else '') + text(r_)
 
@@ -862,7 +996,7 @@ async def check_a_timeout_never_leaves_a_calls_step_open(ctx: Ctx) -> None:
     after it find Designer as before. The nodes kept are deleted after, in one call."""
     c, G = ctx.c, ctx.G
     await asyncio.to_thread(sd_run, '-c', BIND_GRAPH)
-    top, nodes = _undo_top()
+    top, nodes = undo_top()
     added: list[str] = []
     opened: list[int] = []
 
@@ -871,11 +1005,11 @@ async def check_a_timeout_never_leaves_a_calls_step_open(ctx: Ctx) -> None:
         committed."""
         nonlocal top
         added.extend(re.findall(r'^ADDED=(\d+)$', t, re.M))
-        now, count = _undo_top()
+        now, count = undo_top()
         shown = step_shown(now, top, count, nodes + len(added))
         if shown == 'open':
             await asyncio.to_thread(sd_run, '-c', COMMIT)
-            now = _undo_top()[0]
+            now = undo_top()[0]
         top = now
         return shown == 'listed'
 
@@ -916,15 +1050,3 @@ def step_shown(now: str, top: str, count: int, expected: int) -> Literal['listed
     if now == top:
         return 'open'
     return 'listed' if re.fullmatch(own_step('Claude: code'), now) else 'other'
-
-
-def _undo_top() -> tuple[str, int]:
-    """The newest step of the Undo dropdown ('' with none) and the self-test graph's node count
-    (batch/designer_scripts/undo_top.py, run outside any undo group)."""
-    r = sd_run(script_path('batch/undo_top'), timeout=SCRIPT_S)
-    top = re.search(r'^TOP=(.*)$', r.stdout, re.M)
-    count = re.search(r'^NODES=(\d+)$', r.stdout, re.M)
-    if not (top and count):
-        raise RuntimeError('batch/undo_top printed no state: ' + (r.stdout + r.stderr).strip()[-200:])
-    name: str | None = json.loads(top.group(1))
-    return name or '', int(count.group(1))

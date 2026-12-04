@@ -112,7 +112,14 @@ def test_every_dependency_is_named(helpers: types.ModuleType) -> None:
     assert "'dep'" not in str(raised.value)
 
 
-# REVIEW.md HLP-67: what the refusal says to do has to be doable, and it depends on whether a name reaches the package
+# REVIEW.md HLP-67: what the refusal says to do has to be doable, and it depends on whether a name reaches the package. A
+# name of several open graphs finds the one in the editor, and is never left out once several agents work (HLP-372)
+OPENED_FIRST = (
+    "another open graph has its name, so the user opens it in Designer's editor, then save_package with that name and "
+    'save_as=...'
+)
+
+
 def _message(helpers: types.ModuleType, host: mock.MagicMock, in_editor: FakeGraph | None = None) -> str:
     _wired(helpers, host)
     vars(helpers)['_current_graph'] = lambda: in_editor
@@ -123,7 +130,7 @@ def _message(helpers: types.ModuleType, host: mock.MagicMock, in_editor: FakeGra
 
 def test_a_graph_a_name_reaches_is_told_by_name(helpers: types.ModuleType) -> None:
     message = _message(helpers, _package('/p/host.sbs', 'host', _package('', 'dep_unsaved')))
-    assert "save_package('dep_unsaved', save_as=...)" in message and 'in focus' not in message
+    assert "save_package('dep_unsaved', save_as=...)" in message and 'the user opens' not in message
 
 
 def test_one_name_with_the_host_in_the_editor_isnt_told_a_name_that_finds_the_host(helpers: types.ModuleType) -> None:
@@ -132,8 +139,7 @@ def test_one_name_with_the_host_in_the_editor_isnt_told_a_name_that_finds_the_ho
     host.getFilePath.return_value = '/p/host.sbs'
     host.getUID.return_value = '{host}'
     message = _message(helpers, host, in_editor=host.getChildrenResources()[0])
-    assert 'save_package(' not in message
-    assert "in focus in Designer's editor" in message and 'with no graph' in message
+    assert OPENED_FIRST in message
     assert 'UID {New_Graph}' in message  # tells it from the host, which has the same graph name
 
 
@@ -141,7 +147,7 @@ def test_one_name_with_nothing_in_the_editor_isnt_told_an_ambiguous_name(helpers
     host = _package('/p/host.sbs', 'New_Graph', _package('', 'New_Graph'))
     host.getUID.return_value = '{host}'
     message = _message(helpers, host)
-    assert 'save_package(' not in message and "in focus in Designer's editor" in message
+    assert OPENED_FIRST in message
 
 
 @pytest.mark.parametrize('reachable', [True, False], ids=['a package object', 'no package object'])

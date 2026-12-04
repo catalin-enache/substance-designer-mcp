@@ -660,19 +660,55 @@ class Call(Protocol):
     def __call__(self, name: str, args: ToolArgs | None = None, /) -> Coroutine[object, None, CallToolResult]: ...
 
 
+def plain_calls(s: ClientSession) -> Call:
+    """The tool calls over the session `s`, as they are."""
+    return lambda name, args=None: s.call_tool(name, dict(args or {}))
+
+
 def calls(s: ClientSession) -> Call:
-    """The tool calls over the session `s`, as ctx.c makes them over the run's."""
-    return lambda name, args=None: s.call_tool(name, args or {})
+    """The tool calls over the session `s`, as ctx.c makes them over the run's. Each takes the next guide_code of the list
+    that the guide's core gave (read_guide), as an agent's calls do. Once that list is used up, the core is read again
+    first. Each reading after the first is the same agent's, by its last code. Before the guide is read, a call goes
+    without a code, and the server refuses it."""
+    send = plain_calls(s)
+    codes: list[str] = []
+    last = ''  # the last code used
+    one_at_a_time = asyncio.Lock()  # two calls at once would each read the core again for a list used up
+
+    async def call(name: str, args: ToolArgs | None = None) -> CallToolResult:
+        nonlocal last
+        if name == 'get_guide' and not args:  # the core, read again as the same agent
+            result = await send(name, {'last_code': last} if last else None)
+            codes[:] = codes_in(text(result))
+            return result
+        if name != 'cancel_designer_job':
+            async with one_at_a_time:
+                if last and not codes:
+                    codes[:] = codes_in(text(await send('get_guide', {'last_code': last})))
+                if codes:
+                    last = codes.pop(0)
+                    args = {'guide_code': last, **(args or {})}
+        return await send(name, args)
+
+    return call
 
 
 GUIDE_END = '\n\n---\n'  # between the guide's text and what get_guide says after it
 
 
-def receipt_in(t: str) -> str:
-    """The receipt a text of get_guide ends with."""
-    found = re.search(r"get_guide\(receipt='([^']+)'\)\Z", t)
+def codes_in(t: str) -> list[str]:
+    """The codes a reading of the guide's core gives, in order."""
+    found = re.search(r'(?m)^[a-z2-9]{4}(?: [a-z2-9]{4})+$', t)
     if found is None:
-        raise ValueError("get_guide's text ends with no receipt: %r" % t[-200:])
+        raise ValueError("get_guide's text holds no codes: %r" % t[-200:])
+    return found.group().split()
+
+
+def receipt_in(t: str) -> str:
+    """The receipt that the last section of the scripting part read ends with."""
+    found = re.search(r"get_guide\(receipt='([^']+)', guide_code='<the next code>'\)\Z", t)
+    if found is None:
+        raise ValueError("get_guide's text holds no receipt: %r" % t[-200:])
     return found.group(1)
 
 
@@ -682,11 +718,10 @@ def sections_in(t: str) -> list[str]:
 
 
 async def read_guide(c: Call, scripting: bool = True) -> list[str]:
-    """The guide read as an agent reads it, so that the tools run: the core and its receipt handed back. With
-    `scripting`, also every section of the scripting part and its receipt, without which the code tools refuse. The
-    texts read: the core, then the scripting part's list, then each section."""
+    """The guide read as an agent reads it, so that the tools run: the core, which gives the codes that `c` then takes
+    (calls). With `scripting`, also every section of the scripting part, and its receipt handed back, without which the
+    code tools refuse. The texts read: the core, then the scripting part's list, then each section."""
     texts = [text(await c('get_guide'))]
-    await c('get_guide', {'receipt': receipt_in(texts[0])})
     if scripting:
         texts.append(text(await c('get_guide', {'part': 'scripting'})))
         for section in sections_in(texts[1]):
@@ -870,6 +905,12 @@ def job_running(token: str) -> bool:
     """Whether the bridge says a job runs now: its status, which the plugin's own thread answers, a job running or not
     (`token` the bridge's, used, never printed)."""
     return 'running for' in str(raw_request({'cmd': 'status'}, token).get('output', ''))
+
+
+def jobs_waiting(token: str) -> int:
+    """How many jobs wait behind the one that runs, as job_running reads the bridge's status."""
+    waiting = re.search(r'(\d+) queued', str(raw_request({'cmd': 'status'}, token).get('output', '')))
+    return int(waiting.group(1)) if waiting else 0
 
 
 async def until_job_running(limit: float) -> None:

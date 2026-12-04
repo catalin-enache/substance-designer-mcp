@@ -66,6 +66,8 @@ A user asks for a feature. This is what happens, from the ask to the merge.
    it needs. One that passes alone failed at random: it counts as passed, and the lead lists
    it in ROADMAP.md, or counts it again there, before the merge (DECISIONS.md, Project rules). Any other failure goes in REVIEW.md like
    any finding, and is fixed the same way.
+   A suite that runs the real Claude Code, and so uses the user's plan, is no part of this check. It runs only when the
+   user asks for it (the `live-check` skill, The suites).
 10. **The merge.** The lead deletes PLAN.md in the branch's last commit, and the branch is squashed into `main` on
     the user's word.
 11. **The cleanup.** Later, and only when the user asks, REVIEW.md's resolved entries are removed. Git keeps them,

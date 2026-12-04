@@ -3,7 +3,6 @@ refused by every tool before anything reaches Designer: written into a helper ca
 `nan`, names the helpers don't define, and failed there as a NameError (REVIEW.md SRV-119). run_designer_script's args
 go to Designer as JSON, which keeps them, so they pass."""
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import pydantic
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from conftest import server
+from conftest import call_tool
 from project_constants import Json
 
 INF, NAN = float('inf'), float('nan')
@@ -42,7 +41,7 @@ def test_a_number_that_isnt_finite_is_refused_by_name(
     sent: list[str], tool: str, arguments: dict[str, Json], where: str
 ) -> None:
     with pytest.raises(ToolError) as raised:  # the client gets it as an error result
-        asyncio.run(server.server.call_tool(tool, arguments))
+        call_tool(tool, arguments)
     said = str(raised.value)
     assert where + ' is ' in said and "isn't a finite number" in said, said
     assert sent == []
@@ -58,5 +57,5 @@ def test_json_gives_numbers_that_arent_finite(written: str) -> None:
 def test_the_args_of_a_designer_script_keep_them(sent: list[str], tmp_path: Path) -> None:
     script = tmp_path / 's.py'
     script.write_text('print(ARGS)\n')
-    asyncio.run(server.server.call_tool('run_designer_script', {'path': str(script), 'args': {'x': INF}}))
+    call_tool('run_designer_script', {'path': str(script), 'args': {'x': INF}})
     assert len(sent) == 1 and 'Infinity' in sent[0]

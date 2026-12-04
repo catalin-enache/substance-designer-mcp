@@ -15,7 +15,13 @@ from collections.abc import Iterator
 from conftest import ROOT
 from project_constants import PLUGIN
 
-FOLDERS = ('mcp_server', 'plugin', 'client', 'examples', os.path.join('tests', 'test_all_tools'))
+FOLDERS = (
+    'mcp_server',
+    'plugin',
+    'client',
+    'examples',
+    *(os.path.join('tests', n) for n in ('test_all_tools', 'claude_code')),
+)
 FILES = ('designer_preferences.py',)
 PLUGIN_FILE = 'plugin/%s/%s/__init__.py' % (PLUGIN, PLUGIN)
 # a sleep or a _settle, anything started with an argument (a timer's time), a single-shot timer after a number

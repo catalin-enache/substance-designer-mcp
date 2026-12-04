@@ -22,23 +22,33 @@ from mcp.types import TextResourceContents
 from test_all_tools import common
 from test_all_tools.bridge.scope_jobs import scope_freed
 from test_all_tools.common import (
+    GUIDE_END,
     PLUGIN,
     PLUGIN_PACKAGE_DIR,
     POLL_S,
     TOKEN_FILE,
+    Call,
     Ctx,
     JsonSent,
     Reply,
     ToolArgs,
+    added_id,
     calls,
     cancel_from_second_client,
     check,
+    codes_in,
+    designer_script,
+    graph_in_editor,
     helpers_source,
+    is_image,
     job_running,
     lan_address,
+    plain_calls,
     raw_request,
     read_greeting,
+    read_guide,
     receipt_in,
+    refused,
     sd_run,
     sections_in,
     skip,
@@ -182,6 +192,8 @@ async def run(ctx: Ctx) -> None:
     # --- MCP resource and the fallback command-line client
     await check_the_resource_serves_the_guide(ctx)
     await check_the_guide_gates_the_tools(ctx)
+    await check_a_second_agent_makes_every_call_name_its_graph(ctx)
+    await check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx)
     await check_an_argument_a_tool_doesnt_have_is_refused(ctx)
     r = sd_run('--status')
     check('sd_run.py', '--status', r.returncode == 0 and PLUGIN in r.stdout, r.stdout + r.stderr)
@@ -341,22 +353,24 @@ async def check_the_resource_serves_the_guide(ctx: Ctx) -> None:
     )
 
 
-# the words that tell the guide gate's refusals apart (server_tools/guide_reading.py): all of them say 'receipt'
-CORE_NOT_READ = 'the core of the Designer guide has not been read'
-CORE_NOT_CONFIRMED = 'you have not confirmed that you read the core'
+# the words that tell the guide gate's refusals apart (server_tools/guide_reading.py)
+NO_CODE = 'the call needs a guide_code'
+UNKNOWN_CODE = 'this server never gave that guide_code'
+SPENT_CODE = 'that guide_code is already used'
 SCRIPTING_NOT_CONFIRMED = "you have not confirmed that you read the guide's scripting part"
 
 
 async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
-    """A tool refuses until the core of the guide is read and its receipt handed back, and one running code until every
-    section of the scripting part is too, before anything reaches Designer. None of the refusals made here holds either
-    receipt, and cancel_designer_job never refuses. A session of its own: the run's has confirmed both parts."""
+    """A tool refuses without an unused code of the guide's core. One running code refuses until every section of the
+    scripting part was read with codes of one list, and its receipt handed back. Nothing reaches Designer before. None of
+    the refusals made here holds a code or the receipt, and cancel_designer_job needs no code. Two agents of one session,
+    one after the other: a session of its own, whose codes are passed by hand here, not by common.calls."""
     G_ = 'get_guide'
-    SETS_MARK = {'code': 'import builtins; builtins._mcp_gate_ran = 1'}
+    SETS_MARK = 'import builtins; builtins._mcp_gate_ran = 1'
     READS_MARK = "import builtins; print('ran', getattr(builtins, '_mcp_gate_ran', 0)); builtins._mcp_gate_ran = 0"
     async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
-        c = calls(s)
+        c = plain_calls(s)
         refusals: list[str] = []
 
         async def refuses(name: str, tool: str, args: ToolArgs, *says: str, never: Sequence[str] = ()) -> None:
@@ -367,54 +381,45 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
             check(G_, name, bool(res.is_error) and all(said in t for said in says) and unsaid, t)
 
         await refuses(
-            'a tool refuses until the guide is read',
-            'list_snapshots',
-            {'graph': 'no_such_graph'},
-            CORE_NOT_READ,
-            'get_guide()',
+            'a tool refuses without a code', 'list_snapshots', {'graph': 'no_such_graph'}, NO_CODE, 'get_guide()'
         )
-        await refuses('an image tool refuses too', 'screenshot_designer', {'panel': 'graph'}, CORE_NOT_READ)
-        listed = text(await c('get_guide', {'part': 'scripting'}))
+        shot: ToolArgs = {'panel': 'graph', 'guide_code': 'zzzz9'}
+        await refuses('an image tool refuses a code never given', 'screenshot_designer', shot, UNKNOWN_CODE)
+        await refuses('the scripting part needs a code', G_, {'part': 'scripting'}, NO_CODE)
+        res = await c('cancel_designer_job')
+        check(G_, 'cancel_designer_job works without one', not res.is_error, text(res))
+
+        codes = codes_in(text(await c('get_guide')))
+        given = [*codes]
+        res = await c('designer_status', {'guide_code': codes.pop(0)})
+        check(G_, 'a tool runs with a code of the core', not res.is_error, text(res))
+        await refuses('a code works once', 'designer_status', {'guide_code': given[0]}, SPENT_CODE)
+        listed = text(await c('get_guide', {'part': 'scripting', 'guide_code': codes.pop(0)}))
         sections = sections_in(listed)
         quoted = [repr(section) for section in sections]
         check(G_, 'the scripting part lists its sections', len(sections) > 1 and '\n## ' not in listed, listed[-150:])
-        await refuses(
-            'code refused with nothing read, naming the core and each section',
-            'execute_designer_code',
-            SETS_MARK,
-            CORE_NOT_READ,
-            *quoted,
-        )
-        res = await c('cancel_designer_job')
-        check(G_, 'cancel_designer_job works with nothing read', not res.is_error, text(res))
 
-        core = receipt_in(text(await c('get_guide')))
-        await refuses('a tool refuses until the receipt is handed back', 'designer_status', {}, CORE_NOT_CONFIRMED)
-        await refuses('refuses a receipt it never gave', 'get_guide', {'receipt': 'core-0'}, 'core-0', 'get_guide()')
-        await refuses('a tool still refuses after it', 'designer_status', {}, CORE_NOT_CONFIRMED)
-        t = text(await c('get_guide', {'receipt': core}))
-        check(G_, 'the receipt handed back, asks to tell the user', 'Tell the user' in t, t)
-        res = await c('designer_status')
-        check(G_, 'other tools work once the core is confirmed', not res.is_error, text(res))
+        def raw(code: str) -> ToolArgs:
+            return {'code': code, 'guide_code': codes.pop(0)}
 
-        await refuses('refuses an unknown part', 'get_guide', {'part': 'nope'}, 'scripting')
+        def scripting(**args: str) -> ToolArgs:
+            return {'part': 'scripting', 'guide_code': codes.pop(0), **args}
+
+        await refuses('refuses an unknown part', G_, {'part': 'nope', 'guide_code': codes.pop(0)}, 'scripting')
         await refuses(
             'refuses a section without the scripting part',
-            'get_guide',
-            {'section': sections[0]},
-            "get_guide('scripting', section=%r)" % sections[0],
+            G_,
+            {'section': sections[0], 'guide_code': codes.pop(0)},
+            "get_guide('scripting', section=%r" % sections[0],
         )
         await refuses(
-            "refuses a section the guide doesn't have, giving the list",
-            'get_guide',
-            {'part': 'scripting', 'section': 'nope'},
-            *quoted,
+            "refuses a section the guide doesn't have, giving the list", G_, scripting(section='nope'), *quoted
         )
-        both = {'part': 'scripting', 'section': sections[0], 'receipt': 'core-0'}
-        await refuses('refuses a receipt given with a section', 'get_guide', both, 'a call of its own')
-        await refuses('code refused, no section read yet', 'execute_designer_code', SETS_MARK, *quoted)
+        both = scripting(section=sections[0], receipt='scripting-0')
+        await refuses('refuses a receipt given with a section', G_, both, 'a call of its own')
+        await refuses('code refused, no section read yet', 'execute_designer_code', raw(SETS_MARK), *quoted)
         for section in sections[1:]:
-            t = text(await c('get_guide', {'part': 'scripting', 'section': section.upper()}))
+            t = text(await c('get_guide', scripting(section=section.upper())))
         check(
             G_,
             'a section ends with the one not read yet',
@@ -424,38 +429,191 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
         await refuses(
             'code refused with one section missing, naming it alone',
             'execute_designer_code',
-            SETS_MARK,
+            raw(SETS_MARK),
             quoted[0],
             never=quoted[1:],
         )
-        t = text(await c('get_guide', {'part': 'scripting', 'section': sections[0]}))
+        t = text(await c('get_guide', scripting(section=sections[0])))
         try:
-            scripting = receipt_in(t)
+            receipt = receipt_in(t)
         except ValueError as e:  # a section above wasn't served: the category's other checks still run
             check(G_, 'the last section read ends with the receipt', False, str(e))
             return
-        await c('get_guide', {'receipt': core})  # the core's opens nothing more
+        not_handed_back = raw(SETS_MARK)
         await refuses(
-            'code refused until its receipt is handed back', 'execute_designer_code', SETS_MARK, SCRIPTING_NOT_CONFIRMED
+            'code refused until its receipt is handed back',
+            'execute_designer_code',
+            not_handed_back,
+            SCRIPTING_NOT_CONFIRMED,
         )
-        gave = [t for t in refusals if core in t or scripting in t]
-        check(G_, 'no refusal gives a receipt away', not gave, '%d refusals; %s' % (len(refusals), gave))
-        t = text(await c('get_guide', {'receipt': scripting}))
+        await refuses('refuses a receipt it never gave', G_, scripting(receipt='scripting-0'), 'scripting-0')
+        t = text(await c('get_guide', {'receipt': receipt, 'guide_code': codes.pop(0)}))
         check(G_, "the scripting part's receipt handed back, asks to tell the user", 'Tell the user' in t, t)
-        t = text(await c('execute_designer_code', {'code': READS_MARK}))
+        t = text(await c('execute_designer_code', raw(READS_MARK)))
         check(G_, 'code runs once it is confirmed, and the refused code never ran', 'ran 0' in t, t)
-        t = text(await c('execute_designer_code', {'code': 'raise ValueError("boom")'}))
+        t = text(await c('execute_designer_code', raw('raise ValueError("boom")')))
         check(G_, "a failing script's error reaches the agent", 'boom' in t, t)
+
+        # another agent of the session, such as a subagent: a list of its own, which the sections don't count for
+        others = codes_in(text(await c('get_guide')))
+        given += others
+        for_other: ToolArgs = {'code': SETS_MARK, 'guide_code': others.pop(0)}
+        await refuses('what one agent read opens nothing to another', 'execute_designer_code', for_other, *quoted)
+
+        while codes:
+            last = codes.pop(0)
+            await c('list_snapshots', {'graph': 'no_such_graph', 'guide_code': last})
+        await refuses('a list used up opens nothing', 'list_snapshots', {'guide_code': last}, SPENT_CODE)
+        # as after the server restarted: a new agent's list, with the reason before it
+        t = text(await c('get_guide', {'last_code': 'zzzz9'}))
+        told = t.rsplit(GUIDE_END, 1)[-1].split(codes_in(t)[0], 1)[0]
+        check(
+            G_, 'a last_code it never gave gets a list, and is told', "'zzzz9'" in told and 'a new agent' in told, told
+        )
+        codes = codes_in(text(await c('get_guide', {'last_code': last})))
+        given += codes
+        t = text(await c('execute_designer_code', raw(READS_MARK)))
+        check(G_, 'a new list for one used up, the scripting part still read', 'ran 0' in t, t)
+        # no code is a word, so a word of a refusal is none (tests/unit/test_guide_codes.py)
+        gave = [t for t in refusals if receipt in t or {*re.findall(r'\w+', t)} & {*given}]
+        check(G_, 'no refusal gives a code or the receipt away', not gave, '%d refusals; %s' % (len(refusals), gave))
+
+
+async def check_a_second_agent_makes_every_call_name_its_graph(ctx: Ctx) -> None:
+    """Two agents of one session, on a server of its own. While one has read the guide, its call that names no graph works
+    on the one open in the editor. The other agent then reads the guide and opens another graph: the first one's same
+    call is refused, the two graphs as they were, and runs with its graph named. designer_status names the open graph to
+    each of them: none with no graph open, the first one's, then the other one's. So does a shot of a panel that follows
+    the editor (REVIEW.md SRV-340). The check starts with no graph open
+    only where none is in the editor as it runs."""
+    none_open = not await graph_in_editor(ctx.c)
+    first, second = 'mcp_selftest_first', 'mcp_selftest_second'
+    add: ToolArgs = {'ops': [{'op': 'add', 'definition': 'uniform', 'position': [0, 0]}]}
+
+    async with stdio_client(common.PARAMS) as (r, w), ClientSession(r, w) as s:
+        await s.initialize()
+        one, other = calls(s), calls(s)
+
+        async def open_graph(c: Call) -> str:
+            found = re.search(r'(?m)^open graph: (.*)$', text(await c('designer_status')))
+            return found.group(1) if found else 'no such line'
+
+        async def listed() -> list[str]:
+            return [text(await one('describe_graph', {'graph': graph})) for graph in (first, second)]
+
+        async def one_adds(named: ToolArgs) -> tuple[str, list[bool]]:
+            """What the first agent's edit that adds a node says, and whether it changed the first graph, and the second."""
+            before = await listed()
+            t = text(await one('apply_edits', {**add, **named}))
+            return t, [now != then for now, then in zip(await listed(), before, strict=True)]
+
+        def opened(graph: str) -> str:
+            return r'SDSBSCompGraph %s in \(an unsaved package, UID \S+\)' % graph
+
+        await read_guide(one, scripting=False)
+        if none_open:
+            t = await open_graph(one)
+            check('designer_status', 'says that no graph is open', t == 'none', t)
+        else:
+            skip('designer_status', 'says that no graph is open', 'one is in the editor')
+        for graph in (first, second):
+            await one('create_graph', {'name': graph, 'size_log2': 4})
+        await one('open_graph', {'graph': first})
+        t = await open_graph(one)
+        check('designer_status', 'names the open graph and its package', bool(re.fullmatch(opened(first), t)), t)
+        t, changed = await one_adds({})
+        check('apply_edits', 'with one agent, no graph named is the open one', changed == [True, False], t)
+
+        await read_guide(other, scripting=False)
+        await other('open_graph', {'graph': second})
+        t = await open_graph(one)
+        check('designer_status', 'names the graph another agent opened', bool(re.fullmatch(opened(second), t)), t)
+        shown: list[str] = []
+        for panel in ('graph', 'parameters'):
+            shot = await one('screenshot_designer', {'panel': panel, 'max_size': 200})
+            if is_image(shot) and text(shot).startswith("Shot: the graph in Designer's editor is " + second):
+                shown.append(panel)
+        said_by = 'a shot of a panel that follows the editor names the graph another agent opened'
+        check('screenshot_designer', said_by, len(shown) == 2, ', '.join(shown) or 'none')
+        t, changed = await one_adds({})
+        check(
+            'apply_edits',
+            'with a second agent, a call naming no graph is refused, both graphs as they were',
+            "Not run: pass graph='<the graph>'" in t and changed == [False, False],
+            t,
+        )
+        t, changed = await one_adds({'graph': first})
+        check('apply_edits', 'with its graph named, it works there, whichever is open', changed == [True, False], t)
+
+
+async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx: Ctx) -> None:
+    """With a function graph of the package open in the editor, a Pixel Processor's own function, then an FX-Map's own
+    graph, designer_status says which it is, with its package, and to name a compositing graph (REVIEW.md SRV-337, HLP-371).
+    Designer's getCurrentGraph() gives the last two with no identifier and no URL, and getPackage() the package of the node
+    ("designer facts": GUIDE.md, Designer UI). Each case is in a package of its own. Opening a node's own graph takes clicks
+    in Designer's panels (bridge/designer_scripts/edit_node_graph.py), so it is skipped in your Designer."""
+    c = ctx.c
+    facts = dedent("""\
+        import sd
+        g = sd.getContext().getSDApplication().getQtForPythonUIMgr().getCurrentGraph()
+        print('GRAPH=%s %r %r %s' % (type(g).__name__, g.getIdentifier(), g.getUrl(), g.getPackage().getUID()))""")
+
+    async def opened(graph: str, definition: str) -> tuple[str, str]:
+        """A graph with one node at (0, 0), open in the editor: the node's id, and its package's UID."""
+        named: ToolArgs = {'graph': graph}
+        await c('create_graph', {'name': graph, 'size_log2': 4})
+        added = await c('apply_edits', {'ops': [{'op': 'add', 'definition': definition, 'position': [0, 0]}], **named})
+        await c('open_graph', named)
+        uid = re.search(r'open graph: .*UID (\S+)\)', text(await c('designer_status')))
+        return added_id(text(added)), uid.group(1) if uid else 'no UID'
+
+    async def says(what: str, kind: str, uid: str) -> None:
+        line = 'open graph: %s in (an unsaved package, UID %s). ' % (kind, uid)
+        t = text(await c('designer_status'))
+        shown = t[t.find('open graph: ') :].strip()
+        ok = shown.startswith(line) and 'name a compositing graph of that package' in shown
+        check('designer_status', 'says %s is open, and what to name' % what, ok, shown)
+
+    _, uid = await opened('mcp_selftest_package_function', 'levels')
+    of_package: ToolArgs = {'graph': 'mcp_selftest_package_function', 'function': 'mcp_selftest_fn'}
+    if refused(await c('set_function', {'expression': '0.5', **of_package})):
+        return
+    await c('open_graph', of_package)
+    await says("a package's function graph", 'SDSBSFunctionGraph mcp_selftest_fn', uid)
+
+    for what, definition, button, kind in (
+        ("a Pixel Processor's own function", 'pixelprocessor', 'edit-function-button', 'SDSBSFunctionGraph'),
+        ("an FX-Map's own graph", 'fxmaps', 'Edit', 'SDSBSFxMapGraph'),
+    ):
+        if ctx.was_running:
+            skip('designer_status', 'says %s is open, and what to name' % what, 'it clicks in the panels')
+            continue
+        graph = 'mcp_selftest_own_' + definition
+        node, uid = await opened(graph, definition)
+        if definition == 'pixelprocessor' and refused(
+            await c('set_function', {'expression': '0.5', 'node_id': node, 'graph': graph})
+        ):
+            return
+        pressed = text(await designer_script(c, 'bridge/edit_node_graph', position=[0, 0], button=button))
+        t = text(await c('execute_designer_code', {'code': facts}))
+        check(
+            'designer facts',
+            '%s is the current graph, with no identifier and no URL' % what,
+            "GRAPH=%s '' '' %s" % (kind, uid) in t,
+            pressed.strip() + ' | ' + t.strip(),
+        )
+        await says(what, "a node's own %s" % kind, uid)
 
 
 async def check_an_argument_a_tool_doesnt_have_is_refused(ctx: Ctx) -> None:
     """A misspelled option is refused with its close match and the tool's parameters, as its schema lists them
-    (ROADMAP item 132). The arguments' validation used to drop it, and the call ran without it. Sent through the
-    session, not c(): the unit tests check that every key written in the dict of a c() or ctx.c() call that names its
-    tool as a string is a parameter."""
+    (ROADMAP item 132). The arguments' validation used to drop it, and the call ran without it. The arguments are held in
+    a name: the unit tests check that every key written in the dict of a c() or ctx.c() call that names its tool as a
+    string is a parameter."""
     listed = next(t for t in (await ctx.s.list_tools()).tools if t.name == 'describe_graph')
     parameters = ', '.join((listed.input_schema or {}).get('properties', {}))
-    res = await ctx.s.call_tool('describe_graph', {'sumary': True})
+    misspelled: ToolArgs = {'sumary': True}
+    res = await ctx.c('describe_graph', misspelled)
     says = (
         "Error executing tool describe_graph: no parameter 'sumary' (did you mean 'summary'?): nothing was sent to "
         'Designer. Its parameters: %s.' % parameters

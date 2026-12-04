@@ -1,6 +1,6 @@
-"""Runs inside Designer, sent by sd_run outside any undo group: the newest step of the toolbar's Undo dropdown, as the
-rollback reads it (mcp_server/designer_rollback.py, imported as it is now), and the self-test graph's node count.
-Prints TOP=<the step's name as JSON, null with none> and NODES=<the count>."""
+"""Runs inside Designer, sent by sd_run outside any undo group: the steps the toolbar's Undo dropdown lists, as the
+rollback reads them (mcp_server/designer_rollback.py, imported as it is now), and the self-test graph's node count.
+Prints STEPS=<the steps' names as JSON, newest first> and NODES=<the count>."""
 
 import json
 import os
@@ -34,6 +34,6 @@ g = cast(
     SDSBSCompGraph,
     next(r for p in pm.getUserPackages() for r in p.getChildrenResources(False) if r.getIdentifier() == GRAPH),
 )
-print('TOP=' + json.dumps(designer_rollback._top(history.undo)))
+print('STEPS=' + json.dumps(designer_rollback._names(history.undo)))
 print('NODES=%d' % len(g.getNodes()))
 del history  # the toolbar's wrappers it holds, before this job's scope goes (history_facts.py)

@@ -14,6 +14,7 @@ from PIL import Image as PILImage
 from conftest import fake_bridge, no_wait
 from server_tools import views
 
+EDITOR_NONE = "Shot: the graph in Designer's editor is none"
 COMPUTED = "Shot: waited for Designer's render: Designer was computing as the shot began"
 STILL_COMPUTING = (
     'Shot: Designer was still computing 30 s after the shot began, so the image may show the panel as it was before the '
@@ -27,7 +28,7 @@ GRAB = ['events', 'grab', 'grab saved']  # the panel grabbed, once Designer's pe
 
 
 class Shot:
-    """save_screenshot's Designer, faked: the panel's dock, by its object name (`area`), shown or not; Designer's
+    """save_screenshot's Designer, faked: the panel's dock, by its object name (`area`), shown or not; the graph in the editor; Designer's
     engine, `busy` as the shot begins, its run ending within the wait's limit or not (`ends`); and what happened, in
     order."""
 
@@ -38,6 +39,7 @@ class Shot:
         ends: bool = True,
         shown: bool = True,
         area: str = 'areaE_0',
+        graph: str | None = None,
     ) -> None:
         self.events: list[str] = []
 
@@ -64,7 +66,8 @@ class Shot:
 
         vars(helpers)['_main_window'] = lambda: mw
         vars(helpers)['_qt_app'] = lambda: SimpleNamespace(processEvents=lambda: self.events.append('events'))
-        vars(helpers)['_ui'] = lambda: SimpleNamespace(getCurrentGraph=lambda: None)
+        in_editor = None if graph is None else SimpleNamespace(getIdentifier=lambda: graph)
+        vars(helpers)['_ui'] = lambda: SimpleNamespace(getCurrentGraph=lambda: in_editor)
         vars(helpers)['_home_screen'] = lambda: None
         vars(helpers)['_Engine'] = lambda window: SimpleNamespace(busy=busy_read, idle=idle)
         vars(helpers)['_until'] = no_wait
@@ -86,7 +89,7 @@ def test_a_shot_with_designer_idle_adds_nothing(
     shot = Shot(helpers, area=area)
     helpers.save_screenshot(panel, 'out.png')
     assert shot.events == ['engine read', *GRAB]
-    assert capsys.readouterr().out.splitlines() == ['%s 4x3 | graph in editor: None' % panel]
+    assert capsys.readouterr().out.splitlines() == [EDITOR_NONE]
 
 
 @pytest.mark.parametrize('panel, area', COMPUTING, ids=COMPUTING_IDS)
@@ -105,7 +108,21 @@ def test_a_shot_finding_designer_computing_waits_for_its_render_first(
     late = ['events for %g s' % helpers.LATE_CHANGES] if ends else []
     assert helpers.LATE_CHANGES == 2.0
     assert shot.events == ['engine read', 'engine idle within 30', *late, *GRAB]
-    assert capsys.readouterr().out.splitlines() == ['%s 4x3 | graph in editor: None' % panel, said]
+    assert capsys.readouterr().out.splitlines() == [EDITOR_NONE, said]
+
+
+def test_a_shot_of_a_panel_that_follows_the_editor_names_its_graph(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md SRV-340: another agent's open_graph can land between this agent's and its shot, and the picture was then
+    # taken for its own graph's
+    named = set()
+    for panel in (panel for panel in helpers.PANELS if panel != '3d'):
+        Shot(helpers, area=helpers._PANEL_AREAS.get(panel, '') + '0', graph='mine')
+        helpers.save_screenshot(panel, 'out.png')
+        if capsys.readouterr().out.splitlines() == ["Shot: the graph in Designer's editor is mine"]:
+            named.add(panel)
+    assert named == {'window', 'graph', '2d', 'parameters'}
 
 
 def test_every_other_panel_waits_for_no_render(helpers: types.ModuleType) -> None:
@@ -168,8 +185,8 @@ def test_a_shots_wait_comes_beside_the_image(monkeypatch: pytest.MonkeyPatch, te
     # what the helper says of its wait reaches the agent, as the 3D shot's lines do (views.NOTES)
     def bridge(code: str) -> str:
         PILImage.new('RGB', (4, 4)).save(os.path.join(temp_folders[-1], 'shot.png'))
-        return '2d 4x4 | graph in editor: g\n' + COMPUTED + '\n'
+        return EDITOR_NONE + '\n' + COMPUTED + '\n'
 
     fake_bridge(monkeypatch, bridge)
     result = views.screenshot_designer('2d')
-    assert isinstance(result[0], Image) and result[1:] == [COMPUTED]
+    assert isinstance(result[0], Image) and result[1:] == [EDITOR_NONE, COMPUTED]

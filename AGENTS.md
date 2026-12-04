@@ -1,10 +1,10 @@
 # AGENTS.md: changing this project
 
 For AI agents working on this repository. Driving Substance Designer (the tools, the rules that protect the user's
-work, the `sd` API and Designer facts) is in [mcp_server/GUIDE.md](mcp_server/GUIDE.md): `get_guide()` serves its core,
-`get_guide('scripting')` lists the sections of its `sd` API part, and the tools refuse until you hand back the receipt
-each part gives. Read its rules before touching the bridge, the token or the plugin, or running anything against
-Designer, and every section of its scripting part before writing code that runs inside Designer.
+work, the `sd` API and Designer facts) is in [mcp_server/GUIDE.md](mcp_server/GUIDE.md). `get_guide()` serves its core,
+ending with the codes that later calls take. `get_guide('scripting')` lists the sections of its `sd` API part, which ends
+with a receipt to hand back. Read its rules before touching the bridge, the token or the plugin, or running anything
+against Designer, and every section of its scripting part before writing code that runs inside Designer.
 
 Push, or merge into `main`, only when the user asks; the repository is public. The lead commits on a branch other than
 `main` as often as it sees fit, without asking, and before each review (the `project-code-review` skill, Scope). A
@@ -92,8 +92,9 @@ suspicion, with what would settle it; the agent leading the review settles each 
 scratch probes run as the `project-code-review` skill's **Who settles what** says.
 
 **The full suites run only when the user asks:** the whole unit suite (`pytest` with no test ids) and a whole run of the
-live self-test (`tests/test_all_tools`). Never start one on your own: not for TDD, not after a fix, not between
-reviews. When the reviews look converged, the user decides what comes next (the `project-code-review` skill, step 7).
+live self-test (`tests/test_all_tools`). So does `tests/claude_code`, no part of either. Never start one on your own:
+not for TDD, not after a fix, not between reviews. When the reviews look converged, the user decides what comes next
+(the `project-code-review` skill, step 7).
 The final check is both suites in full, just before merging into `main`; both must pass, a test that fails at random
 and passes rerun alone counting as passed (DECISIONS.md, Project rules).
 Docs changed alone run the docs tests instead, the final check included (`.claude/rules/docs-tests.md`). The command

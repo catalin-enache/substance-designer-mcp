@@ -17,7 +17,7 @@ from PIL import Image as PILImage
 from selftest_fakes import fresh
 
 import designer_helpers
-from conftest import fake_bridge, server
+from conftest import call_tool, fake_bridge, server
 from project_constants import Json
 from server_tools import views
 
@@ -75,10 +75,7 @@ OPTIONS: dict[str, Json] = {
 def _shoot(arguments: dict[str, Json]) -> CallToolResult | InputRequiredResult:
     """screenshot_designer called as an agent's client does: through the server, which validates the arguments first and
     gives the tool orbit and pan as tuples (REVIEW.md TST-534: called directly with lists, a test hid a TypeError)."""
-    result: CallToolResult | InputRequiredResult = asyncio.run(
-        server.server.call_tool('screenshot_designer', arguments)
-    )
-    return result
+    return call_tool('screenshot_designer', arguments)
 
 
 GATED: dict[str, Json] = {**OPTIONS, 'as_text': True}  # what goes with panel='3d' alone

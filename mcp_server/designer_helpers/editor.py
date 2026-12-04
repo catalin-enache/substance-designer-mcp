@@ -19,6 +19,7 @@ from .core import (
     _qt_app,
     _refuse_bad_size,
     _same_graph,
+    _shown_as,
     _size_property,
     _ui_mgr,
     _xy,
@@ -187,7 +188,7 @@ def _fit_view_to(
     if not _same_graph(current, g):  # told apart by file first (REVIEW.md HLP-53)
         raise RuntimeError(
             'the graph in the editor is %s, not %s; not fitting the wrong view'
-            % (current.getIdentifier() if current is not None else 'none', g.getIdentifier())
+            % (_shown_as(current), g.getIdentifier())
         )
     x, y, w, h, area_name = _fit_area(g, node_ids, frame, rect)
     what = what or area_name
@@ -274,8 +275,7 @@ def open_graph(
         if not _same_graph(current, g):
             # the open didn't do what was asked: an error, not a fit to report (REVIEW.md HLP-38)
             raise RuntimeError(
-                'the graph in the editor is %s, not %s, after opening it'
-                % (current.getIdentifier() if current is not None else 'none', g.getIdentifier())
+                'the graph in the editor is %s, not %s, after opening it' % (_shown_as(current), g.getIdentifier())
             )
         area = _whole_graph_rect(g)
         if area:

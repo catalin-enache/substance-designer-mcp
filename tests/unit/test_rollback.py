@@ -391,15 +391,16 @@ def test_the_rollback_undoes_through_the_shared_function_with_its_one_name(
 # --- undo_edits' undo of the session's steps (undo_session), against Designer's history faked
 
 
-def _session(*names: str) -> list[tuple[str, bool, bool]]:
+def _session(*names: str, others: tuple[str, ...] = ()) -> list[tuple[str, bool, bool, bool]]:
     """The session's steps, oldest first, as the server sends them: each name, whether it is an edit's (READ and
-    READ_2 are reads'), and whether undo_edits undid it (none here)."""
-    return [(name, name not in (READ, READ_2), False) for name in names]
+    READ_2 are reads'), whether undo_edits undid it (none here), and whether the agent that asks made it, all but
+    `others`."""
+    return [(name, name not in (READ, READ_2), False, name not in others) for name in names]
 
 
 def test_the_sessions_steps_on_top_are_undone_newest_first(rollback: types.ModuleType) -> None:
     designer = Designer([E3, E2, E1, OTHER])
-    assert rollback.undo_session(_session(E1, E2, E3), 3, False, 60) == {
+    assert rollback.undo_session(_session(E1, E2, E3), 3, None, 60) == {
         'listed': 4,
         'planned': [E3, E2, E1],
         'undone': [E3, E2, E1],
@@ -409,27 +410,57 @@ def test_the_sessions_steps_on_top_are_undone_newest_first(rollback: types.Modul
     assert designer.steps == [OTHER] and designer.undone == [E1, E2, E3] and designer.invoked == ['undo()'] * 3
 
 
-def test_another_step_in_the_way_is_named_and_nothing_is_undone_without_include_others(
-    rollback: types.ModuleType,
+@pytest.mark.parametrize(
+    ('count', 'planned', 'state'),
+    [
+        (1, [E3], 'undone'),
+        (2, [E3, E2], 'others'),
+        (3, [E3, E2, OTHER, E1], 'others'),
+    ],
+)
+def test_the_count_is_of_every_agents_edits_and_all_of_the_plan_must_be_the_callers(
+    rollback: types.ModuleType, count: int, planned: list[str], state: str
 ) -> None:
-    designer = Designer([E2, OTHER, E1])
-    done = rollback.undo_session(_session(E1, E2), 2, False, 60)
-    assert done['state'] == 'others' and done['planned'] == [E2, OTHER, E1] and done['undone'] == []
-    assert designer.invoked == [] and designer.steps == [E2, OTHER, E1]
+    # REVIEW.md SRV-339: the count had a meaning for each way of calling
+    designer = Designer([E3, E2, OTHER, E1])
+    done = rollback.undo_session(_session(E1, E2, E3, others=(E2,)), count, None, 60)
+    assert done['planned'] == planned and done['state'] == state
+    assert designer.undone == (planned if state == 'undone' else [])
 
 
-def test_with_include_others_the_steps_in_the_way_are_undone_through(rollback: types.ModuleType) -> None:
-    designer = Designer([OTHER, E1, 'older'])
-    done = rollback.undo_session(_session(E1), 1, True, 60)
-    assert done['state'] == 'undone' and done['undone'] == [OTHER, E1]
-    assert designer.steps == ['older']
+@pytest.mark.parametrize(
+    ('count', 'named', 'state'),
+    [
+        (2, [E3, E2, OTHER, E1], 'undone'),  # the beginning of it
+        (3, [E3, E2, OTHER, E1], 'undone'),
+        (3, [E3, E2], 'others'),  # more than was named
+        (1, [E2, OTHER, E1], 'others'),  # E3 came since
+        (2, [E2, E3], 'others'),
+        (1, [], 'others'),  # with no refusal before, though E3 is its own
+    ],
+)
+def test_with_steps_named_the_plan_must_be_the_beginning_of_them(
+    rollback: types.ModuleType, count: int, named: list[str], state: str
+) -> None:
+    designer = Designer([E3, E2, OTHER, E1])
+    done = rollback.undo_session(_session(E1, E2, E3, others=(E2,)), count, named, 60)
+    assert done['state'] == state and bool(designer.undone) == (state == 'undone')
 
 
-def test_steps_of_one_name_in_the_way_are_each_seen_landing(rollback: types.ModuleType) -> None:
-    # Designer names the user's steps by what they did, so two in a row can share a name: the Redo top being that name
-    # once the first has landed doesn't show the second's landing
+@pytest.mark.parametrize(('listed', 'state'), [([OTHER, E1], 'undone'), ([OTHER, OTHER, E1], 'others')])
+def test_a_name_that_designer_gives_twice_is_compared_as_often(
+    rollback: types.ModuleType, listed: list[str], state: str
+) -> None:
+    # Designer names the user's steps by what they did, so one more of them can look like the one named
+    Designer(listed)
+    assert rollback.undo_session(_session(E1), 1, [OTHER, E1], 60)['state'] == state
+
+
+def test_steps_of_one_name_are_each_seen_landing(rollback: types.ModuleType) -> None:
+    # two in a row can share a name: the Redo top being that name once the first has landed doesn't show the second's
+    # landing
     designer = Designer([OTHER, OTHER, E1, 'older'])
-    done = rollback.undo_session(_session(E1), 1, True, 60)
+    done = rollback.undo_session(_session(E1), 1, [OTHER, OTHER, E1], 60)
     assert done['state'] == 'undone' and done['undone'] == [OTHER, OTHER, E1]
     assert designer.steps == ['older'] and designer.invoked == ['undo()'] * 3
 
@@ -437,7 +468,7 @@ def test_steps_of_one_name_in_the_way_are_each_seen_landing(rollback: types.Modu
 def test_steps_asked_for_beyond_the_listed_ones_are_refused(rollback: types.ModuleType) -> None:
     # Designer's dropdown lists the newest LISTED steps: E1 below them may still be in the history
     designer = Designer([*full(E2), E1])
-    done = rollback.undo_session(_session(E1, E2), 2, True, 60)
+    done = rollback.undo_session(_session(E1, E2), 2, [OTHER], 60)
     assert rollback.LISTED == LISTED
     assert done['state'] == 'beyond' and done['listed'] == LISTED and done['undone'] == [] and done['gone'] == []
     assert designer.invoked == []
@@ -446,7 +477,7 @@ def test_steps_asked_for_beyond_the_listed_ones_are_refused(rollback: types.Modu
 def test_with_the_dropdown_full_the_calls_asked_for_all_listed_are_undone(rollback: types.ModuleType) -> None:
     # REVIEW.md SRV-266: kills taking every full list as one with older calls (`elif full:` as beyond)
     designer = Designer(full(E2, E1))
-    done = rollback.undo_session(_session(E1, E2), 2, False, 60)
+    done = rollback.undo_session(_session(E1, E2), 2, None, 60)
     assert done['state'] == 'undone' and done['undone'] == [E2, E1] and done['gone'] == []
     assert designer.steps == full(E2, E1)[2:]
 
@@ -454,7 +485,7 @@ def test_with_the_dropdown_full_the_calls_asked_for_all_listed_are_undone(rollba
 def test_with_the_dropdown_full_a_count_above_the_sessions_edits_undoes_them_all(rollback: types.ModuleType) -> None:
     # REVIEW.md SRV-266: kills refusing a count above the session's edits when all of them are listed
     designer = Designer(full(E2, E1))
-    done = rollback.undo_session(_session(E1, E2), 5, False, 60)
+    done = rollback.undo_session(_session(E1, E2), 5, None, 60)
     assert done['state'] == 'undone' and done['undone'] == [E2, E1]
     assert designer.invoked == ['undo()'] * 2
 
@@ -463,7 +494,7 @@ def test_with_the_dropdown_full_a_call_with_no_step_newer_than_one_listed_is_gon
     # REVIEW.md SRV-266: E2 failed and was rolled back. Newer than E1, which is listed, it would be listed too: it is
     # gone, not maybe older than the steps listed
     designer = Designer(full(E3, E1))
-    done = rollback.undo_session(_session(E1, E2, E3), 3, False, 60)
+    done = rollback.undo_session(_session(E1, E2, E3), 3, None, 60)
     assert done['state'] == 'undone' and done['undone'] == [E3, E1] and done['gone'] == [E2]
     assert designer.steps == full(E3, E1)[2:]
 
@@ -473,20 +504,20 @@ def test_with_the_dropdown_full_a_read_older_than_those_listed_doesnt_refuse_the
 ) -> None:
     # REVIEW.md TST-879: a read below the list holds no edit that could be asked for
     Designer(full(E2, E1))
-    done = rollback.undo_session(_session(READ, E1, E2), 3, False, 60)
+    done = rollback.undo_session(_session(READ, E1, E2), 3, None, 60)
     assert done['state'] == 'undone' and done['undone'] == [E2, E1]
 
 
 def test_with_the_dropdown_full_a_call_older_than_those_listed_is_kept(rollback: types.ModuleType) -> None:
     # E0, not listed, is older than E1, the session's oldest listed: it may be beyond the dropdown, so it isn't dropped
     Designer(full(E1))
-    done = rollback.undo_session(_session(E0, E1), 1, False, 60)
+    done = rollback.undo_session(_session(E0, E1), 1, None, 60)
     assert done['state'] == 'undone' and done['undone'] == [E1] and done['gone'] == []
 
 
 def test_a_step_not_landing_midway_stops_and_says_what_was_undone(rollback: types.ModuleType) -> None:
     designer = Designer([E3, E2, E1], landing=1)
-    done = rollback.undo_session(_session(E1, E2, E3), 3, False, 60)
+    done = rollback.undo_session(_session(E1, E2, E3), 3, None, 60)
     assert done['undone'] == [E3] and done['state'] == 'not landed: after 60 s'
     assert designer.invoked == ['undo()'] * 2  # the third was never sent
 
@@ -495,7 +526,7 @@ def test_a_count_above_the_sessions_steps_listed_undoes_those_listed_and_says_wh
     rollback: types.ModuleType,
 ) -> None:
     designer = Designer([E2, E1, OTHER])
-    assert rollback.undo_session(_session(E0, E1, E2), 5, False, 60) == {
+    assert rollback.undo_session(_session(E0, E1, E2), 5, None, 60) == {
         'listed': 3,
         'planned': [E2, E1],
         'undone': [E2, E1],
@@ -508,14 +539,14 @@ def test_a_count_above_the_sessions_steps_listed_undoes_those_listed_and_says_wh
 def test_a_reads_step_is_undone_along_the_way_and_not_counted(rollback: types.ModuleType) -> None:
     # a read's step (a temporary node added and removed) changes nothing: the agent's edit below it is the one asked for
     designer = Designer([READ, E2, READ_2, E1])
-    done = rollback.undo_session(_session(E1, READ_2, E2, READ), 1, False, 60)
+    done = rollback.undo_session(_session(E1, READ_2, E2, READ), 1, None, 60)
     assert done['state'] == 'undone' and done['planned'] == done['undone'] == [READ, E2]
     assert designer.steps == [READ_2, E1]
 
 
 def test_with_none_of_the_sessions_edits_listed_nothing_is_undone(rollback: types.ModuleType) -> None:
     designer = Designer([READ, OTHER])
-    done = rollback.undo_session(_session(E1, READ), 1, True, 60)
+    done = rollback.undo_session(_session(E1, READ), 1, [OTHER], 60)
     assert done['state'] == 'none' and done['planned'] == [] and done['gone'] == [E1]
     assert designer.invoked == []
 
@@ -533,7 +564,7 @@ def test_without_the_history_nothing_is_undone_and_its_error_is_said(
 ) -> None:
     designer = Designer([E1])
     change(designer)
-    done = rollback.undo_session(_session(E1), 1, False, 60)
+    done = rollback.undo_session(_session(E1), 1, None, 60)
     assert done['state'] == state and done['undone'] == [] and designer.invoked == []
 
 

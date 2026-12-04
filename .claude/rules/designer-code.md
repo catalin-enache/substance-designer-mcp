@@ -31,10 +31,16 @@ points here). How they fit together: README.md, How it works.
   module per area (`core` holds the bridge and the `_tool` decorator; a new module goes into `MODULES` in its
   `__init__.py`). Its unit tests patch a name with `patch_server` (`.claude/rules/unit-tests.md`).
 - The server (`server_tools/guide_reading.py`) loads the guide from `mcp_server/GUIDE.md`: keep it there. Its
-  instructions (`INSTRUCTIONS` in `server_tools/core.py`) must stay under 4,096 characters. Every tool but `get_guide`
-  and `cancel_designer_job` refuses to run until the session has read the guide's core and handed back its receipt. The
-  two code tools also refuse until it has read every section of the scripting part, GUIDE.md's `##` headings after
-  `# Scripting`, and handed back that part's receipt. Unit tests check all of this.
+  instructions (`INSTRUCTIONS` in `server_tools/core.py`) must stay under 4,096 characters. Every call but
+  `cancel_designer_job` and the reading of the guide's core is refused without an unused code of the list that the core
+  ends with. `_tool` adds that parameter, `guide_code`, to every tool but two: `get_guide` has it as a parameter of its
+  own, and `cancel_designer_job` has none. `_Server.call_tool` takes the code before the tool runs. The two code tools
+  also refuse until the same agent has read every section of the scripting part, GUIDE.md's `##` headings after
+  `# Scripting`, and handed back that part's receipt. Unit tests check all of this. Why codes, what else the server
+  knows by them, and what they can't do: `guide_reading.py`'s docstring.
+- **A tool that works on the graph open in Designer's editor when its call names none** marks that parameter with
+  `OPEN_GRAPH`, as the shared `Graph` does (`server_tools/core.py`): `_tool` then refuses a call without it once several
+  agents work. `tests/unit/test_graph_named.py` finds a tool that lacks the mark.
 - **The bridge protocol** is defined in the plugin's docstring. `server_tools/core.py`, `client/sd_run.py` and the
   self-test's `raw_request` (`tests/test_all_tools/common.py`) all speak it: change them together with the plugin,
   and raise `BRIDGE_PROTOCOL` (`project_constants.py`) and the plugin's `PROTOCOL` with any change to it. Its messages' types (`Request`,

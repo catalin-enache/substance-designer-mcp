@@ -21,6 +21,7 @@ import designer_helpers
 from conftest import (
     ROOT,
     SELFTEST_DIR,
+    call_tool,
     fake_bridge,
     patch_server,
     selftest_check_sources,
@@ -200,7 +201,8 @@ def test_screenshots_never_grab_the_screen() -> None:
 @functools.cache  # read by the test of each direction
 def _selftest_calls() -> dict[str, set[str]]:
     """{tool: set of argument names} for every c('tool', {...}) and ctx.c('tool', {...}) call in the live self-test,
-    from the keys written in its dict; G, ctx.G and any **spread count as 'graph'."""
+    from the keys written in its dict; G, ctx.G and any **spread count as 'graph'. A gated tool's guide_code counts too:
+    common.calls adds it to each call (test_selftest_calls.py)."""
     import ast
 
     calls: dict[str, set[str]] = {}
@@ -212,7 +214,8 @@ def _selftest_calls() -> dict[str, set[str]]:
             and isinstance(node.args[0], ast.Constant)
             and ast.unparse(node.func) in ('c', 'ctx.c')
         ):
-            names = calls.setdefault(cast(str, node.args[0].value), set())
+            tool = cast(str, node.args[0].value)
+            names = calls.setdefault(tool, {'guide_code'} if tool in server.server.gated else set())
             if len(node.args) > 1 and ast.unparse(node.args[1]) in ('G', 'ctx.G'):
                 names.add('graph')
             if len(node.args) > 1 and isinstance(node.args[1], ast.Dict):
@@ -463,8 +466,8 @@ def test_tools_returning_images_have_no_output_schema() -> None:
 
 
 def test_every_tools_graph_can_be_left_out_except_open_graphs(monkeypatch: pytest.MonkeyPatch) -> None:
-    # REVIEW.md SRV-53: the library refusal says read tools work with no graph given (the graph in focus), and
-    # export_outputs asked for one. open_graph is the one exception: the refusal says it can't reach that graph
+    # REVIEW.md SRV-53: with no graph given, a tool works on the one in the editor, and export_outputs asked for one.
+    # open_graph is the one exception: it opens the graph it is given
     import inspect
 
     from server_tools.core import server as mcp_server
@@ -694,7 +697,7 @@ def test_a_wrong_number_of_values_is_refused_before_anything_reaches_designer(
     """The schema refuses it with a message naming the parameter. Read in the tool, `for x, y in points` refused a point
     of 3 with 'too many values to unpack', which didn't say what was wrong (REVIEW.md SRV-177)."""
     with pytest.raises(server.ToolError, match=r'validation error(.|\n)*%s' % name):
-        asyncio.run(server.server.call_tool(tool, {**_REQUIRED[tool], name: value}))
+        call_tool(tool, {**_REQUIRED[tool], name: value})
     assert sent == []
 
 
@@ -704,7 +707,7 @@ def test_an_empty_array_is_taken_as_not_given(tool: str, name: str) -> None:
     and the tuple types refused it (REVIEW.md SRV-178; SRV-147 for strings)."""
     found = server.server._tool_manager.get_tool(tool)
     assert found is not None
-    arguments = found.fn_metadata.arg_model.model_validate({**_REQUIRED[tool], name: []})
+    arguments = found.fn_metadata.arg_model.model_validate({'guide_code': 'x', **_REQUIRED[tool], name: []})
     assert getattr(arguments, name) is None
 
 
@@ -724,7 +727,7 @@ def test_open_graph_sends_an_empty_choice_as_not_given(
 ) -> None:
     """'' or [] for node_id, node_ids or frame is not given, as the check of one choice counts it (SRV-147's rule): the
     helper took frame='' as a frame titled '' and refused it (REVIEW.md SRV-180)."""
-    asyncio.run(server.server.call_tool('open_graph', {'graph': 'g', **arguments}))
+    call_tool('open_graph', {'graph': 'g', **arguments})
     assert sent and sent[0].rstrip('\n').endswith("open_graph('g', %s)" % sent_as), sent[-1:]
 
 
@@ -811,7 +814,7 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
     ],
 )
 def test_describe_graph_sends_the_function_it_shows(sent: list[str], arguments: dict[str, Json], sent_as: str) -> None:
-    asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', **arguments}))
+    call_tool('describe_graph', {'graph': 'g', **arguments})
     assert sent and sent[0].rstrip('\n').endswith(sent_as), sent[-1:]
 
 
@@ -910,7 +913,7 @@ def test_describe_graph_refuses_a_way_mixed_with_another_before_designer(
     # each way of choosing what to list stays alone. parameter alone with one is refused so too, not sent to "give
     # node_id too", which is checked next
     with pytest.raises(server.ToolError) as raised:
-        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', **arguments}))
+        call_tool('describe_graph', {'graph': 'g', **arguments})
     assert str(raised.value) == 'Error executing tool describe_graph: ' + says
     assert sent == []
 
@@ -918,7 +921,7 @@ def test_describe_graph_refuses_a_way_mixed_with_another_before_designer(
 def test_describe_graph_refuses_a_depth_below_1_before_designer(sent: list[str]) -> None:
     # the schema refuses it, naming the parameter and its minimum, which the agent sees in the schema too
     with pytest.raises(server.ToolError, match=r'validation error(.|\n)*depth(.|\n)*greater than or equal to 1'):
-        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', 'upstream_of': '12', 'depth': 0}))
+        call_tool('describe_graph', {'graph': 'g', 'upstream_of': '12', 'depth': 0})
     assert sent == []
 
 
@@ -927,34 +930,23 @@ NO_SUCH_KEY = 'xyzzy'
 
 
 @pytest.mark.parametrize('tool', sorted(HINTS))
-def test_an_argument_a_tool_doesnt_have_is_refused_before_designer(
-    monkeypatch: pytest.MonkeyPatch, unread: None, sent: list[str], tool: str
-) -> None:
+def test_an_argument_a_tool_doesnt_have_is_refused_before_designer(ran: list[str], tool: str) -> None:
     """The arguments' validation used to drop a key no parameter has, so a misspelled option was never given and the
-    call ran without it (ROADMAP item 132). The refusal names the tool's parameters, as its schema lists them. It
-    comes before the guide gate, here unread, which keeps any gated tool from running if the refusal failed. The two
-    ungated tools stay harmless: get_guide returns the guide to this test's reader, and cancel_designer_job's request
-    goes to the fake _control below."""
-
-    def control(cmd: str, wait: float, port: int | None = None) -> str:  # cancel_designer_job's, never gated
-        sent.append(cmd)
-        return ''
-
-    patch_server(monkeypatch, '_control', control)
+    call ran without it (ROADMAP item 132). The refusal names the tool's parameters, as its schema lists them."""
     _tools()
     with pytest.raises(server.ToolError) as raised:
-        asyncio.run(server.server.call_tool(tool, {NO_SUCH_KEY: 1}))
+        call_tool(tool, {NO_SUCH_KEY: 1})
     assert str(raised.value) == (
         'Error executing tool %s: no parameter %r: nothing was sent to Designer. Its parameters: %s.'
         % (tool, NO_SUCH_KEY, ', '.join(PROPERTIES[tool]) or 'none')
     )
-    assert sent == []
+    assert ran == []
 
 
 def test_a_misspelled_argument_is_refused_with_its_close_match(sent: list[str]) -> None:
     _tools()
     with pytest.raises(server.ToolError) as raised:
-        asyncio.run(server.server.call_tool('describe_graph', {'graph': 'g', 'sumary': True}))
+        call_tool('describe_graph', {'graph': 'g', 'sumary': True})
     assert str(raised.value) == (
         "Error executing tool describe_graph: no parameter 'sumary' (did you mean 'summary'?): nothing was sent to "
         'Designer. Its parameters: %s.' % ', '.join(PROPERTIES['describe_graph'])
@@ -967,7 +959,7 @@ def test_several_arguments_a_tool_doesnt_have_are_named_together(sent: list[str]
     _tools()
     arguments: dict[str, Json] = {'sumary': True, 'graph': 'g', NO_SUCH_KEY: 1, 'nodeid': 'n'}
     with pytest.raises(server.ToolError) as raised:
-        asyncio.run(server.server.call_tool('describe_graph', arguments))
+        call_tool('describe_graph', arguments)
     assert str(raised.value) == (
         "Error executing tool describe_graph: no parameters 'sumary' (did you mean 'summary'?), %r and 'nodeid' (did "
         "you mean 'node_id'?): nothing was sent to Designer. Its parameters: %s."
@@ -979,6 +971,6 @@ def test_several_arguments_a_tool_doesnt_have_are_named_together(sent: list[str]
 def test_an_unknown_tool_keeps_the_sdks_error(sent: list[str]) -> None:
     # the check of the arguments knows only the tools _tool() registered, and leaves any other name to the SDK
     with pytest.raises(server.ToolError) as raised:
-        asyncio.run(server.server.call_tool('no_such_tool', {NO_SUCH_KEY: 1}))
+        call_tool('no_such_tool', {NO_SUCH_KEY: 1})
     assert str(raised.value) == 'Unknown tool: no_such_tool'
     assert sent == []

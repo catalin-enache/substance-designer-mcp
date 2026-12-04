@@ -49,7 +49,7 @@ async def run(ctx: Ctx) -> None:
         loaded is not None
         and any(p.endswith('bevel.sbs') for p in loaded)
         and r_.is_error
-        and 'a loaded Designer library graph is' in text(r_),
+        and "No user graph is named 'bevel', only a graph of Designer's library" in text(r_),
         text(r_).strip()[-100:] + ' | loaded: %s' % (loaded if loaded is not None else why),
     )
 

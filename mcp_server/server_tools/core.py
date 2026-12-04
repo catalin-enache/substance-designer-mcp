@@ -15,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from textwrap import dedent
 from typing import Annotated, Literal, NamedTuple, ParamSpec, TypeVar
@@ -24,7 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import BeforeValidator, Field, JsonValue, WithJsonSchema
 
-from .guide_reading import _reader
+from .guide_reading import _AGENT, GUIDE_CODE, _several_agents, _spend
 
 PORT = int(os.environ.get('SD_BRIDGE_PORT', '9877'))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -84,9 +85,11 @@ INSTRUCTIONS = (
     'tool from this server unless the user asks for work in Designer. Right before your first '
     'Designer tool call in this session, call get_guide() and read the whole result: it is the core '
     "of the guide, with the rules that protect the user's work (Undo, the bridge token, "
-    'quitting Designer, snapshots) and the first sd pitfalls. Hand back the receipt it ends with, '
-    "get_guide(receipt='<the receipt>'): the other tools refuse until you have. Then tell the user in one line that you "
-    'have read the Designer guide, and continue (if Designer is not running, ask the user to open it). '
+    'quitting Designer, snapshots) and the first sd pitfalls. Then tell the user in one line that you have read the '
+    'Designer guide, and continue (if Designer is not running, ask the user to open it). Every later call but '
+    'cancel_designer_job takes the next code of the list it ends with, as its guide_code. Each agent reads the guide '
+    'itself, a subagent too, and you again after your context was compacted: never write an unused code in a summary, a '
+    "note or a subagent's brief. "
     "Before writing raw sd or Qt code, also read the scripting part: get_guide('scripting') lists its sections. Read "
     'every one, hand back the receipt the last one ends with, then tell the user in one line that you have read the '
     'scripting part. Undo your own work with undo_edits, and only with it.'
@@ -138,22 +141,34 @@ def _designer_running() -> bool:
 
 
 class _Server(MCPServer[object]):
-    """The MCP server. It refuses a call that gives an argument its tool doesn't have, before the guide gate and before
-    the tool runs. The refusal, in the SDK's form for a tool's error, names each such argument, with its close match
-    among the tool's parameters when there is one. Then it lists the tool's parameters. A name `_tool()` didn't
-    register goes on to the SDK, which refuses an unknown tool.
+    """The MCP server. Before a tool runs, it refuses two kinds of call, so that nothing reaches Designer first:
 
-    Without this, the SDK's validation of the arguments drops a key no parameter has: a misspelled option was never
-    given, and the call ran without it (ROADMAP item 132). The lifespan result and the context are typed `object`: the
-    server has no lifespan of its own, and the context only passes through."""
+    - a call of a gated tool without an unused `guide_code` or, for a tool that runs code the caller wrote, by an agent
+      that hasn't confirmed the guide's scripting part (guide_reading.py). The code is spent before the arguments are
+      looked at: a call refused for them stays in the agent's context, and a code it left unused would still work from
+      there once the guide is gone;
+    - a call that gives an argument its tool doesn't have. The refusal, in the SDK's form for a tool's error, names each
+      such argument, with its close match among the tool's parameters when there is one. Then it lists the tool's
+      parameters. Without it, the SDK's validation of the arguments drops a key no parameter has: a misspelled option
+      was never given, and the call ran without it (ROADMAP item 132).
+
+    A name `_tool()` didn't register goes on to the SDK, which refuses an unknown tool. The lifespan result and the
+    context are typed `object`: the server has no lifespan of its own, and the context only passes through."""
 
     def __init__(self, name: str, instructions: str) -> None:
         super().__init__(name=name, instructions=instructions)
         self.parameters: dict[str, list[str]] = {}  # each tool's parameters in order, as _tool() registers the tool
+        # the tools that need a guide_code, as _tool() registers them, and whether each needs the scripting part read too
+        self.gated: dict[str, bool] = {}
 
     async def call_tool(
         self, name: str, arguments: dict[str, Json], context: Context[object, object] | None = None
     ) -> CallToolResult | InputRequiredResult:
+        if name in self.gated:
+            reader = _spend(arguments.get('guide_code'))
+            if self.gated[name]:
+                reader.scripting.require()
+            _AGENT.set(reader.agent)
         known = self.parameters.get(name)
         if known is not None and (unknown := [key for key in arguments if key not in known]):
             named = []
@@ -215,8 +230,16 @@ def _empty_is_none(value: object) -> object:
 
 NoneIfEmpty = Annotated[T | None, BeforeValidator(_empty_is_none)]  # an optional XY, Four, Box or Color: None, or []
 
+# Marks a parameter that names the graph a call works on, and means the one open in Designer's UI when left out. Once
+# several agents work, _tool() refuses a call that leaves it out: each one's open_graph changes which graph is open
+OPEN_GRAPH = 'left out, the open graph'
+
 # The parameters that mean one thing in several tools, with the description their schema shows
-Graph = Annotated[str | None, Field(description="The graph identifier (default: the graph open in Designer's UI).")]
+Graph = Annotated[
+    str | None,
+    Field(description="The graph identifier (default: the graph open in Designer's UI, while you are the only agent)."),
+    OPEN_GRAPH,
+]
 Output = Annotated[
     str | None,
     Field(
@@ -228,6 +251,11 @@ Port = Annotated[
     int | None,
     Field(description="The Designer on that bridge port (launch_designer's port); this server's when omitted."),
 ]
+GuideCode = Annotated[str, Field(description=GUIDE_CODE)]  # the parameter _tool() adds
+NO_GRAPH = (
+    "Not run: pass %s='<the graph>'. Another agent works here too, or you read the guide again without your last_code, and "
+    "so the open graph may be one you don't mean. designer_status names the open graph."
+)
 
 
 def _not_finite(value: JsonSent, where: str) -> tuple[str, float] | None:
@@ -259,10 +287,14 @@ def _tool(
     gated: bool = True,
     finite: bool = True,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """server.tool(), refusing to run until the guide was read and confirmed (guide_reading.py): any tool until the core
-    was and, with `scripting`, a tool that runs code the caller wrote until the scripting part was too, so that nothing
-    reaches Designer first. `gated=False` for a tool that must always work. `finite`: a number that isn't (JSON's 1e999,
-    Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is, since written
+    """server.tool(), with the parameter `guide_code` added to the tool's own, first and required: the server refuses a
+    call without an unused code before the tool runs (`_Server`). The tool's function has no such parameter, so it is
+    called from Python without one. Once several agents have used a code, a gated tool's call that leaves out a
+    parameter marked OPEN_GRAPH is refused too (NO_GRAPH). `scripting`: for a tool that runs code the caller wrote, the
+    server also refuses the call until the agent confirmed the guide's scripting part. `gated=False` for a tool that must
+    work without a code.
+    `finite`: a number that isn't (JSON's
+    1e999, Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is, since written
     into a helper call with %r it comes out as a name Designer doesn't know (REVIEW.md SRV-119); False for a tool that
     sends its values as JSON. It also records the tool's parameters in `server.parameters`, by which the server
     refuses an argument the tool doesn't have (`_Server`).
@@ -294,12 +326,13 @@ def _tool(
 
     def decorate(fn: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(fn)
-        server.parameters[fn.__name__] = list(signature.parameters)
+        graph = next(
+            (p.name for p in signature.parameters.values() if OPEN_GRAPH in getattr(p.annotation, '__metadata__', ())),
+            None,
+        )
 
         @functools.wraps(fn)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            if gated:
-                _reader().require(scripting)
+        def checked(*args: P.args, **kwargs: P.kwargs) -> R:
             if finite:
                 for name, value in signature.bind_partial(*args, **kwargs).arguments.items():
                     found = _not_finite(value, name)
@@ -307,7 +340,26 @@ def _tool(
                         raise ToolError("%s is %r, which isn't a finite number: nothing was sent to Designer" % found)
             return fn(*args, **kwargs)
 
-        return server.tool(annotations=hints, description=inspect.getdoc(fn))(wrapper)
+        @functools.wraps(fn)
+        def coded(guide_code: str, *args: P.args, **kwargs: P.kwargs) -> R:
+            # _Server.call_tool has taken the code. The graph is looked at here, as the SDK passes it: by name, and None
+            # for the string 'null'
+            if graph and not kwargs.get(graph) and _several_agents():
+                raise ToolError(NO_GRAPH % graph)
+            return checked(*args, **kwargs)
+
+        register = server.tool(annotations=hints, description=inspect.getdoc(fn))
+        server.parameters[fn.__name__] = list(signature.parameters)
+        if gated:
+            code = inspect.Parameter('guide_code', inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=GuideCode)
+            # what the SDK makes the tool's schema from
+            vars(coded)['__signature__'] = signature.replace(parameters=[code, *signature.parameters.values()])
+            server.parameters[fn.__name__].insert(0, code.name)
+            server.gated[fn.__name__] = scripting
+            register(coded)
+        else:
+            register(checked)
+        return checked
 
     return decorate
 
@@ -343,25 +395,27 @@ NOT_RUN = "The call's rollback couldn't run (%s)."  # why, after what a helper s
 
 
 class SessionStep(NamedTuple):
-    """The undo step of one call this session wrapped (_with_undo): its name, the call's label and tag, whether
-    undo_edits counts it, and whether undo_edits undid it. A read's step (a temporary node added and removed, a value
-    set and put back) changes nothing once the call ends, so undo_edits undoes it on the way without counting it. A
-    step undone counts again once a Redo lists it (designer_rollback.undo_session)."""
+    """The undo step of one call this session wrapped (_with_undo): its name, the call's label and tag, whether it is an
+    edit's, whether undo_edits undid it, and the agent that made the call (guide_reading.py, Reader.agent). undo_edits
+    counts edits alone. A read's step (a temporary node added and removed, a value set and put back) changes nothing once
+    the call ends, so undo_edits undoes it on the way. A step undone counts again once a Redo lists it (designer_rollback.undo_session)."""
 
     name: str
     edit: bool
     undone: bool = False
+    agent: object | None = None
 
 
-# The undo steps of this session's calls, oldest first: every call _with_undo wraps, whether or not it made a step. The
-# server is one session's (stdio), so a reconnect starts with none. undo_edits marks those it undoes, which stay, and
-# drops the others Designer's history no longer holds (server_tools/undo.py)
+# The undo steps of the calls of all this session's agents, oldest first: every call _with_undo wraps, whether or not it
+# made a step. The server is one session's (stdio), so a reconnect starts with none. undo_edits marks those it undoes,
+# which stay, and drops the caller's others that Designer's history no longer holds (server_tools/undo.py)
 STEPS: list[SessionStep] = []
+STEPS_LOCK = threading.Lock()  # held to change STEPS, as two agents' calls run in two threads
 
 
 def _with_undo(code: str, label: str, edit: bool = True) -> str:
     """The script that runs `code` in Designer as one undo step, named `label` and a tag of its own (new_tag), the
-    name remembered in STEPS (`edit` False for a read's call: SessionStep). If `code`
+    name remembered in STEPS with the calling agent (`edit` False for a read's call: SessionStep). If `code`
     raises, once the step has committed (an undo inside its group does nothing), the script runs the rollback
     (designer_rollback.py) in a scope of its own, prints what it did on a ROLLBACK_LINE of its own, after a newline,
     and raises the error again. The SystemExit of sys.exit(), sys.exit(0) or sys.exit(None) is a normal end, as the
@@ -390,7 +444,8 @@ def _with_undo(code: str, label: str, edit: bool = True) -> str:
     - the state is printed on one line, its whitespace collapsed, as _failure reads it to the end of its line and an
       error's text can span several (PySide6's list signatures below: REVIEW.md SRV-258)."""
     tagged = label + new_tag()
-    STEPS.append(SessionStep(tagged, edit))
+    with STEPS_LOCK:
+        STEPS.append(SessionStep(tagged, edit, agent=_AGENT.get()))
     return dedent("""\
         import builtins as _builtins
         import sys as _sys
@@ -442,10 +497,11 @@ def _failure(output: str, error: str, code: str = '') -> tuple[str, str]:
     output = re.sub(r'^%s.*\n?' % re.escape(KEPT_LINE), '', output, flags=re.M)
     word, _, why = state.partition(': ')
     if word == 'undone':
-        step = next((step for step in reversed(STEPS) if '\n_step = %r\n' % step.name in code), None)  # the newest
+        with STEPS_LOCK:
+            step = next((step for step in reversed(STEPS) if '\n_step = %r\n' % step.name in code), None)  # the newest
+            if step is not None:
+                STEPS.remove(step)
         notes = [READ_UNDONE if step is not None and not step.edit else UNDONE]
-        if step is not None:
-            STEPS.remove(step)
     elif word == 'not landed':
         notes = [NOT_LANDED % why]
     elif word == 'failed':

@@ -139,9 +139,10 @@ from .core import (
 
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def designer_status(port: Port = None) -> str:
-    """Report Designer's version, the bridge state (idle/running) and the open user packages (an
-    unsaved one by its UID, as list_snapshots names it), whether an agent started it, plus this server's Python and library versions. While a job runs or waits, the Designer
-    version and package list are skipped: they would have to wait for the job. The result also lists
+    """Report Designer's version, the bridge state (idle/running), the open user packages (an unsaved one by its UID, as
+    list_snapshots names it) and the open graph, the one in Designer's editor, with its package. Also whether an agent
+    started it, and this server's Python and library versions. While a job runs or waits, the Designer version, the open
+    graph and the package list are skipped: they would have to wait for the job. The result also lists
     the Designers an agent started on other ports. The user packages include the library packages the tools loaded,
     their file in Designer's packages folder."""
     port = _port(port)
@@ -154,7 +155,7 @@ def designer_status(port: Port = None) -> str:
             _started_by(port, agents),
             _others(port, agents),
             _server_versions(),
-            '(Designer version and package list skipped while a job runs)',
+            '(Designer version, open graph and package list skipped while a job runs: ask again once it has ended)',
         )
     # an unsaved package is named by its UID, as list_snapshots names them (REVIEW.md SRV-45)
     listing = _bridge(
@@ -164,10 +165,22 @@ def designer_status(port: Port = None) -> str:
             app = sd.getContext().getSDApplication()
             print('process', os.getpid())
             print('Designer', app.getVersion())
+            unsaved = '(an unsaved package, UID %s)'
             for p in app.getPackageMgr().getUserPackages():
-                print('package:', p.getFilePath() or '(an unsaved package, UID %s)' % p.getUID())
+                print('package:', p.getFilePath() or unsaved % p.getUID())
                 for r in p.getChildrenResources(True):
                     print('   ', type(r).__name__, r.getIdentifier())
+            g = app.getQtForPythonUIMgr().getCurrentGraph()
+            if g is None:
+                print('open graph: none')
+            else:
+                # a Pixel Processor's own function, or an FX-Map's own graph, has no identifier (GUIDE.md, Designer UI)
+                p, kind, name = g.getPackage(), type(g).__name__, g.getIdentifier()
+                shown = kind + ' ' + name if name else "a node's own " + kind
+                where = p.getFilePath() or unsaved % p.getUID()
+                if kind != 'SDSBSCompGraph':
+                    where += '. The tools take no graph of that kind: name a compositing graph of that package'
+                print('open graph:', shown, 'in', where)
         """),
         port=port,
     )

@@ -1,6 +1,7 @@
 """Unit tests that run without Designer: import server.py and test its pure-Python parts."""
 
 import ast
+import asyncio
 import builtins
 import configparser
 import errno
@@ -11,16 +12,19 @@ import re
 import sys
 import tempfile
 import types
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, NoReturn, TypedDict, cast
 from unittest import mock
 
 import pytest
+from mcp.client import Client
+from mcp.types import CallToolResult, InputRequiredResult
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
+sys.path.insert(0, os.path.join(ROOT, 'tests'))  # for claude_code and test_all_tools
 sys.path.insert(0, os.path.join(ROOT, 'mcp_server'))
 sys.path.insert(0, ROOT)
 
@@ -31,6 +35,7 @@ import designer_preferences  # noqa: E402
 import project_constants  # noqa: E402
 import server as _server_module  # noqa: E402  (importing doesn't start the server or contact Designer)
 import server_tools  # noqa: E402  (server.py's code, one module per area)
+from project_constants import Json  # noqa: E402
 
 # server.py copies every name of server_tools/ into itself at import time, which mypy can't follow:
 # as a plain module its attributes (server.describe_graph, server._bridge...) are Any to the checker.
@@ -437,19 +442,69 @@ def temp_folders(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def fresh_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tools refuse until the guide is read and confirmed, so tests run as a session that has confirmed both parts
-    (test_guide.py covers the rest), and that has reloaded no package and remembers no call's undo step."""
-    reader = server.Reader()
-    reader.confirmed.update(('core', 'scripting'))
-    patch_server(monkeypatch, '_READER', reader)
+    """Each test starts as a new session does: no code of the guide's given, no package reloaded, no call's undo step
+    remembered. A tool's own function, called as Python, needs no code: only a client's call does (call_tool)."""
+    patch_server(monkeypatch, '_CODES', {})
     monkeypatch.setitem(server._session, 'package_reloaded', False)  # a test's reload doesn't reach the next
     patch_server(monkeypatch, 'STEPS', [])  # nor do the names of its calls' undo steps (core.py, STEPS)
+    patch_server(monkeypatch, 'NAMED', {})  # nor those undo_edits refused over (undo.py)
+
+
+def codes_in(text: str) -> list[str]:
+    """The codes a reading of the guide's core ends with, in the order it gives them."""
+    found = re.search(r'(?m)^[a-z2-9]{4}(?: [a-z2-9]{4})+$', text)
+    assert found, text[-900:]
+    return found.group().split()
+
+
+def receipt_in(text: str) -> str:
+    """The receipt that the last section read of the guide's scripting part ends with: the last thing in it, so that a
+    client that cuts the text never shows the receipt without the rest."""
+    found = re.search(r"get_guide\(receipt='([^']+)', guide_code='<the next code>'\)\Z", text)
+    assert found, text[-300:]
+    return found.group(1)
 
 
 @pytest.fixture
-def unread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session that has read nothing of the guide yet, with receipts of its own."""
-    patch_server(monkeypatch, '_READER', server.Reader())
+def ran(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The tools whose function a client's call ran, each function replaced by one that only says so here. If the refusal
+    a test is about failed, no tool would run on the machine (REVIEW.md TST-1207). get_guide's, which only gives text,
+    stays."""
+    names: list[str] = []
+
+    def replace(name: str) -> None:
+        def run(**arguments: Json) -> str:
+            names.append(name)
+            return 'ran'
+
+        monkeypatch.setattr(server.server._tool_manager.get_tool(name), 'fn', run)
+
+    for name in server.server.parameters.keys() - {'get_guide'}:
+        replace(name)
+    return names
+
+
+def with_client(job: Callable[[Client], Awaitable[None]]) -> None:
+    """Runs `job` with the SDK's client of the server, in this process. mode='legacy' sends the calls as messages through
+    the server's loop, which runs each in a task of its own, as over stdio. Without it, the server's code runs in the
+    caller's task, and what a call sets in its context (guide_reading.py, _AGENT) outlives the call."""
+
+    async def run() -> None:
+        async with Client(server.server, mode='legacy') as client:
+            await job(client)
+
+    asyncio.run(run())
+
+
+def call_tool(tool: str, arguments: dict[str, Json]) -> CallToolResult | InputRequiredResult:
+    """What a client's call of a tool gives, sent, if the tool needs one, with a code of an agent that has read the
+    guide, its scripting part too: the same agent in each call of a test. Raises what the server refuses the call with."""
+    if tool in server.server.gated:
+        reader = server.Reader(next(iter(server._CODES.values()), None))
+        reader.scripting.confirmed = True
+        arguments = {'guide_code': next(iter(reader.unused)), **arguments}
+    result: CallToolResult | InputRequiredResult = asyncio.run(server.server.call_tool(tool, arguments))
+    return result
 
 
 @pytest.fixture

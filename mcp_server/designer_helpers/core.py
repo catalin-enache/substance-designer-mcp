@@ -101,12 +101,12 @@ def _is_library_package(pkg: SDPackage) -> bool:
 
 
 def _library_refusal(reason: str) -> RuntimeError:
-    """The one refusal for Designer's library packages, on every path, with what does work: by name,
-    open_graph and snapshot_graph refuse too, and an edit is refused anyway (ROADMAP item 27, REVIEW.md
-    HLP-58). In focus: with no graph given, the tools take the graph in focus, whichever it is."""
+    """The one refusal for Designer's library packages, on every path, with what does work (ROADMAP item 27, REVIEW.md
+    HLP-58). find_graph takes the name of a library graph while that graph is open in the editor, and only then, so
+    open_graph can't open one. An edit is refused either way."""
     return RuntimeError(
-        "%s. With it in focus in Designer's editor (the user opens it; open_graph can't reach it), read tools "
-        'work with no graph given, and snapshot_graph with no graph keeps a copy' % reason
+        "%s. While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
+        'snapshot_graph keeps a copy' % reason
     )
 
 
@@ -130,11 +130,17 @@ def _package_name(pkg: SDPackage) -> str:
     return pkg.getFilePath() or '(an unsaved package, UID %s)' % pkg.getUID()
 
 
+def _shown_as(g: SDGraph | None) -> str:
+    """The graph in the editor as a message names it. A Pixel Processor's own function, or an FX-Map's own graph, has no
+    identifier (GUIDE.md, Designer UI)."""
+    return 'none' if g is None else g.getIdentifier() or "a node's own"
+
+
 def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph:
-    """Compositing graph by identifier among the user's open packages (library packages
-    excluded); default: the graph shown in the UI. A graph object is returned as is, so a batch
-    keeps editing the graph it started on. Several open graphs with the same identifier (every
-    new graph is "New_Graph") are ambiguous unless one of them is open in the UI."""
+    """Compositing graph by identifier among the user's open packages; default: the graph shown in the UI. A library graph
+    is found by its identifier only while it is the one shown, and no graph of the user's has that identifier (REVIEW.md
+    HLP-371). A graph object is returned as is, so a batch keeps editing the graph it started on. Several open graphs with
+    the same identifier (every new graph is "New_Graph") are ambiguous unless one of them is open in the UI."""
     if isinstance(identifier, SDSBSCompGraph):
         return identifier
     current = _current_graph()
@@ -143,7 +149,7 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
             raise RuntimeError('No graph identifier given and no graph is open in the UI.')
         if not isinstance(current, SDSBSCompGraph):
             raise RuntimeError(
-                'The graph open in the UI (%s) is not a compositing graph; pass graph=<id>.' % current.getIdentifier()
+                'The graph open in the UI (%s) is not a compositing graph; pass graph=<id>.' % _shown_as(current)
             )
         return current
     matches = [
@@ -156,16 +162,15 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
     if len(matches) == 1:
         return matches[0]
     if not matches:
+        if isinstance(current, SDSBSCompGraph) and current.getIdentifier() == identifier:
+            return current
         if any(
             r.getIdentifier() == identifier and isinstance(r, SDSBSCompGraph)
             for p in _PM.getUserPackages()
             if _is_library_package(p)
             for r in p.getChildrenResources(True)
         ):
-            raise _library_refusal(
-                "No open user graph is named %r; a loaded Designer library graph is, and tools don't find those "
-                'by name or edit them' % identifier
-            )
+            raise _library_refusal("No user graph is named %r, only a graph of Designer's library" % identifier)
         raise RuntimeError('Graph %r not found in open user packages.' % identifier)
     for g in matches:
         if _same_graph(g, current):
@@ -213,9 +218,10 @@ def _refuse_unsaved_dependencies(pkg: SDPackage) -> None:
             )
         elif reached is not None:
             advice.append('%s: save it first, save_package(%r, save_as=...).' % (what, reached.getIdentifier()))
-        else:  # every new graph is "New_Graph": the name finds another graph, or is ambiguous (REVIEW.md HLP-67)
+        else:  # every new graph is "New_Graph": the name finds another graph, or is ambiguous (REVIEW.md HLP-67). It finds
+            # the one in the editor, and once several agents work, a call can't leave it out (HLP-372)
             advice.append(
-                "%s: save it first; its name finds another graph, so with it in focus in Designer's editor (the user opens it), save_package with no graph and save_as=...."
+                "%s: save it first; another open graph has its name, so the user opens it in Designer's editor, then save_package with that name and save_as=...."
                 % what
             )
     if advice:

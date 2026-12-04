@@ -1,7 +1,9 @@
 # GUIDE.md: notes for AI agents driving Substance Designer
 
-`get_guide()` serves this part, the core, which every Designer session reads. The part for raw `sd` and Qt code, at the
-end, is served section by section: `get_guide('scripting')` lists them.
+`get_guide()` serves this part, the core, and ends it with the codes that later calls take. Each agent that works in
+Designer reads it itself: a subagent too, and the same agent again after its context was compacted.
+
+The part for raw `sd` and Qt code, at the end, is served section by section: `get_guide('scripting')` lists them.
 
 ## Rules that protect the user's work
 
@@ -9,9 +11,15 @@ end, is served section by section: `get_guide('scripting')` lists them.
 - **Undo your own work with `undo_edits`, and only with it.** It takes back your calls, newest first. If steps
   that aren't yours sit on top of them (the user's, or another session's), it stops and names them: ask the user
   whether those may be undone too, and if they agree, call it again with `include_others`. With no such steps on top,
-  undo as you need. Designer keeps one Undo history, shared by all packages, so any other Undo can hit the user's
+  undo as you need. A step of another agent of this session isn't yours either: only the main session takes it back,
+  with `include_others`. A subagent stops and reports it to the agent that started it.
+  Designer keeps one Undo history, shared by all packages, so any other Undo can hit the user's
   step (it happened once; an immediate Redo restored it). A call that fails after it changed something takes back its
   own step itself, only when that step, named with the call's tag, is on top (`_with_undo`, `server_tools/core.py`).
+- **Name the graph in every call once another agent works here too,** in raw code as well: each agent's `open_graph`
+  changes which graph is open. A call that would work on the open graph is then refused, and raw code isn't checked.
+  `designer_status` names the open one. A screenshot is not refused: one of the window, the graph, the 2D view or the
+  parameters names the open graph. A '3d' one shows the material of the graph opened last, so pass it `graph`.
 - **A Designer the user opened is theirs: never close it.** If a task needs it closed or restarted, or needs Designer
   while it is closed, ask the user to save, close and reopen it, or to open it. Don't get around that with `kill` or a
   script, even when the user asks: tell them to close it, as Designer then asks them about unsaved work itself. A
@@ -69,6 +77,24 @@ on a mesh too (`screenshot_designer('3d', graph=...)`), before telling the user 
 
 Fallback without MCP: `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`, run with a Python
 3.12+ such as the venv's (no undo grouping, no `ARGS`).
+
+## Splitting Designer work across agents
+
+For an agent that starts others. The rules above hold for each of them.
+
+- **Split only big work.** Each subagent reads the guide itself: about 5,000 tokens for this core, and 24,000 more if it
+  needs raw code. Designer runs their calls one at a time, so what runs in parallel is the thinking, such as two
+  functions worked out at once.
+- **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
+- **Give each subagent targets of its own,** and name them in its brief: a graph, nodes of a graph, or function graphs.
+  Give each graph a name that no other open graph has. Of two with one name, a tool takes the one in the editor, and
+  refuses when neither is there.
+- **Keep for yourself** what reaches the others' work: `cancel_designer_job` (it ends the job that runs and drops those
+  that wait, theirs too), `set_link_display` (it reloads the package under them), `save_package`, `launch_designer` and
+  `quit_designer`. Keep the last look at the result too.
+- **A subagent's report says what it undid,** and which steps it needs undone but may not take back itself. The main
+  session takes those back, once the others have stopped: `undo_edits` names them and refuses, then takes them back with
+  `include_others`. A step goes only with all the steps on top of it.
 
 ## Environment facts
 
@@ -616,7 +642,10 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   unloads. The crash above didn't recur in 21 trials on macOS, in a Designer an agent started (2026-11-23), with the
   panel left on a graph, a Dot or a node of an unloaded package. Each trial went on with edits and computes in another
   graph through the tools, and a paint of the panel and a quit crashed nothing either.
-- Current graph: `getQtForPythonUIMgr().getCurrentGraph()`; editor control via **`app.getUIMgr()`**:
+- Current graph: `getQtForPythonUIMgr().getCurrentGraph()`, None with none open. A Pixel Processor's own function
+  (an `SDSBSFunctionGraph`) and an FX-Map's own graph (an `SDSBSFxMapGraph`) have no identifier and no URL there, both
+  `''`, and `getPackage()` gives the node's package ("designer facts", the `bridge` check of a graph no tool takes).
+  Editor control via **`app.getUIMgr()`**:
   `openResourceInEditor(graph)`, `focusGraphNode(graphViewID, node)` (ids via `getGraphViewIDCount/At`,
   `getGraphFromGraphViewID`), `getGraphNodeBBox`, `setExplorerSelection`. `openResourceInEditor` opens a function
   graph of the package too: it is then the current graph, and the graph panel's title is its identifier. A node's

@@ -14,10 +14,10 @@ from typing import TYPE_CHECKING, Unpack
 
 import pytest
 from docs_text import flat
-from selftest_fakes import fresh, guide_answer, tool_result
+from selftest_fakes import fresh, guide_answer, guide_read, tool_result
 
 import project_constants
-from conftest import SELFTEST_DIR, RunOptions, server
+from conftest import SELFTEST_DIR, RunOptions
 from project_constants import ToolArgs, agent_designer_file, agent_folder_name
 
 if TYPE_CHECKING:  # for the checker only: each test imports the self-test's modules afresh (fresh())
@@ -390,13 +390,13 @@ def _prepared(lifecycle: ModuleType, c: _Designer) -> bool:
     return ready
 
 
-def test_lifecycle_reads_the_guide_itself_first(unread: None) -> None:
-    # nothing of the suite before it: every tool refuses until the core is confirmed, and the code tools until the
-    # scripting part is
+def test_lifecycle_reads_the_guide_itself_first() -> None:
+    # nothing of the suite before it: every tool refuses without a code of the core's list, and the code tools until the
+    # scripting part is confirmed
     c = _Designer(None)
     assert _prepared(fresh('lifecycle.checks'), c)
     assert set(c.names()[: c.names().index('designer_status')]) == {'get_guide'}
-    assert server._reader().confirmed == {'core', 'scripting'}
+    assert guide_read()
 
 
 def test_lifecycle_starts_a_designer_when_none_runs() -> None:

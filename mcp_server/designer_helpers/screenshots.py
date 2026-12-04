@@ -42,7 +42,7 @@ as re-opens of a graph Designer runs again render too (engine.py), so a wait the
 choice, 2026-11-29: "Record it only"; REVIEW.md HLP-349).
 """
 
-from .core import QtCore, QtGui, QtWidgets, _main_window, _menu, _qt_app, _ui
+from .core import QtCore, QtGui, QtWidgets, _main_window, _menu, _qt_app, _shown_as, _ui
 from .editor import _home_screen
 from .engine import ENGINE_LIMIT, _Engine
 from .mac_window import _mac_window
@@ -52,6 +52,9 @@ RENDER_LIMIT = 5.0  # s at most for Copy Render to Clipboard to put the render t
 # the panels showing what Designer's engine computes: the 2D view, the graph's node thumbnails, and the window holding
 # both. A shot of one waits for the engine's run it finds as it begins (_computed_shown)
 COMPUTING = ('2d', 'graph', 'window')
+# the panels showing the graph in the editor, or what is open of it: a shot of one names that graph, as another agent's
+# open_graph can change it just before (REVIEW.md SRV-340)
+OF_THE_EDITOR = (*COMPUTING, 'parameters')
 # s such a shot lets Designer run its events once the engine's run it waited for has ended (_computed_shown), for the
 # panels' changes after it, which nothing announces (the module docstring): a time, the user's exception
 # (.claude/rules/waits.md)
@@ -229,10 +232,7 @@ def save_screenshot(panel: str, out_path: str) -> None:
     pixmap = widget.grab()
     if not pixmap.save(out_path):
         raise RuntimeError('could not save screenshot')
-    current = _ui().getCurrentGraph()
-    print(
-        '%s %dx%d | graph in editor: %s'
-        % (panel, pixmap.width(), pixmap.height(), current.getIdentifier() if current else None)
-    )
+    if panel in OF_THE_EDITOR:
+        print("Shot: the graph in Designer's editor is " + _shown_as(_ui().getCurrentGraph()))
     if computed:
         print(computed)

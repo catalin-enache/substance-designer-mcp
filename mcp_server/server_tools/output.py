@@ -16,7 +16,19 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from pydantic import Field
 
-from .core import SBSCOOKER, SBSRENDER, Box, Graph, NoneIfEmpty, _bridge, _checked, _helpers_call, _local_path, _tool
+from .core import (
+    OPEN_GRAPH,
+    SBSCOOKER,
+    SBSRENDER,
+    Box,
+    Graph,
+    NoneIfEmpty,
+    _bridge,
+    _checked,
+    _helpers_call,
+    _local_path,
+    _tool,
+)
 from .image_reading import _integer_scale, _open_image
 from .measure import _crop_box, _sheet
 from .snapshots import _v
@@ -29,7 +41,11 @@ _Value = float | int | bool | list[float]
 def save_package(
     graph_or_path: Annotated[
         str | None,
-        Field(description="A graph identifier or the package's file path (default: graph open in the UI)."),
+        Field(
+            description="A graph identifier or the package's file path (default: the graph open in Designer's UI, while "
+            'you are the only agent).'
+        ),
+        OPEN_GRAPH,
     ] = None,
     save_as: Annotated[
         str | None, Field(description='New absolute .sbs path (required for packages that were never saved).')

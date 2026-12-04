@@ -6,7 +6,7 @@ each to land. Every undo the server sends goes through one function, undo_steps(
   has raised and its group has committed, that code calls roll_back() with the step's name: the call's label and a tag
   of its own. roll_back() undoes the step on top only when its name is exactly that one, and never twice.
 - undo_session(), undo_edits' undo of the session's last calls (server_tools/undo.py), by the names the server
-  remembers, the steps in the way included only when the agent asks.
+  remembers: only those of the agent that asks, or else only steps that the agent was told of.
 
 What Designer does, measured in Designer 16.0.7 (2026-11-24 and 2026-11-25; the batch category's "designer facts" and
 rollback checks):
@@ -207,25 +207,29 @@ class Undone(TypedDict):
     listed: int  # how many steps the Undo dropdown listed, before anything was undone
     planned: list[str]  # the steps to undo, newest first: down to the last of the edits asked for
     undone: list[str]  # those undone, newest first
-    gone: list[str]  # the session's names not undone, not listed, that would be if in the history (undo_session)
+    gone: list[str]  # the names given, not undone, not listed, that would be if in the history (undo_session)
     state: str  # undo_steps' state, or 'others', 'beyond', 'none', or 'failed: <why>' before anything was planned
 
 
-def undo_session(steps: list[tuple[str, bool, bool]], count: int, include_others: bool, limit_s: float) -> Undone:
-    """Undoes the session's last `count` edits, from the top of the Undo dropdown down to the last of them, newest
-    first (undo_steps). `steps` are the session's calls' steps, oldest first: each name, whether it is an edit's,
-    which counts, and whether undo_edits undid it. The steps of its reads on the way are undone along, uncounted, and
-    so are other steps, but only with `include_others`. Nothing is undone, the state saying why, when:
+def undo_session(
+    steps: list[tuple[str, bool, bool, bool]], count: int, named: list[str] | None, limit_s: float
+) -> Undone:
+    """Undoes the session's last `count` edits, whichever agent made them, from the top of the Undo dropdown down to the
+    last of them, newest first (undo_steps). `steps` are those of every agent, oldest first: each name, whether it is an
+    edit's, whether undo_edits undid it, and whether the agent that asks made it. The steps of reads are undone along,
+    uncounted. The other steps down to there are the plan. With `named` None, all of them must be edits of the agent that
+    asks. Otherwise they must be the beginning of `named`, newest first, a name Designer gives several steps as often as it
+    is listed. Nothing is undone, the state saying why, when:
 
-    - 'others': steps that aren't the session's are in the way, and `include_others` is False;
-    - 'beyond': fewer than `count` edits are listed, the dropdown lists LISTED, and some edit not undone is older than
-      the session's oldest step listed: it may be in the history below the list, where nothing can check it. An edit
-      undone sits on the Redo list, or nowhere, and counts again once a Redo lists it;
+    - 'others': the plan isn't so;
+    - 'beyond': fewer than `count` edits are listed, the dropdown lists LISTED, and some edit not undone is older than the
+      oldest step of `steps` listed: it may be in the history below the list, where nothing can check it. An edit undone
+      sits on the Redo list, or nowhere, and counts again once a Redo lists it;
     - 'none': no edit is listed;
     - 'failed: <why>': Designer's history wasn't found, or by its own error.
 
     With fewer than `count` listed and none older, it undoes those listed. The dropdown lists the newest steps with
-    none left out, so a step not listed that is newer than the session's oldest one listed, or any not listed while the
+    none left out, so a step not listed that is newer than the oldest one given and listed, or any not listed while the
     dropdown lists fewer than LISTED, isn't in the history: it is said gone (REVIEW.md SRV-266). A step undone is
     never said gone, as it may be on the Redo list. Raises nothing. The caller runs it untraced, as roll_back is."""
     done: Undone = {'listed': 0, 'planned': [], 'undone': [], 'gone': [], 'state': 'none'}
@@ -235,20 +239,24 @@ def undo_session(steps: list[tuple[str, bool, bool]], count: int, include_others
             done['state'] = NO_HISTORY
             return done
         listed = _names(found.undo)
-        session = {name for name, _, _ in steps}
-        edits = {name for name, edit, _ in steps if edit}
+        edits = {name for name, edit, _, _ in steps if edit}
         asked = [i for i, name in enumerate(listed) if name in edits][:count]  # the edits asked for, by their place
         done['planned'] = listed[: asked[-1] + 1] if asked else []  # the steps below the last of them stay
+        reads = {name for name, edit, _, _ in steps if not edit}
+        plan = [name for name in done['planned'] if name not in reads]
+        own = {name for name, _, _, mine in steps if mine}
+        agreed = own.issuperset(plan) if named is None else plan == named[: len(plan)]
         full = len(listed) >= LISTED
         done['listed'] = len(listed)
-        first = next((i for i, (name, _, _) in enumerate(steps) if name in listed), len(steps))  # its oldest listed
-        done['gone'] = [name for name, _, undone in steps[first if full else 0 :] if name not in listed and not undone]
+        first = next((i for i, step in enumerate(steps) if step[0] in listed), len(steps))  # the oldest listed
+        left = steps[first if full else 0 :]
+        done['gone'] = [name for name, _, undone, _ in left if name not in listed and not undone]
         # an edit not undone may be below the list
-        if full and len(asked) < count and any(edit and not undone for _, edit, undone in steps[:first]):
+        if full and len(asked) < count and any(edit and not undone for _, edit, undone, _ in steps[:first]):
             done['state'] = 'beyond'
         elif not done['planned']:
             done['state'] = 'none'
-        elif not include_others and any(name not in session for name in done['planned']):
+        elif not agreed:
             done['state'] = 'others'
         else:
             done['undone'], done['state'] = undo_steps(found, done['planned'], limit_s)

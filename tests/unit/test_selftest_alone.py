@@ -16,9 +16,8 @@ from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from selftest_fakes import code_of, fresh, guide_answer, tool_result
+from selftest_fakes import code_of, fresh, guide_answer, guide_read, tool_result
 
-from conftest import server
 from project_constants import ToolArgs
 
 if TYPE_CHECKING:  # for the checker only: each test imports the self-test's modules afresh (_alone())
@@ -321,18 +320,12 @@ def test_an_agents_designer_is_used_as_it_is() -> None:
     assert _run(alone, c) == 0 and 'launch_designer' not in c.names()
 
 
-def test_both_parts_of_the_guide_are_confirmed_first_so_no_tool_is_refused(unread: None) -> None:
+def test_both_parts_of_the_guide_are_read_first_so_no_tool_is_refused() -> None:
     alone = _alone()
     c = FakeDesigner(AGENTS)
     _run(alone, c)
-    assert server._reader().confirmed == {'core', 'scripting'}
+    assert guide_read()
     assert set(c.names()[: c.names().count('get_guide')]) == {'get_guide'}, 'before any other tool'
-
-
-def test_a_guide_text_with_no_receipt_stops_the_run() -> None:
-    # every tool would refuse, each check failing for a reason of its own
-    with pytest.raises(ValueError, match='ends with no receipt'):
-        _alone().common.receipt_in("get_guide(receipt='core-1') and more")
 
 
 def test_a_failing_check_gives_exit_code_1_and_passing_ones_0() -> None:
@@ -453,7 +446,7 @@ def test_each_run_gets_a_fresh_folder_inside_one_root(tmp_path: Path, monkeypatc
 
 
 def test_close_quits_and_removes_the_folders_once_designer_has_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unread: None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     alone = _alone()
     monkeypatch.setitem(vars(alone), 'SCRATCH_ROOT', str(tmp_path / 'root'))
@@ -463,7 +456,7 @@ def test_close_quits_and_removes_the_folders_once_designer_has_ended(
     asyncio.run(alone.close_with(c))
     assert 'quit_designer' in c.names() and os.path.isdir(tmp_path / 'root')  # still running: kept
     assert set(c.names()[: c.names().index('designer_status')]) == {'get_guide'}  # or quit_designer would be refused
-    assert server._reader().confirmed == {'core'}
+    assert not guide_read(), 'the core is enough to quit'
     monkeypatch.setitem(vars(alone), 'designer_here', lambda: False)
     asyncio.run(alone.close_with(FakeDesigner(AGENTS)))
     assert not os.path.exists(tmp_path / 'root')

@@ -45,6 +45,7 @@ from .core import (
     _node_head,
     _nodes,
     _output_note,
+    _shown_as,
     _texture,
     _type,
     _type_ids,
@@ -184,7 +185,7 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
     if not isinstance(g, SDSBSCompGraph):
         raise RuntimeError(
             "The graph open in Designer's editor (%s) is not a compositing graph: selected reads a compositing graph's "
-            'selection only.' % g.getIdentifier()
+            'selection only.' % _shown_as(g)
         )
     if identifier and identifier != g.getIdentifier():
         raise RuntimeError(

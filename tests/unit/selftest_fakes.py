@@ -53,8 +53,17 @@ def tool_result(text: str, error: bool = False) -> SimpleNamespace:
 
 def guide_answer(args: ToolArgs | None) -> SimpleNamespace:
     """get_guide's result: the server's own, so that what reads the guide in the self-test (common.read_guide) is tested
-    on the texts it gets from the server."""
-    return tool_result(server.get_guide(**(args or {})))
+    on the texts it gets from the server. As common.calls does, it adds a code of the last list to a call that needs one."""
+    given = dict(args or {})
+    if given:  # not the core
+        given['guide_code'] = next(code for code, reader in [*server._CODES.items()][::-1] if code in reader.unused)
+    return tool_result(server.get_guide(**given))
+
+
+def guide_read() -> bool:
+    """Whether the guide was read since the test began, its scripting part confirmed too. Raises IndexError when the core
+    wasn't."""
+    return bool([*server._CODES.values()][-1].scripting.confirmed)
 
 
 def code_of(args: ToolArgs | None) -> str:

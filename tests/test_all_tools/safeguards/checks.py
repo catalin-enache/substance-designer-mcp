@@ -23,8 +23,8 @@ from test_all_tools.common import (
 
 # what the refusal for Designer's library packages says to do (designer_helpers/core.py)
 LIBRARY_WAY = (
-    "With it in focus in Designer's editor (the user opens it; open_graph can't reach it), read tools work with "
-    'no graph given, and snapshot_graph with no graph keeps a copy'
+    "While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
+    'snapshot_graph keeps a copy'
 )
 
 
@@ -488,8 +488,24 @@ async def run(ctx: Ctx) -> None:
             lib_graph is not None and not lib_snapshot.is_error and 'saved: ' in text(lib_snapshot),
             text(lib_snapshot).strip()[-150:],
         )
+        # its name finds it too, as the refusal says: once several agents work, a call names its graph (REVIEW.md HLP-371)
+        named = {'graph': lib_graph.group(1) if lib_graph else ''}
+        by_none, by_name = text(await c('describe_graph', {})), await c('describe_graph', named)
+        check(
+            'describe_graph',
+            'reads a library graph open in the editor, by its name',
+            not by_name.is_error and text(by_name) == by_none,
+            text(by_name)[:120],
+        )
+        named_snapshot = await c('snapshot_graph', {'label': 'library graph check, named', **named})
+        check(
+            'snapshot_graph',
+            'snapshots a library graph open in the editor, by its name',
+            not named_snapshot.is_error and 'saved: ' in text(named_snapshot),
+            text(named_snapshot).strip()[-150:],
+        )
         # no tool edits it: Designer would take the edit, and graphs using it would see it (REVIEW.md HLP-55).
-        # Every call goes to the editor's graph, the library one
+        # Every call goes to the editor's graph, the library one, with no graph named and by its name
         lib_state = dedent("""\
             import sd
             g = sd.getContext().getSDApplication().getQtForPythonUIMgr().getCurrentGraph()
@@ -507,10 +523,14 @@ async def run(ctx: Ctx) -> None:
             # a function graph made in the library package would change it too
             ('set_function', {'expression': '0.5', 'function': 'mcp_selftest_function'}),
         ]
-        for tool, edit in edits:
+        # by its name, the first and the last, as each tool finds its graph the same way
+        for tool, edit in [*edits, (edits[0][0], {**edits[0][1], **named}), (edits[-1][0], {**edits[-1][1], **named})]:
             r_ = await c(tool, edit)
             check(
-                tool, 'refuses a library graph in the editor', r_.is_error and LIBRARY_WAY in text(r_), text(r_)[-200:]
+                tool,
+                'refuses a library graph in the editor' + (', named' if 'graph' in edit else ''),
+                r_.is_error and "tools don't edit it" in text(r_) and LIBRARY_WAY in text(r_),
+                text(r_)[-200:],
             )
         lib_after = text(await c('execute_designer_code', {'code': lib_state}))
         check(
@@ -540,10 +560,12 @@ async def run(ctx: Ctx) -> None:
             'ERROR' in t and 'library' in t and LIBRARY_WAY in t,
             t.strip()[-150:],
         )
-        # delete only this snapshot, and its folder only if nothing else is in it: the user may
+        # delete only these snapshots, and their folder only if nothing else is in it: the user may
         # have snapshots of a graph with the same name (REVIEW.md TST-26)
-        if not lib_snapshot.is_error and 'saved: ' in text(lib_snapshot):
-            lib_snap = text(lib_snapshot).split('saved: ', 1)[1].strip().splitlines()[0]
+        for taken in (lib_snapshot, named_snapshot):
+            if taken.is_error or 'saved: ' not in text(taken):
+                continue
+            lib_snap = text(taken).split('saved: ', 1)[1].strip().splitlines()[0]
             for leftover in (lib_snap, lib_snap + '.json'):  # the snapshot and its package note
                 if os.path.isfile(leftover):
                     os.remove(leftover)
@@ -698,8 +720,9 @@ async def run(ctx: Ctx) -> None:
             t[-250:],
         )
         # the refusal's second route, for a dependency no name reaches (REVIEW.md HLP-67): two graphs of one name, the
-        # dependency put in focus by code standing in for the user, then save_package with no graph, as the message
-        # says. Only once the refusal gives that route, so the host's save can't open a dialog
+        # dependency opened in the editor by code standing in for the user, then save_package by its name, as the message
+        # says: several agents must name it (HLP-372). Only once the refusal gives that route, so the host's save can't
+        # open a dialog
         same_sbs, host2_sbs = os.path.join(scratch, 'same_name_dep.sbs'), os.path.join(scratch, 'same_name_host.sbs')
         t = text(
             await c(
@@ -732,17 +755,16 @@ async def run(ctx: Ctx) -> None:
             )
         )
         route = (
-            "in focus in Designer's editor" in t
-            and 'with no graph' in t
-            and 'save_package(' not in t.split('ROUTE=')[-1].split('UID=')[0]
+            "the user opens it in Designer's editor, then save_package with that name and save_as=..."
+            in (t.split('ROUTE=')[-1].split('UID=')[0])
         )
-        check('save_package', 'one name for both: the refusal gives the in-focus route', route, t[-400:])
-        check('save_package', 'that route: code can put the dependency in focus', 'FOCUS=True' in t, t[-100:])
+        check('save_package', 'one name for both: the refusal says to open the one meant', route, t[-400:])
+        check('save_package', 'that route: code can open the dependency in the editor', 'FOCUS=True' in t, t[-100:])
         if route and 'FOCUS=True' in t:
-            r_ = await c('save_package', {'save_as': same_sbs})
+            r_ = await c('save_package', {'graph_or_path': 'mcp_selftest_same_name', 'save_as': same_sbs})
             check(
                 'save_package',
-                'that route: no graph, save_as saves the dependency',
+                'that route: its name and save_as save the dependency, not the host',
                 not r_.is_error and os.path.isfile(same_sbs),
                 text(r_)[-200:],
             )

@@ -37,8 +37,8 @@ ENVIRONMENT_EXPOSURE = 10
 # screenshot_designer('3d', mesh=...): the extensions of the mesh files Designer imports (ROADMAP.md item 84)
 MESH_FORMATS = ('usd', 'usda', 'usdz', 'fbx', 'obj', '3ds', 'dae', 'dxf', 'stl', 'ply', 'gltf', 'glb')
 # the lines of a 3D shot that come beside its image, in the order printed: what was done to Designer's window, what was
-# set up, and a render that may not have followed the set-up (designer_helpers/shot3d.py); and a 2D, graph or window
-# shot's wait for Designer's render (designer_helpers/screenshots.py)
+# set up, and a render that may not have followed the set-up (designer_helpers/shot3d.py); and, of another shot, the graph
+# in the editor and the wait for Designer's render (designer_helpers/screenshots.py)
 WINDOW = "Designer's window: "
 SET_UP = '3D view: '
 NOTES = (WINDOW, SET_UP, '3D render: ', 'Shot: ')
@@ -204,7 +204,8 @@ def screenshot_designer(
     ] = False,
 ) -> list[str | Image]:
     """Capture Designer's own UI (never other apps). Shows what the user sees (node layout, 2D view, properties).
-    open_graph(frame=... / node_ids=...) zooms the graph panel to a section first.
+    open_graph(frame=... / node_ids=...) zooms the graph panel to a section first. A 'window', 'graph', '2d' or
+    'parameters' shot says which graph is in the editor.
     '3d' goes through the clipboard: its text is put back, anything else on it may be lost. The 3D view draws only while Designer's window is on screen: on macOS '3d'
     puts a minimized, covered or hidden window there for the shot, transparent so the user doesn't see it, never
     taking focus, then puts it back as it was, and says so. It is left up if the user switched to Designer during

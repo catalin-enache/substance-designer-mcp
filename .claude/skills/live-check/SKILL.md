@@ -1,6 +1,6 @@
 ---
 name: live-check
-description: 'Use before writing, changing or running a live self-test check (tests/test_all_tools) or a scratch run with alone.run, for a "designer facts" check, for the final check before merging into main or when it fails, and for a Designer that crashed or hung. Covers alone.run and each category''s own preparation, the order (fail, then pass), what a scratch run can''t prove, how a scratch probe runs, a crash or a hung quit, the suites and their commands, and Designer scripts versus inline snippets.'
+description: 'Use before writing, changing or running a live self-test check (tests/test_all_tools) or a scratch run with alone.run, for a "designer facts" check, for the final check before merging into main or when it fails, and for a Designer that crashed or hung. Covers alone.run and each category''s own preparation, the order (fail, then pass), what a scratch run can''t prove, how a scratch probe runs, a crash or a hung quit, the suites and their commands, the suite that runs the real Claude Code (tests/claude_code) among them, and Designer scripts versus inline snippets.'
 ---
 
 # Live checks and the suites
@@ -180,6 +180,8 @@ asks:
 - **The live suite alone:** `mcp_server/venv/bin/python tests/test_all_tools --no-unit`.
 - **Chosen categories** (macOS): `mcp_server/venv/bin/python tests/test_all_tools --only <category>...`, through the
   pool with its safety checks, without the unit suite; not a final check.
+- **The suite of Claude Code:** `mcp_server/venv/bin/python tests/claude_code`, `--only <check>...` for some of its
+  checks (`--help` lists them). It is separate: no part of the full suites or of the final check (below).
 
 What each suite is:
 
@@ -213,3 +215,15 @@ What each suite is:
     self-test started Designer (the `else` of `if was_running:`, or `if not was_running:`), never in a script: the unit
     test can't see a branch in another file, so it fails on a script naming both `loadUserPackage` and
     `DefaultResourcesDir`. (A library path passed in through `ARGS` goes unseen: don't.)
+- `mcp_server/venv/bin/python tests/claude_code`: the real Claude Code on this repository's server, with a stand-in for
+  Designer (its `__main__.py`'s docstring). It tests what only the model and Claude Code decide: that each agent reads
+  the guide itself, and again after a compaction, before the server lets a call of its through. The gate's own code is
+  in `tests/unit`. It runs only when the user asks (the user, 2026-12-04: "just a separate one to run sometimes"), as it
+  uses their Claude plan: README.md, The suite that runs Claude Code, says how much.
+  - **What can change its result:** the gate's code (`server_tools/guide_reading.py`), the words an agent reads about the
+    codes (the end of the guide's core, the refusals, `guide_code`'s description, the server's instructions), a new
+    Claude Code and a new model (`--model`). A change of a tool can't. When a branch changes the gate or those words, the
+    lead tells the user that a run may be worth it, and the user decides.
+  - **Its results:** PASS, FAIL, or SKIP for a check whose calls the model didn't make, twice. Look at the calls refused
+    that a SKIP's line counts: with several, the gate may be refusing good codes. A check that didn't pass keeps its
+    sessions' folders, and the run names them.
