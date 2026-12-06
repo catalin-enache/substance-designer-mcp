@@ -23,6 +23,7 @@ from test_all_tools import common
 from test_all_tools.bridge.scope_jobs import scope_freed
 from test_all_tools.common import (
     GUIDE_END,
+    NOT_COPIED,
     PLUGIN,
     PLUGIN_PACKAGE_DIR,
     POLL_S,
@@ -229,9 +230,7 @@ async def run(ctx: Ctx) -> None:
     found = re.search(r'PLUGIN=(.*)', t)
     if found:
         installed = os.path.dirname(found.group(1).strip())
-        cmp = filecmp.dircmp(
-            PLUGIN_PACKAGE_DIR, installed, ignore=['__pycache__', '.DS_Store']
-        )  # Finder's folder files (REVIEW.md TST-79)
+        cmp = filecmp.dircmp(PLUGIN_PACKAGE_DIR, installed, ignore=list(NOT_COPIED))  # REVIEW.md TST-79
         stale = cmp.diff_files + cmp.left_only
         check(
             'install.py',

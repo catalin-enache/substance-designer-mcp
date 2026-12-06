@@ -102,4 +102,4 @@ def test_the_posix_import_check_reads_the_hooks() -> None:
     import os
 
     found = {os.path.relpath(path, ROOT) for path in _own_python_files()}
-    assert {os.path.join('.claude', 'hooks', name) for name in ('large_reads.py', 'command_lines.py')} <= found
+    assert os.path.join('.claude', 'hooks', 'large_reads.py') in found

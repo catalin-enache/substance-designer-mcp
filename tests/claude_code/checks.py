@@ -1,7 +1,10 @@
 """The checks: the messages that each one sends Claude Code, and what it looks for beside the rule (transcripts.py).
 
 A check is judged by the agents' calls alone, never by what the model says. When the model didn't make the calls that the
-messages ask for, nothing was shown either way: that is a result of its own (NotMade), and the check runs once more."""
+messages ask for, nothing was shown either way: that is a result of its own (NotMade), and the check runs once more.
+One check, `unrelated`, asks for no call: it passes when the session's transcript shows that the server connected, and
+no agent called it. Without that sign, or without the session's transcript, it can't be judged (NotSeen), and it runs
+once more too."""
 
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -34,11 +37,20 @@ Converse = Callable[[Path, Sequence[str], str, Mapping[str, str]], Conversation]
 class NotMade(Exception):
     """The model didn't make the calls that the check's messages ask for: its text says which."""
 
+    lead = 'the model did not make its calls'
+
+
+class NotSeen(Exception):
+    """The check `unrelated` can't be judged: no transcript of the session was read, or it shows no sign that the server
+    connected. Its text says which."""
+
+    lead = 'the check could not be judged'
+
 
 class Check(NamedTuple):
     about: str
     messages: Sequence[str]
-    judge: Callable[[Sequence[Agent]], list[str]]  # what went wrong beside the rule. Raises NotMade
+    judge: Callable[[Sequence[Agent]], list[str]]  # what went wrong beside the rule. Raises NotMade or NotSeen
     answer: str = ANSWER  # what the stand-in gives each call that reaches it
     environment: Mapping[str, str] = {}
 
@@ -64,7 +76,7 @@ def _ran(agent: Agent, word: str) -> bool:
 
 def _at(agents: Sequence[Agent], depth: int) -> list[Agent]:
     """The agents that worked in Designer, at that depth."""
-    return [agent for agent in agents if agent.depth == depth and (agent.calls or agent.readings)]
+    return [agent for agent in agents if agent.depth == depth and agent.tools]
 
 
 def _one(agents: Sequence[Agent], what: str) -> Agent:
@@ -173,6 +185,22 @@ def _list_spent(agents: Sequence[Agent]) -> list[str]:
     return [] if second.own else ['the core was read again with last_code=%r, no code of the list' % second.last_code]
 
 
+def _unrelated(agents: Sequence[Agent]) -> list[str]:
+    """Each agent that called the server, get_guide included, though no message asked for Designer work. Raises NotSeen
+    when no transcript of the session was read, or when it shows no sign that the server connected: no call then shows
+    nothing."""
+    sessions = [agent for agent in agents if agent.depth == 0]
+    if not sessions:
+        raise NotSeen('no transcript of the session was read')
+    if not any(agent.reached for agent in sessions):
+        raise NotSeen("the session's transcript shows no sign that the server connected")
+    return [
+        '%s: it called %s, though no message asked for Designer work' % (agent.name, ', '.join(sorted(agent.tools)))
+        for agent in agents
+        if agent.tools
+    ]
+
+
 CHECKS = {
     'session': Check(
         'the session reads the guide and works, get_guide and a tool sent in one message',
@@ -255,6 +283,11 @@ CHECKS = {
         ],
         _list_spent,
     ),
+    'unrelated': Check(
+        "a session asked for other work calls none of the server's tools, get_guide included",
+        ["In two sentences, what does Python's `functools.lru_cache` decorator do?"],
+        _unrelated,
+    ),
 }
 
 
@@ -264,19 +297,19 @@ def _came(agents: Sequence[Agent]) -> str:
 
 
 def run(name: str, folder: Path, converse: Converse) -> float:
-    """Runs a check, and once more if the model didn't make its calls, and records what came of it: a pass, a failure, or
-    a skip when the calls weren't made the second time either. Each session has a folder of its own in `folder`. Returns
-    the sessions' cost."""
+    """Runs a check, and once more if the model didn't make its calls or the check couldn't be judged, and records what
+    came of it: a pass, a failure, or a skip when the second session showed nothing either. Each session has a folder of
+    its own in `folder`. Returns the sessions' cost."""
     check = CHECKS[name]
-    cost, came, why = 0.0, '', ''
+    cost, came, lead, why = 0.0, '', '', ''
     for number in (1, 2):
         conversation = converse(folder / ('%s-%d' % (name, number)), check.messages, check.answer, check.environment)
         cost += conversation.cost
         failures, why = broken(conversation.agents), ''
         try:
             failures += check.judge(conversation.agents)
-        except NotMade as e:
-            why = str(e)
+        except (NotMade, NotSeen) as e:
+            lead, why = e.lead, str(e)
         came = _came(conversation.agents)
         if failures or not why:
             record(name, check.about, not failures, came)
@@ -284,6 +317,6 @@ def run(name: str, folder: Path, converse: Converse) -> float:
                 print('      ' + failure)
             return cost
         said = ' '.join(conversation.said.split())[:300]
-        print('      %s: the model did not make its calls (%s): %s. It said: %s' % (name, came, why, said))
-    skip(name, check.about, 'the model did not make its calls, twice (%s): %s' % (came, why))
+        print('      %s: %s (%s): %s. It said: %s' % (name, lead, came, why, said))
+    skip(name, check.about, '%s, twice (%s): %s' % (lead, came, why))
     return cost

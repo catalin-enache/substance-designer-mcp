@@ -135,9 +135,15 @@ python3 install.py          # macOS; python3.12 install.py where python3 is olde
 py -3 install.py            # Windows (PowerShell); or the full path to a Python 3.12+ python.exe
 ```
 
-The installer:
+The installer first asks whether Claude Code gets the server in **every folder** (answer 1) or
+in **this folder only** (answer 2), so the steps below then run unattended. The default answer
+is every folder, unless this server is registered in this folder only: then it is this folder
+only, so a re-run keeps that setup. `--scope every-folder` or `--scope folder` answers without
+asking. When the installer runs without a terminal, as from a script, and without `--scope`, it
+takes the default. Then the installer:
 
-1. Copies `plugin/sd_claude_bridge_kve` into Designer's user plugin folder:
+1. Copies `plugin/sd_claude_bridge_kve` into Designer's user plugin folder, unless the same files are
+   there already:
    - macOS: `~/Documents/Adobe/Adobe Substance 3D Designer/python/sduserplugins/`
    - Windows: `%USERPROFILE%\Documents\Adobe\Adobe Substance 3D Designer\python\sduserplugins\`
 
@@ -150,14 +156,16 @@ The installer:
    loaded together fight over the port.
 2. Creates `mcp_server/venv` and installs `mcp`, `pillow` and `numpy`. It makes the venv again
    when a Python older than 3.12 made it, or when the venv's Python is gone.
-3. Does **not** register the server globally: it prints how to register it per folder (see
-   **Where the tools are available** below).
+3. Registers the server, or prints how, as you answered (see **Where the tools are available**
+   below).
 4. Adds a small Claude Code skill, `~/.claude/skills/substance-designer/SKILL.md` (in
-   `$CLAUDE_CONFIG_DIR/skills` if you set that), so sessions in other folders know the server
-   exists and offer to enable it there. `--no-skill` skips it. A `substance-designer` skill you
+   `$CLAUDE_CONFIG_DIR/skills` if you set that), so sessions in a folder without the server
+   know it exists and offer to enable it. `--no-skill` skips it. A `substance-designer` skill you
    wrote yourself is left alone.
 
-**After updating this folder** (`git pull`), re-run the installer and restart Designer, then
+**After updating this folder** (`git pull`), re-run the installer (its default keeps the server
+where it is registered, in this folder only or in every folder, and is every folder when it is
+registered in neither), restart Designer if its last line asks you to, then
 reconnect `substance-designer` in `/mcp` in each open session, or start a new one: the
 plugin and the server must be the same version, and the server serves the guide as it is now. A server newer than the plugin says the two speak
 different bridge protocols and sends nothing; an older one gets "invalid token" for every request.
@@ -167,29 +175,55 @@ Then:
 1. **Restart Substance Designer** (the plugin loads at startup). Don't also load it from
    Tools > Plugin Manager; a second copy can't open the port and stays inactive.
 2. Check Designer's console (Windows > Console) for `[sd_claude_bridge_kve] v9 listening on 127.0.0.1:9877`.
-3. **Start `claude` in this folder** and approve `substance-designer` when asked (once). Then
-   `claude mcp list` here shows `substance-designer: … ✔ Connected`.
+3. **Start `claude` in this folder.** `claude mcp list` here shows
+   `substance-designer: … ✔ Connected`.
 
 ### Where the tools are available
 
-The server is never registered globally, so sessions in other folders don't start it or spend
-context on it:
+The installer asks whether Claude Code gets the server in every folder or in this folder only.
+Every folder is the default, unless this server is registered in this folder only. With this
+folder only, sessions in other folders don't start it or spend context on it. The first two
+bullets below are the this-folder-only answer; the third is the every-folder one:
 
-- **This folder:** the committed [`.mcp.json`](.mcp.json) registers it for Claude Code started
-  here or in any subfolder (it runs `sh`, so macOS and Linux). Claude Code asks once to approve
-  it; `claude mcp reset-project-choices` resets that choice.
-- **Another folder** (for example a material project): run this there once, with this folder's
-  absolute paths (the installer prints the exact command):
+- **This folder:** the installer runs this command in this folder, with this folder's absolute
+  paths:
   ```bash
   claude mcp add --scope local substance-designer -- <this folder>/mcp_server/venv/bin/python <this folder>/mcp_server/server.py
   ```
-  `--scope local` keeps it to that folder and to you. On Windows use this form in this folder
-  too (`mcp_server\venv\Scripts\python.exe`), since `.mcp.json` needs `sh`.
+  `--scope local` keeps it to the folder and to you, in Claude Code's own config. A session
+  started in a subfolder gets it too (Claude Code 2.1.337, 2026-12-05). An entry of that name
+  already here is left as it is, whether this server's, from an earlier run, or another
+  server's. For another server's, the installer shows what it runs and how to replace it.
+  Without `claude` on your PATH, or when the command fails, the installer prints it for you to
+  run here.
+- **Another folder** (for example a material project): run the same command there once. The
+  installer prints it, with the venv's Python as it is on your system
+  (`mcp_server\venv\Scripts\python.exe` on Windows).
 
   You don't have to remember this: the installer's skill is visible in every folder (only its
   one-line description, a few dozen tokens). Ask for Designer work in a folder without the
   server and Claude offers to run the command, then asks you to restart with `claude --continue`
   (new MCP servers load when a session starts).
+- **Every folder:** answer 1 to the installer's question, or run it with `--scope every-folder`.
+  It runs `claude mcp add --scope user substance-designer -- <venv python> <server.py>`, so every
+  Claude Code session starts the server, wherever it runs. Without `claude` on your PATH, or when
+  that command fails, the installer prints it for you to run. An entry of that name already
+  there is left as it is, whether this server's, from an earlier run, or another server's. For
+  another server's, the installer shows what it runs and how to replace it. Once this server is
+  in every folder, the installer removes this folder's own entry of it, if there is one, with
+  `claude mcp remove substance-designer -s local` run here. Another server's entry here is left
+  as it is. Without `claude`, or when that command fails, the installer says the server is still
+  registered in this folder too, and prints the command for you to run here. Other folders you
+  registered one by one keep their own entries, which run this server too. Once this server is
+  in every folder, the installer lists them, each with the command that removes it, run in that
+  folder: `claude mcp remove substance-designer -s local`. It leaves them as they are. A folder
+  that no longer exists is listed as such: its entry does nothing.
+
+  To remove this server from every folder, answer 2 to the installer's question, or run it with
+  `--scope folder`. The installer then registers this folder. Once the server is registered
+  here, the installer runs `claude mcp remove substance-designer -s user`. When it isn't
+  registered here, or that command fails, the installer says the server is still in every folder
+  and prints the command for you to run.
 
 <details>
 <summary>Manual install (without install.py)</summary>
@@ -332,7 +366,9 @@ mcp_server/venv/bin/python -m pytest   # all of them (on macOS the self-test run
 ### The suite that runs Claude Code
 
 `tests/claude_code` runs the real Claude Code on this server, to check what only Claude decides: that each agent reads
-the guide itself, a subagent too, and reads it again after a compaction or a `/clear`. An agent runs it only when you
+the guide itself, a subagent too, and reads it again after a compaction or a `/clear`. It also checks that a session
+asked for work unrelated to Designer calls none of the server's tools, as every session has them once the server is in
+every folder. An agent runs it only when you
 ask, and it is no part of the final check: a whole run takes about 2 US dollars' worth of your Claude plan, with Sonnet,
 and 5 minutes. It needs `claude` on the PATH and logged in, and no Designer: a stand-in answers in its place. It uses
 none of your Claude Code settings, and leaves nothing in Claude Code's folders. Each run leaves one entry in
@@ -347,7 +383,9 @@ suite leaves that file alone, as it holds your login.
 
 Each check is a session of its own, judged by the calls in its transcripts, never by what Claude says. SKIP means that
 Claude didn't make the calls a check asks for, twice. Look at how many calls its line says were refused: with none, the
-check showed nothing, and with several, the server may be refusing good codes. Exit code 0: every check passed.
+check showed nothing, and with several, the server may be refusing good codes. SKIP also comes when the check `unrelated`
+can't be judged, twice: no transcript of the session was read, or it shows no sign that the server connected. Its line
+says which. Exit code 0: every check passed.
 
 ### Working in PyCharm
 
@@ -375,8 +413,7 @@ The committed `.claude/settings.json` registers hooks for every Claude Code sess
 included (`.claude/hooks/large_reads.py`). They keep large reads out of the main session's context, and let a
 subagent's calls through:
 
-- a read, or a `cat`, `head`, `tail` or `sed -n` command, that would return more than a size limit is refused, with a
-  message saying how to read less;
+- a read that would return more than a size limit is refused, with a message saying how to read less;
 - the main session's web fetches and searches are refused: the project's `analyst` agent makes them;
 - a large Bash output, and many reading calls in one turn, get a note suggesting the `analyst`.
 
@@ -397,9 +434,12 @@ settings.
 | `SD_SNAPSHOT_DIR` | `~/.sd_mcp/snapshots` | where `snapshot_graph` keeps snapshots (one folder per graph, each snapshot noting its package; safe to delete, except a snapshot you opened and saved in place, which may hold your work: `list_snapshots` marks those taken by this version) |
 | `SD_BRIDGE_PORT` | `9877` | plugin, MCP server and CLI client (set the same value for all three; the plugin reads it from Designer's environment, so start Designer from a shell where it is set, or set it system-wide; `launch_designer` sets it for the Designer it starts, and on macOS a temp folder and home of its own) |
 
-Set them in your shell before starting `claude`, add an `"env": {...}` block to your own copy of
-the `.mcp.json` entry, or pass them when registering a folder:
+Set them in your shell before starting `claude`, or pass them when registering:
 `claude mcp add --scope local -e SD_DESIGNER_BIN_DIR="D:\Adobe\Designer" substance-designer -- ...`
+(`--scope user` for every folder). The installer registers the server without them. To add one
+to its registration, remove that registration (`claude mcp remove substance-designer -s local`,
+or `-s user` for every folder), then register again with `-e`. A later run of the installer
+with the same answer leaves that entry as it is.
 
 ## Using it without MCP
 
@@ -473,9 +513,10 @@ Run it with a Python 3.12+ of your system, as for the install (`python3.12 unins
 
 It removes the `sd_claude_bridge_kve` plugin from Designer's plugin folder (and the old `sd_bridge`
 one), `~/.sd_claude_bridge_kve_token`, the skill, `mcp_server/venv`, and this server's registration in
-every folder where you ran `claude mcp add --scope local`, plus a user-scope registration
-(`--scope user`) if there is one (found in Claude Code's
-`~/.claude.json`, removed with `claude mcp remove` in each folder). A plugin, skill or
+every folder where it was registered with `claude mcp add --scope local`, this one included (found
+in Claude Code's `~/.claude.json`, removed with `claude mcp remove` in each folder). It also removes the
+user-scope registration (the installer's every-folder answer), if there is one, with
+`claude mcp remove substance-designer -s user`. A plugin, skill or
 registration with the same name that isn't this project's is reported and left alone. Your graph
 snapshots (`~/.sd_mcp/snapshots`) stay unless you pass `--remove-snapshots`; even then, a
 snapshot taken by this version that you opened in Designer and saved in place stays (it may hold your
@@ -488,13 +529,16 @@ while they run (`~/.sd_claude_bridge_kve_preferences.plist`, put back into Desig
 ran since or it is over 6 hours old) with its lock (`~/.sd_claude_bridge_kve_preferences.lock`).
 While any Designer runs, or when that can't be told (its processes couldn't be listed, or not on
 macOS), those folders, that copy and its lock are kept instead, the folders and the copy (else the lock) listed, since
-one an agent started uses its own folder and writes Designer's preferences as it quits. Then restart Designer and delete this folder.
+one an agent started uses its own folder and writes Designer's preferences as it quits. To remove what uninstall.py
+kept, quit every Designer, then run uninstall.py again. When it couldn't tell whether a Designer runs: on macOS, run
+it again once none runs, so it can put the copy back. Elsewhere, delete what it kept by hand once none runs. Its last lines name what it kept or couldn't remove, which of
+Designer and Claude Code to restart, and when to delete this folder: once nothing is left to remove.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `substance-designer` fails to connect in `/mcp`; its log says "no Python environment" | The venv is missing (a fresh clone, or it was deleted): run `python3 install.py` (`python3.12` where `python3` is older), then reconnect in `/mcp`. |
+| `substance-designer` isn't in `/mcp` in this folder, or fails there and `mcp_server/venv` is missing | The installer hasn't run here (a fresh clone), or the venv was deleted: run `python3 install.py` (`python3.12` where `python3` is older). It makes the venv and registers the server as you answer. Then start a new session. If the server was registered before the installer ran (a deleted venv), reconnecting it in `/mcp` is enough. |
 | `No bridge token found` | The plugin has never run. Restart Designer and check its console. |
 | `Designer is not reachable` | Designer isn't running, or the plugin failed to load. Check the Designer log. |
 | Every call returns `invalid token`, or says the plugin `speaks another bridge protocol` | The plugin and the server are different versions (for example after `git pull`): re-run `install.py`, restart Designer and reconnect `/mcp`. |

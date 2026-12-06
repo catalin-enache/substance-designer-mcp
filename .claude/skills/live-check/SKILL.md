@@ -217,13 +217,17 @@ What each suite is:
     `DefaultResourcesDir`. (A library path passed in through `ARGS` goes unseen: don't.)
 - `mcp_server/venv/bin/python tests/claude_code`: the real Claude Code on this repository's server, with a stand-in for
   Designer (its `__main__.py`'s docstring). It tests what only the model and Claude Code decide: that each agent reads
-  the guide itself, and again after a compaction, before the server lets a call of its through. The gate's own code is
+  the guide itself, and again after a compaction, before the server lets a call of its through, and that a session
+  asked for other work calls none of the server's tools. The gate's own code is
   in `tests/unit`. It runs only when the user asks (the user, 2026-12-04: "just a separate one to run sometimes"), as it
   uses their Claude plan: README.md, The suite that runs Claude Code, says how much.
   - **What can change its result:** the gate's code (`server_tools/guide_reading.py`), the words an agent reads about the
     codes (the end of the guide's core, the refusals, `guide_code`'s description, the server's instructions), a new
-    Claude Code and a new model (`--model`). A change of a tool can't. When a branch changes the gate or those words, the
-    lead tells the user that a run may be worth it, and the user decides.
-  - **Its results:** PASS, FAIL, or SKIP for a check whose calls the model didn't make, twice. Look at the calls refused
-    that a SKIP's line counts: with several, the gate may be refusing good codes. A check that didn't pass keeps its
-    sessions' folders, and the run names them.
+    Claude Code and a new model (`--model`). A change of a tool can't change the gate's checks. The check `unrelated`
+    sees whether a session calls the server's tools at all, so the server's instructions and the tools' descriptions can
+    change its result. When a branch changes the gate, those words or the tools' descriptions, the lead tells the user
+    that a run may be worth it, and the user decides.
+  - **Its results:** PASS, FAIL, or SKIP for a check whose calls the model didn't make, twice. `unrelated` SKIPs too when
+    it can't be judged twice: no transcript was read, or it shows no sign that the server connected. The line says
+    which. Look at the calls refused that a SKIP's line counts: with several, the gate may be refusing good codes. A
+    check that didn't pass keeps its sessions' folders, and the run names them.

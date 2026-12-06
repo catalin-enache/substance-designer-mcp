@@ -24,6 +24,9 @@ MIN_PYTHON = (3, 12)  # every Python file's minimum (DECISIONS.md, Project rules
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.join(ROOT, 'plugin', PLUGIN)  # what install.py copies (holds pluginInfo.json)
 PLUGIN_PACKAGE_DIR = os.path.join(PLUGIN_DIR, PLUGIN)  # the Python package Designer imports
+# names install.py neither copies nor compares, as nothing the plugin runs: Python's compiled files, Finder's folder
+# settings
+NOT_COPIED = ('__pycache__', '.DS_Store')
 TOKEN_FILE = os.path.join(os.path.expanduser('~'), '.%s_token' % PLUGIN)  # the plugin's secret
 # Seconds the plugin keeps a queued job before dropping it (its own QUEUE_WAIT, which it can't
 # import from here; tests/unit/test_queue_wait.py checks they match). A client waits at least

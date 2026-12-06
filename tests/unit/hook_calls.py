@@ -68,12 +68,10 @@ class HookCall(TypedDict, total=False):
     agent_type: str
 
 
-def run_hook(
-    command: str, project: str, payload: HookCall, more_env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
+def run_hook(command: str, project: str, payload: HookCall) -> subprocess.CompletedProcess[str]:
     """A hook's command run as Claude Code runs it: through sh, for the project at `project`, with `payload` as JSON on
-    stdin. `more_env` adds to its environment."""
-    env = {'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': project, **(more_env or {})}
+    stdin."""
+    env = {'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': project}
     return subprocess.run(
         ['sh', '-c', command], input=json.dumps(payload), env=env, capture_output=True, text=True, timeout=60
     )

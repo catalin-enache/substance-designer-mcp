@@ -14,7 +14,11 @@ Claude Code doesn't document the transcripts. What is read of them here was meas
   entries repeat messages, and aren't read;
 - a message's calls can have an entry each, with the first one's result before the second one. So an agent's context is
   what it was when its message began (`message.id`);
-- a tool's text is kept as JSON, {"result": "..."}."""
+- a tool's text is kept as JSON, {"result": "..."};
+- an `attachment` entry says what came into the agent's context. A `deferred_tools_delta` names the tools added
+  (`addedNames`), and an `mcp_instructions_delta` names the servers whose instructions were. Both named this server in
+  the session of the check `unrelated`, in a run kept on 2026-12-05 with version 2.1.337. Either shows that the server
+  connected (`Agent.reached`)."""
 
 import json
 import re
@@ -54,6 +58,11 @@ class _Compaction(TypedDict, total=False):
     preservedMessages: dict[str, list[str]]
 
 
+class _Attachment(TypedDict, total=False):
+    type: str
+    addedNames: list[str]
+
+
 class _Entry(TypedDict, total=False):
     type: str
     subtype: str
@@ -62,6 +71,7 @@ class _Entry(TypedDict, total=False):
     timestamp: str
     message: _Message
     compactMetadata: _Compaction
+    attachment: _Attachment
 
 
 class Call(NamedTuple):
@@ -97,10 +107,16 @@ class Agent:
     calls: list[Call] = field(default_factory=list)
     readings: list[Reading] = field(default_factory=list)
     unread: str = ''  # why its transcript couldn't be read whole
+    reached: bool = False  # the server reached it: its tools, or its instructions, came into its context
 
     @property
     def name(self) -> str:
         return '%s %s' % (('session', 'child', "child's child")[min(self.depth, 2)], self.id)
+
+    @property
+    def tools(self) -> set[str]:
+        """The server's tools it called and got an answer to. A reading of the core is a get_guide call."""
+        return {call.tool for call in self.calls} | ({'get_guide'} if self.readings else set())
 
 
 def read(folder: Path) -> list[Agent]:
@@ -174,6 +190,12 @@ class _Transcript:
             self.agent.compactions += 1
             kept = entry.get('compactMetadata', {}).get('preservedMessages', {}).get('uuids', [])
             self.context = {uuid: held for uuid, held in self.context.items() if uuid in kept}
+        attachment = entry.get('attachment', {})
+        added, kind = attachment.get('addedNames', []), attachment.get('type')
+        if kind == 'deferred_tools_delta' and any(name.startswith(PREFIX) for name in added):
+            self.agent.reached = True
+        if kind == 'mcp_instructions_delta' and SERVER in added:
+            self.agent.reached = True
         if entry['type'] not in ('assistant', 'user'):
             return
         if entry.get('isSidechain') and not self.agent.depth:

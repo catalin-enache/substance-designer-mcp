@@ -9,13 +9,14 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import types
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, NoReturn, TypedDict, cast
+from typing import IO, NoReturn, TypedDict, Unpack, cast
 from unittest import mock
 
 import pytest
@@ -76,8 +77,30 @@ class RunOptions(TypedDict, total=False):
     env: dict[str, str]
     cwd: str | None
     input: bytes
+    stdin: int
     encoding: str
     errors: str
+
+
+# how `claude` fails with no reason of its own, and what install.run_claude then says (REVIEW.md INS-52): it prints
+# nothing (killed by a signal), or it doesn't start (an OSError: a bad shebang, an exe locked by an update)
+SILENT_FAILURES: list[tuple[subprocess.CompletedProcess[str] | OSError, str]] = [
+    (subprocess.CompletedProcess(['claude'], -9, '', ''), 'exit status -9'),
+    (OSError(8, 'Exec format error'), '[Errno 8] Exec format error'),
+]
+
+
+def run_giving(
+    outcome: subprocess.CompletedProcess[str] | OSError,
+) -> Callable[[list[str]], subprocess.CompletedProcess[str]]:
+    """A fake of subprocess.run that gives `outcome` for every command, or raises it."""
+
+    def run(cmd: list[str], **kw: Unpack[RunOptions]) -> subprocess.CompletedProcess[str]:
+        if isinstance(outcome, OSError):
+            raise outcome
+        return outcome
+
+    return run
 
 
 class DumpOptions(TypedDict, total=False):

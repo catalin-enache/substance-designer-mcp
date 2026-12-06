@@ -141,13 +141,14 @@ acts on. A log to read goes to the `analyst`, and waiting for an end is a backgr
 `delegate` skill, `.claude/skills/delegate/SKILL.md`, A long run).
 
 **Hooks keep large reads out of the lead's context,** in every main session, and let a subagent's calls through. They
-refuse the lead's web fetches and searches, a read that returns over 20 KB, and a Bash command that would print over
-20 KB of files. They add a note to an output of 8,000 characters or more, and to the lead's 8th reading call of a turn,
-and each 8th after it. Their rules: the docstring of `.claude/hooks/large_reads.py`.
+refuse the lead's web fetches and searches, and a read that returns over 20 KB. They add a note to an output of 8,000
+characters or more, to any output Claude Code saved to a file or cut, and to the lead's 8th reading call of a turn, and
+each 8th after it. Their rules: the docstring of `.claude/hooks/large_reads.py`.
 
-`.claude/settings.json` also caps a successful command's output at 10,000 characters (`bashOutputMaxChars`), in the
+`.claude/settings.json` also caps a successful command's output at about 10,000 bytes (`bashOutputMaxChars`), in the
 subagents too: past it, the context gets the path of a file holding the whole output and a 2 KB preview, and the part
-needed is read from that file. A failing command's output isn't capped by it (`large_reads.py`'s docstring).
+needed is read from that file. Only the first 10,000 bytes of a failing command's output reach the context
+(`large_reads.py`'s docstring).
 
 **Before starting or resuming an agent, and before continuing the loop from PLAN.md (a session's start, a compaction),
 load the `delegate` skill** (`.claude/skills/delegate/SKILL.md`): which agent does what, the lead's loop from PLAN.md
@@ -158,9 +159,9 @@ lifecycle).
 
 ### Deploying and diagnosing
 
-- **Fresh clone, or a deleted `mcp_server/venv`:** run `python3 install.py` (Windows: `py -3 install.py`) first;
-  without the venv the server can't start, and the `.mcp.json` command says so in `/mcp`. Then the user reconnects
-  `/mcp`. `designer_status` shows which Python and library versions the server runs on.
+- **Fresh clone, or a deleted `mcp_server/venv`:** run `python3 install.py` (Windows: `py -3 install.py`) first: it
+  registers the server, which can't start without the venv. Then the user starts a new session, or reconnects `/mcp`
+  for a server registered already. `designer_status` shows which Python and library versions the server runs on.
 - **The `python3 ...` commands** in these docs and the skills need a `python3` of 3.12 or later (DECISIONS.md, Project
   rules); where it is older, each script says so. `mcp_server/venv/bin/python` runs them too, but `uninstall.py` should
   run on a system Python, as it removes the venv (it says so when it runs on the venv's; REVIEW.md INS-42).

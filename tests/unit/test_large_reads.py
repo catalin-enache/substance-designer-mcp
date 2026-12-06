@@ -1,12 +1,12 @@
 """The lead's hooks against large reads (`.claude/hooks/large_reads.py`, ROADMAP item 102): a read that returns over
-20 KB is refused, whole or ranged, its line numbers counted, and so is a Bash command that would print over 20 KB of
-files. A Bash output of 8,000 characters or more that reached the context gets a note, whether the command succeeded
-or failed. The lead's 8th reading call of a turn, and each 8th after it, gets a note suggesting the `analyst`. All let a subagent's calls through, and an error lets any call through."""
+20 KB is refused, whole or ranged, its line numbers counted. A Bash output of 8,000 characters or more gets a note,
+whether the command succeeded or failed, and so does any output Claude Code saved to a file or cut. The lead's 8th
+reading call of a turn, and each 8th after it, gets a note suggesting the `analyst`. All let a subagent's calls through,
+and an error lets any call through."""
 
 import functools
 import io
 import json
-import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -40,6 +40,7 @@ class _Hook(Protocol):
 
     BIG: int
     BLOCK: int
+    FAILURE_CUT: int
     OUTPUT_LIMIT: int
     PLAN: str
     PROJECT: str
@@ -51,8 +52,6 @@ class _Hook(Protocol):
     STATE_FOLDER: str
 
     def read_refusal(self, call: object) -> str | None: ...
-
-    def bash_refusal(self, call: object) -> str | None: ...
 
     def bash_note(self, call: object) -> str | None: ...
 
@@ -90,20 +89,18 @@ def _write(path: Path, text: str) -> Path:
     return path
 
 
-def _linked(tmp_path: Path) -> tuple[Path, Path]:
-    """The folders `project` and `elsewhere`, `project/link` a symlink to `elsewhere/target`. Each has a `big.py` and a
-    `sub/big.py`: over the limit in `project` and `elsewhere/sub`, under it in `elsewhere` and `project/sub`. Only
-    `elsewhere` has an `only/big.py`, over the limit, and a folder `q`."""
+def _linked(tmp_path: Path) -> Path:
+    """The folder `project`, and `elsewhere` beside it, `project/link` a symlink to `elsewhere/target`. Each has a
+    `big.py` and a `sub/big.py`: over the limit in `project` and `elsewhere/sub`, under it in `elsewhere` and
+    `project/sub`."""
     project, elsewhere = tmp_path / 'project', tmp_path / 'elsewhere'
     _big(project / 'big.py')
     _big(elsewhere / 'big.py', 50)
-    _big(elsewhere / 'only' / 'big.py')
     _big(elsewhere / 'sub' / 'big.py')
     _big(project / 'sub' / 'big.py', 50)
-    (elsewhere / 'q').mkdir()
     (elsewhere / 'target').mkdir()
     (project / 'link').symlink_to(elsewhere / 'target')
-    return project, elsewhere
+    return project
 
 
 def _bytes_read(monkeypatch: pytest.MonkeyPatch) -> Counter:
@@ -134,11 +131,6 @@ def _payload(event: str, tool: str, cwd: Path | str, tool_input: HookInput) -> H
 def _read(path: Path | str, cwd: Path, more: HookInput | None = None, tool: str = 'Read') -> HookCall:
     """A PreToolUse payload as the lead's Read sends it; `more` adds to `tool_input`."""
     return _payload('PreToolUse', tool, cwd, {'file_path': str(path), **(more or {})})
-
-
-def _run(command: str, cwd: Path, more: HookInput | None = None) -> HookCall:
-    """A PreToolUse payload as the lead's Bash sends it, before the command runs; `more` adds to `tool_input`."""
-    return _payload('PreToolUse', 'Bash', cwd, {'command': command, 'description': 'd', **(more or {})})
 
 
 def _bash(stdout: str, stderr: str = '', command: str = SHELL, saved: HookResponse | None = None) -> HookCall:
@@ -539,7 +531,7 @@ def test_a_notebook_whose_text_it_cant_rebuild_passes(tmp_path: Path) -> None:
 
 def test_a_refused_notebook_isnt_sent_to_read(tmp_path: Path) -> None:
     # REVIEW.md AGT-49: Read shows a notebook's cells unsized, so a refused read_file of a notebook offers read_file
-    # with a smaller `limit`, and a refused command printing one offers `head` and `sed -n`
+    # with a smaller `limit`
     write_notebook(tmp_path / 'cells.ipynb', cell('code', LINE * 300))
     hook = _hook()
     reason = _says(
@@ -548,8 +540,6 @@ def test_a_refused_notebook_isnt_sent_to_read(tmp_path: Path) -> None:
         '`analyst`',
     )
     assert 'use the `Read` tool' not in reason, reason
-    reason = _says(hook.bash_refusal(_run('cat cells.ipynb', tmp_path)), 'Print fewer lines with `head` or `sed -n`')
-    assert "Read tool's `offset`" not in reason, reason
 
 
 @pytest.mark.parametrize('end', ['\r\n', '\r'])
@@ -599,7 +589,7 @@ def test_a_dot_dot_after_a_symlink_is_read_lexically(tmp_path: Path, tool: str) 
     # REVIEW.md AGT-96: Read and PyCharm's read_file read `link/../x` as the `x` beside `link`, while the system opens
     # the `x` beside the link's target (measured 2026-11-20). Here the first is over the limit and the second under
     # it, then the other way round
-    project, _ = _linked(tmp_path)
+    project = _linked(tmp_path)
     refused = _hook().read_refusal(_read(project / 'link' / '..' / 'big.py', project, tool=tool))
     _says(refused, '301 lines')  # and the empty line after the last newline
     if tool == PYCHARM:  # named by the path it measured, which Read finds as read_file did
@@ -607,254 +597,17 @@ def test_a_dot_dot_after_a_symlink_is_read_lexically(tmp_path: Path, tool: str) 
     assert _hook().read_refusal(_read(project / 'link' / '..' / 'sub' / 'big.py', project, tool=tool)) is None
 
 
-def test_a_command_printing_a_file_over_20_kb_is_refused_with_its_size_and_the_ways_on(tmp_path: Path) -> None:
-    _big(tmp_path / 'big.py')
-    refused = _hook().bash_refusal(_run('cat big.py', tmp_path))
-    reason = _says(refused, '30 KB', '300 lines', 'big.py', '`offset`', '`limit`', '`head`', '`sed -n`', '`analyst`')
-    # REVIEW.md AGT-5: Claude Code puts only part of a big output into the context (measured 2026-11-18 and
-    # 2026-11-19): the reason says so, and not that it fills it
-    assert 'only part' in reason and 'fills' not in reason, reason
-
-
-# Claude Code's shell runs macOS's (BSD) head, tail and sed: what each prints was measured 2026-11-18
-@pytest.mark.parametrize(
-    ('command', 'said'),
-    [
-        ('cat big.py', '300 lines'),
-        ('cat small.py', None),
-        ('head -n 5000 big.py', '300 lines'),
-        ('head -n 20 big.py', None),
-        ('head big.py', None),  # 10 lines
-        ('head -250 big.py', '250 lines'),
-        ('head -n250 big.py', '250 lines'),
-        ('head -n +250 big.py', '250 lines'),
-        ('tail -n +2 big.py', '299 lines'),
-        ('tail -n+2 big.py', '299 lines'),
-        ('tail -n 20 big.py', None),
-        ('tail -n 250 big.py', '250 lines'),
-        ('tail -n -250 big.py', '250 lines'),
-        ('tail -250 big.py', '250 lines'),
-        ('tail -n 0 big.py', None),  # nothing
-        ('tail -n +0 big.py', '300 lines'),  # from the first line
-        ('tail -n +102 big.py', None),
-        ('tail big.py', None),
-        ("sed -n '1,5000p' big.py", '300 lines'),
-        ("sed -n '1,20p' big.py", None),
-        ("sed -n '50,$p' big.py", '251 lines'),
-        ('sed -n 50,300p big.py', '251 lines'),
-        ("sed -n '250p' big.py", None),
-        ("sed -n '300,1p' big.py", None),  # line 300 alone
-        ('cat small.py small.py', None),
-        ('cat half.py half.py', '300 lines'),
-        ('cat half.py; cat half.py', '300 lines'),
-        ('cat half.py && head -n 150 half.py', '300 lines'),
-        ('cat half.py || tail -n +1 half.py', '300 lines'),
-        ('ls && git log -3 && cat small.py && cat small.py', None),
-        ("cat 'a big.py'", '300 lines'),
-        ('cat big.py # a comment', '300 lines'),
-        ('echo # ; cat big.py', None),  # the comment holds the second command
-        ('cat big.py;# a comment', '300 lines'),
-        # REVIEW.md AGT-6: a quoted or escaped # begins no comment, nor one inside a word
-        ("grep -c '# type: ignore' small.py && cat big.py", '300 lines'),
-        ('grep -c "#" small.py && cat big.py', '300 lines'),
-        ('grep -c \\# small.py && cat big.py', '300 lines'),
-        ("grep -c x'#' small.py && cat big.py", '300 lines'),
-        ('grep -c x#y small.py && cat big.py', '300 lines'),
-        ('cd sub && cat deep.py', '300 lines'),  # only sub has deep.py
-        ('cd sub; cat big.py', None),  # sub's big.py is small
-        ('chdir sub && cat deep.py', '300 lines'),  # zsh's chdir is cd (REVIEW.md AGT-20)
-        ('chdir sub; cat big.py', None),
-        # REVIEW.md AGT-91: a cd that may not run ends the sizing, and one that runs before every later command doesn't
-        ('cat big.py || cd sub; cat big.py', '300 lines'),
-        ('true && cd sub && cat deep.py', '300 lines'),
-        ('cd sub || true; cat deep.py', '300 lines'),  # only sub has deep.py (REVIEW.md TST-616)
-        # the folder is known up to a command of MOVES, and a word of another command moves nothing
-        ('cat big.py; eval x', '300 lines'),
-        ('cat big.py; pushd sub', '300 lines'),
-        ('grep -n source small.py; cat big.py', '300 lines'),
-        ('git log -- eval && cat big.py', '300 lines'),
-        ('command cd sub; cat big.py', '300 lines'),  # none of these moved zsh's folder (2026-11-19)
-        ('env cd sub; cat big.py', '300 lines'),
-        ('coproc cd sub; cat big.py', '300 lines'),
-    ],
-)
-def test_a_command_is_sized_by_the_lines_it_prints(tmp_path: Path, command: str, said: str | None) -> None:
-    for name in ('big.py', 'a big.py', 'sub/deep.py'):
-        _big(tmp_path / name)
-    for name, lines in (('small.py', 50), ('half.py', 150), ('sub/big.py', 50)):
-        _big(tmp_path / name, lines)
-    _check(_hook().bash_refusal(_run(command, tmp_path)), said)
-
-
-@pytest.mark.parametrize(
-    'command',
-    [
-        'cat big.py | grep x',  # the file reaches grep, not the context
-        'cat big.py |& grep x',
-        'cat big.py > out.txt',  # a redirection: the hook doesn't size the line
-        'cat big.py 2>/dev/null',
-        'cat < big.py',
-        'cat big.py &',
-        'cat $(echo big.py)',  # a subshell's operator, and $
-        'cat `echo big.py`',  # its words are `echo and big.py`
-        'cat $HOME/big.py',
-        'cat "$F"',
-        'cat *.py',  # the shell expands the glob: not sized
-        'cat big.?y',
-        'cat ~/big.py',
-        'cat {big,small}.py',
-        'cat -n big.py',  # an option it doesn't size
-        'head -c 30000 big.py',
-        'tail -f big.py',
-        'sed -n -e 1,300p big.py',
-        "sed -n '1,300p;5p' big.py",
-        "sed -n '0,300p' big.py",
-        "sed '1,300p' big.py",
-        "sed -n '1,300p' big.py big.py",
-        'head -n 0 big.py',  # an error: nothing printed
-        'head -n -5 big.py',
-        'cat',  # reads stdin
-        'cat missing.py',
-        'cat missing.py && cat big.py',
-        'cat sub',  # a folder
-        'cd missing && cat big.py',
-        'cd && cat big.py',
-        'cd sub other && cat big.py',
-        'chdir missing && cat big.py',
-        'pushd sub && cat big.py',
-        'popd; cat big.py',
-        # REVIEW.md AGT-20: a cd the hook doesn't follow. Each of these moved zsh's folder (2026-11-19)
-        'builtin cd sub; cat big.py',
-        'noglob cd sub; cat big.py',
-        'nocorrect cd sub; cat big.py',
-        '- cd sub; cat big.py',
-        'X=1 cd sub; cat big.py',
-        'time cd sub; cat big.py',
-        '! cd sub; cat big.py',
-        'if cd sub; then true; fi; cat big.py',
-        'if true; then cd sub; fi; cat big.py',
-        'if false; then true; else cd sub; fi; cat big.py',
-        'if false; then true; elif cd sub; then true; fi; cat big.py',
-        'while cd sub; do break; done; cat big.py',
-        'until cd sub; do true; done; cat big.py',
-        'for d in a; do cd sub; done; cat big.py',
-        'repeat 1 cd sub; cat big.py',
-        'eval cd sub; cat big.py',
-        "eval 'cd sub'; cat big.py",
-        '{ cd sub }; cat big.py',
-        'source x; cat big.py',
-        '. x; cat big.py',
-        # REVIEW.md AGT-91: a cd that may not run while a command after it does: after `||`, or after `&&` with another
-        # separator later
-        'true || cd sub; cat big.py',
-        'true || cd sub && cat big.py',
-        'false && cd sub; cat big.py',
-        'false && cd sub || cat big.py',
-        'true || chdir sub; cat big.py',
-        # a cd zsh refused: `missing` names no folder, though `sub` does (measured 2026-11-20)
-        'cd missing/../sub; cat big.py',
-        # a printer named by a path, after an assignment or after another word isn't sized
-        '/bin/cat big.py',
-        'X=1 cat big.py',
-        'command cat big.py',
-        'env cat big.py',
-        'exec cat big.py',
-        'nice cat big.py',
-        'time cat big.py',
-        "cat 'big.py",  # a quote never closed
-        'cat big.py\n',  # a newline: the shell reads a command after it
-        'cat big.py\r',
-        '; cat big.py',
-        'cat big.py ;; cat big.py',
-        '',
-    ],
-)
-def test_a_command_it_cant_size_passes(tmp_path: Path, command: str) -> None:
-    # a file named as each word reads before the shell expands it, so that only the hook's rules let it through.
-    # Windows file names can't hold * or ?
-    names = ['big.py', 'sub/big.py', '~/big.py', '$HOME/big.py', '$F', '{big,small}.py', '`echo', 'big.py`']
-    for name in names if sys.platform == 'win32' else [*names, '*.py', 'big.?y']:
-        _big(tmp_path / name)
-    assert _hook().bash_refusal(_run(command, tmp_path)) is None
-
-
-def test_a_command_is_sized_from_the_calls_cwd(tmp_path: Path) -> None:
-    big = _big(tmp_path / 'project' / 'big.py')
+def test_a_call_run_in_the_background_gets_the_note_on_what_it_returned() -> None:
+    # a background call's output goes to a file, not into the lead's context, and the notice of its end carries none.
+    # The lead reads that file later, with a Read the hook sizes
     hook = _hook()
-    assert hook.bash_refusal(_run('cat big.py', tmp_path / 'project')) is not None
-    assert hook.bash_refusal(_run('cat big.py', tmp_path)) is None
-    assert hook.bash_refusal(_run('cat %s' % shlex.quote(str(big)), tmp_path)) is not None
-    assert hook.bash_refusal(_run('cd %s && cat big.py' % shlex.quote(str(big.parent)), tmp_path)) is not None
-    assert hook.bash_refusal(_run('cd project && cat big.py', tmp_path)) is not None
-
-
-def test_a_refused_command_names_its_files_by_the_absolute_paths_read_finds(tmp_path: Path) -> None:
-    # REVIEW.md AGT-48: the refusal sends the lead to Read, which finds a relative path from the call's cwd. The refused
-    # command's `cd` never ran, so the refusal names each file by the absolute path the hook measured
-    deep = _big(tmp_path / 'sub' / 'deep.py')
-    half = _big(tmp_path / 'half.py', 150)
-    _says(_hook().bash_refusal(_run('cd sub && cat deep.py', tmp_path)), ' of %s, and' % deep)
-    _says(
-        _hook().bash_refusal(_run('cat half.py && cd sub && cat deep.py', tmp_path)), ' of %s, %s, and' % (half, deep)
-    )
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason="zsh's cd, measured on macOS, and a symlink, which Windows guards")
-def test_a_cd_reads_dot_dot_after_a_symlink_as_zsh_does(tmp_path: Path) -> None:
-    # REVIEW.md AGT-91: zsh's cd reads a path logically where it can, and else physically (the hook's docstring,
-    # measured 2026-11-20)
-    project, elsewhere = _linked(tmp_path)
-    for command in ('cd link/.. && cat big.py', 'cd link; cd ..; cat big.py', 'cd link/./../ && cat big.py'):
-        _says(_hook().bash_refusal(_run(command, project)), ' of %s, and' % (project / 'big.py'))
-    # `project/only` is no folder, nor `project/q`, so zsh reads these physically. The refusal names the file there by
-    # its real path, as Read reads a `..` lexically (REVIEW.md AGT-91)
-    for command, folder in (('cd link/../only', 'only'), ('cd link/../q/../sub', 'sub')):
-        printed = (elsewhere / folder / 'big.py').resolve()
-        _says(_hook().bash_refusal(_run(command + ' && cat big.py', project)), ' of %s, and' % printed)
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason="zsh's cd, measured on macOS, and a symlink, which Windows guards")
-def test_a_function_or_a_shell_option_set_earlier_in_the_line_moves_the_folder_unseen(tmp_path: Path) -> None:
-    # REVIEW.md AGT-105: the hook follows neither a function nor a shell option (its docstring, measured 2026-11-20), so
-    # it sizes the big `big.py` of the folder it followed, where zsh's `cat big.py` printed a small file
-    project, _ = _linked(tmp_path)
-    for command in ('function f { cd sub }; f; cat big.py', 'setopt chase_dots; cd link/.. && cat big.py'):
-        _says(_hook().bash_refusal(_run(command, project)), ' of %s, and' % (project / 'big.py'))
-    docstring = flat(_hook().__doc__ or '')
-    assert "A function or a shell option, from the user's profile or set earlier in the line, moves" in docstring
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason='a symlink, which Windows guards, and cat as measured on macOS')
-def test_a_refused_file_is_named_by_the_real_path_cat_opens(tmp_path: Path) -> None:
-    # REVIEW.md AGT-95: cat opens `link/../sub/big.py` physically, the big file in `elsewhere` (measured 2026-11-20),
-    # while Read reads the `..` of the joined path lexically, the small `project/sub/big.py`. The refusal names the file
-    # cat prints by its real path, which Read finds as cat did
-    project, elsewhere = _linked(tmp_path)
-    printed = (elsewhere / 'sub' / 'big.py').resolve()
-    _says(_hook().bash_refusal(_run('cat link/../sub/big.py', project)), '300 lines', ' of %s, and' % printed)
-
-
-def test_a_subagents_command_passes(tmp_path: Path) -> None:
-    _big(tmp_path / 'big.py')
-    call = _run('cat big.py', tmp_path)
-    assert _hook().bash_refusal(call) is not None
-    assert _hook().bash_refusal({**call, 'agent_id': 'a1', 'agent_type': 'analyst'}) is None
-
-
-def test_a_command_run_in_the_background_passes(tmp_path: Path) -> None:
-    # the user, 2026-11-20: a background call's output goes to a file, not into the lead's context, and the notice of
-    # its end carries none. The lead reads that file later, with a Read the hook sizes. After the call, the note still
-    # sizes what the call returned
-    _big(tmp_path / 'big.py')
-    hook = _hook()
-    assert hook.bash_refusal(_run('cat big.py', tmp_path)) is not None
-    assert hook.bash_refusal(_run('cat big.py', tmp_path, {'run_in_background': True})) is None
     returned = _bash(LINE * 80)
     returned['tool_input'] = {'command': SHELL, 'run_in_background': True}
     assert hook.bash_note(returned) is not None
     assert (
-        'A call run in the background (`run_in_background`) is never sized (the user, 2026-11-20). Its output goes to a'
-        ' file, not into the context, and the notice of its end carries none (seen by the lead, 2026-11-20).'
+        'After a call run in the background (`run_in_background`), the note sizes what the call returned as it started.'
+        ' The output goes to a file, not into the context, and the notice of its end carries none (seen by the lead,'
+        ' 2026-11-20).'
     ) in flat(hook.__doc__ or '')
 
 
@@ -941,29 +694,6 @@ def test_a_big_files_last_lines_read_back_count_a_crlf_as_one_byte(tmp_path: Pat
     assert _hook().read_refusal(_read(crlf, tmp_path, {'offset': 100_001, 'limit': 100}, tool=PYCHARM)) is None
 
 
-def test_a_big_files_command_is_sized_only_until_it_passes_the_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # REVIEW.md AGT-45: in a file over BIG, a command's lines are sized only until they pass 20 KB, and tail's last
-    # lines are read back from the end of the file
-    hook = _hook()
-    huge = _big(tmp_path / 'huge.log', HUGE)
-    counter = _bytes_read(monkeypatch)
-    over = 'would print over 20 KB of %s' % huge
-    commands = [
-        ('cat huge.log', over),
-        ('tail -n +2 huge.log', over),
-        ("sed -n '100,$p' huge.log", over),
-        ('head -n 5000 huge.log', over),
-        ('tail -n 250 huge.log', over),
-        ('tail -n 20 huge.log', None),
-        ('head -n 20 huge.log', None),
-    ]
-    for command, said in commands:
-        with counter.at_most(LITTLE, command):
-            _check(hook.bash_refusal(_run(command, tmp_path)), said)
-
-
 def test_a_long_line_of_a_big_file_is_read_only_in_part(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # REVIEW.md AGT-45: a line of 3 MB is read only until it passes 20 KB. A long line before a Read's range is passed,
     # and counts as one line
@@ -974,9 +704,6 @@ def test_a_long_line_of_a_big_file_is_read_only_in_part(tmp_path: Path, monkeypa
     for call in (_read(one_line, tmp_path), _read(one_line, tmp_path, tool=PYCHARM)):
         with counter.at_most(LITTLE, call):
             _says(hook.read_refusal(call), OVER % one_line)
-    for command in ('cat one_line.json', 'tail -n 1 one_line.json'):
-        with counter.at_most(LITTLE, command):
-            _says(hook.bash_refusal(_run(command, tmp_path)), 'would print over 20 KB of %s' % one_line)
     long_first = tmp_path / 'long_first.log'
     long_first.write_bytes(b'y' * 1_500_000 + b'\n' + LINE.encode() * 300)
     _says(hook.read_refusal(_read(long_first, tmp_path, {'offset': 2})), 'returns over 20 KB')
@@ -988,6 +715,7 @@ def test_a_bash_output_of_8000_characters_gets_a_note_naming_the_command_and_its
     # stderr counts too: 7,000 + 1,000 characters, 70 + 1 lines
     noted = _hook().bash_note(_bash(LINE * 70, 'e' * 999 + '\n'))
     note = _says(noted, SHELL[:70], '8,000 characters', '71 lines', '`analyst`', '`git diff --shortstat`', '`wc -c`')
+    _says(note, 'and 71 lines. All of it reached your context.')
     assert SHELL not in note, 'the command is cut to about 80 characters'
     multiline = _hook().bash_note(_bash(LINE * 80, command='git log -p \\\n    -- tests'))
     _says(multiline, '`git log -p \\ -- tests`')  # on one line
@@ -997,10 +725,44 @@ def test_a_bash_output_under_8000_characters_gets_none() -> None:
     assert _hook().bash_note(_bash(LINE * 70, 'e' * 998 + '\n')) is None
 
 
-def test_a_saved_bash_output_gets_none() -> None:
-    # Claude Code saved it to a file: only a 2 KB preview reached the context
-    call = _bash('x' * 30_000, saved={'persistedOutputPath': '/tmp/out.txt', 'persistedOutputSize': 60_000})
-    assert _hook().bash_note(call) is None
+def test_any_saved_bash_output_gets_the_note_sized_by_the_saved_files_text(tmp_path: Path) -> None:
+    # Claude Code saved the output to a file, stdout and stderr together, and only a 2 KB preview reached the context.
+    # `stdout` keeps only part of it, and `persistedOutputSize`'s unit isn't measured (the hook's docstring): the note
+    # gives the characters and lines of the file's text. Claude Code's cap counts bytes, so it saves an output under
+    # 8,000 characters too: 6,000 `é` and a newline were saved (REVIEW.md AGT-142, measured 2026-12-06). Here 6,004
+    # characters in 2 lines, 12,004 bytes
+    saved = _write(tmp_path / 'out.txt', 'é' * 6_000 + '\ne\r\n')
+    response: HookResponse = {'persistedOutputPath': str(saved), 'persistedOutputSize': saved.stat().st_size}
+    note = _says(
+        _hook().bash_note(_bash('é' * 30_000, saved=response)),
+        SHELL[:70],
+        'was 6,004 characters and 2 lines. Claude Code saved it to a file, and only a preview of it reached your'
+        ' context.',
+        '`analyst`',
+    )
+    assert '30,000' not in note and '12,004' not in note, note
+    # a saved file it can't read: Claude Code saves only an output past its cap, so the note comes, without a size
+    response['persistedOutputPath'] = str(tmp_path / 'missing.txt')
+    unread = _says(
+        _hook().bash_note(_bash('é' * 30_000, saved=response)),
+        "Claude Code saved the output of `%s...` to a file the hook couldn't read, and only a preview of it reached"
+        ' your context.' % SHELL[:77],
+        '`analyst`',
+    )
+    assert 'characters' not in unread, unread
+
+
+def test_a_notes_lines_end_at_lf_alone_as_reads_lines_do(tmp_path: Path) -> None:
+    # REVIEW.md AGT-147: str.splitlines() also ends a line at a lone CR, VT, FF, \x1c to \x1e, NEL, U+2028 and U+2029,
+    # and Read ends one only at LF (the module docstring). A progress meter's CRs made 100 lines of a saved file 600
+    meter = ''.join('%d%%\r' % done for done in range(0, 100, 20)) + 'done\n'
+    saved = _write(tmp_path / 'out.txt', meter * 100)
+    response: HookResponse = {'persistedOutputPath': str(saved), 'persistedOutputSize': saved.stat().st_size}
+    _says(_hook().bash_note(_bash('x', saved=response)), 'characters and 100 lines.')
+    # the other separators, on a last line without LF
+    others = 'a\x0bb\x0cc\x1cd\x1de\x1ef\x85g\u2028h\u2029i'
+    _says(_hook().bash_note(_bash(LINE * 80 + others)), 'characters and 81 lines.')
+    _says(_hook().bash_note(_failed('Exit code 1\n' + LINE * 80 + others + '\r\n')), 'characters and 81 lines.')
 
 
 def test_a_subagents_bash_output_gets_none() -> None:
@@ -1014,14 +776,22 @@ def test_a_failing_commands_output_gets_the_note_too() -> None:
     # never saved to a file (measured 2026-11-19). Here 8,000 characters in 80 lines, then 7,999
     hook = _hook()
     note = hook.bash_note(_failed('Exit code 1\n' + LINE * 80))
-    _says(note, SHELL[:70], 'was 8,000 characters', '80 lines', 'all of it', '`analyst`')
+    _says(note, SHELL[:70], 'was 8,000 characters and 80 lines. All of it reached your context.', '`analyst`')
     assert hook.bash_note(_failed('Exit code 1\n' + LINE * 79 + 'x' * 99)) is None
 
 
 def test_a_failing_commands_output_cut_short_is_at_least_its_size() -> None:
-    # `error` keeps about 10,000 characters of the output: 10,040 of a 40,001-character one (measured 2026-11-19)
-    note = _hook().bash_note(_failed('Exit code 6\n' + 'x' * 10_028))
-    assert 'all of it' not in _says(note, 'at least 10,028 characters'), note
+    # REVIEW.md AGT-143: the context got only the first 10,000 bytes of the output, the rest dropped with no marker, and
+    # `error` was cut too: of 7,500 `C` and 7,500 `D`, 7,500 `C` and 2,500 `D` (measured 2026-12-06, the hook's
+    # docstring). Of an ASCII output, both held FAILURE_CUT characters: the hook's note said "at least 10,000 characters"
+    note = _hook().bash_note(_failed('Exit code 6\n' + 'x' * _hook().FAILURE_CUT))
+    said = 'Only about its first 10,000 bytes reached your context, and the rest was dropped.'
+    assert 'All of it' not in _says(note, 'at least 10,000 characters', said), note
+    # the cut counts bytes: 5,000 `é` are 10,000 bytes, fewer than 8,000 characters, and 4,999 are under both
+    _says(_hook().bash_note(_failed('Exit code 7\n' + 'é' * 5_000)), 'was at least 5,000 characters and 1 lines.', said)
+    assert _hook().bash_note(_failed('Exit code 7\n' + 'é' * 4_999)) is None
+    # a cut that split a character showed `�` in its place (measured 2026-12-06): U+FFFD, 3 bytes, keeps it at 10,000
+    _says(_hook().bash_note(_failed('Exit code 7\n' + 'é' * 4_999 + '\ufffd')), 'at least 5,000 characters', said)
 
 
 def test_only_a_bash_output_gets_the_note_on_its_size() -> None:
@@ -1057,6 +827,16 @@ READING_CALLS: list[tuple[str, HookInput]] = [
         },
     ),
     ('Bash', {'command': "sed -n '1,20p' AGENTS.md && wc -l AGENTS.md || ls tests 2>&1"}),
+    ('Bash', {'command': 'ls tests # ; rm -r tests'}),  # the comment holds the second command
+    ('Bash', {'command': 'ls tests;# ; rm -r tests'}),  # REVIEW.md TST-1244: a word starts after an operator too
+    # REVIEW.md AGT-6: a quoted or escaped # begins no comment. Cut there, each line would leave a quote never closed
+    # or a backslash ending it, which don't count
+    ('Bash', {'command': "grep -c '# type: ignore' conftest.py"}),
+    ('Bash', {'command': 'grep -c \\# conftest.py'}),
+    # REVIEW.md TST-1241: a blank before the quoted #, after which it would start a word outside quotes
+    ('Bash', {'command': "grep -c 'a #b' conftest.py"}),
+    ('Bash', {'command': 'grep -c "a #b" conftest.py'}),
+    ('Bash', {'command': 'grep -c "a\\" #b" conftest.py'}),  # an escaped quote doesn't end the quotes
 ]
 # Calls that don't count: a Bash call with a command that doesn't read, and any other tool
 OTHER_CALLS: list[tuple[str, HookInput]] = [
@@ -1069,6 +849,20 @@ OTHER_CALLS: list[tuple[str, HookInput]] = [
     ('Bash', {'command': 'grep -c "$(rm x)" conftest.py'}),
     ('Bash', {'command': 'ls `rm x`'}),
     ('Bash', {'command': 'ls &'}),
+    ('Bash', {'command': 'grep -c x#y conftest.py; rm x'}),  # a # inside a word begins no comment
+    # nor one after an escaped blank (REVIEW.md TST-1241). Cut at the #, the line would leave a command that reads, so
+    # only the `rm x` after it shows the cut
+    ('Bash', {'command': 'grep -c a\\ #b conftest.py; rm x'}),
+    ('Bash', {'command': 'ls\nrm x'}),  # a newline: the shell reads a command after it
+    # REVIEW.md TST-1244: lines the hook can't split. A lone CR, which shlex would take for a blank; an empty command;
+    # `;;`, an operator of its own
+    ('Bash', {'command': 'ls\rrm x'}),
+    ('Bash', {'command': '; ls'}),
+    ('Bash', {'command': 'ls ;; ls'}),
+    # a quoted operator alone is read as the operator (the module docstring): the line splits there, and `conftest.py`
+    # is no program that reads
+    ('Bash', {'command': "grep -c '|' conftest.py"}),
+    ('Bash', {'command': "grep 'x conftest.py"}),  # a quote never closed
     ('Bash', {'command': 'grep -rn x .', 'run_in_background': True}),  # REVIEW.md AGT-17
     ('Edit', {'file_path': 'conftest.py'}),
     ('WebFetch', {'url': 'https://example.com', 'prompt': 'p'}),
@@ -1238,21 +1032,13 @@ def test_the_hook_exits_2_to_refuse_the_leads_web_call(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='runs the command with sh, as Claude Code runs it on macOS')
-def test_the_hook_exits_2_to_refuse_a_command(tmp_path: Path) -> None:
+def test_a_command_isnt_refused_before_it_runs(tmp_path: Path) -> None:
+    # the user, 2026-12-05: the note after a command covers every big output, so no command is refused before it runs.
+    # The settings register no hook there (below), and the hook lets such a call through anyway
     _big(tmp_path / 'big.py')
-    refused = run_hook(COMMAND, ROOT, _run('cat big.py', tmp_path))
-    assert refused.returncode == 2 and '30 KB' in refused.stderr and refused.stdout == '', refused
-    passed = run_hook(COMMAND, ROOT, _run('head -n 20 big.py', tmp_path))
+    call = _payload('PreToolUse', 'Bash', tmp_path, {'command': 'cat big.py', 'description': 'd'})
+    passed = run_hook(COMMAND, ROOT, call)
     assert (passed.returncode, passed.stdout, passed.stderr) == (0, '', '')
-
-
-@pytest.mark.skipif(sys.platform == 'win32', reason='runs the command with sh, as Claude Code runs it on macOS')
-def test_the_hook_finds_its_parser_when_python_puts_no_script_folder_on_its_path(tmp_path: Path) -> None:
-    # REVIEW.md AGT-103: with PYTHONSAFEPATH set (Python 3.11 and later), Python doesn't put the script's folder on its
-    # path, where the hook imports its parser from (command_lines.py). The import failed, and the hook let `cat` through
-    _big(tmp_path / 'big.py')
-    refused = run_hook(COMMAND, ROOT, _run('cat big.py', tmp_path), {'PYTHONSAFEPATH': '1'})
-    assert refused.returncode == 2 and '30 KB' in refused.stderr and refused.stdout == '', refused
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='runs the command with sh, as Claude Code runs it on macOS')
@@ -1274,25 +1060,6 @@ def test_the_hook_fails_open(tmp_path: Path) -> None:
     assert (without.returncode, without.stdout, without.stderr) == (0, '', '')
 
 
-def test_the_hook_fails_open_without_its_command_line_parser(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # the parser of a command line is the module beside the hook (REVIEW.md AGT-101). The settings' command checks only
-    # that the hook's script exists: a hook without the parser must still let every Bash call through, the one it would
-    # size and the one it would count as a read
-    monkeypatch.setitem(sys.modules, 'command_lines', None)  # importing it then fails, as when its file is missing
-    hook: _Hook = load_script(HOOK)  # loaded again: a hook importing the parser at its top would fail to load
-    monkeypatch.setitem(vars(hook), 'STATE_FOLDER', str(tmp_path))
-    _big(tmp_path / 'big.py')
-    counted = _bash('x')
-    counted['prompt_id'] = 'p1'
-    for call in (_run('cat big.py', tmp_path), counted):
-        monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(call)))
-        assert hook.main() == 0
-        assert capsys.readouterr() == ('', '')
-    assert list(tmp_path.glob('large_reads_*.json')) == [], 'no call counted'
-
-
 @pytest.mark.parametrize('malformed', ['not json', '[]', '{"hook_event_name": "PreToolUse", "tool_input": 3}'])
 def test_a_malformed_call_passes_with_no_output(
     malformed: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1303,7 +1070,7 @@ def test_a_malformed_call_passes_with_no_output(
     assert (out, err) == ('', '')
 
 
-def test_the_settings_register_the_hook_for_reads_and_bash_commands_and_outputs() -> None:
+def test_the_settings_register_the_hook_for_reads_web_calls_and_outputs() -> None:
     # a command that fails gets PostToolUseFailure instead of PostToolUse (measured 2026-11-19). After a call, the hook
     # runs for Bash and every reading call: one matcher, so that a call is counted once
     registered = _settings()['hooks']
@@ -1315,7 +1082,6 @@ def test_the_settings_register_the_hook_for_reads_and_bash_commands_and_outputs(
         'PreToolUse': [
             {'matcher': 'WebFetch|WebSearch', 'hooks': hooks},
             {'matcher': 'Read|mcp__pycharm__read_file', 'hooks': hooks},
-            {'matcher': 'Bash', 'hooks': hooks},
         ],
         'PostToolUse': [{'matcher': after, 'hooks': hooks}],
         'PostToolUseFailure': [{'matcher': after, 'hooks': hooks}],
@@ -1323,9 +1089,8 @@ def test_the_settings_register_the_hook_for_reads_and_bash_commands_and_outputs(
 
 
 def test_the_settings_cap_a_successful_bash_output() -> None:
-    # past the cap, Claude Code saves a successful output to a file and shows a 2 KB preview; a failing one isn't capped
-    # by it (measured 2026-11-19: a 12,000-character output was saved, a failing 15,000-character one reached the
-    # context whole)
+    # past the cap, which counts bytes, Claude Code saves a successful output to a file and shows a 2 KB preview. A
+    # failing one is never saved, and only its first 10,000 bytes reach the context (the hook's docstring)
     assert _settings().get('bashOutputMaxChars') == 10_000
 
 
@@ -1340,15 +1105,23 @@ def test_the_docs_give_the_limits_the_hook_and_the_settings_apply() -> None:
     assert isinstance(cap, int)
     both = (
         f'a read that returns over {hook.READ_LIMIT // 1000} KB',
-        f'would print over {hook.READ_LIMIT // 1000} KB of files',
         f'an output of {hook.OUTPUT_LIMIT:,} characters or more',
+        'any output Claude Code saved to a file or cut',  # at any size (REVIEW.md AGT-145)
         f"the lead's {hook.RESEARCH_READS}th reading call of a turn, and each {hook.RESEARCH_READS}th after it",
     )
     claims = (
         (docstring, (*both, f'cut in the middle to `limit` lines, {hook.PYCHARM_LIMIT:,} without it')),
         # the claim about the setting, not the condition of the measurement dated beside it (REVIEW.md TST-603)
-        (docstring, (f"so a successful command can't put more than {cap:,} characters into the context",)),
-        (agents, (*both, f"caps a successful command's output at {cap:,} characters (`bashOutputMaxChars`)")),
+        (docstring, (f"so a successful command can't put more than about {cap:,} bytes into the context",)),
+        (
+            agents,
+            (
+                *both,
+                # the threshold measured lies between 9,001 and 12,001 bytes (REVIEW.md AGT-146)
+                f"caps a successful command's output at about {cap:,} bytes (`bashOutputMaxChars`)",
+                f"Only the first {hook.FAILURE_CUT:,} bytes of a failing command's output reach the context",
+            ),
+        ),
         # every limit is in the docstring, so README sends its readers there (REVIEW.md AGT-89)
         (readme, ('The limits and the rules are in the docstring of `.claude/hooks/large_reads.py`.',)),
     )

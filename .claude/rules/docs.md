@@ -63,6 +63,9 @@ often in a hurry. Write them so that one reading, top to bottom, is enough:
   REVIEW.md IDs come after that, or in a comment beside the line they explain.
 - **Lists for parallel cases.** Put three or more cases, steps or exceptions in a list, not in one long sentence.
 - **No filler.** Leave out "note that", "it's worth noting", "simply", and words that only add emphasis.
+- **Outcome lines say what happened.** Every line a script or tool prints about an outcome says exactly what happened
+  in that case. Cases that differ get lines of their own, never one generic line, and no case prints nothing: "it is
+  important that the user know exactly what happend and not be mislead or confused" (the user, 2026-12-05).
 
 Rewriting for style never changes what a sentence claims. Reviews check each claim against its test, so the new
 wording must say exactly what the old one did. This applies to the text you write or change. Don't rewrite untouched

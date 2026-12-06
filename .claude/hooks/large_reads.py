@@ -1,10 +1,10 @@
-"""The lead's hooks against large reads (ROADMAP item 102): they keep big files and big command outputs out of the
-lead's context, and send such reads to the `analyst` agent (AGENTS.md, Delegating to subagents).
+"""The lead's hooks against large reads (ROADMAP item 102): they keep big files out of the lead's context, and send
+such reads, and commands with big outputs, to the `analyst` agent (AGENTS.md, Delegating to subagents).
 
-`.claude/settings.json`, the project's shared settings, registers this module five times: before a read, before a
-web fetch or search, before a Bash command, and after a Bash command or a reading call, one that succeeded and one
-that failed. So the hooks apply in every main session in this repository, the user's included. Claude Code runs it
-with the call as JSON on stdin. The module tells the events apart by `hook_event_name`, and the calls by `tool_name`:
+`.claude/settings.json`, the project's shared settings, registers this module four times: before a read, before a
+web fetch or search, and after a Bash command or a reading call, one that succeeded and one that failed. So the hooks
+apply in every main session in this repository, the user's included. Claude Code runs it with the call as JSON on
+stdin. The module tells the events apart by `hook_event_name`, and the calls by `tool_name`:
 
 - **Before a read** (`Read`, and PyCharm's `mcp__pycharm__read_file`): a read that returns over 20 KB (READ_LIMIT) is
   refused, its line numbers counted. The hook exits 2 with the reason on stderr, which the lead reads. The reason
@@ -66,81 +66,27 @@ with the call as JSON on stdin. The module tells the events apart by `hook_event
   back whole, the prompt ignored: a 46 KB documentation page did (2026-11-18 and 2026-11-19). Which pages come back
   whole isn't documented. A subagent's call passes, the analyst's and the developer's included (the user: "any other
   subagent should be allowed to do web search").
-- **Before a Bash command:** a command that would print over 20 KB of files is refused, with exit 2 and the reason on
-  stderr. The reason gives the size and lines printed. It names the files by their real paths, as a refused command's
-  `cd` never ran. A real path also names the file the command prints where its path has a `..` after a symlink: `cat`
-  opened `link/../x` physically, the `x` beside the link's target (measured 2026-11-20), while Read reads the `..`
-  lexically (REVIEW.md AGT-91, AGT-95). The reason's ways on are fewer lines, with Read's `offset` and `limit` or
-  with `head` or `sed -n`, or a question for `analyst`; it leaves Read out where a file printed is a notebook. It
-  doesn't say the output would fill the context: Claude Code puts only part of a big output there (the measurements
-  below).
-  - A call run in the background (`run_in_background`) is never sized (the user, 2026-11-20). Its output goes to a
-    file, not into the context, and the notice of its end carries none (seen by the lead, 2026-11-20). The lead reads
-    that file with Read, which the hook sizes.
-  - The module beside this one, `command_lines.py`, parses the command line. MOVES, BEFORE and EXPANDED below are its
-    names, and so are `_folder` and `_comment`. The hook puts its own folder on Python's path (HOOKS), which Python
-    leaves out with `PYTHONSAFEPATH` set.
-  - Only a command line made of simple commands joined by `;`, `&&` or `||` is sized. Its commands that print files
-    add up, both sides of `||` included, though the right one runs only when the left one fails:
-    - `cat FILE...`: every line;
-    - `head [-n N | -N] FILE...`: the first N lines of each file, 10 by default;
-    - `tail [-n N | -N | -n +N] FILE...`: the last N lines of each file, 10 by default, or from line N to the end;
-    - `sed -n 'Ap'`, `'A,Bp'` or `'A,$p'` with one FILE: line A, or lines A to B, or from line A to the end.
-  - In a file over 1 MB (BIG), the lines a command prints are sized only until they pass READ_LIMIT, each up to CAP
-    bytes, and the reason then says "over 20 KB". `tail`'s last lines are read back from the end of the file.
-  - Only a command whose first word is `cat`, `head`, `tail` or `sed` is sized. A printer named by a path
-    (`/bin/cat`), after an assignment (`X=1 cat`) or after another word (`command`, `env`, `exec`, `nice`, `time`)
-    prints unsized.
-  - `cd DIR`, or zsh's `chdir DIR`, moves the folder that the files after it are found from, starting from the call's
-    `cwd`. The call's `cwd` follows a `cd` made in an earlier Bash call: after `cd tests/unit/__pycache__` in one
-    call, `cat` of a 25 KB file there by its bare name was refused in the next (measured in the lead's session,
-    2026-11-18).
-  - Such a `cd` moves the folder for the commands after it only where it has run before each of them: when it opens
-    the line or follows `;`, or when it follows `&&` and only `&&` follows it. After `||`, or after `&&` with another
-    separator later, it may not run while a later command does. It then ends the sizing, as MOVES do (below).
-  - With zsh's default options (`CHASE_DOTS` and `CHASE_LINKS` unset), as measured, zsh reads DIR logically where it
-    can: each `..` drops the name before it, a symlink's included, if the path up to that name is a folder, and DIR
-    must end at a folder. Otherwise zsh reads DIR physically, and the `cd` fails if that names no folder either. The
-    hook follows DIR the same way (`_folder`). Claude Code's shell set neither option (`setopt`, 2026-11-20). Measured
-    2026-11-20 in zsh 5.9, with `link` a symlink to a folder elsewhere:
-    - `cd link/..` moved to the folder holding `link`, and `cd link/../sub` to the `sub` beside `link`;
-    - `cd link/../only` moved to the `only` beside the link's target, when only that one existed, and
-      `cd link/../q/../sub` to the `sub` there, when `q` was only there. `$PWD` then named that folder by its real
-      path;
-    - `cd missing/..`, `cd missing/../sub` and `cd file/..` failed, the shell's folder unmoved.
-  - A command of MOVES that the hook doesn't follow ends the sizing: the commands after it aren't sized, and those
-    before it are. Such a command runs one of MOVES (`cd` or `chdir` in another form, such as
-    `cd -` or a missing folder, `pushd`, `popd`, `eval`, `source`, `.` or `repeat`), as its first word or after an
-    assignment or the words of BEFORE (`builtin`, `noglob`, `nocorrect`, `-`, `time`, `!`, `{`, `if`, `then`, `do`
-    and the like). In zsh, `builtin cd sub`, `noglob cd sub`, `nocorrect cd sub`, `- cd sub`, `X=1 cd sub`,
-    `time cd sub`, `! cd sub`, `if cd sub`, `{ cd sub }`, `repeat 1 cd sub`, `eval 'cd sub'` and `source` of a script
-    running `cd sub` each moved the folder, while `command cd sub`, `env cd sub`, `nice cd sub` and `coproc cd sub`
-    didn't (2026-11-19).
-  - A function or a shell option, from the user's profile or set earlier in the line, moves the folder unseen. Unlike
-    a command of MOVES, such a move doesn't end the sizing: the files after it are sized in the folder the hook
-    followed. In zsh 5.9, `function f { cd sub }; f` moved to `sub`, and `setopt chase_dots` made `cd link/..` move to
-    the folder holding the link's target (2026-11-20).
-  - A `#` starting a word, outside quotes and not after a backslash, begins a comment, as in the shell: the hook sizes
-    the line before it (`_comment`). A quoted `'# type: ignore'` begins none.
-  - A command line the hook can't size passes. The note after the command still covers its output. Such a line holds:
-    - an operator other than `;`, `&&` and `||`: a pipe, a redirection, a subshell or the background. `cat big | grep
-      x` doesn't put the file into the context;
-    - a newline, an empty command or a quote never closed;
-    - a file or a folder named by a word the shell expands (EXPANDED), such as a glob or a variable;
-    - an option the hook doesn't size, such as `cat -n` or `head -c`, or another form of sed;
-    - a missing file, or one that isn't a regular file.
-  The command line is split by `shlex`, which takes the quotes off. It reads a quoted operator alone, such as `'|'`,
-  as the operator, so such a line passes, or is split where the shell doesn't split it.
-- **After a Bash command:** an output of 8,000 characters or more (OUTPUT_LIMIT) that reached the context gets a note.
-  The hook prints it on stdout as the `additionalContext` of a JSON object, and exits 0. The note names the command and
-  the output's size. It says to give the next command of that kind to `analyst`, or to learn the size of its output
-  first.
-  - After a command that succeeded (PostToolUse), the output is stdout and stderr together. An output Claude Code saved
-    to a file gets no note, since only a preview of it reached the context.
+- **After a Bash command:** an output of 8,000 characters or more (OUTPUT_LIMIT) gets a note, and so does any output
+  Claude Code saved to a file or cut. The hook prints it on stdout as the `additionalContext` of a JSON object, and
+  exits 0. The note names the command and the output's size, and says how much of the output reached the context. It
+  says to give the next command of that kind to `analyst`, or to learn the size of its output first. No command is
+  refused before it runs (the user, 2026-12-05).
+  - The size is in characters and lines. A line ends at LF alone, as Read's lines do, so a progress meter's lone CRs
+    add none.
+  - After a command that succeeded (PostToolUse), the output is stdout and stderr together.
+  - Claude Code saves a successful output past `bashOutputMaxChars` to a file (`persistedOutputPath`), and only a
+    preview of it reaches the context (the measurements below). That cap counts bytes, so an output under 8,000
+    characters can be saved too. The hook then gives the characters and lines of the file's text, which holds the
+    whole output: `stdout` keeps only part of it, and the unit of `persistedOutputSize` isn't measured. A saved file
+    the hook can't read gets a note without a size, which says so.
   - After a command that failed (PostToolUseFailure), the output is in `error`, after its first line, `Exit code N`.
-    `error` keeps about 10,000 characters of it (FAILURE_CUT): past that, the note gives the size as "at least".
-  - After a call run in the background, the note sizes what the call returned as it started. Its output went to a
-    file (Before a Bash command).
+    Only the output's first 10,000 bytes reached the context, and `error` was cut too: the rest was dropped, and the
+    cut may split a character (FAILURE_CUT, the measurements below). From 10,000 bytes of `error` on, the note gives
+    the size in characters as "at least", however few they are, and says that only about the first 10,000 bytes
+    reached the context. Whether that cut follows `bashOutputMaxChars` isn't measured.
+  - After a call run in the background (`run_in_background`), the note sizes what the call returned as it started.
+    The output goes to a file, not into the context, and the notice of its end carries none (seen by the lead,
+    2026-11-20). The lead reads that file with Read, which the hook sizes.
 - **After a reading call:** the lead's 8th reading call of a turn, and each 8th after it (RESEARCH_READS), gets a
   note, printed as the note after a Bash command is: if this is research, hand the rest to `analyst`. The size checks
   stop one big read, but not many small ones adding up. The note never blocks, as some work needs many reads (the
@@ -153,6 +99,9 @@ with the call as JSON on stdin. The module tells the events apart by `hook_event
     `-C <dir>`), or a Python of PYTHONS running LOOKUP. A line holding a redirection into a file, a `$(` or a backtick
     doesn't count, nor one the hook can't split, such as one with a newline. The test is approximate, as it only feeds
     a note: `sed -i` or `find -delete` count as reads.
+  - A `#` starting a word, outside quotes and not after a backslash, begins a comment, as in the shell: the hook splits
+    the line before it (`_comment`). A quoted `'# type: ignore'` begins none. `shlex` splits the line and takes the
+    quotes off. It reads a quoted operator alone, such as `'|'`, as the operator.
   - A turn is told by the payload's `prompt_id`. A turn starts with a message of the user's, or with a notification
     such as a subagent's report, and each turn has a `prompt_id` of its own: in a turn a subagent's report started, the
     count was 1 after one Read, after more than 16 counted calls in the user's prompt before it (measured by the lead,
@@ -196,18 +145,39 @@ Measured with a probe hook in `.claude/settings.local.json`, in the lead's sessi
   Besides `session_id` and `prompt_id`, which the count reads (above), its payload holds `cwd`, `duration_ms`,
   `effort`, `error`, `hook_event_name`, `is_interrupt`, `permission_mode`, `tool_input`, `tool_name` and
   `tool_use_id`, and no `tool_response`;
-- `error` is `Exit code N` and a newline, then the output, stdout and stderr together, cut to about 10,000
-  characters: `printf 'small-failing-output\n'; exit 5` gave 32 characters, and a 40,001-character output with
-  `exit 6` gave 10,040;
+- `error` is `Exit code N` and a newline, then the output, stdout and stderr together:
+  `printf 'small-failing-output\n'; exit 5` gave 32 characters. How much of a long output it keeps: the measurements
+  of 2026-12-06, below;
 - the note printed as PostToolUseFailure's `additionalContext` reached the lead's context;
-- a failed call's output is never saved to a file. The context got about 20 KB of the 40,001-character output, with
-  `[20012 characters truncated]` in the middle;
+- a failed call's output is never saved to a file;
 - after an edit of a settings file, the first Bash call ran without the new hook, and the next one had it;
 - with `bashOutputMaxChars` at 10,000 (Claude Code's setting, 30,000 by default), a successful 12,000-character
-  output was saved to a file and the context got only a 2 KB preview, while a failing 15,000-character one reached the
-  context whole. `.claude/settings.json` sets that cap, so a successful command can't put more than 10,000 characters
-  into the context; the note after a command still covers the failing ones. The cap applies in subagents too: an
+  output was saved to a file and the context got only a 2 KB preview. The cap applies in subagents too: an
   `analyst`'s successful 12,000-character output was saved the same way.
+
+Measured in a subagent's session, which Claude Code caps as the lead's (2026-12-05): the saved file held the whole
+output, stdout and stderr together, unchanged. An output of 12,020 characters, 12,000 of them `é` and its stderr a line
+ending in a CRLF, was a file of 12,020 characters and 24,020 bytes, which ended in that line. A 200,000-character output
+was a file of 200,000 bytes.
+
+Measured in the lead's session, Claude Code 2.1.337 with `bashOutputMaxChars` at 10,000, the context read from the
+session's transcript (2026-12-06):
+
+- the cap counts bytes, not characters. `python3 -c "print('é' * 6000)"`, 6,001 characters and 12,001 bytes, was saved
+  to a file: the context got "Output too large (11.7KB)" and a 2 KB preview. `python3 -c "print('x' * 9000)"`, 9,001
+  bytes, reached the context whole. The exact threshold, between 9,001 and 12,001 bytes, wasn't measured.
+  `.claude/settings.json` sets that cap, so a successful command can't put more than about 10,000 bytes into the
+  context;
+- a failing command put `Exit code N`, a newline and the first 10,000 bytes of its output into the context. The rest
+  was dropped, with no marker. Of ASCII output, that is 10,000 characters:
+  - of 30,000 `A` and 30,000 `B`, the context got 10,000 `A`. Of 60,000 `y`, it got 10,000 `y`. Of 7,500 `C` and
+    7,500 `D`, it got 7,500 `C` and 2,500 `D`;
+  - the hook's note on each said "at least 10,000 characters", so `error` held 10,000 characters of the output too;
+- that cut counts bytes and may split a character. A failing command printed 120 lines, each a 4-digit number, a blank
+  and 94 `é`: 100 characters and 194 bytes a line. The context got lines 1 to 51 whole, then line 52's number, a
+  blank, 50 `é` and a broken character shown as `�`. That is 10,000 bytes of output, about 5,150 characters. The
+  hook, which then sized a failing output in characters only, gave no note, so `error` held fewer than 8,000
+  characters. Measured in a developer subagent's session too.
 
 Measured by reading a file of 2,100 numbered lines (2026-11-18):
 
@@ -235,10 +205,7 @@ The lines' numbers (2026-11-19):
 - a whole Read of a file of 2,005 lines returned all of them, and an empty line 2006 after the last newline. An
   `offset` alone showed that line too. Read took a relative path, `mypy.ini`, as the file in the session's folder.
 
-Measured in Claude Code's shell (2026-11-18): zsh 5.9, not interactive, runs macOS's `/bin/cat`, `/usr/bin/head`,
-`/usr/bin/tail` and `/usr/bin/sed`, and a `#` at the start of a word begins a comment. BSD head reads `-n +N` as N,
-and refuses a count of 0 or less. BSD tail's `-n 0` prints nothing, and `-n +0` the whole file. BSD sed's `A,Bp` with
-B under A prints line A alone, and sed refuses line 0.
+Measured in Claude Code's shell (2026-11-18): zsh 5.9, not interactive, begins a comment at a `#` that starts a word.
 """
 
 import collections
@@ -249,28 +216,32 @@ import json
 import math
 import os
 import re
+import shlex
 import stat
 import sys
 from collections.abc import Buffer, Callable, Iterable, Iterator
 from typing import BinaryIO, NamedTuple
 
-READ_LIMIT = 20_000  # bytes: a read or a command line that returns more is refused
-BIG = 1_000_000  # bytes: a file bigger is sized only until a read or a command passes READ_LIMIT
+READ_LIMIT = 20_000  # bytes: a read that returns more is refused
+BIG = 1_000_000  # bytes: a file bigger is sized only until a read passes READ_LIMIT
 CAP = READ_LIMIT + 1  # bytes of a line of a file over BIG that the hook reads at most: enough to pass READ_LIMIT
 # bytes the hook reads of a file at a time, forward and back from its end: a fixed size, as Python's default buffer
 # grew from 8 KiB to 128 KiB in 3.14
 BLOCK = 8192
-OUTPUT_LIMIT = 8_000  # characters of a Bash output: one this big gets a note
-FAILURE_CUT = 10_000  # characters of a failed command's output that `error` keeps, about: the note says "at least"
+# characters of a Bash output: one this big gets a note, and so does one Claude Code saved to a file or cut
+OUTPUT_LIMIT = 8_000
+# bytes of a failed command's output that `error` and the context keep, about, the first ones: the cut may split a
+# character. The note on an output so big gives its size in characters as "at least", however few they are
+FAILURE_CUT = 10_000
 EXIT_CODE = re.compile(r'\AExit code \d+\n')  # how a failed command's `error` starts, before its output
 COMMAND_SHOWN = 80  # the note shows at most this many characters of the command
-# this file's folder, which holds its parser (command_lines.py). Python puts it first on the path of the script it runs,
-# but not with PYTHONSAFEPATH set, so the hook puts it there itself (REVIEW.md AGT-103)
-HOOKS = os.path.dirname(os.path.realpath(__file__))
-if HOOKS not in sys.path:
-    sys.path.insert(0, HOOKS)
-# the repository's root: PyCharm's project, where its read_file finds a relative path
-PROJECT = os.path.dirname(os.path.dirname(HOOKS))
+# how the note on a big Bash output ends
+NEXT_COMMAND = (
+    'Give the next command of that kind to the `analyst` agent, or learn the size of its output first (`git diff '
+    '--shortstat`, `wc -c`).'
+)
+# the repository's root, two folders above this file's: PyCharm's project, where its read_file finds a relative path
+PROJECT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 # the repository's own PLAN.md, which AGENTS.md says to read before anything else: its reads pass, whole or not
 PLAN = os.path.join(PROJECT, 'PLAN.md')
 UNMEASURED = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf')  # Read shows them as images and pages
@@ -304,6 +275,8 @@ GIT_READS = frozenset(('log', 'show', 'diff', 'blame', 'grep', 'ls-files', 'stat
 PYTHONS = ('python3', 'mcp_server/venv/bin/python')
 LOOKUP = 'scripts/review_lookup.py'  # run with a finding's ID, it prints the finding
 DISCARDED = re.compile(r'[12&]?>\s*/dev/null|[12]>&[12]')  # the redirections that write no file
+SEPARATORS = (';', '&&', '||', '|')  # between the simple commands of a Bash call that only reads
+OPERATORS = '();<>|&'  # shlex's punctuation: a word starts after one, as after a blank
 RESEARCH_READS = 8  # the lead's reading calls of one turn that get the research note, and each 8 more
 RESEARCH_NOTE = (
     "%d reading calls this turn (Read, Grep, Glob, PyCharm's reads, searches and lookups, Bash commands that only "
@@ -375,60 +348,56 @@ def read_refusal(call: object) -> str | None:
     )
 
 
-def bash_refusal(call: object) -> str | None:
-    """Why the lead's Bash command is refused before it runs: it would print over 20 KB of files. None lets it through,
-    as it does a command line the hook can't size, and a call run in the background."""
-    fields = _leads(call)
-    tool_input = _object(fields, 'tool_input')
-    if tool_input.get('run_in_background'):  # its output goes to a file, which the hook sizes when Read reads it
-        return None
-    printed = _printed(_text(tool_input, 'command'), _text(fields, 'cwd')) or []
-    returned = [part for _, part in printed]
-    total = Returned(sum(r.size for r in returned), sum(r.lines for r in returned), all(r.whole for r in returned))
-    if total.size <= READ_LIMIT:
-        return None
-    files: dict[str, None] = dict.fromkeys(path for path, _ in printed)
-    fewer = (
-        'Print fewer lines with `head` or `sed -n` (the Read tool shows a notebook unsized)'
-        if any(_suffix(path) == NOTEBOOK for path in files)
-        else "Print fewer lines: read them with the Read tool's `offset` and `limit`, or use `head` or `sed -n` on "
-        'fewer lines'
-    )
-    return (
-        'Blocked: this command would print %s of %s, and a command printing over %d KB of files is refused. Claude '
-        'Code puts an output into your context whole up to a size it sets, and only part of a bigger one. %s. Or ask '
-        'the `analyst` agent (AGENTS.md, Delegating to subagents).'
-        % (_amount(total), ', '.join(files), READ_LIMIT // 1000, fewer)
-    )
-
-
 def bash_note(call: object) -> str | None:
-    """The note on a big Bash output that reached the lead's context, or None. A failed command's output comes in
-    `error`, cut to about FAILURE_CUT characters: past that, the note gives its size as "at least"."""
+    """The note on the lead's big Bash output, or on one Claude Code saved to a file or cut, or None. A failed command's
+    output comes in `error`, cut to about its first FAILURE_CUT bytes: from that size on, the note gives its size in
+    characters as "at least", however few they are. An output Claude Code saved to a file gets the note whatever its
+    size, as the cap counts bytes. It is sized by the file's text, of which only a preview reached the context. A saved
+    file the hook can't read gets a note without a size."""
     fields = _leads(call)
     if fields.get('tool_name') != 'Bash':  # a reading call, which the hook only counts
         return None
     failed = fields.get('hook_event_name') == 'PostToolUseFailure'
     response = _object(fields, 'tool_response')
-    outputs: tuple[str, ...]
-    if failed:
-        outputs = (EXIT_CODE.sub('', _text(fields, 'error'), count=1),)
-    elif 'persistedOutputPath' in response:  # saved to a file: only a preview reached the context
-        return None
-    else:
-        outputs = (_text(response, 'stdout'), _text(response, 'stderr'))
-    size = sum(map(len, outputs))
-    if size < OUTPUT_LIMIT:
-        return None
-    cut = failed and size >= FAILURE_CUT
-    lines = sum(len(output.splitlines()) for output in outputs)
+    saved = _text(response, 'persistedOutputPath')
     command = ' '.join(_text(_object(fields, 'tool_input'), 'command').split())
     if len(command) > COMMAND_SHOWN:
         command = command[: COMMAND_SHOWN - 3] + '...'
-    return (
-        'The output of `%s` was %s%s characters and %d lines, and %s reached your context. Give the next command of '
-        'that kind to the `analyst` agent, or learn the size of its output first (`git diff --shortstat`, `wc -c`).'
-        % (command, 'at least ' if cut else '', format(size, ','), lines, 'it' if cut else 'all of it')
+    outputs: tuple[str, ...]
+    if failed:
+        outputs = (EXIT_CODE.sub('', _text(fields, 'error'), count=1),)
+    elif saved:  # `stdout` keeps only part of it, and `persistedOutputSize`'s unit is unmeasured (the module docstring)
+        try:
+            with open(saved, encoding='utf-8', errors='replace', newline='') as f:
+                outputs = (f.read(),)
+        except OSError:  # Claude Code saves only an output past its cap
+            return (
+                "Claude Code saved the output of `%s` to a file the hook couldn't read, and only a preview of it "
+                'reached your context. %s' % (command, NEXT_COMMAND)
+            )
+    else:
+        outputs = (_text(response, 'stdout'), _text(response, 'stderr'))
+    size = sum(map(len, outputs))
+    cut = failed and len(outputs[0].encode()) >= FAILURE_CUT
+    if saved:
+        reached = 'Claude Code saved it to a file, and only a preview of it reached your context.'
+    elif cut:
+        reached = 'Only about its first %s bytes reached your context, and the rest was dropped.' % format(
+            FAILURE_CUT, ','
+        )
+    elif size >= OUTPUT_LIMIT:
+        reached = 'All of it reached your context.'
+    else:
+        return None
+    # a line ends at LF alone, as Read's do: not at a lone CR, such as a progress meter's (REVIEW.md AGT-147)
+    lines = sum(output.count('\n') + (output[-1:] not in ('', '\n')) for output in outputs)
+    return 'The output of `%s` was %s%s characters and %d lines. %s %s' % (
+        command,
+        'at least ' if cut else '',
+        format(size, ','),
+        lines,
+        reached,
+        NEXT_COMMAND,
     )
 
 
@@ -457,10 +426,8 @@ def _only_reads(fields: dict[str, object]) -> bool:
     command = _text(tool_input, 'command')
     if tool_input.get('run_in_background') or '$(' in command or '`' in command:
         return False
-    import command_lines  # here, not at the top: a hook without it then fails open (command_lines.py's docstring)
-
-    commands = command_lines.commands(DISCARDED.sub(' ', command), command_lines.PIPED)
-    return bool(commands and all(_reads(words) for _, words in commands))
+    commands = _commands(DISCARDED.sub(' ', command))
+    return bool(commands and all(map(_reads, commands)))
 
 
 def _reads(words: list[str]) -> bool:
@@ -473,6 +440,58 @@ def _reads(words: list[str]) -> bool:
     if program in PYTHONS:
         return args[:1] == [LOOKUP]
     return program in READERS
+
+
+def _commands(command: str) -> list[list[str]] | None:
+    """The words of each simple command of `command` before its comment, split at SEPARATORS, with the quotes taken
+    off. None for a command line holding anything else: another operator, a newline, an empty command or a quote never
+    closed."""
+    if '\n' in command or '\r' in command:
+        return None
+    lexer = shlex.shlex(command[: _comment(command)], posix=True, punctuation_chars=OPERATORS)
+    lexer.whitespace_split = True  # words end at blanks and operators only, as in the shell
+    lexer.commenters = ''  # shlex starts a comment at a # inside a word too: _comment found the shell's
+    operators = frozenset(OPERATORS)  # a pipe, a redirection, a subshell, the background...
+    found: list[list[str]] = [[]]
+    try:
+        for token in lexer:
+            if token in SEPARATORS:
+                if not found[-1]:
+                    return None
+                found.append([])
+            elif token and operators.issuperset(token):
+                return None
+            else:
+                found[-1].append(token)
+    except ValueError:  # a quote never closed, or a backslash ending the line
+        return None
+    return [words for words in found if words]
+
+
+def _comment(command: str) -> int:
+    """Where the comment of `command` starts, as the shell finds it: at a `#` starting a word, outside quotes and not
+    after a backslash. The length of `command` if it has none."""
+    if '#' not in command:
+        return len(command)
+    quote = ''  # the quote the scan is inside, if any
+    before = ' '  # the character before, outside quotes: a word starts after a blank or an operator
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            if c == quote:
+                quote = ''
+            elif c == '\\' and quote == '"':
+                i += 1  # the escaped character
+        elif c == '#' and before in ' \t' + OPERATORS:
+            return i
+        elif c in '\'"':
+            quote = c
+        elif c == '\\':
+            i += 1  # the escaped character
+        before = c
+        i += 1
+    return len(command)
 
 
 def _counted(path: str, prompt: str) -> int | None:
@@ -552,17 +571,6 @@ def _suffix(path: str) -> str:
     return (dot + extension).lower() if stem and extension else ''
 
 
-def _sizes(path: str, start: int, stop: int | None) -> Returned:
-    """What a command prints of the file at `path`: its lines from `start` to `stop`, as Python slices a list of them,
-    0-based, and None for `stop` going to the end. A negative `start` takes the last lines, to the end. In a file over
-    BIG, the hook stops once the lines pass READ_LIMIT, and reads the last lines back from the end of the file."""
-    with open(path, 'rb', BLOCK) as f:
-        big = _big(f)
-        if start < 0:  # keeps only the last lines, so a tail of a big log holds no list of all its lines
-            return _scan(_last(f, -start) if big else collections.deque(map(len, f), maxlen=-start), big)
-        return _scan(itertools.islice(map(len, _lines(f, big)), start, stop), big)
-
-
 def _number(value: object, default: int) -> int | None:
     """`value` if it is a whole number, `default` if it is None, else None. A bool isn't a number here."""
     if value is None:
@@ -615,7 +623,7 @@ def _scan(sizes: Iterable[int], big: bool) -> Returned:
     return Returned(size, lines)
 
 
-def _last(f: BinaryIO, count: int, start: int = 0, size: Callable[[bytes], int] = len) -> list[int]:
+def _last(f: BinaryIO, count: int, start: int, size: Callable[[bytes], int]) -> list[int]:
     """The `size` of each of the last `count` lines of the open file `f` after byte `start`, as Python slices a list of
     them, read back from the end of the file. It stops once what it read back passes READ_LIMIT: its first line may
     then be only the end of a longer one."""
@@ -761,8 +769,8 @@ def _bounded(f: BinaryIO, head: Returned, first: int, count: int) -> Returned | 
 
 
 def _amount(returned: Returned) -> str:
-    """How much a refused read or command returns: its size and lines, or only that it passes READ_LIMIT where the
-    hook stopped there."""
+    """How much a refused read returns: its size and lines, or only that it passes READ_LIMIT where the hook stopped
+    there."""
     if returned.whole:
         return '%d KB and %d lines' % (_kb(returned.size), returned.lines)
     return 'over %d KB' % (READ_LIMIT // 1000)
@@ -806,24 +814,6 @@ def _list(value: object) -> list[object] | None:
     return value if isinstance(value, list) else None
 
 
-def _printed(command: str, cwd: str) -> list[tuple[str, Returned]] | None:
-    """The real path of each file the commands of `command` print, with what they print of it (`_sizes`), up to a
-    command of MOVES that the hook doesn't follow. None for a command line the hook can't size. A refused command's
-    `cd` never ran, so the refusal names each file by that path, which Read finds from any folder. A program opens a
-    `..` after a symlink physically, while Read reads it lexically, so only the real path is the file the program
-    prints for Read too (REVIEW.md AGT-95)."""
-    import command_lines  # here, not at the top: a hook without it then fails open (command_lines.py's docstring)
-
-    spans = command_lines.spans(command, cwd)
-    if spans is None or not all(os.path.isfile(path) for path, _, _ in spans):  # a missing file, or not a regular one
-        return None
-    printed = []
-    for path, start, stop in spans:
-        real = os.path.realpath(path)
-        printed.append((real, _sizes(real, start, stop)))
-    return printed
-
-
 def _is_plan(path: str) -> bool:
     try:
         return os.path.samefile(path, PLAN)
@@ -832,13 +822,13 @@ def _is_plan(path: str) -> bool:
 
 
 def _answer(call: object) -> int:
-    """Answer the call: exit 2 with the reason on stderr to refuse a read or a command, else exit 0. After a call that
+    """Answer the call: exit 2 with the reason on stderr to refuse a read or a web call, else exit 0. After a call that
     succeeded or failed, the notes on a big Bash output and on the turn's reading calls go on stdout as JSON."""
     fields = _leads(call)
     event = fields.get('hook_event_name')
     if event == 'PreToolUse':
         tool = fields.get('tool_name')
-        reason = (web_refusal if tool in WEB else bash_refusal if tool == 'Bash' else read_refusal)(call)
+        reason = (web_refusal if tool in WEB else read_refusal)(call)
         if reason:
             print(reason, file=sys.stderr)
             return 2

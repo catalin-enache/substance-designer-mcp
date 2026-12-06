@@ -7,10 +7,11 @@ Uninstaller: undoes what install.py set up (macOS and Windows).
     python uninstall.py --remove-snapshots   # also delete the graph snapshots (kept by default)
 
 Removes: the Designer plugin and its token, the Claude Code skill, every folder's
-`claude mcp add --scope local` registration of this server (and a user-scope one, if someone
-added it), mcp_server/venv, and what launch_designer left for the Designers it started: their
-records, their folders in /tmp and, on macOS, the copy it keeps of Designer's preferences, put back
-first unless your own Designer ran since or it is over 6 hours old (both kept while a Designer runs).
+`claude mcp add --scope local` registration of this server (and the user-scope one, for every
+folder, which install.py adds when asked to), mcp_server/venv, and what launch_designer left
+for the Designers it started: their records, their folders in /tmp and, on macOS, the copy it
+keeps of Designer's preferences, put back first unless your own Designer ran since or it is over
+6 hours old (both kept while a Designer runs).
 Only things that are this project's are touched: a plugin, skill or registration with the same name
 that points elsewhere is reported and left alone. This folder itself is left for you to delete.
 """
@@ -31,8 +32,8 @@ import re
 import shutil
 import stat
 import subprocess
-from collections.abc import Callable
-from typing import Literal, Protocol, cast
+from collections.abc import Callable, Sequence
+from typing import Protocol, cast
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -48,15 +49,7 @@ from project_constants import (  # noqa: E402
     agent_designer_ports,
 )
 
-SERVER = os.path.join(HERE, 'mcp_server', 'server.py')
 VENV = install.venv_dir()
-
-
-def claude_json() -> str:
-    """Claude Code's own config, where local- and user-scope MCP registrations live."""
-    if os.environ.get('CLAUDE_CONFIG_DIR'):
-        return os.path.join(os.environ['CLAUDE_CONFIG_DIR'], '.claude.json')
-    return os.path.join(os.path.expanduser('~'), '.claude.json')
 
 
 def snapshot_dir() -> str:
@@ -65,66 +58,14 @@ def snapshot_dir() -> str:
 
 
 is_our_plugin = install.is_our_plugin
+# in install.py, which reads ~/.claude.json with the same code for its every-folder answer
+find_registrations = install.find_registrations
 
 
-_Scope = Literal['user', 'local']  # where a registration is: every folder, or one
-
-
-def _object(value: Json) -> dict[str, Json]:
-    """`value` when it is a JSON object, else an empty one. ~/.claude.json is Claude Code's file, read here as found: a
-    part that isn't the object it should be counts as absent (REVIEW.md SRV-173)."""
-    return value if isinstance(value, dict) else {}
-
-
-def _our_entry(holder: Json) -> dict[str, Json]:
-    """The entry of this server's name in `holder`'s mcpServers, the config itself or a project in it: empty if any
-    part of the way isn't a JSON object (_object)."""
-    return _object(_object(_object(holder).get('mcpServers')).get(install.SERVER_NAME))
-
-
-def _points_here(entry: dict[str, Json]) -> bool:
-    """A registration (an MCP server's entry: its `command` and `args`) is ours when it runs this folder's server.py."""
-    command, args = entry.get('command'), entry.get('args')
-    parts = [command if isinstance(command, str) else ''] + [str(a) for a in (args if isinstance(args, list) else [])]
-    return any(os.path.normcase(SERVER) in os.path.normcase(p) for p in parts)
-
-
-def find_registrations(path: str | None = None) -> tuple[list[tuple[_Scope, str | None]], list[str]]:
-    """([(scope, folder or None)] that run this server, [notes about other ones]) from ~/.claude.json.
-    This repo's committed .mcp.json is project scope and goes away with the folder."""
-    path = path or claude_json()
-    try:
-        with open(path, encoding='utf-8') as f:
-            config: Json = json.load(f)  # each part checked as it is read: _object
-    except (OSError, ValueError):
-        return [], []
-    found: list[tuple[_Scope, str | None]] = []
-    notes: list[str] = []
-    entry = _our_entry(config)
-    if entry:
-        if _points_here(entry):
-            found.append(('user', None))
-        else:
-            notes.append('a user-scope "%s" that runs something else' % install.SERVER_NAME)
-    for folder, project in sorted(_object(_object(config).get('projects')).items()):
-        entry = _our_entry(project)
-        if not entry:
-            continue
-        if _points_here(entry):
-            found.append(('local', folder))
-        else:
-            notes.append('"%s" in %s runs something else' % (install.SERVER_NAME, folder))
-    return found, notes
-
-
-def remove_registration(scope: _Scope, folder: str | None, claude: str) -> str | None:
+def remove_registration(scope: install.Scope, folder: str | None, claude: str) -> str | None:
     """Through Claude Code's own CLI (it owns ~/.claude.json); a local entry is keyed by the
     folder Claude Code started in, so the command runs there. Returns an error text or None."""
-    cmd = [claude, 'mcp', 'remove', install.SERVER_NAME, '-s', scope]
-    if folder is not None and not os.path.isdir(folder):
-        return 'folder no longer exists; remove the entry from %s by hand, or ignore it' % claude_json()
-    result = subprocess.run(cmd, cwd=folder, capture_output=True, text=True)
-    return None if result.returncode == 0 else (result.stderr or result.stdout).strip()
+    return install.run_claude([claude, *install.remove_args(scope)[1:]], folder)
 
 
 # <folder>/<graph>/<YYYYmmdd-HHMMSS>[_n][-label].sbs, as mcp_server/server_tools/snapshots.py names them
@@ -134,6 +75,24 @@ SNAPSHOT_FILE = re.compile(r'^\d{8}-\d{6}(?:_\d+)?(?:-.*)?\.sbs(?:\.json)?$')
 
 class Kept(str):
     """What an action returns when it did its part but something stays (not an error)."""
+
+
+class Later(str):
+    """A plan item's text when the item is kept for the user to deal with: a registration that `claude` isn't there to
+    remove, or what a running Designer may still use. The text says why, and how to remove it. The closing lines name
+    these again, and ask to delete this folder, which holds this script, only once nothing is left (REVIEW.md INS-56)."""
+
+
+def _kept_while_in_use(what: str, in_use: str, where: str, name: str) -> Later:
+    """An item kept because a Designer runs, or because that can't be told (folders_in_use's reason), with how to
+    remove it. `name` names the item in the advice to delete it by hand."""
+    if in_use == 'Designer runs':
+        why, how = 'while Designer runs', 'quit every Designer, then run uninstall.py again'
+    elif sys.platform == 'darwin':  # the listing failed, which a later run may not; it puts the copy back (INS-59)
+        why, how = 'since %s' % in_use, 'once no Designer runs, run uninstall.py again'
+    else:  # off macOS, another run can't tell either (REVIEW.md INS-58)
+        why, how = 'since %s' % in_use, 'once no Designer runs, delete %s by hand' % name
+    return Later('%s, kept %s: %s (to remove: %s)' % (what, why, where, how))
 
 
 def remove_snapshots(folder: str) -> Kept | None:
@@ -250,18 +209,24 @@ def _preferences_items() -> list[tuple[str, Action | None]]:
         return []
     in_use = folders_in_use()
     what = "the copy of Designer's preferences launch_designer saved"
-    why = '' if not in_use else 'while Designer runs' if in_use == 'Designer runs' else 'since %s' % in_use
     if not os.path.exists(copy):
         listed, files = '%s of %s' % (' and '.join(beside), what), list(beside.values())
-        if why:
-            return [('%s, kept %s: %s' % (listed, why, ', '.join(files)), None)]
+        if in_use:
+            return [(_kept_while_in_use(listed, in_use, ', '.join(files), 'these files'), None)]
         return [('%s: %s' % (listed, ', '.join(files)), cast(Action, lambda: _remove_all(files)))]
-    if why:
-        return [('%s, kept %s: %s' % (what, why, copy), None)]
+    if in_use:
+        return [(_kept_while_in_use(what, in_use, copy, 'the copy'), None)]
     first = 'put back first unless your own Designer ran since or it is over %d hours old' % (
         designer_preferences.LEFTOVER_HOURS
     )
     return [('%s, %s: %s' % (what, first, copy), put_back_preferences)]
+
+
+def _print_list(heading: str, texts: Sequence[str]) -> None:
+    """The heading, then each text as an item of a list."""
+    print(heading)
+    for text in texts:
+        print('  - ' + text)
 
 
 class _Args(Protocol):
@@ -296,17 +261,12 @@ def plan(args: _Args) -> list[tuple[str, Action | None]]:
     old = os.path.join(args.plugins_dir, install.OLD_PLUGIN)
     if os.path.isdir(old):
         if install.is_old_plugin(old):
-            items.append(
-                ('old plugin (before the rename): %s' % old, lambda: install.remove_old_plugin(args.plugins_dir))
-            )
+            items.append(('old plugin (before the rename): %s' % old, lambda: shutil.rmtree(old)))
         else:
             items.append(("%s is not this project's old plugin; left as it is" % old, None))
     for token in (TOKEN_FILE, install.OLD_TOKEN):
         if os.path.exists(token):
-            # remove_old_plugin may already have deleted the old token
-            items.append(
-                ('bridge token: %s' % token, cast(Action, lambda t=token: os.remove(t) if os.path.exists(t) else None))
-            )
+            items.append(('bridge token: %s' % token, cast(Action, lambda t=token: os.remove(t))))
     # one per bridge port, and the single one of earlier versions
     records = [agent_designer_file(port) for port in agent_designer_ports()]
     records.append(os.path.join(project_constants.AGENT_RECORD_DIR, '.%s_agent_designer.json' % PLUGIN))
@@ -329,8 +289,14 @@ def plan(args: _Args) -> list[tuple[str, Action | None]]:
     items += _preferences_items()
     in_use = folders_in_use() if agent_folders else None  # one an agent started uses its folder as its home
     if in_use:
-        why = 'while Designer runs' if in_use == 'Designer runs' else 'since %s' % in_use
-        items.append(('folders of Designers an agent started, kept %s: %s' % (why, ', '.join(agent_folders)), None))
+        items.append(
+            (
+                _kept_while_in_use(
+                    'folders of Designers an agent started', in_use, ', '.join(agent_folders), 'the folders'
+                ),
+                None,
+            )
+        )
     else:
         for agent_folder in agent_folders:
             items.append(
@@ -350,7 +316,14 @@ def plan(args: _Args) -> list[tuple[str, Action | None]]:
     claude = shutil.which('claude')
     for scope, folder in found:
         where = 'user scope (every folder)' if scope == 'user' else folder
-        if claude:
+        if folder is not None and not os.path.isdir(folder):  # its entry does nothing (REVIEW.md INS-60)
+            items.append(
+                (
+                    'MCP registration, %s: %s' % (folder, install.FOLDER_GONE),
+                    None,
+                )
+            )
+        elif claude:
             items.append(
                 (
                     'MCP registration, %s' % where,
@@ -360,8 +333,14 @@ def plan(args: _Args) -> list[tuple[str, Action | None]]:
         else:
             items.append(
                 (
-                    'MCP registration, %s: `claude` not found; run there: claude mcp remove %s -s %s'
-                    % (where, install.SERVER_NAME, scope),
+                    Later(
+                        'MCP registration, %s: `claude` not found; run%s: %s'
+                        % (
+                            where,
+                            '' if folder is None else ' in %s' % folder,
+                            install.terminal_command(install.remove_args(scope)),
+                        )
+                    ),
                     None,
                 )
             )
@@ -397,23 +376,31 @@ def main() -> None:
         )
     items = plan(args)
     actions = [(text, act) for text, act in items if act]
+    kept = [text for text, act in items if not act]
+    later = [text for text in kept if isinstance(text, Later)]
     if not items:
         print('Nothing to remove: the plugin, token, skill, registrations and venv are already gone.')
         return
-    print('Will remove:' if actions else 'Nothing to remove.')
-    for text, _act in actions:
-        print('  - ' + text)
-    kept = [text for text, act in items if not act]
+    if not actions:  # it ends on what was kept for later, if anything: why, and how to remove each
+        if not later:
+            print('Nothing to remove.')
+        plain = [text for text in kept if not isinstance(text, Later)]
+        if plain:
+            _print_list('Not touched:', plain)
+        if later:
+            _print_list('\nNothing can be removed now. These were kept:', later)
+        return
+    _print_list('Will remove:', [text for text, _act in actions])
     if kept:
-        print('Not touched:')
-        for text in kept:
-            print('  - ' + text)
-    if not actions or args.dry_run:
+        _print_list('Not touched:', kept)
+    if args.dry_run:
+        print('Nothing removed (--dry-run).')
         return
     if not args.yes and input('Proceed? [y/N] ').strip().lower() not in ('y', 'yes'):
         print('Nothing removed.')
         return
-    failed = False
+    removed: list[str] = []
+    failed: list[str] = []  # each item not removed, with why
     for text, act in actions:
         try:
             error = act()
@@ -422,16 +409,30 @@ def main() -> None:
         if isinstance(error, Kept):
             print('Removed %s (%s)' % (text, error))
         elif error:
-            failed = True
-            print('Could not remove %s: %s' % (text, error))
+            failed.append('%s: %s' % (text, error))
+            print('Could not remove ' + failed[-1])
+            continue
         else:
             print('Removed ' + text)
+        removed.append(text)
+    print()
     if failed:
-        print('\nSome items were not removed (see above).')
-    print(
-        '\nDone. Restart Substance Designer (it still has the plugin loaded) and Claude Code.\n'
-        'To finish, delete this folder: %s' % HERE
-    )
+        _print_list('Some items were not removed (fix the cause, then run uninstall.py again):', failed)
+    if later:
+        _print_list('These were kept:' if failed else 'Done, but these were kept:', later)
+    if not failed and not later:
+        print('Done.')
+    # Designer has the plugin loaded until it restarts, and Claude Code the server and the skill (REVIEW.md INS-57)
+    designer = any(text.startswith(('Designer plugin:', 'old plugin')) for text in removed)
+    claude_code = any(text.startswith(('MCP registration', 'Claude Code skill:')) for text in removed)
+    if designer:  # Designer, or Claude Code, may not be open (REVIEW.md INS-61)
+        print('If Substance Designer is open, restart it: it still has the plugin loaded.')
+    if claude_code:
+        print('If Claude Code is open, restart it.')
+    if failed or later:
+        print('Delete this folder once nothing is left to remove: %s' % HERE)
+    else:
+        print('To finish, delete this folder: %s' % HERE)
 
 
 if __name__ == '__main__':

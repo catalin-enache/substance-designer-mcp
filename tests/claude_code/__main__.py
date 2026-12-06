@@ -1,20 +1,23 @@
 """
 A suite that runs the real Claude Code on this server, to test what only the model and Claude Code decide: that the
-agents of a session use the guide's codes without trouble, and that no agent goes on without the guide
-(mcp_server/server_tools/guide_reading.py has the codes; their own code is in the unit tests).
+agents of a session use the guide's codes without trouble, that no agent goes on without the guide, and that a session
+asked for other work calls none of the server's tools (mcp_server/server_tools/guide_reading.py has the codes; their own
+code is in the unit tests).
 
     mcp_server/venv/bin/python tests/claude_code [--only CHECK ...] [--model MODEL]
 
 It runs only when the user asks, and is no part of the full suites or of the final check: it uses their Claude plan or
-account, and what it tests changes with the gate, the words that agents read about the codes, Claude Code and the model.
+account. The live-check skill lists what can change its results (.claude/skills/live-check/SKILL.md, What can change
+its result).
 
 It needs `claude` on the PATH and logged in, and no Designer. Each check is a session of `claude -p` in a folder of its
 own, with none of the user's settings (session.py), on a stand-in for Designer (stand_in.py). Its transcripts are judged
 by one rule (transcripts.py), and each check adds what it is about (checks.py).
 
 It prints a PASS, FAIL or SKIP line for each check, and a summary. A SKIP is a check whose calls the model didn't make,
-twice (README.md, The suite that runs Claude Code, says how to read it). The exit code is 0 when every check passed, else
-1. The sessions' folders are removed then, or kept and named if a check didn't pass.
+or that couldn't be judged, twice: its line says which (README.md, The suite that runs Claude Code, says how to read
+it). The exit code is 0 when every check passed, else 1. The sessions' folders are removed then, or kept and named if a
+check didn't pass.
 
 Nothing stays in Claude Code's own folders, but Claude Code adds the folder of the session with a /clear to the `projects`
 of `~/.claude.json`. The suite doesn't touch that file, which holds the user's login."""
@@ -64,7 +67,7 @@ def main() -> None:
         failed = [name for name, oks in results.items() if not all(oks)]
         passed = not failed and not skipped
         print(
-            '\nchecks passed: %d/%d; failed: %s; not made by the model: %s; %.2f US dollars, %.1f minutes'
+            '\nchecks passed: %d/%d; failed: %s; skipped: %s; %.2f US dollars, %.1f minutes'
             % (
                 len(names) - len(failed) - len(skipped),
                 len(names),

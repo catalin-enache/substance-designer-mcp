@@ -6,12 +6,12 @@ the `delegate` skill's routing names every agent."""
 
 import asyncio
 import functools
-import json
 import re
 from pathlib import Path
 
 import pytest
 from docs_text import agent, agents_md, flat, headings, read, section, skill, story_md
+from hook_calls import load_script
 
 from conftest import ROOT
 
@@ -355,8 +355,8 @@ def test_an_agent_with_bash_can_stop_a_command_moved_to_the_background(name: str
 
 
 def test_every_tool_an_agent_names_exists() -> None:
-    servers: dict[str, object] = json.loads(Path(ROOT, '.mcp.json').read_text(encoding='utf-8'))['mcpServers']
-    assert 'mcp__%s__' % next(iter(servers)) == DESIGNER
+    # the name the installer registers the server under
+    assert 'mcp__%s__' % load_script(Path(ROOT, 'install.py')).SERVER_NAME == DESIGNER
     known = BUILT_IN | PYCHARM_READS | WHOLE_SERVERS | _designer_tools()
     unknown = {name: sorted(set(_tools(fields)) - known) for name, fields in _agents().items()}
     assert {name: tools for name, tools in unknown.items() if tools} == {}

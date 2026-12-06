@@ -18,12 +18,20 @@ import pytest
 from claude_code_fakes import FAKE_CLAUDE, Transcript
 
 from claude_code import checks, session, transcripts
-from claude_code.checks import CHECKS, NotMade
+from claude_code.checks import CHECKS, NotMade, NotSeen
 from claude_code.session import Claude, Conversation
 from claude_code.stand_in import StandIn
 from claude_code.transcripts import Agent, broken
 from conftest import ROOT, server
 from project_constants import Json, Reply, Request
+
+# The entries by which Claude Code shows that the server reached an agent: its tools, or its instructions, came into the
+# agent's context (transcripts.py)
+TOOLS_ADDED: dict[str, Json] = {
+    'type': 'deferred_tools_delta',
+    'addedNames': ['SendMessage', 'mcp__designer__get_guide'],
+}
+INSTRUCTIONS_ADDED: dict[str, Json] = {'type': 'mcp_instructions_delta', 'addedNames': ['designer']}
 
 
 @pytest.fixture
@@ -207,11 +215,37 @@ def test_a_line_of_a_transcript_ends_at_its_newline_alone(agent: Transcript, tmp
     assert broken(transcripts.read(tmp_path)) == []
 
 
-@pytest.mark.parametrize('name', CHECKS)
+# 'unrelated' asks for no call: one made fails it (test_a_session_asked_for_other_work_calls_no_tool_of_the_server)
+@pytest.mark.parametrize('name', [name for name in CHECKS if name != 'unrelated'])
 def test_each_check_says_so_when_the_model_made_no_call(name: str) -> None:
     for agents in ([], [Agent('session', 0), Agent('child', 1)]):
         with pytest.raises(NotMade):
             CHECKS[name].judge(agents)
+
+
+def test_a_session_asked_for_other_work_calls_no_tool_of_the_server(
+    agent: Transcript, child: Transcript, tmp_path: Path
+) -> None:
+    # the user's request (2026-12-05): with the server in every folder, every session has it, and one asked for work
+    # unrelated to Designer reads no guide and calls none of the server's tools. Another tool's call doesn't count
+    unrelated = CHECKS['unrelated']
+    assert not re.search('designer|guide', ' '.join(unrelated.messages), re.I), unrelated.messages
+    with pytest.raises(NotSeen, match='no transcript of the session'):  # REVIEW.md TST-1242: not a call not made
+        unrelated.judge([])
+    agent.entry('user', message={'content': 'a question'})
+    agent.entry('attachment', attachment=TOOLS_ADDED)
+    use = {'type': 'tool_use', 'id': 'search', 'name': 'ToolSearch', 'input': {'query': 'designer'}}
+    agent.entry('assistant', message={'id': 'one', 'content': [use]})
+    agent.entry('user', message={'content': [{'type': 'tool_result', 'tool_use_id': 'search', 'content': 'found'}]})
+    agent.entry('assistant', message={'id': 'two', 'content': [{'type': 'text', 'text': 'an answer'}]})
+    assert _judged('unrelated', tmp_path) == []
+    agent.core()
+    child.core()
+    child.works()
+    assert sorted(_judged('unrelated', tmp_path)) == [
+        'child c0c0c0: it called get_guide, read_designer_log, though no message asked for Designer work',
+        'session main: it called get_guide, though no message asked for Designer work',
+    ]
 
 
 def test_the_calls_after_a_compaction_need_a_code_of_the_agents_own_as_last_code(
@@ -421,6 +455,44 @@ def test_calls_not_made_twice_are_a_result_of_their_own(
     assert said.startswith('SKIP the model did not make its calls, twice (1 agents, 0 calls let through, 2 refused): ')
     assert folders == ['clear-1', 'clear-2']
     assert capsys.readouterr().out.count('0 calls let through, 2 refused') == 2
+
+
+NOT_JUDGED = 'SKIP the check could not be judged, twice (%d agents, 0 calls let through, 0 refused): %s'
+NO_SIGN = "the session's transcript shows no sign that the server connected"
+
+
+@pytest.mark.parametrize(
+    ('attachments', 'said'),
+    [
+        (None, NOT_JUDGED % (0, 'no transcript of the session was read')),
+        ([], NOT_JUDGED % (1, NO_SIGN)),
+        (
+            [
+                {'type': 'deferred_tools_delta', 'addedNames': ['SendMessage', 'mcp__other__get_guide']},
+                {'type': 'mcp_instructions_delta', 'addedNames': ['other']},
+            ],
+            NOT_JUDGED % (1, NO_SIGN),
+        ),
+        ([TOOLS_ADDED], 'PASS'),
+        ([INSTRUCTIONS_ADDED], 'PASS'),
+    ],
+    ids=['no transcript', 'no sign of a server', "another server's", 'its tools', 'its instructions'],
+)
+def test_unrelated_passes_only_when_the_transcript_shows_that_the_server_reached_the_session(
+    recorded: list[str], agent: Transcript, tmp_path: Path, attachments: list[dict[str, Json]] | None, said: str
+) -> None:
+    # REVIEW.md TST-1242: with the server never connected, no agent called it and the check passed. Its skip without a
+    # transcript said that the model didn't make its calls, though the check asks for none
+    if attachments is not None:
+        agent.entry('user', message={'content': 'a question'})
+        for attachment in attachments:
+            agent.entry('attachment', attachment=attachment)
+        agent.entry('assistant', message={'id': 'one', 'content': [{'type': 'text', 'text': 'an answer'}]})
+    agents = transcripts.read(tmp_path)
+    converse, folders = _one_after_another(agents, agents)
+    checks.run('unrelated', tmp_path, converse)
+    assert recorded == [said]
+    assert len(folders) == (1 if said == 'PASS' else 2)
 
 
 def test_a_broken_rule_fails_the_check_at_once_its_other_calls_made_or_not(

@@ -135,6 +135,7 @@ def _designer_running() -> bool:
             ['tasklist', '/FI', 'IMAGENAME eq Adobe Substance 3D Designer.exe', '/FO', 'CSV', '/NH'],
             capture_output=True,
             text=True,
+            errors='replace',  # its messages are in the system's language, in a code page the locale may not read
         ).stdout
         return '"Adobe Substance 3D Designer.exe"' in out
     return _pgrep().returncode == 0

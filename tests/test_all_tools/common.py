@@ -26,6 +26,7 @@ from mcp.types import CallToolResult
 import designer_helpers
 from project_constants import (  # `X as X` re-exports them
     DESIGNER_PROCESS,
+    NOT_COPIED as NOT_COPIED,
     PLUGIN as PLUGIN,
     PLUGIN_PACKAGE_DIR as PLUGIN_PACKAGE_DIR,
     QUIT_FORCED_IN_SHUTDOWN as QUIT_FORCED_IN_SHUTDOWN,

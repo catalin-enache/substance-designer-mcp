@@ -245,7 +245,8 @@ def _sbsar_default_log2(sbsar: str, graph: str | None = None) -> int | None:
     if not tar:
         return None
     try:
-        listing = subprocess.run([tar, '-tf', sbsar], capture_output=True, text=True, timeout=60)
+        # a member's name may hold a byte the locale doesn't define (REVIEW.md INS-53)
+        listing = subprocess.run([tar, '-tf', sbsar], capture_output=True, text=True, errors='replace', timeout=60)
     except subprocess.TimeoutExpired:
         return None
     wanted = graph.split('://')[-1] if graph else None

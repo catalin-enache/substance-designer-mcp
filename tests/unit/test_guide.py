@@ -465,7 +465,7 @@ RULES: dict[str, tuple[list[str], str | None]] = {
         ],
         None,
     ),
-    'install.md': (['install.py', 'uninstall.py', '.mcp.json'], None),
+    'install.md': (['install.py', 'uninstall.py'], None),
 }
 
 

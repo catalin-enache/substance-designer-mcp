@@ -17,10 +17,21 @@ import pytest
 from fake_defaults import FakeDefaults
 
 import designer_preferences
-from conftest import ROOT, RunOptions
+from conftest import ROOT, SILENT_FAILURES, RunOptions, run_giving
 from project_constants import PLUGIN, PLUGIN_DIR, JsonSent
 
 SERVER = os.path.join(ROOT, 'mcp_server', 'server.py')
+# What the uninstaller prints follows the user's rule, quoted in test_install.py: each outcome line is one case's.
+# The closing when items were kept for later: it lists them again, and this folder, which holds the uninstall.py that
+# removes them, goes only once nothing is left (REVIEW.md INS-56)
+KEPT = '\nDone, but these were kept:\n'
+DELETE_LATER = 'Delete this folder once nothing is left to remove: '
+# how an item kept while a Designer runs is removed
+AGAIN = '(to remove: quit every Designer, then run uninstall.py again)'
+# how one kept because that can't be told is removed: on macOS, where the listing failed, a later run may tell, and
+# puts the copy of Designer's preferences back (REVIEW.md INS-59); elsewhere a run again keeps it again (INS-58)
+AGAIN_LATER = '(to remove: once no Designer runs, run uninstall.py again)'
+BY_HAND = '(to remove: once no Designer runs, delete %s by hand)'
 
 
 @pytest.fixture
@@ -128,6 +139,8 @@ def test_dry_run_and_no_answer_remove_nothing(
     run(env, monkeypatch, '--dry-run')
     out = capsys.readouterr().out
     assert 'Will remove:' in out and str(env.other) in out
+    # the run says it removed nothing, rather than ending on the list
+    assert out.strip().splitlines()[-1] == 'Nothing removed (--dry-run).', out
     monkeypatch.setattr('builtins.input', lambda prompt: 'n')
     run(env, monkeypatch)
     assert 'Nothing removed.' in capsys.readouterr().out
@@ -164,15 +177,32 @@ def test_user_scope_registration_of_this_server_is_removed(
     assert env.calls == [(['/usr/local/bin/claude', 'mcp', 'remove', 'substance-designer', '-s', 'user'], None)]
 
 
-def test_reports_registrations_it_cannot_remove(
+def test_this_folders_local_registration_of_this_server_is_removed(
+    env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the installer's this-folder answer registers this folder with `claude mcp add --scope local`, which Claude Code
+    # keys by the folder's resolved path: removed in that folder, as any folder's
+    here = os.path.realpath(ROOT)
+    write_config(
+        env, {'projects': {here: {'mcpServers': {'substance-designer': {'command': '/x/py', 'args': [SERVER]}}}}}
+    )
+    run(env, monkeypatch, '--yes')
+    assert env.calls == [(['/usr/local/bin/claude', 'mcp', 'remove', 'substance-designer', '-s', 'local'], here)]
+
+
+def test_a_registration_for_a_folder_that_no_longer_exists_is_not_touched(
     env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # its entry does nothing, so nothing is left to remove: it failed every run, which then never said this folder could
+    # go (REVIEW.md INS-60)
     gone = str(env.other) + '_deleted'
     write_config(env, {'projects': {gone: {'mcpServers': {'substance-designer': {'args': [SERVER]}}}}})
     run(env, monkeypatch, '--yes')
     out = capsys.readouterr().out
-    assert 'Could not remove MCP registration, %s: folder no longer exists' % gone in out
-    assert 'Some items were not removed' in out and not env.calls
+    not_touched = out.split('Not touched:\n')[1]
+    item = '  - MCP registration, %s: that folder no longer exists, so its entry does nothing' % gone
+    assert item in not_touched and not env.calls, out
+    assert 'Could not remove' not in out and '\nDone.\n' in out and 'To finish, delete this folder: ' in out, out
 
 
 def test_reports_a_failing_claude_command(
@@ -185,13 +215,88 @@ def test_reports_a_failing_claude_command(
     assert 'Could not remove MCP registration, %s: No MCP server found' % env.other in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(('outcome', 'said'), SILENT_FAILURES, ids=['no output', 'an OSError'])
+def test_reports_a_claude_that_fails_silently_or_doesnt_start(
+    env: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outcome: subprocess.CompletedProcess[str] | OSError,
+    said: str,
+) -> None:
+    # REVIEW.md INS-52: a `claude mcp remove` that failed without a word (killed by a signal) gave '', so the
+    # registration was reported as removed. An OSError was reported already, by the loop's except: kept as a guard
+    monkeypatch.setattr(subprocess, 'run', run_giving(outcome))
+    run(env, monkeypatch, '--yes')
+    out = capsys.readouterr().out
+    assert 'Could not remove MCP registration, %s: %s' % (env.other, said) in out, out
+
+
 def test_without_claude_prints_the_command(
     env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(shutil, 'which', lambda name: None)
+    # a local entry is removed in its folder; the user scope has none (REVIEW.md INS-62)
+    write_config(
+        env,
+        {
+            'mcpServers': {'substance-designer': {'command': '/x/python', 'args': [SERVER]}},
+            'projects': {str(env.other): {'mcpServers': {'substance-designer': {'args': [SERVER]}}}},
+        },
+    )
     run(env, monkeypatch, '--yes')
     out = capsys.readouterr().out
-    assert 'claude mcp remove substance-designer -s local' in out and not env.calls
+    local = '`claude` not found; run in %s: claude mcp remove substance-designer -s local' % env.other
+    user = 'user scope (every folder): `claude` not found; run: claude mcp remove substance-designer -s user'
+    assert local in out and user in out and not env.calls, out
+    assert KEPT in out and DELETE_LATER in out and '\nDone.' not in out, out
+    assert '  - MCP registration, %s: `claude` not found' % env.other in out.split(KEPT)[1], out  # named again
+
+
+# Designer may not be open, nor Claude Code: the line says to restart them if they are (REVIEW.md INS-61)
+DESIGNER = 'If Substance Designer is open, restart it: it still has the plugin loaded.'
+CLAUDE = 'If Claude Code is open, restart it.'
+
+
+@pytest.mark.parametrize(
+    ('plugin', 'old_plugin', 'claude_code', 'restart'),
+    [
+        (True, False, True, [DESIGNER, CLAUDE]),
+        (True, False, False, [DESIGNER]),
+        (False, True, False, [DESIGNER]),
+        (False, False, True, [CLAUDE]),
+        (False, False, False, []),
+    ],
+    ids=[
+        'the plugin, the skill and a registration',
+        'the plugin',
+        'the old plugin',
+        'the skill and a registration',
+        'none',
+    ],
+)
+def test_the_restart_line_follows_what_the_run_removed(
+    env: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    plugin: bool,
+    old_plugin: bool,
+    claude_code: bool,
+    restart: list[str],
+) -> None:
+    # Designer has the plugin loaded until it restarts, and Claude Code the server and the skill: the line names only
+    # what this run removed (REVIEW.md INS-57)
+    if not plugin:
+        shutil.rmtree(env.plugins / PLUGIN)
+    if old_plugin:
+        (env.plugins / 'sd_bridge').mkdir()
+        (env.plugins / 'sd_bridge' / 'pluginInfo.json').write_text(
+            '{"name": "%s"}' % env.module.install.OLD_PLUGIN_NAME
+        )
+    if not claude_code:
+        shutil.rmtree(env.skills / 'substance-designer')
+        write_config(env, {})
+    run(env, monkeypatch, '--yes')
+    assert [l for l in capsys.readouterr().out.splitlines() if l.startswith(('If ', 'Restart'))] == restart
 
 
 def test_remove_snapshots_flag(env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,13 +304,20 @@ def test_remove_snapshots_flag(env: types.SimpleNamespace, monkeypatch: pytest.M
     assert not env.snapshots.exists()
 
 
-def test_removes_the_old_plugin_and_token(env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_removes_the_old_plugin_and_token(
+    env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     old = env.plugins / 'sd_bridge'
     old.mkdir()
     (old / 'pluginInfo.json').write_text('{"name": "%s"}' % env.module.install.OLD_PLUGIN_NAME)
     env.old_token.write_text('x' * 64)
     run(env, monkeypatch, '--yes')
     assert not old.exists() and not env.old_token.exists()
+    # each removal is said once, by its own item
+    removed = [
+        l for l in capsys.readouterr().out.splitlines() if 'Removed' in l and ('sd_bridge' in l or 'old_token' in l)
+    ]
+    assert removed == ['Removed old plugin (before the rename): %s' % old, 'Removed bridge token: %s' % env.old_token]
 
 
 def test_nothing_to_remove(
@@ -245,7 +357,11 @@ def test_one_failure_does_not_stop_the_rest(
     assert (env.plugins / PLUGIN).exists()
     assert not env.token.exists() and not env.venv.exists() and not (env.skills / 'substance-designer').exists()
     assert 'Could not remove Designer plugin' in out and 'Access is denied' in out
-    assert 'Some items were not removed' in out
+    # its closing says so, not "Done.", and names each item not removed, with why and how to finish
+    assert 'Some items were not removed' in out and '\nDone.' not in out and DELETE_LATER in out, out
+    closing = out.split('\nSome items were not removed')[1]
+    assert closing.startswith(' (fix the cause, then run uninstall.py again):\n'), out
+    assert '  - Designer plugin: %s: [Errno 13] Access is denied' % locked in closing, out
 
 
 def test_warns_when_run_with_the_venvs_own_python(
@@ -265,8 +381,7 @@ def test_warns_when_run_with_the_venvs_own_python(
 def test_someone_elses_sd_bridge_is_never_reported_as_removed(
     env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # REVIEW.md INS-6: it was listed under "Will remove" and printed as "Removed" although
-    # remove_old_plugin left it alone
+    # REVIEW.md INS-6: it was listed under "Will remove" and printed as "Removed" although it was left alone
     other = env.plugins / 'sd_bridge'
     other.mkdir()
     (other / 'pluginInfo.json').write_text('{"name": "Some other bridge"}')
@@ -410,6 +525,28 @@ def test_keeps_those_folders_while_a_designer_runs(
     out = capsys.readouterr().out
     assert all(folder.exists() for folder in ours)
     assert 'while Designer runs' in out and all(str(folder) in out for folder in ours), out
+    assert KEPT in out and DELETE_LATER in out and '\nDone.' not in out, out
+    kept = out.split(KEPT)[1]
+    assert '  - folders of Designers an agent started, kept while Designer runs: ' in kept and AGAIN in kept, out
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='launch_designer makes these folders on macOS and Linux only')
+def test_with_only_kept_items_it_says_nothing_can_be_removed_now(
+    env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the run after one that kept items, while a Designer still runs: it ends on what was kept, why, and how to remove
+    # it (REVIEW.md INS-56; it printed "Nothing to remove." over them)
+    run(env, monkeypatch, '--yes')
+    write_config(env, {})  # what `claude mcp remove` did
+    ours = _agents_folders(tmp_path / 'tmp')
+    monkeypatch.setitem(vars(env.module), 'folders_in_use', lambda: 'Designer runs')
+    capsys.readouterr()
+    run(env, monkeypatch, '--yes')
+    out = capsys.readouterr().out
+    assert all(folder.exists() for folder in ours) and 'Nothing to remove' not in out, out
+    end = out.split('\nNothing can be removed now. These were kept:\n')[1].splitlines()
+    assert end[0].startswith('  - folders of Designers an agent started, kept while Designer runs: '), out
+    assert end[0].endswith(AGAIN) and len(end) == 1, out
 
 
 def test_a_running_designer_is_found_as_the_server_finds_it(
@@ -465,6 +602,9 @@ def test_keeps_those_folders_when_it_cant_tell_whether_a_designer_runs(
     out = capsys.readouterr().out
     assert all(folder.exists() for folder in ours), out
     assert all(str(folder) in out for folder in ours) and 'kept' in out, out
+    kept = out.split(KEPT)[1]
+    assert '  - folders of Designers an agent started, kept since ' in kept, out
+    assert (AGAIN_LATER if platform == 'darwin' else BY_HAND % 'the folders') in kept and AGAIN not in out, out
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='launch_designer makes these folders on macOS and Linux only')
@@ -600,9 +740,31 @@ def test_keeps_the_copy_of_designers_preferences_while_a_designer_runs(
         "the copy of Designer's preferences launch_designer saved, kept while Designer runs: %s"
         % designer_preferences.saved_file()
     ) in out, out
+    assert KEPT in out and DELETE_LATER in out and '\nDone.' not in out, out
+    assert AGAIN in out.split(KEPT)[1], out
 
 
 _NO_LISTING = "Designer's processes couldn't be listed (pgrep exit code 3: fork failed)"
+
+
+@_MACOS
+def test_keeps_the_copy_of_designers_preferences_when_it_cant_tell_whether_a_designer_runs(
+    env: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    defaults: FakeDefaults,
+) -> None:
+    _preferences_saved_and_changed(defaults)
+    monkeypatch.setitem(vars(env.module), 'folders_in_use', lambda: _NO_LISTING)
+    run(env, monkeypatch, '--yes')
+    out = capsys.readouterr().out
+    assert os.path.exists(designer_preferences.saved_file()), out
+    expected = "the copy of Designer's preferences launch_designer saved, kept since %s: %s %s" % (
+        _NO_LISTING,
+        designer_preferences.saved_file(),
+        AGAIN_LATER,
+    )
+    assert expected in out.split(KEPT)[1] and AGAIN not in out, out
 
 
 @_MACOS
