@@ -69,7 +69,8 @@ A user asks for a feature. This is what happens, from the ask to the merge.
    A suite that runs the real Claude Code, and so uses the user's plan, is no part of this check. It runs only when the
    user asks for it (the `live-check` skill, The suites).
 10. **The merge.** The lead deletes PLAN.md in the branch's last commit, and the branch is squashed into `main` on
-    the user's word.
+    the user's word. The lead then deletes the branch's local copy, and its copy on GitHub only on the user's word
+    (the `delegate` skill, The merge).
 11. **The cleanup.** Later, and only when the user asks, REVIEW.md's resolved entries are removed. Git keeps them,
     and a script finds any of them again by its ID.
 

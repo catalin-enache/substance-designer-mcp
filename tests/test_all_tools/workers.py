@@ -5,13 +5,13 @@ process of its own (the check record and common.PORT are module globals) with a 
 and folders of its own; this parent shows each worker's lines and merges their results into one summary. A run is the
 same with 1 worker (one after the other) or 4: no category sees what another did. Both suites took about 12 minutes
 one after the other before the pool, which came on 2026-11-11. With it, they took about 8.7 minutes with 4 side by
-side (2026-11-23, two full runs: 527 s, 521 s), before ROADMAP item 131 put the 3D view back after each shot; not
-measured since. editor_panels_and_fit, facts and undo set that time: the first two never run at once, and undo runs
-alone at the end (editor_panels_and_fit took about 6 minutes in a scratch run alone, 2026-11-26). A Designer took
+side (2026-11-23, two full runs: 527 s, 521 s), and 1128 s, about 19 minutes, on 2026-12-07, after ROADMAP item 131
+put the 3D view back after each shot. editor_panels_and_fit (639 s) and facts (466 s) took nearly all of that time,
+one after the other (the clipboard, below). A Designer took
 about 1.9 GB after a run, about 11 GB after a heavy compute (2026-11-05); the peak of four at once wasn't measured
 (ROADMAP item 66).
 
-- **lifecycle starts first** (the longest category after editor_panels_and_fit, which starts next), and holds
+- **lifecycle starts first** (editor_panels_and_fit starts next), and holds
   launch_lock's lock over its two windows: while it does, no other worker's Designer starts or quits.
   editor_panels_and_fit holds it too while its window checks read; lifecycle's own launches and quits within its checks
   go on then (REVIEW.md TST-467).
@@ -37,10 +37,16 @@ about 1.9 GB after a run, about 11 GB after a heavy compute (2026-11-05); the pe
   Designer of the run may still run, the whole run's folder is kept, and its ports are named. A passing worker's
   folders are removed.
 - **When each worker ran:** the line before its output says when it started and ended, in seconds from the run's start.
+- **The GPU's load** (ROADMAP item 137): this parent reads it about once a second through the run and prints it after
+  the wall time, the run's and each category's (gpu_load.py). During both full suites on the laptop's screen, the GPU
+  read 100 % busy and the whole Mac lagged (2026-12-06). A run with `--workers 1 --no-unit` gives the GPU's load while
+  each category ran with no other part of the run beside it. It is a reading, not a check: it never fails a run.
 - **No folder shared** between workers (worker_env): with the system's temp folder shared, two of five runs lost a
   Designer (ROADMAP item 59).
 - **No unit test starts a real run:** `spawn` and the index's run refuse under pytest unless the test faked them (a
   unit test twice reached the real entry point and started Designers, the unit suite inside that run the test again).
+  `ioreg`, which the GPU's reading runs, goes through neither: the pool's unit tests replace the reader
+  (`gpu_reading`).
 
 The workers count as started by the test, decided here once: a worker asking for itself could take another's Designer,
 just started and not yet recorded, for the user's. With a Designer running that no agent started (the user's) the run
@@ -63,7 +69,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import IO, Protocol, TypedDict, Unpack, cast
 
 import designer_preferences
-from test_all_tools import common
+from test_all_tools import common, gpu_load
 from test_all_tools.categories import CATEGORIES, CLIPBOARD, SOLO, category_name
 from test_all_tools.common import (
     QUIT_FORCED_IN_SHUTDOWN,
@@ -91,6 +97,7 @@ UNIT = 'unit tests'
 CRASH_WAIT_S = 10  # s at most for a crash dump after the last quit: a limit (wait_for_dumps)
 POLL_S = 0.1
 sleep = time.sleep
+gpu_reading = gpu_load.read_ioreg  # the GPU's load now: the unit tests replace it, so that none starts ioreg
 
 
 class Process(Protocol):
@@ -175,8 +182,8 @@ class _Start(TypedDict, total=False):
 
 
 def spawn(command: list[str], **kwargs: Unpack[_Start]) -> 'subprocess.Popen[bytes]':
-    """The pool's one way to start a process (a worker, the unit suite). Refused under pytest unless the test replaced
-    Popen: a unit test reaching it would start Designers, and the unit suite inside that run the same test again."""
+    """The pool's way to start a worker or the unit suite. Refused under pytest unless the test replaced Popen: a unit
+    test reaching it would start Designers, and the unit suite inside that run the same test again."""
     if os.environ.get('PYTEST_CURRENT_TEST') and getattr(subprocess.Popen, '__module__', '') == 'subprocess':
         raise RuntimeError('a unit test reached a real start of the self-test (%s): fake it' % command[-1])
     return subprocess.Popen(command, **kwargs)
@@ -512,18 +519,19 @@ def run_pool(slots: int, unit: bool = True, only: Sequence[str] | None = None) -
 
     started = time.monotonic()
     unit_proc = start_unit(unit_folder) if unit else None
-    codes = schedule(
-        order,
-        slots,
-        start=start,
-        answering=lambda name: answering(port_of[name]),
-        gate=gate,
-        exclusive=CLIPBOARD,
-        solo=SOLO,
-        on_end=lambda name: ended.update({name: time.monotonic()}),
-    )
-    unit_code = unit_proc.wait() if unit_proc else None
-    wall = time.monotonic() - started
+    with gpu_load.Sampler(gpu_reading) as gpu:
+        codes = schedule(
+            order,
+            slots,
+            start=start,
+            answering=lambda name: answering(port_of[name]),
+            gate=gate,
+            exclusive=CLIPBOARD,
+            solo=SOLO,
+            on_end=lambda name: ended.update({name: time.monotonic()}),
+        )
+        unit_code = unit_proc.wait() if unit_proc else None
+        wall = time.monotonic() - started
     parts: dict[str, WorkerResults | None] = {}
     for name in order:
         # when it ran, so who ran beside whom is read from these lines
@@ -560,6 +568,7 @@ def run_pool(slots: int, unit: bool = True, only: Sequence[str] | None = None) -
     summary, ok = summarize(tools, common.results, common.skipped, common.times)
     print(summary)
     print('wall time %.0f s, %d categories, %s' % (wall, len(order), what))
+    print(gpu_load.summary(gpu.readings, gpu.failures, began, ended))
     # a failed worker's evidence: the shots in its scratch folder, which it leaves (__main__.one_run), and its
     # Designer's log in its Designer's folder
     failed = [name for name in order if codes[name] != 0]

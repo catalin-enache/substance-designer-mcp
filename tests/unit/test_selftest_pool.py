@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
@@ -478,6 +479,14 @@ def test_a_worker_closes_its_designer_when_no_lock_holds_and_leaves_the_crash_du
 # --- the pool's run
 
 
+def _all_checks_passed(workers: ModuleType) -> str:
+    """The summary's count when every check of a full pool run passed: each worker's check, each category's quit (not
+    lifecycle's: it ends its own), the unit suite's, the run's count of quits forced during their shutdown, and (macOS)
+    Designer's preferences as before the run."""
+    checks = 2 * len(workers.names()) + (2 if sys.platform == 'darwin' else 1)
+    return 'checks passed: %d/%d;' % (checks, checks)
+
+
 def test_the_pool_runs_every_category_once_and_prints_one_summary(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -490,10 +499,7 @@ def test_the_pool_runs_every_category_once_and_prints_one_summary(
     assert all('check of %s' % name in out for name in names)
     # the run's start checks (get_guide, the Home screen) once, in the first category started, not lifecycle
     assert [n for n in workers.started if n.startswith('--first')] == ['--first ' + names[1]]
-    # each worker's check, each category's quit (not lifecycle's: it ends its own), the unit suite's, the run's
-    # count of quits forced during their shutdown, and (macOS) Designer's preferences as before the run
-    checks = 2 * len(names) + (2 if sys.platform == 'darwin' else 1)
-    assert 'checks passed: %d/%d' % (checks, checks) in out
+    assert _all_checks_passed(workers) in out
     assert 'quit_designer' in out and not (tmp_path / 'root').exists()
 
 
@@ -514,6 +520,131 @@ def test_the_pool_says_when_each_worker_ran_from_the_runs_start(
     for i, name in enumerate(workers.names()):
         line = '===== worker %s (exit code 0, 10 s, from %d s to %d s of the run) =====' % (name, 10 * i, 10 * i + 10)
         assert line in out, name
+
+
+# --- the GPU's load (gpu_load.py, ROADMAP item 137)
+
+
+class _UnitRun(Done):
+    """The unit suite's process, which records when the pool's wait for it returns."""
+
+    def __init__(self, events: list[str]) -> None:
+        super().__init__(0)
+        self.events = events
+
+    def wait(self) -> int:
+        self.events.append('unit ended')
+        return super().wait()
+
+
+def _given_readings(
+    workers: ModuleType, monkeypatch: pytest.MonkeyPatch, readings: list[tuple[float, int]]
+) -> list[str]:
+    """The pool's sampler replaced by one holding `readings`; what happened to the samplers made, in order."""
+    events: list[str] = []
+
+    class Sampler:
+        def __init__(self, read: Callable[[], int]) -> None:
+            assert read is workers.gpu_reading, 'the reader the tests replace'
+            self.readings = readings
+            self.failures: dict[str, int] = {}
+
+        def __enter__(self) -> 'Sampler':
+            events.append('enter')
+            return self
+
+        def __exit__(self, *raised: object) -> None:
+            events.append('exit')
+
+    monkeypatch.setitem(vars(workers.gpu_load), 'Sampler', Sampler)
+    return events
+
+
+def test_the_pool_prints_each_categorys_gpu_load_after_the_wall_time_and_counts_no_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(time, 'monotonic', lambda: now[0])
+
+    def write(name: str, folder: str, port: int) -> 'WorkerResults':
+        now[0] += 10  # each worker takes 10 s, one after the other
+        return part(name)
+
+    def unit(folder: str) -> Done:  # run_pool calls it, once `events` below is made
+        unit_log(folder, 0)  # the log the pool prints
+        return _UnitRun(events)
+
+    workers = pool(monkeypatch, tmp_path, write, unit=unit)
+    names = workers.names()
+    # one reading in the middle of each worker's 10 s, on the clock run_pool records their starts and ends on: the
+    # i-th worker's at i %, so the last started is the busiest
+    events = _given_readings(workers, monkeypatch, [(1005.0 + 10 * i, i) for i in range(len(names))])
+    assert workers.run_pool(4) == 0
+    # REVIEW.md TST-1246: the reading goes on until the unit suite has ended too
+    assert events == ['enter', 'unit ended', 'exit']
+    lines = capsys.readouterr().out.splitlines()
+    wall = next(i for i, line in enumerate(lines) if line.startswith('wall time '))
+    assert lines[wall + 1].startswith('GPU load, ') and lines[wall + 1].endswith(
+        'peak %d %%, average %.1f %%, %d readings' % (len(names) - 1, (len(names) - 1) / 2, len(names))
+    )
+    assert lines[wall + 2].startswith('GPU load per category ')
+    shown = lines[wall + 3 : wall + 3 + len(names)]
+    assert [line.split()[-1] for line in shown] == names[::-1], 'highest average first'
+    assert all('%d %% peak, 1 reading ' % (len(names) - 1 - i) in line for i, line in enumerate(shown))
+    assert any(line.startswith(_all_checks_passed(workers)) for line in lines), 'the reading is no check'
+
+
+@pytest.mark.parametrize(
+    'reads, printed',
+    [
+        ('a load', r'GPU load, .*: peak 37 %, average 37\.0 %, \d+ readings?'),
+        ('no load', r'GPU load: (\d+) of \1 tries gave no reading: ioreg ran but printed no "Device Utilization %"'),
+        # REVIEW.md TST-1245: another error ended the sampling, and the pool printed a blank line
+        (
+            'another error',
+            r'GPU load: (\d+) of \1 tries gave no reading: the reader raised ValueError: a bug in the reader',
+        ),
+    ],
+    ids=['a load', 'no load', 'another error'],
+)
+def test_the_pool_reads_the_gpu_through_its_reader_until_the_run_ends_and_no_load_fails_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, reads: str, printed: str
+) -> None:
+    workers = pool(monkeypatch, tmp_path, lambda name, folder, port: part(name))
+    errors = {  # the errors of the module workers imported afresh
+        'no load': workers.gpu_load.Unread('ioreg ran but printed no "Device Utilization %"'),
+        'another error': ValueError('a bug in the reader'),
+    }
+    tries: list[int] = []
+
+    def reader() -> int:
+        tries.append(1)
+        if reads in errors:
+            raise errors[reads]
+        return 37
+
+    monkeypatch.setitem(vars(workers), 'gpu_reading', reader)
+    assert workers.run_pool(4) == 0
+    out = capsys.readouterr().out
+    assert tries, 'the reader the tests replace'
+    assert not [t for t in threading.enumerate() if t.name == workers.gpu_load.THREAD], 'its thread ended with the run'
+    assert re.search(r'(?m)^%s$' % printed, out), out
+    assert _all_checks_passed(workers) in out, 'the reading is no check'
+
+
+def test_the_pool_stops_reading_the_gpu_when_a_workers_start_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def write(name: str, folder: str, port: int) -> 'WorkerResults':
+        if name == 'render':
+            raise RuntimeError('a start failed')
+        return part(name)
+
+    workers = pool(monkeypatch, tmp_path, write)
+    events = _given_readings(workers, monkeypatch, [])
+    with pytest.raises(RuntimeError, match='a start failed'):
+        workers.run_pool(4)
+    assert events == ['enter', 'exit']
 
 
 def test_one_wait_for_crash_dumps_at_the_end_and_each_dump_fails_its_category_only(
@@ -925,13 +1056,14 @@ def test_lifecycle_holds_the_lock_from_its_launch_to_the_hand_over_and_with_its_
 
 def test_under_pytest_a_real_process_start_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # twice, while this was written, a test reaching the real run_pool started Designers, and the unit suite inside
-    # that run this test again: the workers' one way to start a process refuses the real Popen under pytest
+    # that run this test again: spawn, the way the pool starts its workers and the unit suite, refuses the real Popen
+    # under pytest
     workers = fresh('workers')
     monkeypatch.setattr(workers.subprocess, 'Popen', REAL_POPEN)
     with pytest.raises(RuntimeError, match='unit test'):
         workers.spawn([sys.executable, '-c', 'pass'])  # harmless, were it started
     source = Path(SELFTEST_DIR, 'workers.py').read_text(encoding='utf-8')
-    assert source.count('subprocess.Popen(') == 1, 'every process the pool starts goes through spawn()'
+    assert source.count('subprocess.Popen(') == 1, 'every worker and the unit suite start through spawn()'
 
 
 def test_under_pytest_the_index_never_opens_a_real_session() -> None:

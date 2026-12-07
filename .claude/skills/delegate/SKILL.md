@@ -105,7 +105,11 @@ The lead's question moved the runner's foreground command to the background with
 whole tree. So what must outlast the branch is in DECISIONS.md or ROADMAP.md before the final check: the lead proposes
 it when the reviews look converged and adds what the user approves (**The loop is the lead's**, above). After the
 final check, the lead lists or counts each test that failed at random in ROADMAP.md, with the docs tests run (the
-`live-check` skill, When the final check fails), and deletes PLAN.md in the branch's last commit.
+`live-check` skill, When the final check fails), and deletes PLAN.md in the branch's last commit. After the squash
+commit, the lead deletes the branch's local copy with `git branch -D <branch>`, once `git diff <branch> main` prints
+nothing. If the diff prints anything, the lead keeps the branch and tells the user. Git doesn't count a squashed branch
+as merged, so `git branch -d` refuses to delete it. The lead deletes the branch's copy on GitHub only on the user's
+word, like a push (AGENTS.md).
 
 ## The brief
 

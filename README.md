@@ -241,8 +241,7 @@ bullets below are the this-folder-only answer; the third is the every-folder one
 
 Check every tool end to end against the real Designer. On macOS it runs each category of checks (below) in a Designer
 started for it and closed after it, several at once (how many: `--help`), with the unit tests (`pytest`) beside them,
-their result one line of its summary: about 8.7 minutes for both, four Designers side by side (2026-11-23, before
-ROADMAP item 131 put the 3D view back after each shot; not measured since). With
+their result one line of its summary: about 19 minutes for both, four Designers side by side (2026-12-07). With
 a Designer of yours open it starts nothing and asks you to close it first: they would share its settings. On Windows
 it is one run in one Designer, without the unit tests: it starts Designer if none runs and leaves it open at the end,
 as it leaves yours. Off macOS, its 3D set-up checks write your own default 3D view state file, as a 3D screenshot that
@@ -266,6 +265,10 @@ The rows that run the unit tests also need their packages, which `install.py` do
 
 Each Designer takes about 2 GB after a run, and took up to about 11 GB after a heavy compute; four side by side ran
 on a 64 GB Mac: with less memory, run fewer at once (`--workers 2`).
+
+After the summary, a run on macOS prints the GPU's load (`ioreg`'s "Device Utilization %"): the whole run's, then each
+category's. It is the whole GPU's load, whatever else the Mac draws included. With `--workers 1 --no-unit`, each
+category's figure is the GPU's load while it ran with no other part of the run beside it.
 
 `--only` takes one name or more, from the table below; an unknown name is refused with the list. It runs those
 categories the same way, each in a Designer of its own, to check one area quickly; it judges only the tools they use,
@@ -294,7 +297,7 @@ or, in a full run, a tool no check exercised; 2: nothing was run (a Designer of 
 | `discovery` | Finding nodes: `search_nodes` and `describe_node` |
 | `editor_open_and_zoom` | The editor: `open_graph`'s targets and zoom, `screenshot_designer('graph')` with crops, `describe_graph(selected=True)`, the selection getters it reads, the Parameters panel as `setSelected` selects and a package is unloaded, `parentItem()` on the graph view's items, and the nodes a frame's drag moves |
 | `bitmaps` | Bitmaps: `apply_edits`' bitmap op, `compare_to_reference` and `analyze_reference`; the greys Designer's nodes make of a colour image, and a photo's palette on a Gradient Map |
-| `editor_panels_and_fit` | The editor: every panel's screenshot, the clipboard, `open_graph` fitting the whole graph, the 3D view set up (the longest, about 6 minutes, 2026-11-26) |
+| `editor_panels_and_fit` | The editor: every panel's screenshot, the clipboard, `open_graph` fitting the whole graph, the 3D view set up (the longest, about 11 minutes in a full run, 2026-12-07) |
 | `graph_edit_create` | `create_graph` and `apply_edits`' add op |
 | `layout` | Snapshots, diffs and readable graphs: `snapshot_graph`, `list_snapshots`, `diff_graph`, `arrange_graph`; `describe_graph` of a frame's nodes, of what feeds a node, and its summary of a graph |
 | `save` | Saving: `save_package`, snapshots of a saved package, a diff against a `.sbs`, copied bitmaps |

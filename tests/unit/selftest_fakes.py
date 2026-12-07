@@ -182,6 +182,7 @@ def pool(
     waits: list[float] = []
     monkeypatch.setitem(vars(workers), 'sleep', waits.append)
     vars(workers)['waits'] = waits
+    monkeypatch.setitem(vars(workers), 'gpu_reading', lambda: 0)  # the GPU's load: no test starts ioreg
     looked: list[tuple[list[int], float, set[str]]] = []  # each wait for crash dumps: its ports, until when, before
 
     def wait_for_dumps(ports: Collection[int], before: set[str], until: float) -> None:

@@ -13,8 +13,8 @@ what to do with your brief.
 Your Bash is for reading. Nothing enforces it: these instructions are the rule (DECISIONS.md, No agent has a write
 guard). Run only:
 
-- `git log`, `git show`, `git diff`, `git blame`, `git grep`, `git ls-files` and `git status`, also after
-  `git -C <dir>`;
+- `git log`, `git show`, `git diff`, `git blame`, `git grep`, `git ls-files`, `git merge-base` and `git status`, also
+  after `git -C <dir>`;
 - `python3 scripts/review_lookup.py <ID>`;
 - `grep` and `find` to search: on macOS, Linux and WSL, Claude Code gives an agent with Bash no Grep or Glob tool;
 - readers such as `ls`, `head`, `tail` and `wc`.
