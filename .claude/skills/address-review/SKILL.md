@@ -16,7 +16,7 @@ writes it from the reviewers' and the developer's reports, as in a PR review.
   goes against an entry, don't make the change: tell the user which decision it contradicts, with the evidence if its
   **Reopen if** now holds, and ask.
 - An ID cited somewhere but missing from `REVIEW.md` was usually removed by a cleanup;
-  `python3 scripts/review_lookup.py <ID>` gets the entry from git.
+  `mcp_server/venv/bin/python scripts/review_lookup.py <ID>` gets the entry from git.
 - Take the entries named (by the user, or by the lead's brief), or the open ones in the review log's suggested order,
   most severe first. Group related entries (same file, same cause). The findings worked on together share their test runs
   (**All the findings' tests first, run together**, below): each finding gets its own test and its own fix, but not runs of its own.

@@ -39,7 +39,7 @@ committing it undoes its change.
 
 **Findings no longer here.** Only the user starts a cleanup of this file (the `cleanup-review` skill). An ID
 cited elsewhere but missing here was usually removed by one, which isn't a dangling reference.
-`python3 scripts/review_lookup.py HLP-56` prints the whole entry, from this file or its git history, from any folder
+`mcp_server/venv/bin/python scripts/review_lookup.py HLP-56` prints the whole entry, from this file or its git history, from any folder
 of the repo. If it can't, it says why: the ID never existed, a squash lost it, or the clone is shallow.
 
 ## Status

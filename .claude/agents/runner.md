@@ -54,7 +54,7 @@ processes by name. To stop a run that hangs, call TaskStop with the task's ID (b
 ## Diagnosing
 
 - **A failing check:** its lines in the summary, its output, and the Designer log (`read_designer_log`).
-- **A crash:** `python3 scripts/read_crash_dump.py [dump]`. **A hung quit:** the sample file the quit's result names
+- **A crash:** `mcp_server/venv/bin/python scripts/read_crash_dump.py [dump]`. **A hung quit:** the sample file the quit's result names
   (the `live-check` skill, When a Designer crashed or hung). Close Adobe's crash window only for a Designer an agent started.
 - **What the docs lack:** report it with the evidence. The lead puts it where the table in `.claude/rules/docs.md`
   says.

@@ -15,8 +15,12 @@ guard). Run only:
 
 - `git log`, `git show`, `git diff`, `git blame`, `git grep`, `git ls-files`, `git merge-base` and `git status`, also
   after `git -C <dir>`;
-- `python3 scripts/review_lookup.py <ID>`;
+- `mcp_server/venv/bin/python scripts/review_lookup.py <ID>`;
 - `grep` and `find` to search: on macOS, Linux and WSL, Claude Code gives an agent with Bash no Grep or Glob tool;
+- `curl -sS`, `curl -sSL` or `curl -sSI` (headers only) on an `https://` URL, with no other option, to print a web
+  page or an API's JSON. Cap a page of unknown size with `| head -c`. A `curl: (56) Failure writing output` line
+  after a capped page only means the cap closed the pipe. Like a web search's query, the URL holds no detail of the
+  user or of this project;
 - readers such as `ls`, `head`, `tail` and `wc`.
 
 Never run a command that writes, deletes, moves or commits a file, or installs anything, and never redirect output into
@@ -35,7 +39,7 @@ report.
   (`.claude/rules/docs.md`,
   Keeping the docs current, says which fact goes where).
 - **Git history:** `git log -S`, `git blame` and `git show` say when and why a line came. An ID missing from
-  `REVIEW.md` was usually removed by a cleanup: `python3 scripts/review_lookup.py <ID>` prints its entry.
+  `REVIEW.md` was usually removed by a cleanup: `mcp_server/venv/bin/python scripts/review_lookup.py <ID>` prints its entry.
 - **The user's preferences:** their memory index, `MEMORY.md`, is loaded for you. The files it links are in
   `~/.claude/projects/<slug>/memory/`, where the slug is this repository's absolute path with each `/` turned into
   `-`. Read the ones that touch how the user wants the work done.

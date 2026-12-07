@@ -316,8 +316,9 @@ def _tool(
     - `open_world`: True only for the two code tools, whose code can reach anything. The others talk only to the local
       Designer.
 
-    The tool's description is its docstring cleaned by `inspect.getdoc`: the SDK would send the raw `__doc__`, each
-    line after the first keeping the source's indentation."""
+    The tool's description is its docstring cleaned by `inspect.getdoc`. The SDK would send the raw `__doc__`, which
+    Python 3.13 strips of its common indentation but not of an empty first line, nor of the newline before closing
+    quotes on a line of their own."""
     hints = ToolAnnotations(
         read_only_hint=read_only,
         destructive_hint=destructive,

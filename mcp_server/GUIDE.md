@@ -75,8 +75,9 @@ Parameters are described in each tool's schema; this is when to reach for which.
 `sweep_param` → `node_stats` / `check_tiling` → render or export → `preview_maps` → fix → repeat. Look at the result,
 on a mesh too (`screenshot_designer('3d', graph=...)`), before telling the user it works.
 
-Fallback without MCP: `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`, run with a Python
-3.12+ such as the venv's (no undo grouping, no `ARGS`).
+Fallback without MCP: `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`, run with the
+venv's Python 3.13, `mcp_server/venv/bin/python` (Windows: `mcp_server\venv\Scripts\python.exe`). It has no undo
+grouping and no `ARGS`.
 
 ## Splitting Designer work across agents
 

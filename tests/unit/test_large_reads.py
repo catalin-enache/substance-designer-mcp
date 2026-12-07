@@ -57,6 +57,8 @@ class _Hook(Protocol):
 
     def web_refusal(self, call: object) -> str | None: ...
 
+    def fetch_refusal(self, call: object) -> str | None: ...
+
     def _returned(self, path: str, pycharm: bool, offset: object, limit: object) -> object: ...
 
     def research_note(self, call: object) -> str | None: ...
@@ -131,6 +133,11 @@ def _payload(event: str, tool: str, cwd: Path | str, tool_input: HookInput) -> H
 def _read(path: Path | str, cwd: Path, more: HookInput | None = None, tool: str = 'Read') -> HookCall:
     """A PreToolUse payload as the lead's Read sends it; `more` adds to `tool_input`."""
     return _payload('PreToolUse', tool, cwd, {'file_path': str(path), **(more or {})})
+
+
+def _before_bash(command: str) -> HookCall:
+    """A PreToolUse payload as the lead's Bash sends it before running `command`."""
+    return _payload('PreToolUse', 'Bash', ROOT, {'command': command, 'description': 'd'})
 
 
 def _bash(stdout: str, stderr: str = '', command: str = SHELL, saved: HookResponse | None = None) -> HookCall:
@@ -385,6 +392,89 @@ def test_the_leads_web_fetch_and_search_go_to_the_analyst(tmp_path: Path, tool: 
     assert '100,000 characters' in refusal and '100,000 characters' in flat(_hook().__doc__ or '')
     assert _hook().web_refusal({**call, 'agent_id': 'a1', 'agent_type': 'analyst'}) is None
     assert _hook().web_refusal(_read(_big(tmp_path / 'big.py'), tmp_path)) is None  # a read is read_refusal's
+
+
+# The lead's Bash commands that run `curl` or `wget`, each refused (the user, 2026-12-07): the command word at the start,
+# after an operator or a newline, in a subshell or `$(`, after `env` or `command`
+FETCHES = [
+    'curl -sS https://example.com',
+    'wget -qO- https://example.com',
+    'cd /tmp && curl -sSL https://example.com',
+    'false || wget https://example.com',
+    'ls; curl https://example.com',
+    'echo x | curl -d @- https://example.com',
+    'ls & wget https://example.com',
+    'x=$(curl -sS https://example.com)',
+    '(curl https://example.com)',
+    'diff <(curl -sS https://example.com) a.txt',
+    'env curl https://example.com',
+    'env -i HOME=/tmp wget https://example.com',
+    'command curl https://example.com',
+    'HTTPS_PROXY=http://proxy curl https://example.com',
+    '/usr/bin/curl https://example.com',
+    # one per word of BEFORE_COMMAND (REVIEW.md AGT-152): each fails with its word taken out of the constant
+    '! curl https://example.com',
+    '{ curl https://example.com; }',
+    'if curl -s https://example.com; then ls; fi',
+    'if false; then curl https://example.com; fi',
+    'if false; then ls; else curl https://example.com; fi',
+    'if false; then ls; elif curl -s https://example.com; then ls; fi',
+    'while curl -s https://example.com; do ls; done',
+    'until curl -s https://example.com; do ls; done',
+    'for u in a b; do curl "$u"; done',
+    'time curl https://example.com',
+    'cd /tmp\ncurl https://example.com',
+    'ls # a comment ends at the newline\ncurl https://example.com',
+    'cd /tmp && \\\n  curl https://example.com',  # a backslash ending a line joins it to the next
+    "curl 'https://example.com",  # a quote never closed: the words before it are read
+]
+# Commands naming `curl` or `wget` other than as a command word, each passing
+NOT_FETCHES = [
+    'git commit -m "the hook refuses curl; and wget"',
+    "git commit -m 'x && curl https://example.com'",
+    'grep -n curl README.md',
+    "git log -S'curl' --oneline",
+    'cat x | grep wget',
+    'ls > curl',
+    'command -v curl',  # names curl and runs nothing
+    'echo curly; mycurl x',
+    'ls # curl https://example.com',
+    # a heredoc's text isn't read: on a line of its own, nor inside the quotes of the commit message Claude Code
+    # writes, whose nested quotes the hook can't pair
+    "cat > notes.md <<'EOF'\ncurl -sS https://example.com\nEOF",
+    'git commit -m "$(cat <<\'EOF\'\nQuote "a" b" | curl https://example.com\nEOF\n)"',
+]
+# The forms the hook doesn't read, as its docstring lists them: their `curl` passes
+NOT_READ = [
+    'echo "$(curl -sS https://example.com)"',
+    'echo `curl -sS https://example.com`',
+    'bash -c "curl -sS https://example.com"',
+    'sudo curl https://example.com',
+    'xargs curl < urls.txt',
+    'env -u HTTPS_PROXY curl https://example.com',  # an option's value is read as the command (REVIEW.md AGT-151)
+    "cat <<'EOF'\nx\nEOF\ncurl https://example.com",
+    "echo 'x && curl https://example.com",
+]
+
+
+@pytest.mark.parametrize('command', FETCHES)
+def test_the_leads_bash_curl_and_wget_go_to_the_analyst(command: str) -> None:
+    # the user, 2026-12-07: the lead never fetches the web (AGENTS.md, Delegating to subagents), by Bash either. A
+    # subagent's call passes
+    call = _before_bash(command)
+    _says(_hook().fetch_refusal(call), 'Blocked', '`curl` or `wget`', '`analyst`')
+    assert _hook().fetch_refusal({**call, 'agent_id': 'a1', 'agent_type': 'developer'}) is None
+    assert _hook().web_refusal(call) is None  # a Bash call is fetch_refusal's
+
+
+@pytest.mark.parametrize('command', NOT_FETCHES + NOT_READ)
+def test_curl_and_wget_as_an_argument_or_in_a_string_pass(command: str) -> None:
+    assert _hook().fetch_refusal(_before_bash(command)) is None
+
+
+@pytest.mark.parametrize(('tool', 'tool_input'), WEB_CALLS)
+def test_a_web_call_is_left_to_web_refusal(tmp_path: Path, tool: str, tool_input: HookInput) -> None:
+    assert _hook().fetch_refusal(_payload('PreToolUse', tool, tmp_path, tool_input)) is None
 
 
 def test_a_subagents_read_passes(tmp_path: Path) -> None:
@@ -822,9 +912,7 @@ READING_CALLS: list[tuple[str, HookInput]] = [
     ('Bash', {'command': 'git -C ../other log --oneline -5 2>/dev/null; git status --short'}),
     (
         'Bash',
-        {
-            'command': 'python3 scripts/review_lookup.py AGT-23 && mcp_server/venv/bin/python scripts/review_lookup.py TST-1'
-        },
+        {'command': 'mcp_server/venv/bin/python scripts/review_lookup.py AGT-23 && grep -c x conftest.py'},
     ),
     ('Bash', {'command': "sed -n '1,20p' AGENTS.md && wc -l AGENTS.md || ls tests 2>&1"}),
     ('Bash', {'command': 'ls tests # ; rm -r tests'}),  # the comment holds the second command
@@ -841,7 +929,9 @@ READING_CALLS: list[tuple[str, HookInput]] = [
 # Calls that don't count: a Bash call with a command that doesn't read, and any other tool
 OTHER_CALLS: list[tuple[str, HookInput]] = [
     ('Bash', {'command': 'mcp_server/venv/bin/python -m pytest tests/unit/test_agents.py'}),
-    ('Bash', {'command': 'python3 scripts/other.py'}),
+    ('Bash', {'command': 'mcp_server/venv/bin/python scripts/other.py'}),
+    # the docs run the lookup on the venv's Python (ROADMAP item 138), so the hook counts only that form
+    ('Bash', {'command': 'python3 scripts/review_lookup.py AGT-23'}),
     ('Bash', {'command': 'git commit -m x'}),
     ('Bash', {'command': 'ls | xargs rm'}),
     ('Bash', {'command': 'grep -n x conftest.py > out.txt'}),
@@ -1023,18 +1113,18 @@ def test_the_hook_exits_2_to_refuse_a_read_and_prints_the_note_as_json(tmp_path:
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='runs the command with sh, as Claude Code runs it on macOS')
 def test_the_hook_exits_2_to_refuse_the_leads_web_call(tmp_path: Path) -> None:
-    for tool, tool_input in WEB_CALLS:
-        refused = run_hook(COMMAND, ROOT, _payload('PreToolUse', tool, tmp_path, tool_input))
+    calls = [_payload('PreToolUse', tool, tmp_path, tool_input) for tool, tool_input in WEB_CALLS]
+    for call in (*calls, _before_bash(FETCHES[0])):
+        refused = run_hook(COMMAND, ROOT, call)
         assert refused.returncode == 2 and '`analyst`' in refused.stderr and refused.stdout == '', refused
-        call: HookCall = {**_payload('PreToolUse', tool, tmp_path, tool_input), 'agent_id': 'a1'}
-        passed = run_hook(COMMAND, ROOT, call)
+        passed = run_hook(COMMAND, ROOT, {**call, 'agent_id': 'a1'})
         assert (passed.returncode, passed.stdout, passed.stderr) == (0, '', '')
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='runs the command with sh, as Claude Code runs it on macOS')
-def test_a_command_isnt_refused_before_it_runs(tmp_path: Path) -> None:
-    # the user, 2026-12-05: the note after a command covers every big output, so no command is refused before it runs.
-    # The settings register no hook there (below), and the hook lets such a call through anyway
+def test_a_command_isnt_refused_for_its_output_before_it_runs(tmp_path: Path) -> None:
+    # the user, 2026-12-05: the note after a command covers every big output, so no command is refused for its output
+    # before it runs. Only a command fetching the web is (the user, 2026-12-07)
     _big(tmp_path / 'big.py')
     call = _payload('PreToolUse', 'Bash', tmp_path, {'command': 'cat big.py', 'description': 'd'})
     passed = run_hook(COMMAND, ROOT, call)
@@ -1080,7 +1170,7 @@ def test_the_settings_register_the_hook_for_reads_web_calls_and_outputs() -> Non
     after = '|'.join(reading)
     assert registered == {
         'PreToolUse': [
-            {'matcher': 'WebFetch|WebSearch', 'hooks': hooks},
+            {'matcher': 'WebFetch|WebSearch|Bash', 'hooks': hooks},
             {'matcher': 'Read|mcp__pycharm__read_file', 'hooks': hooks},
         ],
         'PostToolUse': [{'matcher': after, 'hooks': hooks}],

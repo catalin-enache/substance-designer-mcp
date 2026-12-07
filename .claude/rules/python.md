@@ -40,14 +40,14 @@ Designer's own `sd` package and PySide6 stubs (found in the Designer install) an
 Python 3.13, which evaluates annotations when a `def` runs: every name in an annotation there must exist at runtime
 (import real types, `from sd.api.sdnode import SDNode`, never only under `if TYPE_CHECKING:`), and no `from __future__
 import annotations` (the helpers are joined into one script, where it can't come first). Every other Python file
-needs Python 3.12 (`MIN_PYTHON` in `project_constants.py`), and mypy and ruff check the code as 3.12 (DECISIONS.md,
-Project rules). The scripts a user starts (`install.py`, `uninstall.py`, `client/sd_run.py`,
-`scripts/review_lookup.py`, `scripts/read_crash_dump.py`; `ENTRY_SCRIPTS` in `tests/unit/conftest.py`) run only on
-3.12 or later too, but are started with whatever `python3` is installed, a stock Mac's being 3.9. Each starts with
-`import sys` and a check of `sys.version_info` that refuses an older Python with a message, before any other import.
-`mcp_server/server.py` does too, for a venv an older Python made (`SERVER_SCRIPT`). Python reads a whole file before it
+runs on Python 3.13 too, and only on it (`PYTHON_VERSION` in `project_constants.py`), and mypy and ruff check the code
+as 3.13 (DECISIONS.md, Project rules). The scripts a user starts (`install.py`, `uninstall.py`, `client/sd_run.py`,
+`scripts/review_lookup.py`, `scripts/read_crash_dump.py`; `ENTRY_SCRIPTS` in `tests/unit/conftest.py`) may still be
+started with another Python, such as a stock Mac's `python3`, 3.9. Each starts with `import sys` and a check of
+`sys.version_info` that refuses any Python but 3.13 with a message naming the command to run, before any other import.
+`mcp_server/server.py` does too, for a venv another Python made (`SERVER_SCRIPT`). Python reads a whole file before it
 runs the first line, so such a file stays readable by 3.9: it leaves out the syntax added after 3.9 (`type`
-statements, `def f[T]`, `match`), and may call anything 3.12 has. ruff checks most of that syntax (`ruff.toml`);
+statements, `def f[T]`, `match`), and may call anything 3.13 has. ruff checks most of that syntax (`ruff.toml`);
 `tests/unit/test_old_python.py` checks the refusal and, where a Python 3.9 is installed, the rest on it.
 
 **The most specific type that fits; `Any` is the last resort.** mypy checks nothing through an `Any`, so before

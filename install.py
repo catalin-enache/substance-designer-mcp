@@ -1,27 +1,30 @@
 """
 Installer for the Substance Designer bridge plugin + MCP server (macOS and Windows).
 
-    python install.py                 # copy plugin, create venv, add the Claude Code skill
-    python install.py --plugins-dir PATH   # custom Designer user-plugin folder
-    python install.py --no-skill      # don't add the skill to ~/.claude/skills
-    python install.py --scope folder  # register the server in this folder only, without asking
+    uv run --python 3.13 install.py                 # copy plugin, create venv, add the Claude Code skill
+    uv run --python 3.13 install.py --plugins-dir PATH   # custom Designer user-plugin folder
+    uv run --python 3.13 install.py --no-skill      # don't add the skill to ~/.claude/skills
+    uv run --python 3.13 install.py --scope folder  # register the server in this folder only, without asking
 
 On a terminal it first asks whether Claude Code gets the server in every folder or in this folder only.
 `--scope every-folder` or `--scope folder` answers without asking. Without a terminal and without --scope, the
 default answer is taken: every folder, unless this server is registered in this folder only.
 
-Run it with a Python 3.12+ interpreter. Re-running is safe: it updates in place, and leaves the plugin alone when its
-files are the same.
+Run it with uv, which provides Python 3.13 and builds the server's venv (README.md, Requirements). Re-running is safe:
+it updates in place, and leaves the plugin alone when its files are the same.
 uninstall.py undoes all of it.
 """
 
 import sys
 
-# This project's code runs only on Python 3.12 or later, and python3 may be older: a stock Mac's is 3.9. This check
-# comes before any other import, and this file stays readable by 3.9, so that an older Python refuses with a message
-# instead of a traceback (DECISIONS.md, Project rules)
-if sys.version_info < (3, 12):
-    sys.exit('Python 3.12+ is required (found %s)' % sys.version.split()[0])
+# This project's code runs only on Python 3.13, Designer's own version, and the Python that starts this file may be
+# another: a stock Mac's python3 is 3.9. This check comes before any other import, and this file stays readable by 3.9,
+# so that another Python refuses with a message instead of a traceback (DECISIONS.md, Project rules)
+if sys.version_info[:2] != (3, 13):
+    sys.exit(
+        'Python 3.13 is required (found %s). Run the installer with: uv run --python 3.13 install.py'
+        % sys.version.split()[0]
+    )
 
 import argparse
 import json
@@ -36,9 +39,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from project_constants import MIN_PYTHON, NOT_COPIED, PLUGIN, PLUGIN_DIR, Json  # noqa: E402  (the plugin's name lives there)
+from project_constants import NOT_COPIED, PLUGIN, PLUGIN_DIR, PYTHON_VERSION, Json  # noqa: E402  (the plugin's name lives there)
 
 SERVER_NAME = 'substance-designer'
+PYTHON = '%d.%d' % PYTHON_VERSION  # as uv's --python takes it
+UV_MIN = (0, 8)  # the first uv with `uv venv --clear`: 0.8.0 (uv's changelog, 2025-07-17)
 # Before the rename the plugin was "sd_bridge" with its token in ~/.sd_bridge_token. Both copies
 # loaded together fight over the port, so an old copy of *this* plugin is removed.
 OLD_PLUGIN, OLD_PLUGIN_NAME = 'sd_bridge', 'SD Bridge (local script runner)'
@@ -118,14 +123,14 @@ Otherwise:
    Designer tool). If Designer isn't running, ask the user to open it.
 
 To disable it here again: `claude mcp remove %(name)s -s local`. To remove everything (plugin,
-token, this skill, every folder's registration): `%(uninstall)s`.
+token, this skill, every folder's registration), run on the user's word: `%(uninstall)s`.
 """ % {
         'name': SERVER_NAME,
         'marker': SKILL_MARKER,
         'repo': HERE,
         'cmd': shell_command(register_args(py, server)),
-        'every_folder': shell_command([system_python(), os.path.join(HERE, 'install.py'), '--scope', 'every-folder']),
-        'uninstall': shell_command(uninstall_args()),
+        'every_folder': shell_command(uv_run('install.py', '--scope', 'every-folder')),
+        'uninstall': shell_command([*uninstall_args(), '--yes']),
     }
 
 
@@ -169,7 +174,8 @@ def venv_python(venv: str) -> str:
 
 
 def venv_version(py: str) -> str | None:
-    """What the venv's Python says its version is ('Python 3.12.10'); None when it is missing or doesn't start."""
+    """What the venv's Python says its version is ('Python 3.13.18'); None when it is missing or doesn't start. uv's
+    version is read the same way (uv_version)."""
     if not os.path.exists(py):
         return None
     try:
@@ -180,10 +186,9 @@ def venv_version(py: str) -> str | None:
 
 
 def usable(version: str | None) -> bool:
-    """True when a venv's Python, by what venv_version read, starts and is the minimum or later. An install made with an
-    older Python left a venv that still runs (ROADMAP item 105)."""
-    found = re.match(r'Python (\d+)\.(\d+)', version or '')
-    return found is not None and (int(found.group(1)), int(found.group(2))) >= MIN_PYTHON
+    """True when a venv's Python, by what venv_version read, starts and is 3.13 (PYTHON_VERSION). An install made with
+    another Python left a venv that still runs (ROADMAP items 105, 138)."""
+    return (version or '').startswith('Python %s.' % PYTHON)
 
 
 def venv_dir() -> str:
@@ -196,23 +201,47 @@ def server_py() -> str:
     return os.path.join(HERE, 'mcp_server', 'server.py')
 
 
-def system_python() -> str:
-    """The command running a Python 3.12+ of the system, for uninstall.py, which removes the venv (a bare python3 is 3.9
-    on a Mac with no other Python: REVIEW.md INS-42):
-    - this Python, which passed the version check;
-    - in a venv (this repo's, or another that may go), the Python it was made from, also a 3.12+, by the name every
-      install of it has: `make altinstall` links no python3 (REVIEW.md INS-44). Windows: its python.exe, as py -3 needs
-      the launcher."""
-    if sys.prefix == sys.base_prefix:
-        return sys.executable
-    if sys.platform == 'win32':
-        return os.path.join(sys.base_prefix, 'python.exe')
-    return os.path.join(sys.base_prefix, 'bin', 'python%d.%d' % sys.version_info[:2])
+def uv_run(script: str, *args: str) -> list[str]:
+    """The command running `script`, install.py or uninstall.py of this folder, with uv's Python 3.13, from any folder.
+    `--no-project` keeps uv from taking the folder it runs in for a project: in a folder with a pyproject.toml,
+    `uv run` made a .venv and a uv.lock there (uv 0.13.6, 2026-12-07)."""
+    return ['uv', 'run', '--no-project', '--python', PYTHON, os.path.join(HERE, script), *args]
 
 
 def uninstall_args() -> list[str]:
-    """The command running uninstall.py with a Python 3.12+ of the system."""
-    return [system_python(), os.path.join(HERE, 'uninstall.py')]
+    """The command running uninstall.py with uv's Python 3.13, not the venv's, which uninstall.py removes."""
+    return uv_run('uninstall.py')
+
+
+def uv_version(uv: str) -> str | None:
+    """What `uv --version` prints ('uv 0.13.6 (…)'); None when that uv is missing or doesn't start. The unit tests
+    replace it: none runs a real uv."""
+    return venv_version(uv)
+
+
+def find_uv() -> str:
+    """The uv that builds the server's venv: the one running this installer (`uv run` sets UV to its path), else the
+    one on PATH. Exits, having installed nothing, when there is neither, when that uv doesn't start (a UV left by a uv
+    since removed), or when it is older than UV_MIN."""
+    uv = os.environ.get('UV') or shutil.which('uv')
+    if not uv:
+        sys.exit(
+            "Nothing was installed: uv wasn't found, and the installer makes the server's environment with it. "
+            'README.md, Requirements, shows how to install uv.'
+        )
+    said = uv_version(uv)
+    if said is None:
+        sys.exit(
+            "Nothing was installed: %s didn't run, and the installer makes the server's environment with uv. "
+            'README.md, Requirements, shows how to install uv.' % uv
+        )
+    found = re.match(r'uv (\d+)\.(\d+)', said)
+    if found is None or tuple(map(int, found.groups())) < UV_MIN:
+        sys.exit(
+            'Nothing was installed: %s says "%s", and the installer needs uv %d.%d or later. README.md, Requirements, '
+            'shows how to update uv.' % (uv, said, *UV_MIN)
+        )
+    return uv
 
 
 def claude_json() -> str:
@@ -657,6 +686,7 @@ def main() -> None:
         'else every folder, unless this server is registered in this folder only)',
     )
     args: _Args = ap.parse_args()
+    uv = find_uv()  # before anything is asked or installed
     # where Claude Code gets the server, asked first so that the steps after it run unattended (ROADMAP item 5)
     if args.scope is None:
         default = default_answer()
@@ -684,22 +714,25 @@ def main() -> None:
     there = os.path.isdir(venv)
     remade = ''
     if not usable(before):
-        # also a venv whose Python was removed or upgraded: its python is a dead link (or, on Windows,
-        # points at a missing home), and `-m venv` over it keeps that unless told to clear it (INS-23).
-        # A venv an older Python made is cleared too
-        subprocess.check_call([sys.executable, '-m', 'venv'] + (['--clear'] if there else []) + [venv])
+        # also a venv whose Python was removed or upgraded: its python is a dead link (or, on Windows, points at a
+        # missing home; REVIEW.md INS-23), and a venv another Python made. --clear replaces it: without it, uv refuses
+        # to make a venv where one is
+        subprocess.check_call([uv, 'venv', '-q', '--python', PYTHON, '--clear', venv], cwd=HERE)
         if there:  # it lost what it held, the tests' packages too (REVIEW.md INS-43, INS-45)
             dev = os.path.join(HERE, 'mcp_server', 'requirements-dev.txt')
             remade = ', made again: the one there %s. For the tests: %s' % (
                 'ran %s' % before if before else "didn't start",
-                terminal_command([py, '-m', 'pip', 'install', '-r', dev]),
+                terminal_command(['uv', 'pip', 'install', '--python', venv, '-r', dev]),
             )
-    subprocess.check_call([py, '-m', 'pip', 'install', '-q', '--upgrade', 'pip'])
+    # a venv uv makes holds no pip: uv installs into it. Both uv calls run in this folder, not the one the installer was
+    # started in, whose uv settings (a pyproject.toml's [tool.uv], a uv.toml) would apply: an exclude-newer there found
+    # no mcp (REVIEW.md INS-85)
     subprocess.check_call(
-        [py, '-m', 'pip', 'install', '-q', '-r', os.path.join(HERE, 'mcp_server', 'requirements.txt')]
+        [uv, 'pip', 'install', '-q', '--python', venv, '-r', os.path.join(HERE, 'mcp_server', 'requirements.txt')],
+        cwd=HERE,
     )
-    # which Python the server runs on (the one that ran this installer, when it made the venv). "created" where no venv
-    # was, "ready" for one kept or made again (REVIEW.md INS-70)
+    # which Python the server runs on (the 3.13 uv chose, when it made the venv). "created" where no venv was, "ready"
+    # for one kept or made again (REVIEW.md INS-70)
     print(
         '[2/4] MCP server environment %s (%s%s): %s'
         % ('ready' if there else 'created', venv_version(py) or 'Python version unknown', remade, venv)

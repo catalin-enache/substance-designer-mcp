@@ -13,13 +13,13 @@ replaces one patches it in every module that binds it (tests/unit/conftest.py, p
 
 import sys
 
-# Claude Code starts this with the venv's Python, which an older Python may have made: one from before the minimum
-# became 3.12, kept until install.py runs again. This check comes before any other import, and this file stays readable
-# by 3.9, so that the server refuses with a message instead of a SyntaxError (REVIEW.md SRV-176)
-if sys.version_info < (3, 12):
+# Claude Code starts this with the venv's Python, which another Python may have made: one from before the project's
+# Python became 3.13, kept until install.py runs again. This check comes before any other import, and this file stays
+# readable by 3.9, so that the server refuses with a message instead of a SyntaxError (REVIEW.md SRV-176)
+if sys.version_info[:2] != (3, 13):
     sys.exit(
-        'Python 3.12+ is required (found %s). If this is mcp_server/venv, an older Python made it: run install.py again, '
-        'with a Python 3.12+' % sys.version.split()[0]
+        'Python 3.13 is required (found %s). If this is mcp_server/venv, another Python made it. Make it again with: '
+        'uv run --python 3.13 install.py' % sys.version.split()[0]
     )
 
 import os

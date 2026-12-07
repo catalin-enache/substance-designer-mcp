@@ -1,6 +1,7 @@
-# Tested with mcp 2.3.0, pillow 13.0.0, numpy 2.5.4 on Python 3.12 (designer_status shows what runs).
-# Upper bounds stop a later install from picking up an untested major version; the lower bounds
-# still install on Python 3.12, the minimum (ROADMAP item 105).
+# Tested with mcp 2.3.0, pillow 13.0.0, numpy 2.5.5 on Python 3.13 (designer_status shows what runs).
+# Upper bounds stop a later install from picking up an untested major version. pillow's and numpy's lower bounds are
+# their first versions with a wheel for Python 3.13, the one version this project runs on (`uv pip compile --resolution
+# lowest-direct --only-binary :all: --python-version 3.13`, 2026-12-07; ROADMAP item 138).
 mcp>=2.3,<3
-pillow>=10.0,<14
-numpy>=1.26,<3
+pillow>=10.4,<14
+numpy>=2.1,<3

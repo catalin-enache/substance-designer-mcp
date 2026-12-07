@@ -1,7 +1,7 @@
-"""The scripts a user starts (conftest.ENTRY_SCRIPTS) refuse a Python older than the minimum, 3.12, with a message
-instead of a traceback: a stock Mac's `python3` is 3.9 (DECISIONS.md, Project rules). Each script checks
+"""The scripts a user starts (conftest.ENTRY_SCRIPTS) refuse any Python but 3.13, with a message instead of a traceback
+that names the command to run: a stock Mac's `python3` is 3.9 (DECISIONS.md, Project rules). Each script checks
 sys.version_info before any other import, and keeps to the syntax Python 3.9 parses (ruff.toml). The refusal is checked
-in this Python with sys.version_info set lower, and on a Python 3.9 when one is installed."""
+in this Python with sys.version_info set to another version, and on a Python 3.9 when one is installed."""
 
 import ast
 import os
@@ -14,16 +14,31 @@ import sys
 import pytest
 
 from conftest import ENTRY_SCRIPTS, ROOT, SERVER_SCRIPT, VERSION_CHECKED
-from project_constants import MIN_PYTHON
+from project_constants import PYTHON_VERSION
 
 CANDIDATES = ('/usr/bin/python3', 'python3.9')  # a stock Mac's python3 is 3.9 (REVIEW.md INS-40)
-REFUSAL = r'Python %d\.%d\+ is required \(found %%s\)' % MIN_PYTHON  # the scripts' message, the found version left out
-# what the server adds: Claude Code starts it with the venv's Python, which an older Python may have made (SRV-176)
-AGAIN = '. If this is mcp_server/venv, an older Python made it: run install.py again, with a Python %d.%d+' % MIN_PYTHON
+# the scripts' message, the found version left out
+REFUSAL = r'Python %d\.%d is required \(found %%s\)\. ' % PYTHON_VERSION
+UV_RUN = 'uv run --python %d.%d ' % PYTHON_VERSION  # README.md, Install and Uninstall
+INSTALL = UV_RUN + 'install.py'
+# what each script says to run instead: the installer and the uninstaller run under uv, the others on the venv's Python
+# that the installer makes. Claude Code starts the server with the venv's Python, which another Python may have made
+# (REVIEW.md SRV-176)
+HINTS = {
+    'install.py': 'Run the installer with: ' + INSTALL,
+    'uninstall.py': 'Run the uninstaller with: ' + UV_RUN + 'uninstall.py',
+    SERVER_SCRIPT: 'If this is mcp_server/venv, another Python made it. Make it again with: ' + INSTALL,
+}
+# REVIEW.md INS-93: the installer makes the venv, with its command. INS-90: run with the venv's Python, another Python
+# made that venv, as the server's guard says
+ON_THE_VENV = (
+    f'Run it with the Python of mcp_server/venv, which the installer makes: {INSTALL}. If this is that Python, another '
+    'Python made the venv: the same command makes it again.'
+)
 
 
 def _refusal(script: str, found: str) -> str:
-    return REFUSAL % found + (re.escape(AGAIN) if script == SERVER_SCRIPT else '')
+    return REFUSAL % found + re.escape(HINTS.get(script, ON_THE_VENV))
 
 
 def _old_python() -> str | None:
@@ -67,19 +82,19 @@ def test_every_script_a_user_starts_is_listed() -> None:
 
 @pytest.mark.parametrize('script', VERSION_CHECKED)
 def test_each_script_checks_the_python_before_anything_else(script: str) -> None:
-    """Only the docstring and `import sys` come before the check: any other import could need what an older Python
-    lacks, and this project's modules use what 3.12 has."""
+    """Only the docstring and `import sys` come before the check: any other import could need what another Python
+    lacks, and this project's modules use what 3.13 has."""
     with open(os.path.join(ROOT, script), encoding='utf-8') as f:
         tree = ast.parse(f.read())
     body = tree.body[1:] if ast.get_docstring(tree) is not None else tree.body
     assert ast.unparse(body[0]) == 'import sys'
     guard = body[1]
-    assert isinstance(guard, ast.If) and ast.unparse(guard.test) == 'sys.version_info < %r' % (MIN_PYTHON,)
+    assert isinstance(guard, ast.If) and ast.unparse(guard.test) == 'sys.version_info[:2] != %r' % (PYTHON_VERSION,)
 
 
-@pytest.mark.parametrize('version', [(3, 9, 6), (3, 11, 9)])
+@pytest.mark.parametrize('version', [(3, 9, 6), (3, 12, 10), (3, 14, 0)])
 @pytest.mark.parametrize('script', VERSION_CHECKED)
-def test_each_script_refuses_an_older_python(
+def test_each_script_refuses_another_python(
     script: str, version: tuple[int, int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     found = '%d.%d.%d' % version

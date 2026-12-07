@@ -2,9 +2,9 @@
 such reads, and commands with big outputs, to the `analyst` agent (AGENTS.md, Delegating to subagents).
 
 `.claude/settings.json`, the project's shared settings, registers this module four times: before a read, before a
-web fetch or search, and after a Bash command or a reading call, one that succeeded and one that failed. So the hooks
-apply in every main session in this repository, the user's included. Claude Code runs it with the call as JSON on
-stdin. The module tells the events apart by `hook_event_name`, and the calls by `tool_name`:
+web fetch, a web search or a Bash command, and after a Bash command or a reading call, one that succeeded and one that
+failed. So the hooks apply in every main session in this repository, the user's included. Claude Code runs it with the
+call as JSON on stdin. The module tells the events apart by `hook_event_name`, and the calls by `tool_name`:
 
 - **Before a read** (`Read`, and PyCharm's `mcp__pycharm__read_file`): a read that returns over 20 KB (READ_LIMIT) is
   refused, its line numbers counted. The hook exits 2 with the reason on stderr, which the lead reads. The reason
@@ -66,11 +66,28 @@ stdin. The module tells the events apart by `hook_event_name`, and the calls by 
   back whole, the prompt ignored: a 46 KB documentation page did (2026-11-18 and 2026-11-19). Which pages come back
   whole isn't documented. A subagent's call passes, the analyst's and the developer's included (the user: "any other
   subagent should be allowed to do web search").
+- **Before a Bash command:** the lead's command that runs `curl` or `wget` (FETCHERS) is refused the same way. The
+  lead never fetches the web: it asks the `analyst` (AGENTS.md, Delegating to subagents; the user, 2026-12-07). The
+  hook reads the command's words as the shell splits them, approximately (`_command_words`):
+  - A command's own word is the first word of the line, and the first after `;`, `&`, `|`, `&&`, `||`, `(`, `$(`, `<(`
+    or a newline. The words before it are skipped: assignments (`NAME=value`), the shell's reserved words such as `!`,
+    `{`, `if`, `then` and `do` (BEFORE_COMMAND), `env` with its options that take no value (`env -i`), and `command`.
+    A command named by its path counts too: `/usr/bin/curl` is `curl`.
+  - `curl` or `wget` anywhere else passes: inside quotes (`git commit -m "… curl …"`), as an argument (`grep -n curl
+    README.md`, and `command -v curl`, which runs nothing) or as a redirection's file.
+  - A comment is left out up to the end of its line (`_uncommented`, below), and a backslash ending a line joins it to
+    the next.
+  - The refusal reminds the lead of AGENTS.md's rule. It is no guard, and other shell forms won't be added to it: each
+    review found another form around a read-only Bash hook, which was dropped (DECISIONS.md, No agent has a write
+    guard). Forms the hook doesn't read let their `curl` pass, such as a command inside double quotes (`"$(curl …)"`)
+    or backticks, one that another program runs (`bash -c`, `sudo`, `xargs`), an option's value read as the command
+    (`env -u NAME curl`), the command from its first `<<` on, a heredoc's text included, and whatever follows a quote
+    never closed. A quoted operator alone, such as `'|'`, is read as the operator, as for a reading call (below).
 - **After a Bash command:** an output of 8,000 characters or more (OUTPUT_LIMIT) gets a note, and so does any output
   Claude Code saved to a file or cut. The hook prints it on stdout as the `additionalContext` of a JSON object, and
   exits 0. The note names the command and the output's size, and says how much of the output reached the context. It
   says to give the next command of that kind to `analyst`, or to learn the size of its output first. No command is
-  refused before it runs (the user, 2026-12-05).
+  refused for its output before it runs (the user, 2026-12-05).
   - The size is in characters and lines. A line ends at LF alone, as Read's lines do, so a progress meter's lone CRs
     add none.
   - After a command that succeeded (PostToolUse), the output is stdout and stderr together.
@@ -100,7 +117,7 @@ stdin. The module tells the events apart by `hook_event_name`, and the calls by 
     doesn't count, nor one the hook can't split, such as one with a newline. The test is approximate, as it only feeds
     a note: `sed -i` or `find -delete` count as reads.
   - A `#` starting a word, outside quotes and not after a backslash, begins a comment, as in the shell: the hook splits
-    the line before it (`_comment`). A quoted `'# type: ignore'` begins none. `shlex` splits the line and takes the
+    the line before it (`_uncommented`). A quoted `'# type: ignore'` begins none. `shlex` splits the line and takes the
     quotes off. It reads a quoted operator alone, such as `'|'`, as the operator.
   - A turn is told by the payload's `prompt_id`. A turn starts with a message of the user's, or with a notification
     such as a subagent's report, and each turn has a `prompt_id` of its own: in a turn a subagent's report started, the
@@ -272,7 +289,7 @@ READING_TOOLS = (
 # what a Bash call that only reads runs (the module docstring)
 READERS = frozenset(('grep', 'find', 'ls', 'cat', 'head', 'tail', 'sed', 'wc', 'sort', 'uniq', 'cut', 'diff', 'jq'))
 GIT_READS = frozenset(('log', 'show', 'diff', 'blame', 'grep', 'ls-files', 'status'))
-PYTHONS = ('python3', 'mcp_server/venv/bin/python')
+PYTHONS = ('mcp_server/venv/bin/python',)  # the docs run the lookup on the venv's Python: the one form counted
 LOOKUP = 'scripts/review_lookup.py'  # run with a finding's ID, it prints the finding
 DISCARDED = re.compile(r'[12&]?>\s*/dev/null|[12]>&[12]')  # the redirections that write no file
 SEPARATORS = (';', '&&', '||', '|')  # between the simple commands of a Bash call that only reads
@@ -284,6 +301,12 @@ RESEARCH_NOTE = (
 )
 STATE_FOLDER = ''  # where each session's count of reading calls is kept: the system's temporary folder when empty
 WEB = ('WebFetch', 'WebSearch')  # the lead's are refused: they go to the analyst (the user, 2026-11-19)
+FETCHERS = frozenset(('curl', 'wget'))  # the lead's Bash commands running them are refused too (the user, 2026-12-07)
+# the words a command's own may follow: the shell's reserved words, and `env` and `command`, which run the command after
+# them
+BEFORE_COMMAND = frozenset(('!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', 'do', 'time', 'env', 'command'))
+STARTS = ';&|(\n'  # an operator ending in one of these starts a command after it
+ASSIGNMENT = re.compile(r'[A-Za-z_]\w*=')  # `NAME=value` before a command
 PYCHARM_NUMBER = 'L%d: '  # what read_file puts before each line
 PYCHARM_CUT = '…%d lines truncated…\n'  # the line read_file shows for the lines it cut from the middle
 PYCHARM_LIMIT = 2000  # the lines read_file shows without `limit`
@@ -448,13 +471,10 @@ def _commands(command: str) -> list[list[str]] | None:
     closed."""
     if '\n' in command or '\r' in command:
         return None
-    lexer = shlex.shlex(command[: _comment(command)], posix=True, punctuation_chars=OPERATORS)
-    lexer.whitespace_split = True  # words end at blanks and operators only, as in the shell
-    lexer.commenters = ''  # shlex starts a comment at a # inside a word too: _comment found the shell's
     operators = frozenset(OPERATORS)  # a pipe, a redirection, a subshell, the background...
     found: list[list[str]] = [[]]
     try:
-        for token in lexer:
+        for token in _lexer(_uncommented(command), OPERATORS):
             if token in SEPARATORS:
                 if not found[-1]:
                     return None
@@ -468,13 +488,24 @@ def _commands(command: str) -> list[list[str]] | None:
     return [words for words in found if words]
 
 
-def _comment(command: str) -> int:
-    """Where the comment of `command` starts, as the shell finds it: at a `#` starting a word, outside quotes and not
-    after a backslash. The length of `command` if it has none."""
+def _lexer(text: str, punctuation: str) -> shlex.shlex:
+    """The words of `text` as the shell splits them, with the quotes taken off: a word ends at a blank or at a character
+    of `punctuation`, and a run of those characters is a word of its own, an operator."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=punctuation)
+    lexer.whitespace_split = True  # words end at blanks and operators only, as in the shell
+    lexer.commenters = ''  # shlex starts a comment at a # inside a word too: _uncommented takes the shell's off
+    return lexer
+
+
+def _uncommented(command: str) -> str:
+    """`command` without its comments, as the shell finds them: each from a `#` starting a word, outside quotes and not
+    after a backslash, to the end of its line. The newline ending a comment is kept."""
     if '#' not in command:
-        return len(command)
+        return command
+    kept: list[str] = []  # the text between the comments
+    start = 0  # where the text after the last comment starts
     quote = ''  # the quote the scan is inside, if any
-    before = ' '  # the character before, outside quotes: a word starts after a blank or an operator
+    before = ' '  # the character before, outside quotes: a word starts after a blank, a newline or an operator
     i = 0
     while i < len(command):
         c = command[i]
@@ -483,15 +514,19 @@ def _comment(command: str) -> int:
                 quote = ''
             elif c == '\\' and quote == '"':
                 i += 1  # the escaped character
-        elif c == '#' and before in ' \t' + OPERATORS:
-            return i
+        elif c == '#' and before in ' \t\n' + OPERATORS:
+            kept.append(command[start:i])
+            end = command.find('\n', i)
+            start = i = len(command) if end < 0 else end
+            continue
         elif c in '\'"':
             quote = c
         elif c == '\\':
             i += 1  # the escaped character
         before = c
         i += 1
-    return len(command)
+    kept.append(command[start:])
+    return ''.join(kept)
 
 
 def _counted(path: str, prompt: str) -> int | None:
@@ -522,6 +557,48 @@ def web_refusal(call: object) -> str | None:
         'return a whole page, up to 100,000 characters, into your context (the docstring of '
         '`.claude/hooks/large_reads.py`). Ask the `analyst` the question, with the page or the search.'
     )
+
+
+def fetch_refusal(call: object) -> str | None:
+    """Why the lead's Bash command running `curl` or `wget` is refused: always, as the user asked (2026-12-07). None for
+    any other call, and for a subagent's."""
+    fields = _leads(call)
+    if fields.get('tool_name') != 'Bash':
+        return None
+    words = _command_words(_text(_object(fields, 'tool_input'), 'command'))
+    if not any(os.path.basename(word) in FETCHERS for word in words):
+        return None
+    return (
+        'Blocked: the lead never fetches the web, with `curl` or `wget` either (AGENTS.md, Delegating to subagents). '
+        'Ask the `analyst` agent the question, with the page.'
+    )
+
+
+def _command_words(command: str) -> Iterator[str]:
+    """The word each simple command of `command` runs, as far as the hook reads them (the module docstring): the first
+    word of the line, and the first after each operator ending in STARTS, past the words of BEFORE_COMMAND, the
+    assignments and the options of `env`, but not an option's value. The command from its first `<<` on isn't read, a
+    heredoc's text included, nor what follows a quote never closed."""
+    lexer = _lexer(_uncommented(command).partition('<<')[0].replace('\\\n', ''), OPERATORS + '\n')
+    lexer.whitespace = ' \t'  # a newline is an operator: a command starts after it
+    operators = frozenset(OPERATORS + '\n')
+    starting = True  # whether the next word may be a command's own
+    skipped = ''  # the last word skipped before it
+    try:
+        for token in lexer:
+            if token and operators.issuperset(token):
+                starting, skipped = token[-1] in STARTS, ''
+            elif not starting:
+                continue
+            elif token.startswith('-'):  # an option of `env` or `command`
+                starting = skipped != 'command'  # `command -v curl` names curl and runs nothing
+            elif token in BEFORE_COMMAND or ASSIGNMENT.match(token):
+                skipped = token
+            else:
+                yield token
+                starting = False
+    except ValueError:  # a quote never closed: the words before it are read
+        return
 
 
 def _leads(call: object) -> dict[str, object]:
@@ -822,13 +899,14 @@ def _is_plan(path: str) -> bool:
 
 
 def _answer(call: object) -> int:
-    """Answer the call: exit 2 with the reason on stderr to refuse a read or a web call, else exit 0. After a call that
-    succeeded or failed, the notes on a big Bash output and on the turn's reading calls go on stdout as JSON."""
+    """Answer the call: exit 2 with the reason on stderr to refuse a read, a web call or a Bash command fetching the
+    web, else exit 0. After a call that succeeded or failed, the notes on a big Bash output and on the turn's reading
+    calls go on stdout as JSON."""
     fields = _leads(call)
     event = fields.get('hook_event_name')
     if event == 'PreToolUse':
         tool = fields.get('tool_name')
-        reason = (web_refusal if tool in WEB else read_refusal)(call)
+        reason = (web_refusal if tool in WEB else fetch_refusal if tool == 'Bash' else read_refusal)(call)
         if reason:
             print(reason, file=sys.stderr)
             return 2

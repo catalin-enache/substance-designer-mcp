@@ -38,7 +38,7 @@ There are two programs, plus Designer's own command-line tools:
       │  MCP over stdio: tool calls in, text and images back
       ▼
  MCP server ─ mcp_server/server.py + server_tools/ + designer_helpers/
- (a separate Python 3.12+ process in mcp_server/venv, started by Claude Code)
+ (a separate Python 3.13 process in mcp_server/venv, started by Claude Code)
       │                                         │
       │  JSON over TCP 127.0.0.1:9877            │  runs as needed
       │  (token-signed request: code, timeout)   ▼
@@ -119,11 +119,25 @@ changes to your graphs, Claude can take a snapshot and afterwards show you exact
 ## Requirements
 
 - Substance 3D Designer 16 (tested on 16.0.7, which bundles Python 3.13). Older versions aren't supported.
-- Python **3.12+** for the MCP server and the scripts (`install.py`, `uninstall.py`,
-  `client/sd_run.py`, `scripts/read_crash_dump.py`); the plugin uses Designer's own Python. The `python3` a Mac comes with is 3.9,
-  even on macOS 26: install a newer one, for example from python.org or Homebrew. On an older Python
-  each script says it needs 3.12+. The tests run on 3.12. The installer and `designer_status` show
-  which Python the server uses.
+- [uv](https://docs.astral.sh/uv/) 0.8 or later, which provides Python 3.13 and builds the server's environment. With
+  an older uv, or none, the installer installs nothing and says so. Every script here
+  runs on Python 3.13, Designer's own version: the installer and the uninstaller under uv, and the MCP server, the tests
+  and the other scripts on the environment's Python, `mcp_server/venv`. The plugin uses Designer's own Python. By
+  default, uv downloads a Python 3.13 when none is installed
+  ([Installing Python](https://docs.astral.sh/uv/guides/install-python/)). On another Python each script says it needs
+  3.13, and the command to run. The installer and `designer_status` show which Python the server uses.
+
+  To check whether uv is installed, run `uv --version`: it prints uv's version, or the shell says it can't find `uv`.
+  To install it, run, as uv's [installation page](https://docs.astral.sh/uv/getting-started/installation/) shows:
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh                                      # macOS
+  powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
+  ```
+  That page also gives other ways, such as `brew install uv` (Homebrew) or `winget install --id=astral-sh.uv -e`
+  (WinGet). If `uv --version` then says it can't find `uv`, open a new terminal: the install puts uv on the PATH of
+  the terminals opened after it. To update an older uv, run `uv self update` when uv's install script installed it,
+  as above; otherwise use the upgrade of the package manager that installed it (uv's
+  [Upgrading uv](https://docs.astral.sh/uv/getting-started/installation/#upgrading-uv)).
 - Claude Code (`claude` command), in a terminal or in Claude Desktop's Code tab
 
 ## Install
@@ -132,8 +146,7 @@ Put this folder somewhere permanent (the server's Python environment is created 
 for example `~/Tools/substance-designer-mcp` or `C:\Tools\substance-designer-mcp`, then:
 
 ```bash
-python3 install.py          # macOS; python3.12 install.py where python3 is older
-py -3 install.py            # Windows (PowerShell); or the full path to a Python 3.12+ python.exe
+uv run --python 3.13 install.py   # macOS, and Windows in PowerShell
 ```
 
 The installer first asks whether Claude Code gets the server in **every folder** (answer 1) or
@@ -150,13 +163,14 @@ takes the default. Then the installer:
 
    If your Documents folder is redirected (OneDrive, for example), check
    **Edit > Preferences > Projects > Python > Plugin paths** in Designer and pass that folder:
-   `python install.py --plugins-dir "<that folder>"`.
+   `uv run --python 3.13 install.py --plugins-dir "<that folder>"`.
 
    The plugin used to be called `sd_bridge` (token `~/.sd_bridge_token`). If that old copy is
    there and is this project's, the installer removes it and its token, since two copies
    loaded together fight over the port.
-2. Creates `mcp_server/venv` and installs `mcp`, `pillow` and `numpy`. It makes the venv again
-   when a Python older than 3.12 made it, or when the venv's Python is gone.
+2. Has uv create `mcp_server/venv` with Python 3.13, and install `mcp`, `pillow` and `numpy` into it. It makes the
+   venv again when another Python made it, or when the venv's Python is gone. Without uv, it installs nothing and says
+   so.
 3. Registers the server, or prints how, as you answered (see **Where the tools are available**
    below).
 4. Adds a small Claude Code skill, `~/.claude/skills/substance-designer/SKILL.md` (in
@@ -236,10 +250,10 @@ bullets below are the this-folder-only answer; the third is the every-folder one
 <summary>Manual install (without install.py)</summary>
 
 1. Copy `plugin/sd_claude_bridge_kve` (the folder containing `pluginInfo.json`) into the plugin folder above.
-2. Create the environment, with a Python 3.12 or later:
+2. Create the environment with uv, in this folder:
    ```bash
-   python3 -m venv mcp_server/venv            # python3.12 where python3 is older; Windows: py -3 -m venv mcp_server\venv
-   mcp_server/venv/bin/pip install -r mcp_server/requirements.txt   # Windows: mcp_server\venv\Scripts\pip ...
+   uv venv --python 3.13 mcp_server/venv
+   uv pip install --python mcp_server/venv -r mcp_server/requirements.txt
    ```
 3. Registration: as in **Where the tools are available**.
 </details>
@@ -258,7 +272,7 @@ sets the view up does: each backs the file up first and puts it back after (acce
 
 From the repository's folder, once `install.py` has made `mcp_server/venv`, with no Designer of yours open (macOS).
 The rows that run the unit tests also need their packages, which `install.py` doesn't install:
-`mcp_server/venv/bin/pip install -r mcp_server/requirements-dev.txt` (pytest, mypy and ruff).
+`uv pip install --python mcp_server/venv -r mcp_server/requirements-dev.txt` (pytest, mypy and ruff).
 
 | To run | Command |
 |---|---|
@@ -367,7 +381,7 @@ run them all as the final check, before merging into `main`, except for a change
 tests (`.claude/rules/docs-tests.md`):
 
 ```bash
-mcp_server/venv/bin/pip install -r mcp_server/requirements-dev.txt   # pytest, mypy and ruff
+uv pip install --python mcp_server/venv -r mcp_server/requirements-dev.txt   # pytest, mypy and ruff
 mcp_server/venv/bin/ruff check --fix . && mcp_server/venv/bin/ruff format .   # lint and format
 mcp_server/venv/bin/python -m pytest tests/unit/test_x.py::test_name tests/unit/test_lint.py tests/unit/test_types.py   # while working
 mcp_server/venv/bin/python -m pytest   # all of them (on macOS the self-test runs them too: Running it, above)
@@ -424,7 +438,8 @@ included (`.claude/hooks/large_reads.py`). They keep large reads out of the main
 subagent's calls through:
 
 - a read that would return more than a size limit is refused, with a message saying how to read less;
-- the main session's web fetches and searches are refused: the project's `analyst` agent makes them;
+- the main session's web fetches and searches are refused, its `curl` and `wget` commands included: the project's
+  `analyst` agent makes them;
 - a large Bash output, and many reading calls in one turn, get a note suggesting the `analyst`.
 
 The same settings save a long output of a Bash command that succeeds to a file, and show the session a preview
@@ -453,14 +468,14 @@ with the same answer leaves that entry as it is.
 
 ## Using it without MCP
 
-With a Python 3.12+, such as the server's own (`mcp_server/venv/bin/python`):
+With the server's own Python, `mcp_server/venv/bin/python` (Windows: `mcp_server\venv\Scripts\python.exe`):
 
 ```bash
-python client/sd_run.py my_script.py          # run a file inside Designer
-python client/sd_run.py -c "print('hello')"   # run a snippet
-python client/sd_run.py long.py --timeout 60  # abort after 60 s
-python client/sd_run.py --status              # idle / running
-python client/sd_run.py --cancel              # abort the running script
+mcp_server/venv/bin/python client/sd_run.py my_script.py          # run a file inside Designer
+mcp_server/venv/bin/python client/sd_run.py -c "print('hello')"   # run a snippet
+mcp_server/venv/bin/python client/sd_run.py long.py --timeout 60  # abort after 60 s
+mcp_server/venv/bin/python client/sd_run.py --status              # idle / running
+mcp_server/venv/bin/python client/sd_run.py --cancel              # abort the running script
 ```
 
 ## Security
@@ -514,12 +529,14 @@ python client/sd_run.py --cancel              # abort the running script
 ## Uninstall
 
 ```bash
-python3 uninstall.py --dry-run   # macOS; Windows: py -3 uninstall.py --dry-run. Shows what it would remove
-python3 uninstall.py             # lists it again, asks, then removes it (--yes to skip the question)
+uv run --python 3.13 uninstall.py --dry-run   # shows what it would remove
+uv run --python 3.13 uninstall.py             # lists it again, asks, then removes it (--yes to skip the question)
 ```
 
-Run it with a Python 3.12+ of your system, as for the install (`python3.12 uninstall.py` where
-`python3` is older), not the server's own: it removes `mcp_server/venv`.
+Run it with uv, as for the install, not with the server's own Python: it removes `mcp_server/venv`. With that venv
+active in the terminal, `uv run` takes its Python: run `deactivate` first. The uninstaller says so when it happens.
+It asks only on a terminal. Run without one, as in an agent's shell, and without `--yes`, it removes nothing and
+says so.
 
 It removes the `sd_claude_bridge_kve` plugin from Designer's plugin folder (and the old `sd_bridge`
 one), `~/.sd_claude_bridge_kve_token`, the skill, `mcp_server/venv`, and this server's registration in
@@ -544,11 +561,25 @@ kept, quit every Designer, then run uninstall.py again. When it couldn't tell wh
 it again once none runs, so it can put the copy back. Elsewhere, delete what it kept by hand once none runs. Its last lines name what it kept or couldn't remove, which of
 Designer and Claude Code to restart, and when to delete this folder: once nothing is left to remove.
 
+The uninstaller leaves what uv keeps for every project on this computer: the Python 3.13 uv may have downloaded for
+`uv run --python 3.13` (Requirements), and uv's cache. uv's own commands remove them:
+
+```bash
+uv python uninstall 3.13   # removes the Python 3.13 uv installed
+uv cache clean             # empties uv's cache
+```
+
+Another project using uv may need that Python 3.13: remove it only when none does. `uv python uninstall` removes only
+Pythons uv installed. A Python 3.13 installed another way, such as Homebrew's, stays (uv's
+[Python versions](https://docs.astral.sh/uv/concepts/python-versions/#managed-and-system-python-installations)). To
+remove uv itself, follow uv's
+[Uninstallation](https://docs.astral.sh/uv/getting-started/installation/#uninstallation) steps.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `substance-designer` isn't in `/mcp` in this folder, or fails there and `mcp_server/venv` is missing | The installer hasn't run here (a fresh clone), or the venv was deleted: run `python3 install.py` (`python3.12` where `python3` is older). It makes the venv and registers the server as you answer. Then start a new session. If the server was registered before the installer ran (a deleted venv), reconnecting it in `/mcp` is enough. |
+| `substance-designer` isn't in `/mcp` in this folder, or fails there and `mcp_server/venv` is missing | The installer hasn't run here (a fresh clone), or the venv was deleted: run `uv run --python 3.13 install.py`. It makes the venv and registers the server as you answer. Then start a new session. If the server was registered before the installer ran (a deleted venv), reconnecting it in `/mcp` is enough. |
 | `No bridge token found` | The plugin has never run. Restart Designer and check its console. |
 | `Designer is not reachable` | Designer isn't running, or the plugin failed to load. Check the Designer log. |
 | Every call returns `invalid token`, or says the plugin `speaks another bridge protocol` | The plugin and the server are different versions (for example after `git pull`): re-run `install.py`, restart Designer and reconnect `/mcp`. |
@@ -560,7 +591,7 @@ Designer and Claude Code to restart, and when to delete this folder: once nothin
 | A 3D shot of a mesh file of yours says it `didn't import within 30 s`, and shows no mesh | Designer didn't import the file within 30 s, and shooting again won't help. If its log says `Scene import failed`, with the importer's error before it (`read_designer_log`), export the mesh again, or in another format Designer imports. If not, its import takes longer than the shot waits. |
 | `Address already in use` in the Designer log | The plugin was loaded twice, or another app uses port 9877. Restart Designer, or change `SD_BRIDGE_PORT`. |
 | `sbscooker/sbsrender not found` | Set `SD_DESIGNER_BIN_DIR`. |
-| MCP shows `Failed to connect` | Run `<venv python> mcp_server/server.py` by hand to see the error (usually Python too old or the venv missing). |
+| MCP shows `Failed to connect` | Run `<venv python> mcp_server/server.py` by hand to see the error (usually a venv another Python than 3.13 made, or the venv missing). |
 | New tools don't show up in Claude Code | Reconnect `substance-designer` in `/mcp`, or restart Claude Code. |
 
 Designer log (every plugin traceback ends up here; Claude can read it with `read_designer_log`):
@@ -571,7 +602,7 @@ Designer log (every plugin traceback ends up here; Claude can read it with `read
   The same messages appear in Designer's Console window.
 
 Crash dumps: Designer's crash reporter writes one per crash into `Sentry-Crashpad/completed/` (`pending/` while its
-upload waits), beside the log, and may open Adobe's crash window. `python3 scripts/read_crash_dump.py` says what the
+upload waits), beside the log, and may open Adobe's crash window. `mcp_server/venv/bin/python scripts/read_crash_dump.py` says what the
 newest one holds (macOS on Apple silicon). A Designer an agent started on macOS doesn't upload its reports once
 `launch_designer` sees it answer: it turns that off in that Designer's own settings, never in yours. Your own
 Designer keeps Adobe's setting.

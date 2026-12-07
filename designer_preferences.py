@@ -1,7 +1,8 @@
 """Designer's preferences plist (`com.adobe.Adobe Substance 3D Designer`), which every Designer of the user's account
 shares on macOS, saved as the first Designer an agent starts is started and put back once none runs (ROADMAP item 67).
 Used by the server's launch_designer and quit_designer (server_tools/lifecycle.py), uninstall.py and the self-test's
-pool (tests/test_all_tools/workers.py), so it runs on the system Python too.
+pool (tests/test_all_tools/workers.py). It imports only the standard library and project_constants, as uninstall.py
+runs on uv's Python 3.13, without the venv's packages (tests/unit/test_constants.py).
 
 Measured 2026-11-13, macOS 26. No way to give a Designer a file of its own was found: `defaults write` with
 CFFIXED_USER_HOME (which launch_designer sets) wrote to the real `~/Library/Preferences`, with

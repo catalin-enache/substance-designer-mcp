@@ -103,12 +103,26 @@ def test_no_tool_description_is_cut_by_claude_code() -> None:
     assert not long, 'tool descriptions over %d characters: %s' % (CLAUDE_CODE_LIMIT, long)
 
 
-def test_no_tool_description_keeps_its_docstrings_indentation() -> None:
-    # The SDK sends a tool's raw __doc__ unless it is given a description, and each line after the first keeps the
-    # docstring's indentation, which agents pay for in every listing: _tool() gives it cleaned
-    _, tools = _tools()
-    indented = sorted(name for name, text in tools.items() if text != inspect.cleandoc(text))
-    assert not indented, "tool descriptions with their docstring's indentation: %s" % indented
+def test_a_tools_description_is_its_docstring_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The SDK sends a tool's raw __doc__ unless it is given a description. Python 3.13 strips the docstring's common
+    # indentation from __doc__, but keeps an empty first line and the newline before closing quotes on a line of their
+    # own: _tool() gives the docstring cleaned, as inspect.getdoc cleans it. A fresh server holds the probe tool
+    from server_tools import core
+
+    fresh = core._Server(name='probe', instructions='')
+    monkeypatch.setitem(vars(core), 'server', fresh)
+
+    def probe() -> str:
+        """
+        Does nothing.
+
+            An indented line.
+        """
+        return ''
+
+    core._tool(read_only=True, destructive=False, idempotent=True, open_world=False, gated=False)(probe)
+    (tool,) = asyncio.run(fresh.list_tools())
+    assert tool.description == 'Does nothing.\n\n    An indented line.', repr(tool.description)
 
 
 def test_readme_tool_count_and_table() -> None:

@@ -31,7 +31,7 @@ command-line client, example and `scripts/`, **TST** tests and the docs outside 
 `.claude/` (agents, hooks, skills, rules, `settings.json`). A finding over several files takes the prefix of its first
 location. A new area gets a new prefix, added here.
 
-**Last used:** PLG-45, SRV-345, HLP-372, INS-84, TST-1287, AGT-147.
+**Last used:** PLG-45, SRV-346, HLP-372, INS-94, TST-1298, AGT-154.
 
 A new finding takes the next number for its area, and whoever writes it updates this line in the same edit. Only a
 new finding raises it, and a cleanup leaves it as it is. Nothing lowers a committed number; dropping a finding before
@@ -39,7 +39,7 @@ committing it undoes its change.
 
 **Findings no longer here.** Only the user starts a cleanup of this file (the `cleanup-review` skill). An ID
 cited elsewhere but missing here was usually removed by one, which isn't a dangling reference.
-`python3 scripts/review_lookup.py HLP-56` prints the whole entry, from this file or its git history, from any folder
+`mcp_server/venv/bin/python scripts/review_lookup.py HLP-56` prints the whole entry, from this file or its git history, from any folder
 of the repo. If it can't, it says why: the ID never existed, a squash lost it, or the clone is shallow.
 
 ## Status
@@ -49,9 +49,9 @@ of the repo. If it can't, it says why: the ID never existed, a squash lost it, o
 | High | 0 | 0 |
 | Medium-high | 0 | 0 |
 | Medium | 0 | 0 |
-| Low-medium | 0 | 6 |
-| Low | 0 | 48 |
-| **Total** | **0** | **54** |
+| Low-medium | 0 | 7 |
+| Low | 0 | 76 |
+| **Total** | **0** | **83** |
 
 ## Reviews by model
 
@@ -105,7 +105,23 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 | 2026-12-07, item 136's close: the branch's code removed on the user's word, README and ROADMAP | Opus (developer) | 1 | 0 | 0 | 139,680 | 5 min |
 | 2026-12-07, the entire branch against main | Opus | 1 | 3 [3 Low] | 3 [3 Low] | 135,636 | 7 min |
 | 2026-12-07, the Opus round's fixes (TST-1285 to TST-1287) | Opus (developer) | 1 | 0 | 0 | 11,373 | 1 min |
-| **Total** | | **28** | **54 [6 Low-medium, 48 Low]** | **54 [6 Low-medium, 48 Low]** | **4,389,841** | **198 min** |
+| 2026-12-07, item 138: `curl` for the analyst | Opus (developer) | 1 | 0 | 0 | 128,063 | 2 min |
+| 2026-12-07, item 138's step 1 (Python 3.13 through uv) | Opus (developer) | 1 | 0 | 0 | 370,784 | 25 min |
+| 2026-12-07, item 138's step 1, a Sonnet round | Sonnet | 3 | 11 [1 Low-medium, 10 Low] | 11 [1 Low-medium, 10 Low] | 501,252 | 8 min |
+| 2026-12-07, item 138's step 1, a Sonnet round | settling | 2 | 0 | 0 | 122,261 | 2 min |
+| 2026-12-07, the fixes of item 138's step 1 round (INS-85 to INS-90, SRV-346, TST-1288 to TST-1290, AGT-148) | Opus (developer) | 1 | 0 | 0 | 98,363 | 14 min |
+| 2026-12-07, the fixes of item 138's step 1 round, a Sonnet round | Sonnet | 2 | 5 [5 Low] | 5 [5 Low] | 266,398 | 6 min |
+| 2026-12-07, the fixes of the fixes' round (INS-91 to INS-93, TST-1291, TST-1292) | Opus (developer) | 1 | 0 | 0 | 31,113 | 7 min |
+| 2026-12-07, item 138: the entire branch against main | Opus | 3 | 3 [3 Low] | 3 [3 Low] | 541,521 | 11 min |
+| 2026-12-07, the Opus round's fixes (TST-1293 to TST-1295) | Opus (developer) | 1 | 0 | 0 | 28,104 | 6 min |
+| 2026-12-07, item 138's step 2 (README's Uninstall and uv, the lead's `curl` and `wget` refused, the docs-only final check the lead's) | Opus (developer) | 1 | 0 | 0 | 292,314 | 20 min |
+| 2026-12-07, item 138's step 2, a Sonnet round | Sonnet | 2 | 6 [6 Low] | 6 [6 Low] | 280,838 | 9 min |
+| 2026-12-07, item 138's step 2, a Sonnet round | settling | 1 | 0 | 0 | 28,371 | 1 min |
+| 2026-12-07, the fixes of step 2's round (TST-1296, AGT-149 to AGT-153) | Opus (developer) | 1 | 0 | 0 | 54,804 | 8 min |
+| 2026-12-07, item 138: the entire branch against main, a second Opus round | Opus | 3 | 4 [4 Low] | 4 [4 Low] | 632,443 | 12 min |
+| 2026-12-07, item 138: the entire branch against main, a second Opus round | settling | 1 | 0 | 0 | 28,693 | 1 min |
+| 2026-12-07, the second Opus round's fixes (INS-94, TST-1297, TST-1298, AGT-154) | Opus (developer) | 1 | 0 | 0 | 64,351 | 9 min |
+| **Total** | | **53** | **83 [7 Low-medium, 76 Low]** | **83 [7 Low-medium, 76 Low]** | **7,859,514** | **339 min** |
 
 ## Review log
 
@@ -293,6 +309,124 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 - **Checked and found fine:** no file or reference of the removed code left outside REVIEW.md and PLAN.md; no other doc
   contradicting the paragraph but TST-1285's; item 136's quotes and finding ranges.
 
+### 2026-12-07: item 138's step 1 (Python 3.13 through uv), a Sonnet round
+
+- **Scope:** `git diff 0ab8144 005603e -- . ':(exclude)PLAN.md'` for the code; for the docs, rules, agents and skills,
+  `git diff fdeda9f 005603e -- . ':(exclude)PLAN.md'`, which adds `analyst.md`'s `curl` rule.
+- **How:** three reviewers (Sonnet): the installer and the uninstaller; the version checks and the changes for 3.13;
+  the docs, rules, agents and skills. No tests run. The lead read every quoted line. An analyst read uv's installation
+  page, its install scripts and its changelogs. A runner probed uv 0.13.6 in a scratch folder: the settings of the
+  folder uv runs in, and an active venv.
+- **Resolutions assessed:** none in scope. INS-74 to INS-84 concern code that item 136's close removed.
+- **Settled as not findings:** "one Python version everywhere" is the user's own words; the refusal messages naming
+  the installer's command, a matter of wording (INS-90 rewrites three of them); the outer `uv run --python 3.13
+  install.py` without `--no-project`, the user's approved short form, in a repository with no pyproject.toml;
+  `LOOKUP_DOCS` covering three of the files that give the lookup command, since a `python3` form left there fails on a
+  stock Mac's refusal and gets corrected; ruff and mypy clean as 3.13, and the docstring test failing without
+  `getdoc`, both measured by the developer.
+- **Findings:** INS-85: 1 Low-medium. INS-86 to INS-90, SRV-346, TST-1288 to TST-1290, AGT-148: 10 Low.
+- **Suggested order:** INS-85 to INS-88 (the installer, the uninstaller and their tests), INS-89, INS-90, SRV-346, then
+  the docs: TST-1288 to TST-1290, AGT-148.
+- **For the user, at the convergence report:** closing ROADMAP item 109, whose premise is gone (TST-1288).
+- **Not converged:** a Low-medium finding. The developer fixes the round's findings, and a Sonnet round reviews the
+  fixes.
+- **Checked and found fine:** the six guards, their messages and their tests; `PYTHON_VERSION`'s readers; the hook's
+  `PYTHONS`; the venv kept exactly when it runs 3.13; no test runs uv or the real installer; README's four install
+  commands against uv's page; the installer run in an active 3.13 venv, which keeps it and installs into it.
+
+### 2026-12-07: the fixes of item 138's step 1, a Sonnet round
+
+- **Scope:** `git diff 3b7cf47 6a116e6 -- . ':(exclude)PLAN.md'`: `install.py`, `uninstall.py`, the three scripts on the
+  venv's Python, their tests, README.md, `install.md`, ROADMAP.md, GUIDE.md, `requirements.txt`, `analyst.md`, and the
+  resolutions in REVIEW.md.
+- **How:** two reviewers (Sonnet): the code and tests, and the docs. No tests run. The lead read every quoted line.
+- **Resolutions assessed:** INS-85 to INS-90, SRV-346, TST-1288 to TST-1290 and AGT-148 hold. Questioned: INS-87 by
+  INS-91 and TST-1291, INS-86 by INS-92, INS-90 by INS-93, TST-1289 by TST-1292.
+- **Settled as not findings:** `requirements.txt`'s command, which run on today's file returns the bounds themselves:
+  it was run on the earlier bounds, numpy>=1.26 and pillow>=10.0, and found 2.1.0 and 10.4.0; a warning printed before
+  `uv --version`'s line, and a `UV` set by hand to a bare name (neither seen; not worth a fix); a stale `UV` beside a
+  working uv on PATH, refused as INS-87's Fix asks; "open a new terminal" on Windows, where item 139 tries uv's
+  PowerShell install; "0.8" written in three places, as the Python version is; `client/sd_run.py:107`'s comment on
+  `socket.timeout`, still true on 3.13.
+- **Findings:** INS-91 to INS-93, TST-1291, TST-1292: 5 Low, each generation 2.
+- **Longest chain still growing:** INS-87 → INS-91 and TST-1291, generation 2.
+- **Converged:** the step's round found only a few Low ones (the `project-code-review` skill, step 7). Once the
+  developer fixes them, step 1's reviews are done. Step 1 is the plan's last step, so Opus rounds of the entire branch
+  follow.
+- **Checked and found fine:** `cwd=HERE` on the installer's only uv calls that read settings; `UV_MIN` compared as a
+  tuple of ints; `find_uv` before the question; each new test failing without its fix but INS-91's and INS-92's; the
+  docs of INS-85 to INS-87 against the code; item 108's probe against the installer's call; the bookkeeping of
+  REVIEW.md.
+
+### 2026-12-07: item 138, the entire branch against main, an Opus round
+
+- **Scope:** `git diff main...python-3-13 -- . ':(exclude)PLAN.md' ':(exclude)REVIEW.md'` at 3ad2c20: 38 files.
+- **How:** three reviewers (Opus): the installer and the uninstaller; the version and the code outside the installer;
+  the docs, rules, agents and skills. Each had the plan's text as the user approved it, with the user's later
+  instruction. No tests run. The lead read every quoted line.
+- **Resolutions assessed:** INS-85 to INS-93, SRV-346, TST-1288 to TST-1292 and AGT-148 hold. None questioned.
+- **Settled as not findings:** the uv settings of a folder above the clone, which still apply with `cwd=HERE`, and the
+  outer `uv run` in a clone inside another uv project (three reviewers): the clone inside another uv project is
+  unlikely, and `--no-config` would drop the user's own uv settings, a mirror included (AGENTS.md, Keep it simple);
+  `designer_preferences.py`'s "system Python" goes with TST-1294; ROADMAP item 138's row naming `os.path.isabs`, which
+  its Done note at the merge moves to item 139; item 72's FTS5, present in the venv's SQLite 3.53.1 (the lead ran it);
+  pytest>=8 on 3.13, never picked by uv's resolution; the wheels of pillow 10.4 and numpy 2.1 on Windows.
+- **Not verified, Windows:** `uv venv --clear` over a venv half emptied by item 108's case, which uv 0.12 may refuse as
+  no virtual environment. Item 108's probe now runs it a second time.
+- **Unspecified, for the user at the convergence report:** whether README's Uninstall mentions the Python 3.13 and the
+  cache uv keeps (`uv python uninstall 3.13`, `uv cache clean`); whether the lead's hook refuses its Bash `curl` as it
+  refuses WebFetch; whether the hook counts the lookup run with the Windows path of the venv's Python.
+- **Findings:** TST-1293 to TST-1295: 3 Low, generation 1.
+- **Converged:** an Opus round of the entire branch found only a few Low ones (the `project-code-review` skill, step 7).
+- **Checked and found fine:** the approved text's steps 3 to 7, item by item; no `python3 scripts/…`, `py -3`,
+  `MIN_PYTHON`, `bin/pip` or `-m venv` left in the docs; the user's quotes against the approved text; the six guards;
+  `_tool`'s docstring and its probe test; every uv feature the code uses before 0.8.
+
+### 2026-12-07: item 138's step 2 (the user's answers), a Sonnet round
+
+- **Scope:** `git diff 2832e83 6f0fcc9 -- . ':(exclude)PLAN.md'`: the hook's `fetch_refusal`, `.claude/settings.json`,
+  their tests, README.md, AGENTS.md, `docs-tests.md`, the `delegate` skill, `docs/agent-workflow.md`.
+- **How:** two reviewers (Sonnet): the hook and its tests, and the docs. Each had step 2's text and the user's answers
+  it comes from. No tests run. The lead read every quoted line. The lead's probe: `curl --version` in its own Bash was
+  blocked with the hook's message. An analyst's probe: its `curl -sS https://example.com` ran, so a subagent's Bash
+  payload carries what lets it through.
+- **Settled as not findings:** a subagent's `curl` refused (measured, it isn't); the figures in `docs-tests.md`, a
+  dated measurement of a runner's usage in this session; no test of the lead's rule, a rule of how the lead works; a
+  refusal after an escaped operator, as in `find . \( -name curl …`, which no command of the lead's meets (not worth a
+  fix); the docstring's "a missing script would block every read", true with Bash too; `>&` and `|&` starting a
+  command, harmless; AGENTS.md's hooks paragraph, true of a Bash `curl` too; the rule's attribution, the user having
+  said "yes".
+- **Findings:** TST-1296, AGT-149 to AGT-153: 6 Low, generation 1.
+- **Converged:** the step's round found only a few Low ones. Once the developer fixes them, step 2's reviews are done,
+  and an Opus round reviews the entire branch (the user, 2026-12-07: "i want a sonnet review of just this step but
+  after that an opus on the entire branch").
+- **Checked and found fine:** every `FETCHES`, `NOT_FETCHES` and `NOT_READ` entry against the parse; a string, a
+  comment or a pattern naming curl passes; the hook fails open; README's Uninstall against uv's docs as the analyst
+  read them; the `delegate` skill's runner row; AGENTS.md within its budget.
+
+### 2026-12-07: item 138, the entire branch against main, a second Opus round
+
+- **Scope:** `git diff main...python-3-13 -- . ':(exclude)PLAN.md' ':(exclude)REVIEW.md'` at c47a7f8, step 2 included.
+- **How:** three reviewers (Opus), on the user's word ("i want a sonnet review of just this step but after that an
+  opus on the entire branch"): the installer and the uninstaller; the version, the code outside the installer and the
+  hook; the docs. Each had the approved text and step 2's. No tests run. The lead read every quoted line, and measured
+  in its own Bash that stdin is no terminal and that `input()` raises EOFError there. An analyst's probe: `curl -sSL`
+  of uv's installation page piped to `head -c 300` printed `curl: (56) Failure writing output to destination`.
+- **Resolutions assessed:** every resolution in scope holds. Questioned: AGT-148 by AGT-154.
+- **Settled as not findings:** a quoted operator alone, then an option, then `curl`, refused (the class settled in
+  step 2's round); the installer's printed "For the tests:" command, run without its folder (printed, and run by
+  developers from the repository); `live-check` not naming the Python of a pure-Python probe (older than the branch;
+  `alone.run` needs the venv's packages); a folder uv 0.12 no longer takes for a venv on macOS, reached only through an
+  interrupted clear (not worth code).
+- **Not verified, the user's to probe:** whether the hook refuses the user's own `! curl` in Claude Code's bash mode,
+  whose payload would carry no `agent_id`. The user was asked to type `! curl --version`.
+- **Findings:** INS-94, TST-1297, TST-1298 (generation 1), AGT-154 (generation 2): 4 Low. INS-94 and three of
+  TST-1297's five places are on main already.
+- **Converged:** an Opus round of the entire branch found only a few Low ones (the `project-code-review` skill, step 7).
+- **Checked and found fine:** the approved text's steps and step 2, item by item; the user's quotes; every
+  `BEFORE_COMMAND` word failing its entry when removed; the lead's commands traced as passing the hook; no module removed
+  in 3.13 imported; `designer_preferences.py` and the four modules without the venv importing only the standard library.
+
 ## High
 
 ## Medium-high
@@ -412,6 +546,23 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
   - Questioned by INS-83 (2026-12-07)
   - Note (2026-12-07): a Ctrl-C during the in-place write itself is not put back (`_write` catches `OSError`):
     its window is one small write, with the backup beside the file; not worth code (AGENTS.md, Keep it simple).
+
+- [x] **INS-85 · The installer's `uv venv` and `uv pip install` take the uv settings of the folder it is run from** · `install.py:698`, `:706-708` · measured · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Neither call passes `cwd`, so uv reads the `[tool.uv]` settings (`pyproject.toml`, `uv.toml`) of the
+    folder the installer was started in. The skill has a session in another project's folder run the installer for
+    every folder.
+  - **Scenario.** That project sets a private index, `exclude-newer` or constraints. Measured by the runner: with
+    `exclude-newer = "2020-01-01T00:00:00Z"` in a folder's `pyproject.toml`, `uv pip install --dry-run -r
+    mcp_server/requirements.txt` run from that folder found no mcp. Run from the repository, it resolved. The install
+    fails with a traceback after step 1 changed the plugin.
+  - **Fix.** `cwd=HERE` on both calls, as the installer's `claude` calls run in `HERE`. The fixture's `check_call` keeps
+    its keyword arguments, and `test_uv_installs_the_packages_into_the_venv` asserts the folder.
+  - **Resolution: done**.
+    - **Test:** `test_uv_installs_the_packages_into_the_venv_from_this_folder` records each uv command with its `cwd`.
+      Before the fix, the `cwd` was `None`.
+    - **Cause:** neither uv call gave a folder, so uv read the settings of the folder the installer was started from.
+    - **Fix:** `cwd=HERE` on `uv venv` and `uv pip install`, with a comment. `install.md` says so.
+    - **Also covered:** these are the installer's only uv calls that read settings. `uv --version` (INS-87) needs none.
 
 ## Low
 
@@ -938,3 +1089,328 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
     12 ("not built: the user's decision"); item 136's says nothing and its result opens "Done (2026-12-07), dropped".
   - **Fix.** "(dropped: the user's decision, 2026-12-07)" in the title; the result opens "Dropped".
   - **Resolution: done**. The title ends "(dropped: the user's decision, 2026-12-07)", and the result opens "Dropped".
+
+- [x] **INS-86 · With `mcp_server/venv` active, `uv run` runs the uninstaller on the venv's Python, and its note gives the command just run** · `uninstall.py:373-379` · measured · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** uv prefers an active venv that satisfies `--python 3.13`. Measured by the runner: with `VIRTUAL_ENV`
+    set to `mcp_server/venv`, `uv run --no-project --python 3.13` printed the venv as `sys.prefix`; without it, uv's
+    managed Python. PyCharm's terminal activates the project's venv (README, Working in PyCharm). The note then says
+    "Run it with uv instead: uv run --no-project --python 3.13 …", the command the user ran.
+  - **Scenario.** A user uninstalls from PyCharm's terminal and is told to run what they ran, with no reason given. On
+    Windows the venv's files can't be removed while its Python runs (ROADMAP item 139).
+  - **Fix.** The note names the cause: the venv is active. It says to deactivate it (`deactivate`), then gives the
+    command. The test asserts the new sentence. The installer run the same way keeps the 3.13 venv and installs into
+    it, which works: no change there.
+  - **Resolution: done**.
+    - **Test:** `test_warns_when_run_with_the_venvs_own_python` has three cases: run with the venv, another venv
+      active, and this venv active. The last one failed.
+    - **Cause:** the note always said "Run it with uv instead", though uv runs the Python of an active venv.
+    - **Fix:** `_is_the_venv()` in `uninstall.py`. When `VIRTUAL_ENV` names mcp_server/venv, the note says that the
+      venv is active and that uv runs its Python, then to run `deactivate`, then the command. README's Uninstall and
+      `install.md` say so.
+    - **Also covered:** a check of `VIRTUAL_ENV` being set, whatever it names, fails the "another venv active" case.
+      The installer is unchanged: run the same way, it keeps the 3.13 venv and installs into it.
+  - Questioned by INS-92 (2026-12-07)
+
+- [x] **INS-87 · No minimum uv: a uv before 0.8 fails at `uv venv --clear`, after step 1** · `install.py:213-222`; `README.md:129-137` · confirmed · found 2026-12-07 by two reviewers (Sonnet, Sonnet)
+  - **Defect.** `uv venv --clear` came in uv 0.8.0 (2025-07-17, uv's changelog, read by an analyst). `find_uv` checks
+    only that a uv is named. A stale `UV`, left by an outer uv since removed, fails the same way.
+  - **Scenario.** An older uv exits with "unexpected argument". The user gets a `CalledProcessError` traceback after
+    the plugin was copied, and no line saying what happened.
+  - **Fix.** README's Requirements names uv 0.8 or later. `find_uv` runs `<uv> --version` and exits before anything is
+    asked or installed when that uv doesn't run or is older, naming the version found and the one needed.
+  - **Resolution: done**.
+    - **Test:** `test_without_a_working_uv_…` covers no uv, a uv that doesn't run and uv 0.7.22, on the terminal fake.
+      It failed: the installer went on to ask the question. `test_uv_0_8_or_later_makes_the_venv` covers 0.8.0 and
+      1.2.0. `test_uv_version_asks_that_uv` checks the `[uv, '--version']` call, faked.
+    - **Cause:** `find_uv` checked only that a uv was named.
+    - **Fix:** `UV_MIN = (0, 8)` and `uv_version()` in `install.py`. `find_uv` exits before anything is asked, naming
+      the uv that didn't run, or the version it gave and the one needed. README's Requirements says "uv 0.8 or later".
+      The install fixture replaces `uv_version`, so no test runs a real uv.
+  - Questioned by INS-91, TST-1291 (2026-12-07)
+
+- [x] **INS-88 · No test guards `UV` before PATH, or `find_uv` before the question** · `tests/unit/test_install.py:1403-1429` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Each test sets one source, and the fixture's `which` never finds uv, so swapping the operands of `or`
+    in `find_uv` passes. The test of the order runs without a terminal, where `ask_where` never runs, so moving
+    `find_uv()` after the question passes too.
+  - **Fix.** A test with `UV` and `which('uv')` set to different paths, asserting `UV`'s. The order test runs on the
+    terminal fake (`test_install.py:313-314`) and asserts that nothing was asked.
+  - **Resolution: done**.
+    - **Test:** `test_the_uv_running_the_installer_comes_before_the_one_on_path` sets `UV` and `which('uv')` to
+      different paths, with a case without `UV`. The refusal tests run on the terminal fake and assert that nothing
+      was asked.
+    - **Fix:** tests only. Swapping the operands of `or` failed 1 test; moving `find_uv()` after the question failed 3.
+
+- [x] **INS-89 · A comment names a test that no longer exists, and another gives `-m venv`'s reason for `--clear`** · `tests/unit/test_install.py:1318`, `:1302-1304` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Line 1318 names `test_rerun_remakes_a_venv_only_when_a_python_older_than_3_12_made_it`, now
+    `…_another_python_than_3_13_made_it`. Lines 1302-1304 say that `-m venv` over a dangling link without `--clear`
+    exits 0 and keeps the link. The installer now runs uv, which refuses a non-empty folder without `--clear` (since uv
+    0.10.0).
+  - **Fix.** The current name, and uv's reason.
+  - **Resolution: done**. The comment names the current test. The other gives uv's reason: uv refuses to make a venv
+    where one is, unless told to clear it (measured).
+
+- [x] **INS-90 · The three scripts on the venv's Python tell a user on that venv to run them with it** · `client/sd_run.py:15-19`, `scripts/review_lookup.py:16-20`, `scripts/read_crash_dump.py:34-38` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "Python 3.13 is required (found 3.12.x). Run it with the Python of mcp_server/venv, made by: uv run
+    --python 3.13 install.py" covers two cases in one line: another Python, and a venv another Python made. Every
+    clone from before this branch has a 3.12 venv. The server's guard names the second case on its own.
+  - **Scenario.** An agent runs `mcp_server/venv/bin/python scripts/review_lookup.py X` on an old venv and is told to
+    run it with the Python it used.
+  - **Fix.** Name both cases, as the server's guard does: run on mcp_server/venv, it means another Python made that
+    venv, so make it again with `uv run --python 3.13 install.py`. `ON_THE_VENV` in `test_old_python.py` follows.
+  - **Resolution: done**.
+    - **Test:** `ON_THE_VENV` in `test_old_python.py` failed for the three scripts, on a real Python 3.9 too.
+    - **Fix:** the three guards say "Run it with the Python of mcp_server/venv. If this is that Python, another Python
+      made the venv. Make it again with: uv run --python 3.13 install.py". They stay readable by Python 3.9.
+    - **Also covered:** `server.py`'s guard names both cases already. `install.py` and `uninstall.py` run under uv,
+      where the venv's case doesn't apply.
+  - Questioned by INS-93 (2026-12-07)
+
+- [x] **SRV-346 · `requirements.txt` says every lower bound is the first with a 3.13 wheel, and mcp's isn't** · `mcp_server/requirements.txt:2-3` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `mcp>=2.3` is unchanged, and mcp ships a pure-Python wheel. Only pillow's and numpy's bounds were
+    chosen as the first versions with a wheel for 3.13.
+  - **Fix.** Narrow the sentence to pillow's and numpy's bounds, with how they were measured (`uv pip compile
+    --resolution lowest-direct --only-binary :all: --python-version 3.13`, 2026-12-07). No new test: it needs the
+    network.
+  - **Resolution: done**. The header covers only pillow's and numpy's bounds, with the `uv pip compile` command and
+    its date.
+
+- [x] **TST-1288 · ROADMAP items 108 and 109 describe the venv and the uninstaller's note as they were before uv** · `ROADMAP.md:234-235` · confirmed · found 2026-12-07 by two reviewers (Sonnet, Sonnet)
+  - **Defect.** Item 109's premise, a note whose first word is a quoted Python path, is gone: the note now starts with
+    `uv`. Its fallback, `py -3`, goes against the user's choice of uv only. Item 108 probes `py -3.12 -m venv --clear`,
+    while the installer runs `uv venv --clear`, and item 139 points to item 108 for that case.
+  - **Fix.** Item 108's text and probe become `uv venv --python 3.13 --clear` over a venv in use. Item 109 says that
+    its premise is gone; closing it is the user's, asked at the convergence report.
+  - **Resolution: done**. Item 108's text and probe use uv: `uv venv --python 3.12` makes the old venv, then `uv venv
+    --python 3.13 --clear` runs over it while it is in use. Item 109 opens by saying that its premise is gone and that
+    closing it is the user's. It is not checked.
+
+- [x] **TST-1289 · GUIDE.md gives only the macOS path of the venv's Python** · `mcp_server/GUIDE.md:78-79` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** GUIDE.md is served to every user's agent. On Windows the path is `mcp_server\venv\Scripts\python.exe`,
+    which README gives beside the macOS one.
+  - **Fix.** Add the Windows path.
+  - **Resolution: done**. GUIDE.md gives `mcp_server\venv\Scripts\python.exe` too.
+  - Questioned by TST-1292 (2026-12-07)
+
+- [x] **TST-1290 · README doesn't say that a terminal opened before uv was installed may not find it** · `README.md:129-137` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** uv's install scripts put uv on PATH through the shell's profile. They print "restart your shell or
+    run: source …" only when they edited it (install.sh; install.ps1 likewise), and uv's installation page says
+    nothing of it (an analyst read both). README goes from the install line to `uv --version` and the installer.
+  - **Scenario.** The user runs both in the same terminal and gets "command not found".
+  - **Fix.** One sentence: when `uv --version` isn't found right after installing uv, open a new terminal.
+  - **Resolution: done**. README says: if `uv --version` then can't find `uv`, open a new terminal.
+
+- [x] **AGT-148 · The analyst's `curl` rule lists some flags to avoid, and misses others that write files or send data or headers** · `.claude/agents/analyst.md:20-27` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The rule allows `-s`, `-L` and `-I`, and bans `-o`, `-O`, `-d`, `--data`, `-F` and `-T`. It names
+    neither `--output`, `-D`, `-c`, `--json`, `--data-binary`, `-X`, `-H`, `-A`, `-b`, `-u` and `-K`, nor schemes
+    other than `https://`. `-s` alone prints nothing when a fetch fails.
+  - **Scenario.** An analyst reading the listed flags literally runs `curl -s -X POST …`, or sends a header holding a
+    detail of the user's.
+  - **Fix.** An allowlist: `curl -sS`, `-sSL` or `-sSI` on an `https://` URL, with no other option, and nothing of the
+    user's or this project's in the URL. No hook (DECISIONS.md, No agent has a write guard).
+  - **Resolution: done**. `analyst.md` allows only `curl -sS`, `-sSL` or `-sSI` on an `https://` URL, with no other
+    option and nothing of the user's or this project's in the URL. The denylist sentence is gone. No hook.
+  - Questioned by AGT-154 (2026-12-07)
+
+- [x] **INS-91 · The tests' `uv_version` fakes ignore which uv they are asked about** · `tests/unit/test_install.py:50`, `:1464` · confirmed · follows INS-87, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Both fakes, `lambda uv: UV_SAYS` and `lambda uv: version`, answer whatever they are passed.
+    `test_uv_version_asks_that_uv` tests `uv_version` alone, not its caller.
+  - **Scenario.** A change to `uv_version(shutil.which('uv'))` or `uv_version('uv')` in `find_uv` passes every test.
+    The first judges a `UV` by the PATH uv's version; the second refuses every real install, as `'uv'` is no path.
+  - **Fix.** The order test's fake answers by its argument, an old version for the PATH uv and a new one for `UV`; or
+    it records the argument and asserts it is the uv that made the venv.
+  - **Resolution: done**. Test only: the order test's fake is `lambda uv: {made_by: UV_SAYS}[uv]`, which raises
+    asked about any other uv. Against `uv_version(shutil.which('uv') or '')` it failed the `uv run` case, and against
+    `uv_version('uv')` both cases. The other `uv_version` fakes still answer any uv: the order test covers the choice.
+
+- [x] **INS-92 · No test covers `_is_the_venv`'s guard against an empty path** · `uninstall.py:228-230` · confirmed · follows INS-86, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `bool(folder)` stops `realpath('')`, the current folder, from matching when `VIRTUAL_ENV` is unset.
+    The three cases of `test_warns_when_run_with_the_venvs_own_python` run from the repository folder, so they pass
+    without it.
+  - **Scenario.** The guard is dropped. Run from inside `mcp_server/venv` with no venv active, the note says the venv is
+    active and to run `deactivate`.
+  - **Fix.** The "run with the venv" case runs from `env.venv` (`monkeypatch.chdir`).
+  - **Resolution: done**. Test only: the "run with it" case runs from inside the venv (`monkeypatch.chdir`), with
+    `VIRTUAL_ENV` unset. Dropping `bool(folder)` failed it.
+
+- [x] **INS-93 · The three scripts' refusal no longer tells a clone without a venv how to make one** · `client/sd_run.py:15-19`, `scripts/review_lookup.py:16-20`, `scripts/read_crash_dump.py:34-38` · confirmed · follows INS-90, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "Run it with the Python of mcp_server/venv. If this is that Python, another Python made the venv. Make
+    it again with: uv run --python 3.13 install.py" gives the installer's command only for a venv another Python made.
+    The text before INS-90's fix said the installer makes the venv.
+  - **Scenario.** On a fresh clone, a user is told to run the script with a Python that isn't there.
+  - **Fix.** Say that the installer makes the venv, with its command, then the case of a venv another Python made.
+    `ON_THE_VENV` follows.
+  - **Resolution: done**.
+    - **Test:** `ON_THE_VENV` in `test_old_python.py` failed for the three scripts, the real Python 3.9 run included.
+    - **Fix:** the guards read "Python 3.13 is required (found X). Run it with the Python of mcp_server/venv, which the
+      installer makes: uv run --python 3.13 install.py. If this is that Python, another Python made the venv: the
+      same command makes it again." They stay readable by Python 3.9.
+
+- [x] **TST-1291 · README says how to install uv, not how to update an older one, and the installer's refusal points there** · `README.md:122-137`; `install.py` (`find_uv`) · confirmed · follows INS-87, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** For a uv before 0.8, `find_uv` exits with "…needs uv 0.8 or later. README.md, Requirements, shows how
+    to install uv." Requirements gives only the install commands.
+  - **Scenario.** A user whose uv came from the install script runs it again, or installs a second uv another way that
+    comes later on PATH, and gets the same refusal.
+  - **Fix.** Requirements says how to update uv, as uv's installation page does under "Upgrading uv": `uv self
+    update` for uv's own install script, otherwise the upgrade of the package manager that installed it. The refusal
+    for an older uv points at that.
+  - **Resolution: done**.
+    - **Test:** the uv 0.7 case of `test_without_a_working_uv_…` failed on "how to install uv".
+    - **Fix:** the refusal for an older uv says "README.md, Requirements, shows how to update uv". Requirements says to
+      run `uv self update` when uv's install script installed it, otherwise the upgrade of the package manager that
+      installed it, and links uv's "Upgrading uv". An analyst read that section: it gives `uv self update` and says
+      self-updates are disabled for other methods, so README names no other command.
+
+- [x] **TST-1292 · `client/sd_run.py`'s docstring gives only the macOS path of the venv's Python** · `client/sd_run.py:3-8` · confirmed · follows TST-1289, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** TST-1289's fix added the Windows path to GUIDE.md only. The script's usage lines give
+    `mcp_server/venv/bin/python` four times; on Windows it is `mcp_server\venv\Scripts\python.exe`.
+  - **Fix.** The Windows path beside them, once.
+  - **Resolution: done**. `client/sd_run.py`'s usage gives "(Windows: `mcp_server\venv\Scripts\python.exe`)".
+    **Also covered:** `scripts/review_lookup.py`'s docstring, the same pattern, gets it too. `scripts/read_crash_dump.py`
+    reads macOS dumps only.
+
+- [x] **TST-1293 · The uninstaller's note test no longer has the space that showed INS-46's quoting, and its comment still claims it** · `tests/unit/test_uninstall.py:391-401` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** On main the test set `sys.base_prefix` to `<venv>/made from`, so the note's command held a space, and
+    `terminal_command`'s double quotes differed from `shell_command`'s single quotes in the win32 simulation. The
+    branch's note is `uv run --no-project --python 3.13 <repository>/uninstall.py`, and the repository's path in the
+    test has no space: both functions give the same text.
+  - **Scenario.** `uninstall.py` changed to `install.shell_command(...)` passes every test. On Windows, with a space in
+    the repository's path, the note gives cmd single quotes it can't read.
+  - **Fix.** The test sets the install module's `HERE` to a folder with a space, which `uv_run` reads when called.
+  - **Resolution: done**. Test only: `test_warns_when_run_with_the_venvs_own_python` sets `install.HERE` to a folder
+    named `My Tools` and asserts that the command holds it. With `install.shell_command(...)` in the note, its 3 cases
+    failed in the win32 simulation (`test_windows_simulation.py` runs this file), and passed on the code as it is. On
+    macOS alone both quotings give the same text, so the simulation is the guard, as INS-46 meant.
+
+- [x] **TST-1294 · ROADMAP item 43 says the shared bridge client must run on the system Python, "as `sd_run.py` does"** · `ROADMAP.md:183`; `designer_preferences.py:4` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** `client/sd_run.py` now runs on the venv's Python 3.13 (its guard, DECISIONS.md's entry). All three
+    users of the shared module run on 3.13. `designer_preferences.py`'s docstring says "so it runs on the system Python
+    too", while `uninstall.py`, its user outside the venv, runs on uv's 3.13: the constraint is the standard library
+    only.
+  - **Scenario.** Whoever takes item 43 builds the module for a constraint that is gone, with `sd_run.py` as the model.
+  - **Fix.** Item 43 drops "It must run on the system Python, as `sd_run.py` does,"; the docstring says what holds: a
+    Python without the venv's packages, as `uninstall.py`'s.
+  - **Resolution: done**. Item 43 no longer names the system Python. `designer_preferences.py`'s docstring says it
+    imports only the standard library and `project_constants`, as `uninstall.py` runs on uv's Python 3.13 without the
+    venv's packages.
+    **Also covered:** `test_what_runs_without_the_venv_imports_only_the_standard_library`, formerly
+    `test_project_constants_imports_only_the_standard_library`, now covers `project_constants.py`,
+    `designer_preferences.py`, `install.py` and `uninstall.py`, each allowed the others. An `import numpy` in each of
+    the last three failed its case.
+
+- [x] **TST-1295 · Two comments say the lookup refuses any Python but the venv's 3.13; its guard refuses only other versions** · `tests/unit/test_large_reads.py:843`; `.claude/hooks/large_reads.py:275` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** `scripts/review_lookup.py`'s guard is `sys.version_info[:2] != (3, 13)`, and it imports only the
+    standard library, so any Python 3.13 runs it. The test's comment says `python3` running it "reads nothing"; the
+    hook's says the lookup runs only on the venv's Python.
+  - **Scenario.** On a Mac whose `python3` is a 3.13, `python3 scripts/review_lookup.py AGT-23` prints the entry. A
+    maintainer of the hook believes the guard tells the venv apart.
+  - **Fix.** Both comments say what holds: the docs run the lookup on the venv's Python, so the hook counts only that
+    form.
+  - **Resolution: done**. Both comments say the docs run the lookup on the venv's Python, so the hook counts only
+    that form.
+
+- [x] **TST-1296 · AGENTS.md's "which the lead runs itself" can read as the docs tests, and agent-workflow's new sentence comes between a rerun and its "One"** · `AGENTS.md:100-101`; `docs/agent-workflow.md:65-66` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "Docs changed alone run the docs tests instead, the final check included, which the lead runs itself":
+    "which" can mean the docs tests, which the developer runs while working. In agent-workflow's step 9, "For docs
+    changed alone, the lead runs the docs tests itself instead" sits between the runner's rerun of each failing test
+    and "One that passes alone failed at random", whose "One" now reads as the docs tests.
+  - **Fix.** AGENTS.md: "…the final check included. The lead runs that one itself (…)", within the budget.
+    agent-workflow: the docs-alone sentence after the passage on failing tests, wrapped at 120 columns.
+  - **Resolution: done**. AGENTS.md: "…the final check included. The lead runs that one itself (…)", 14,897 of
+    15,000 bytes. agent-workflow's step 9 keeps its lines, and the docs-alone sentence follows "…is fixed the same way".
+
+- [x] **AGT-149 · Two skills still name the runner for every final check** · `.claude/skills/project-code-review/SKILL.md:17`; `.claude/skills/live-check/SKILL.md:119`, `:145` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The review skill says tests are run "for the final check, by the `runner` agent"; `live-check` says
+    "When the final check fails, the runner first reruns each failing test alone" and "The runner reports the
+    failures". A final check of docs changed alone is now the lead's (`docs-tests.md`), and step 2's text named the
+    `live-check` skill where it names the runner for it.
+  - **Fix.** "The final check's full suites" in those places, or a clause for docs changed alone.
+  - **Resolution: done**. The review skill: "for the final check's full suites, by the `runner` agent". `live-check`:
+    the runner reruns each failing test, "or the lead for a final check of docs changed alone, which it runs itself";
+    "The runner reports the failures of the full suites". The heading `test_agents.py` quotes is kept.
+
+- [x] **AGT-150 · The docs-only final check's `| tail -2` keeps one failing test's name** · `.claude/rules/docs-tests.md:22-23` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** pytest ends with one `FAILED` line per failure, then the totals: the last two lines are the last
+    failure and the totals.
+  - **Scenario.** Two docs tests fail. The lead sees one name, and runs the suite again for the other.
+  - **Fix.** A cap that keeps every failure's name and the totals.
+  - **Resolution: done**.
+    - **Test:** a scratch file with two failing tests and a warning: `| tail -2` showed one `FAILED` line and the
+      totals.
+    - **Fix:** `docs-tests.md` runs the command with `-q --tb=no`, piped to `grep -E '^(FAILED|ERROR) | in [0-9.]+s'`,
+      which kept both `FAILED` lines and the totals, an `ERROR` line for a collection error, and the totals alone when
+      everything passed. The docs command still appears once.
+
+- [x] **AGT-151 · The hook's docstring says `env`'s options are skipped, and an option's value is read as the command** · `.claude/hooks/large_reads.py:74`, `:591-592` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `elif token.startswith('-')` skips the option alone, so its value becomes the command word: `env -u
+    HTTPS_PROXY curl url` and `env -C /tmp curl url` pass. The tests cover only `env -i HOME=/tmp wget`.
+  - **Fix.** Narrow the sentence to the options that take no value. Option values aren't parsed (AGENTS.md, Keep it
+    simple).
+  - **Resolution: done**, narrowed. The docstring says "`env` with its options that take no value (`env -i`)", and
+    gives "an option's value read as the command (`env -u NAME curl`)" among the forms not read. `NOT_READ` holds
+    `env -u HTTPS_PROXY curl https://example.com`. No option value is parsed.
+
+- [x] **AGT-152 · Most words of `BEFORE_COMMAND` have no test** · `.claude/hooks/large_reads.py:305`; `tests/unit/test_large_reads.py:399-420` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The docstring names `!`, `{`, `if`, `then` and `do`; the constant adds `else`, `elif`, `while`,
+    `until` and `time`. `FETCHES` exercises `do`, `env` and `command` only, so any other word could go with no test
+    failing.
+  - **Fix.** One `FETCHES` entry per word (`! curl x`, `{ curl x; }`, `if curl -s x; then ls; fi`, …), or the
+    constant cut to the words tested.
+  - **Resolution: done**. Nine `FETCHES` entries, one per word that had none (`!`, `{`, `if`, `then`, `else`, `elif`,
+    `while`, `until`, `time`). A scratch pytest plugin took each word out of the loaded module's `BEFORE_COMMAND`: each
+    of the 12 runs failed its own entries only. The hook file was never edited for it.
+
+- [x] **AGT-153 · The docstring lists the forms the hook doesn't read as if complete, and doesn't say the refusal is a reminder** · `.claude/hooks/large_reads.py:80-83` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `timeout 20 curl`, `nohup curl`, `exec curl`, a function's body, a `case` branch and `find -exec curl`
+    pass too. DECISIONS.md, No agent has a write guard, records why a read-only Bash hook was dropped: each review
+    found another shell form around it.
+  - **Scenario.** Each later review reports one more form.
+  - **Fix.** The list gives its forms as examples, and a sentence says the refusal reminds the lead of AGENTS.md's
+    rule, is no guard, and that other shell forms aren't chased. No new parsing.
+  - **Resolution: done**. The docstring's forms are examples ("such as …"), and it says: "The refusal reminds the lead
+    of AGENTS.md's rule. It is no guard, and other shell forms won't be added to it", citing DECISIONS.md, No agent has
+    a write guard. No new parsing.
+
+- [x] **INS-94 · The uninstaller run without a terminal stops at "Proceed?" with a traceback, and the skill gives its command to agents** · `uninstall.py:413`; `install.py:126`, `:133` · measured · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** `input('Proceed? [y/N] ')` runs without a check for a terminal. The skill's "To remove everything …"
+    gives the uninstaller's command with no `--yes`. Measured by the lead: in Claude Code's Bash, stdin is no terminal,
+    and `input()` raised `EOFError`. On main already.
+  - **Scenario.** The user asks an agent in another folder to remove everything. The agent runs the skill's command,
+    which prints "Will remove:" and then a traceback. Nothing is removed, and no line says why.
+  - **Fix.** Without a terminal and without `--yes`, the uninstaller removes nothing and says so, naming `--yes`, as
+    the installer asks only on a terminal. The skill says to run the command with `--yes` on the user's word.
+  - **Resolution: done**.
+    - **Test:** `test_without_a_terminal_and_without_yes_it_removes_nothing_and_names_yes` failed with `EOFError` at
+      `uninstall.py:413`; `test_the_skill_gives_the_uninstaller_with_yes_on_the_users_word` failed on the four
+      platforms: the command had no `--yes`.
+    - **Cause:** `input()` ran without a check for a terminal, and the skill gave the command without `--yes`.
+    - **Fix:** without `--yes` and without a terminal, `uninstall.py` prints "Nothing removed: there is no terminal to
+      ask on. To remove what is listed, run uninstall.py again with --yes." after "Will remove:", and removes nothing.
+      The skill's line: "run on the user's word: `…uninstall.py --yes`". README's Uninstall and `install.md` say so.
+    - **Also covered:** `uninstall.py` has no other `input()`; the command it prints for the user's terminal keeps no
+      `--yes`; the installer already asks only on a terminal.
+
+- [x] **TST-1297 · Five tests compare the skill's commands with backslash paths, which `shell_command` turns into slashes on Windows** · `tests/unit/test_install.py:1513-1514`, `:969`, `:970`, `:975` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** The tests expect `os.path.join(ROOT, …)`, while `shell_command` (`install.py:81`) replaces `\` with `/`
+    on win32. The win32 simulation can't see it: its `ROOT` holds no backslash. Lines 1513-1514 are new; main's test
+    there compared through `_in_bash(expected, platform)`. Lines 969, 970 and 975 are on main already.
+  - **Scenario.** The unit tests on a real Windows machine (ROADMAP items 18 and 139) fail at these five asserts.
+  - **Fix.** Compare through `_in_bash(…, sys.platform)` at all five.
+  - **Resolution: done**. The five asserts compare through `_in_bash(…, sys.platform)`, with `SERVER_PY`, `INSTALL_PY`
+    and a new `UNINSTALL_PY`. A scratch call of `skill_text` with a Windows `HERE` on win32 found none of the three
+    paths the old way, and all three the new way.
+
+- [x] **TST-1298 · A test comment says the venv is made again for an older Python, and now any other version is** · `tests/unit/test_install.py:1366-1367` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** "only the venv's python answers, as the one an older Python made until the venv is made again": since
+    this branch, `usable()` remakes a venv of any version but 3.13.
+  - **Fix.** "another Python" for "an older Python".
+  - **Resolution: done**. "as the one another Python made".
+
+- [x] **AGT-154 · A page capped as the analyst's `curl` rule says ends with a curl error line** · `.claude/agents/analyst.md:20-22` · measured · follows AGT-148, generation 2 · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** `-S` shows the errors `-s` hides. Once `head -c` closes the pipe, curl's next write fails. Measured by
+    an analyst: `curl -sSL` of uv's installation page piped to `head -c 300` printed `curl: (56) Failure writing output
+    to destination, passed 69 returned 0` after the page.
+  - **Scenario.** An analyst reports the fetch as failed, or tries again with options the rule forbids.
+  - **Fix.** One clause: a `curl:` write failure after a capped page only means the cap closed the pipe. No new option
+    (generation 2).
+  - **Resolution: done**, narrowed. The rule adds: "A `curl: (56) Failure writing output` line after a capped page
+    only means the cap closed the pipe."

@@ -1,19 +1,24 @@
 """Find a REVIEW.md finding by its ID, or the numbers used so far, from any folder of the repo.
 
-Usage:
-    python3 scripts/review_lookup.py HLP-56       the whole entry, from the file or its git history
-    python3 scripts/review_lookup.py --last-used  a **Last used** line from git history, for a REVIEW.md that went missing
+Usage, with the venv's Python, which the installer makes (Windows: mcp_server\\venv\\Scripts\\python.exe):
+    mcp_server/venv/bin/python scripts/review_lookup.py HLP-56       the whole entry, from the file or its git history
+    mcp_server/venv/bin/python scripts/review_lookup.py --last-used  a **Last used** line from git history, for a
+                                                                     REVIEW.md that went missing
 
 Exit status: 0 when it printed what was asked, 1 when it can't (it says why), 2 for a bad argument.
 """
 
 import sys
 
-# This project's code runs only on Python 3.12 or later, and python3 may be older: a stock Mac's is 3.9. This check
-# comes before any other import, and this file stays readable by 3.9, so that an older Python refuses with a message
-# instead of a traceback (DECISIONS.md, Project rules)
-if sys.version_info < (3, 12):
-    sys.exit('Python 3.12+ is required (found %s)' % sys.version.split()[0])
+# This project's code runs only on Python 3.13, Designer's own version, and the Python that starts this file may be
+# another: a stock Mac's python3 is 3.9. This check comes before any other import, and this file stays readable by 3.9,
+# so that another Python refuses with a message instead of a traceback (DECISIONS.md, Project rules)
+if sys.version_info[:2] != (3, 13):
+    sys.exit(
+        'Python 3.13 is required (found %s). Run it with the Python of mcp_server/venv, which the installer makes: uv run '
+        '--python 3.13 install.py. If this is that Python, another Python made the venv: the same command makes it '
+        'again.' % sys.version.split()[0]
+    )
 
 import argparse
 import re

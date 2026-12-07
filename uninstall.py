@@ -1,10 +1,10 @@
 """
 Uninstaller: undoes what install.py set up (macOS and Windows).
 
-    python uninstall.py               # show what will be removed, ask, then remove it
-    python uninstall.py --dry-run     # only show what would be removed
-    python uninstall.py --yes         # don't ask
-    python uninstall.py --remove-snapshots   # also delete the graph snapshots (kept by default)
+    uv run --python 3.13 uninstall.py               # show what will be removed, ask, then remove it
+    uv run --python 3.13 uninstall.py --dry-run     # only show what would be removed
+    uv run --python 3.13 uninstall.py --yes         # don't ask
+    uv run --python 3.13 uninstall.py --remove-snapshots   # also delete the graph snapshots (kept by default)
 
 Removes: the Designer plugin and its token, the Claude Code skill, every folder's
 `claude mcp add --scope local` registration of this server (and the user-scope one, for every
@@ -18,11 +18,14 @@ that points elsewhere is reported and left alone. This folder itself is left for
 
 import sys
 
-# This project's code runs only on Python 3.12 or later, and python3 may be older: a stock Mac's is 3.9. This check
-# comes before any other import, and this file stays readable by 3.9, so that an older Python refuses with a message
-# instead of a traceback (DECISIONS.md, Project rules)
-if sys.version_info < (3, 12):
-    sys.exit('Python 3.12+ is required (found %s)' % sys.version.split()[0])
+# This project's code runs only on Python 3.13, Designer's own version, and the Python that starts this file may be
+# another: a stock Mac's python3 is 3.9. This check comes before any other import, and this file stays readable by 3.9,
+# so that another Python refuses with a message instead of a traceback (DECISIONS.md, Project rules)
+if sys.version_info[:2] != (3, 13):
+    sys.exit(
+        'Python 3.13 is required (found %s). Run the uninstaller with: uv run --python 3.13 uninstall.py'
+        % sys.version.split()[0]
+    )
 
 import argparse
 import contextlib
@@ -222,6 +225,11 @@ def _preferences_items() -> list[tuple[str, Action | None]]:
     return [('%s, %s: %s' % (what, first, copy), put_back_preferences)]
 
 
+def _is_the_venv(folder: str) -> bool:
+    """Whether `folder` is mcp_server/venv, as the system compares paths."""
+    return bool(folder) and os.path.normcase(os.path.realpath(folder)) == os.path.normcase(os.path.realpath(VENV))
+
+
 def _print_list(heading: str, texts: Sequence[str]) -> None:
     """The heading, then each text as an item of a list."""
     print(heading)
@@ -367,12 +375,18 @@ def main() -> None:
     ap.add_argument('--remove-snapshots', action='store_true', help='also delete the graph snapshots')
     args: _Args = ap.parse_args()
 
-    if os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase(os.path.realpath(VENV)):
+    if _is_the_venv(sys.prefix):
         # its own files can't be deleted while it runs on Windows, and it removes them
         again = install.terminal_command(install.uninstall_args())
+        # `uv run` takes an active venv's Python when it is a 3.13, as this one is (REVIEW.md INS-86): the command alone
+        # would run it here again
+        if _is_the_venv(os.environ.get('VIRTUAL_ENV', '')):
+            advice = 'That venv is active, and uv runs the Python of an active venv. Run `deactivate`, then'
+        else:
+            advice = 'Run it with uv instead'
         print(
-            "Note: this runs with the MCP server's own Python (mcp_server/venv), which it removes. "
-            'Run it with your system Python instead: %s\n' % again
+            "Note: this runs with the MCP server's own Python (mcp_server/venv), which it removes. %s: %s\n"
+            % (advice, again)
         )
     items = plan(args)
     actions = [(text, act) for text, act in items if act]
@@ -396,9 +410,17 @@ def main() -> None:
     if args.dry_run:
         print('Nothing removed (--dry-run).')
         return
-    if not args.yes and input('Proceed? [y/N] ').strip().lower() not in ('y', 'yes'):
-        print('Nothing removed.')
-        return
+    if not args.yes:
+        # as the installer, it asks only on a terminal: in Claude Code's Bash, input() raised EOFError (REVIEW.md INS-94)
+        if not sys.stdin.isatty():
+            print(
+                'Nothing removed: there is no terminal to ask on. To remove what is listed, run uninstall.py again '
+                'with --yes.'
+            )
+            return
+        if input('Proceed? [y/N] ').strip().lower() not in ('y', 'yes'):
+            print('Nothing removed.')
+            return
     removed: list[str] = []
     failed: list[str] = []  # each item not removed, with why
     for text, act in actions:

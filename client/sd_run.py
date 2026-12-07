@@ -1,19 +1,23 @@
 """Send a Python file to the bridge plugin running inside Substance 3D Designer.
 
-Usage:
-    python sd_run.py script.py [--timeout SECONDS]
-    python sd_run.py -c "print(1)" [--timeout SECONDS]
-    python sd_run.py --status
-    python sd_run.py --cancel
+Usage, with the venv's Python, which the installer makes (Windows: mcp_server\\venv\\Scripts\\python.exe):
+    mcp_server/venv/bin/python client/sd_run.py script.py [--timeout SECONDS]
+    mcp_server/venv/bin/python client/sd_run.py -c "print(1)" [--timeout SECONDS]
+    mcp_server/venv/bin/python client/sd_run.py --status
+    mcp_server/venv/bin/python client/sd_run.py --cancel
 """
 
 import sys
 
-# This project's code runs only on Python 3.12 or later, and python3 may be older: a stock Mac's is 3.9. This check
-# comes before any other import, and this file stays readable by 3.9, so that an older Python refuses with a message
-# instead of a traceback (DECISIONS.md, Project rules)
-if sys.version_info < (3, 12):
-    sys.exit('Python 3.12+ is required (found %s)' % sys.version.split()[0])
+# This project's code runs only on Python 3.13, Designer's own version, and the Python that starts this file may be
+# another: a stock Mac's python3 is 3.9. This check comes before any other import, and this file stays readable by 3.9,
+# so that another Python refuses with a message instead of a traceback (DECISIONS.md, Project rules)
+if sys.version_info[:2] != (3, 13):
+    sys.exit(
+        'Python 3.13 is required (found %s). Run it with the Python of mcp_server/venv, which the installer makes: uv run '
+        '--python 3.13 install.py. If this is that Python, another Python made the venv: the same command makes it '
+        'again.' % sys.version.split()[0]
+    )
 
 import argparse
 import hashlib
@@ -97,7 +101,7 @@ def _send_or_explain(request: Request, wait: float) -> Reply:
         sys.exit(1)
     except FileNotFoundError:
         sys.stderr.write(
-            'No bridge token at %s: is the plugin installed (install.py, with a Python 3.12+) and has '
+            'No bridge token at %s: is the plugin installed (uv run --python 3.13 install.py) and has '
             'Designer started once since?\n' % TOKEN_FILE
         )
         sys.exit(1)

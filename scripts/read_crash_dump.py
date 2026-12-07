@@ -3,8 +3,8 @@
 `Sentry-Crashpad/completed/` in Designer's data folder (in `pending/` while its upload waits; Crashpad's database): the
 user's, or the home of a Designer an agent started (`/tmp/sd_mcp_<user ID>_<port>/home/...`).
 
-Usage:
-    python3 scripts/read_crash_dump.py [DUMP]   the newest dump of any of them when DUMP is omitted
+Usage, with the venv's Python, which the installer makes:
+    mcp_server/venv/bin/python scripts/read_crash_dump.py [DUMP]   the newest dump of any of them when DUMP is omitted
 
 It prints:
 - the crash handler's database, taken from the dump's path while the dump lies in its `pending/` or `completed/`
@@ -28,11 +28,15 @@ Exit status: 0 when it read a dump, 1 when it can't (it says why), 2 for a bad a
 
 import sys
 
-# This project's code runs only on Python 3.12 or later, and python3 may be older: a stock Mac's is 3.9. This check
-# comes before any other import, and this file stays readable by 3.9, so that an older Python refuses with a message
-# instead of a traceback (DECISIONS.md, Project rules)
-if sys.version_info < (3, 12):
-    sys.exit('Python 3.12+ is required (found %s)' % sys.version.split()[0])
+# This project's code runs only on Python 3.13, Designer's own version, and the Python that starts this file may be
+# another: a stock Mac's python3 is 3.9. This check comes before any other import, and this file stays readable by 3.9,
+# so that another Python refuses with a message instead of a traceback (DECISIONS.md, Project rules)
+if sys.version_info[:2] != (3, 13):
+    sys.exit(
+        'Python 3.13 is required (found %s). Run it with the Python of mcp_server/venv, which the installer makes: uv run '
+        '--python 3.13 install.py. If this is that Python, another Python made the venv: the same command makes it '
+        'again.' % sys.version.split()[0]
+    )
 
 import argparse
 import datetime

@@ -19,7 +19,9 @@ from collections.abc import Mapping, Sequence
 from typing import Literal, TypedDict
 
 PLUGIN = 'sd_claude_bridge_kve'
-MIN_PYTHON = (3, 12)  # every Python file's minimum (DECISIONS.md, Project rules; ROADMAP item 105)
+# the one Python every file outside Designer runs on: Designer's own minor version (DECISIONS.md, Project rules;
+# ROADMAP item 138)
+PYTHON_VERSION = (3, 13)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.join(ROOT, 'plugin', PLUGIN)  # what install.py copies (holds pluginInfo.json)

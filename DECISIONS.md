@@ -79,15 +79,19 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   manifest asks for 16.0.0, so code needn't work on an older Designer or its older Python.
   Reopen if: the user wants older versions supported. (The user's decision, 2026-11-03.)
 
-- **Every Python file runs only on Python 3.12 or later; the scripts a user starts stay readable by an older Python,
-  so that they refuse it with a message.** The server's venv and every test run on 3.12, and the code uses what 3.12
-  has, the scripts and the modules they import included. The scripts a user starts (`install.py`, `uninstall.py`,
-  `client/sd_run.py`, `scripts/`) are started with whatever `python3` is installed. Run on an older `python3`, such
-  as a stock Mac's 3.9, they print "Python 3.12+ is required (found 3.9.6)" instead of a traceback. How the scripts do it:
-  `.claude/rules/python.md`, Typing. `uninstall.py` removes the venv, so it should run on a system Python 3.12 or
-  later, not the venv's (it says so when it does).
-  Reopen if: a system this project supports can't install Python 3.12, or Designer's own Python falls below the
-  server's minimum. (The user's decision, 2026-11-17.)
+- **Every Python file outside Designer runs only on Python 3.13, Designer's own minor version, through uv; the scripts
+  a user starts stay readable by an older Python, so that they refuse it with a message.** One version everywhere (the
+  user: "one Python version everywhere", "exactly 3.13"), and uv the one tool, on macOS and Windows ("lets use uv
+  only", "for mac and windows as well"). The installer and the uninstaller run with `uv run --python 3.13 install.py`
+  (or `uninstall.py`), and the installer has uv build the venv ("ask uv to build the venv"). Only those two depend on
+  the machine's Python ("the installer is the only one using machine python, after that everything can use the venv
+  version"): the server, the tests, the hooks, `scripts/` and `client/sd_run.py` run on the venv's Python. The venv
+  isn't made from Designer's own Python ("i dont want to use venv from designer"). Started on another Python, such as
+  a stock Mac's 3.9, each script prints "Python 3.13 is required (found 3.9.6)" and the command to run, instead of a
+  traceback. How the scripts do it: `.claude/rules/python.md`, Typing. `uninstall.py` removes the venv, so it runs
+  under uv, not on the venv's Python (it says so when it does).
+  Reopen if: Designer's own Python moves off 3.13: the version then follows it. (The user's decisions, 2026-11-17 and
+  2026-12-07.)
 
 - **Linux is not a target: nothing is fixed, tested or reviewed for it.** The project will never run on Linux, so a
   review raises nothing about it: no finding about code paths, platform guards, tests or docs that would only matter

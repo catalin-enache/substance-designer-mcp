@@ -97,7 +97,8 @@ not for TDD, not after a fix, not between reviews. When the reviews look converg
 (the `project-code-review` skill, step 7).
 The final check is both suites in full, just before merging into `main`; both must pass, a test that fails at random
 and passes rerun alone counting as passed (DECISIONS.md, Project rules).
-Docs changed alone run the docs tests instead, the final check included (`.claude/rules/docs-tests.md`). The command
+Docs changed alone run the docs tests instead, the final check included. The lead runs that one itself
+(`.claude/rules/docs-tests.md`). The command
 for each run the user asks for: the `live-check` skill (`.claude/skills/live-check/SKILL.md`), The suites.
 
 **Unit tests while working:** only those added or modified for the change (for a refactor, the existing tests of the
@@ -159,12 +160,11 @@ lifecycle).
 
 ### Deploying and diagnosing
 
-- **Fresh clone, or a deleted `mcp_server/venv`:** run `python3 install.py` (Windows: `py -3 install.py`) first: it
+- **Fresh clone, or a deleted `mcp_server/venv`:** run `uv run --python 3.13 install.py` first: it
   registers the server, which can't start without the venv. Then the user starts a new session, or reconnects `/mcp`
   for a server registered already. `designer_status` shows which Python and library versions the server runs on.
-- **The `python3 ...` commands** in these docs and the skills need a `python3` of 3.12 or later (DECISIONS.md, Project
-  rules); where it is older, each script says so. `mcp_server/venv/bin/python` runs them too, but `uninstall.py` should
-  run on a system Python, as it removes the venv (it says so when it runs on the venv's; REVIEW.md INS-42).
+- **Python 3.13 only** (DECISIONS.md, Project rules): uv runs `install.py` and `uninstall.py`, which removes the venv;
+  the venv's Python, `mcp_server/venv/bin/python`, runs every other script. On another Python each script says so.
 - **The server, the helpers, the plugin and the bridge,** how a change reaches Designer, the guide's file, the server's
   instructions and the environment variables included: `.claude/rules/designer-code.md`. **The installer and the
   registration:** `.claude/rules/install.md`.

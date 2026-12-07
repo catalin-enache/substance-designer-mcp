@@ -1,5 +1,5 @@
-"""install.py, with everything that would change this machine (pip, venv, claude, the user's
-skills folder, Claude Code's config) intercepted, and stdin no terminal unless a test makes it one."""
+"""install.py, with everything that would change this machine (uv, claude, the user's skills folder, Claude Code's
+config) intercepted, and stdin no terminal unless a test makes it one."""
 
 import filecmp
 import io
@@ -19,12 +19,16 @@ import pytest
 from hook_calls import load_script
 
 from conftest import ROOT, SILENT_FAILURES, RunOptions, run_giving
-from project_constants import NOT_COPIED, PLUGIN, PLUGIN_DIR, PLUGIN_PACKAGE_DIR, JsonSent
+from project_constants import NOT_COPIED, PLUGIN, PLUGIN_DIR, PLUGIN_PACKAGE_DIR, PYTHON_VERSION, JsonSent
 
 Install = tuple[types.ModuleType, list[list[str]]]  # the install fixture: install.py's module, the commands it ran
 CLAUDE = '/usr/local/bin/claude'  # where the install fixture's shutil.which finds `claude`
+UV = '/Users/me/.local/bin/uv'  # the uv running the installer, as `uv run` gives it in UV (the install fixture)
+UV_SAYS = 'uv 0.13.6 (329bf9448 2026-10-26 aarch64-apple-darwin)'  # what that uv's --version prints (the fixture)
+PYTHON = '%d.%d' % PYTHON_VERSION
 SERVER_PY = os.path.join(ROOT, 'mcp_server', 'server.py')
 INSTALL_PY = os.path.join(ROOT, 'install.py')
+UNINSTALL_PY = os.path.join(ROOT, 'uninstall.py')
 # a repo folder whose path has a space, a $ or a ', per platform
 REPOS = [
     ('darwin', '/Users/me/My Tools/sd mcp'),
@@ -42,7 +46,9 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFa
     # Claude Code's config (~/.claude.json) in a folder of the test's, empty until a test writes it
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path_factory.mktemp('claude_config')))
     monkeypatch.setattr(sys, 'stdin', io.StringIO())  # no terminal, also under pytest -s
-    monkeypatch.setattr(shutil, 'which', lambda name: CLAUDE)
+    monkeypatch.setenv('UV', UV)  # started with `uv run`: found even where a test takes `claude` off PATH
+    monkeypatch.setattr(shutil, 'which', lambda name: {'claude': CLAUDE}.get(name))
+    monkeypatch.setitem(vars(module), 'uv_version', lambda uv: UV_SAYS)  # no unit test runs a real uv
     calls: list[list[str]] = []
     monkeypatch.setattr(subprocess, 'check_call', lambda cmd, **kw: calls.append(cmd))
     monkeypatch.setattr(subprocess, 'call', lambda cmd, **kw: calls.append(cmd))
@@ -961,13 +967,14 @@ def test_adds_the_skill_with_this_folders_paths(
     head = text.split('---')[1]
     assert 'name: substance-designer\n' in head and 'description: ' in head and 'Substance 3D Designer' in head
     assert module.SKILL_MARKER in text
-    assert os.path.join(ROOT, 'mcp_server', 'server.py') in text and '--scope local' in text
-    assert os.path.join(ROOT, 'uninstall.py') in text
+    # the paths as shell_command writes them, with slashes on Windows (REVIEW.md TST-1297)
+    assert _in_bash(SERVER_PY, sys.platform) in text and '--scope local' in text
+    assert _in_bash(UNINSTALL_PY, sys.platform) in text
     # ROADMAP item 5: with the user's yes, the agent registers this folder, or runs the installer again for every
     # folder, as the user's own answer would. Never with --scope user itself (REVIEW.md TST-1224, INS-54)
     register, _, every_folder = _skill_commands(text)
     assert '--scope local' in register and '--scope user' not in text
-    assert shlex.split(every_folder)[-3:] == [os.path.join(ROOT, 'install.py'), '--scope', 'every-folder']
+    assert shlex.split(every_folder)[-3:] == [_in_bash(INSTALL_PY, sys.platform), '--scope', 'every-folder']
     # the installer leaves a plugin with the same files as it is (REVIEW.md INS-68)
     assert 'it also updates the Designer plugin if it changed, and the server' in ' '.join(text.split()), text
     assert 'Claude Code skill added' in capsys.readouterr().out
@@ -1090,7 +1097,7 @@ def test_skill_commands_survive_a_posix_shell(
     register, uninstall, every_folder = _skill_commands(module.skill_text(py, server_py))
     assert shlex.split(register)[-2:] == [_in_bash(py, platform), _in_bash(server_py, platform)]
     # the path as os.path.join builds it, which keeps its backslash on Windows outside 'win32' (REVIEW.md TST-536)
-    assert shlex.split(uninstall)[-1] == _in_bash(os.path.join(repo, 'uninstall.py'), platform)
+    assert shlex.split(uninstall)[-2:] == [_in_bash(os.path.join(repo, 'uninstall.py'), platform), '--yes']
     install_py = _in_bash(os.path.join(repo, 'install.py'), platform)
     assert shlex.split(every_folder)[-3:] == [install_py, '--scope', 'every-folder']
 
@@ -1100,9 +1107,9 @@ def test_reports_the_venvs_python(
 ) -> None:
     # REVIEW.md INS-11: which Python the server runs on was nowhere to be seen
     module, _ = install
-    monkeypatch.setattr(subprocess, 'check_output', lambda cmd, **kw: 'Python 3.12.10\n')
+    monkeypatch.setattr(subprocess, 'check_output', lambda cmd, **kw: 'Python 3.13.18\n')
     _run(module, monkeypatch, '--plugins-dir', str(tmp_path))
-    assert any(l.startswith('[2/4]') and 'Python 3.12.10' in l for l in capsys.readouterr().out.splitlines())
+    assert any(l.startswith('[2/4]') and 'Python 3.13.18' in l for l in capsys.readouterr().out.splitlines())
 
 
 def test_rerun_removes_files_dropped_from_the_plugin(
@@ -1269,8 +1276,13 @@ def test_says_so_when_it_removes_a_copy_an_earlier_run_left(
 
 
 def _venv_calls(calls: list[list[str]]) -> list[list[str]]:
-    """The commands the installer ran that make a venv (`python -m venv ...`)."""
-    return [c for c in calls if c[1:3] == ['-m', 'venv']]
+    """The commands the installer ran that make a venv (`uv venv ...`)."""
+    return [c for c in calls if c[1:2] == ['venv']]
+
+
+def _made(venv: str | Path, uv: str = UV) -> list[str]:
+    """The command making the venv: uv's, with the one Python this project runs on, over whatever is there."""
+    return [uv, 'venv', '-q', '--python', PYTHON, '--clear', str(venv)]
 
 
 def _venv_with_python(
@@ -1291,10 +1303,11 @@ def _venv_with_python(
 def test_rerun_repairs_a_venv_whose_python_is_gone(
     install: Install, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # REVIEW.md INS-23: after a Python upgrade the venv's python is a dangling link; `-m venv` over
-    # it without --clear exits 0 and keeps the link, so pip then failed: the documented repair didn't
+    # REVIEW.md INS-23: after a Python upgrade the venv's python is a dangling link. `-m venv` over it without --clear
+    # kept the link, so pip then failed: the documented repair didn't. uv refuses to make a venv over a folder that
+    # holds one, unless told to clear it (uv 0.13.6, 2026-12-07)
     module, calls = install
-    _venv_with_python(module, monkeypatch, tmp_path, tmp_path / 'gone' / 'python3.12')
+    _venv_with_python(module, monkeypatch, tmp_path, tmp_path / 'gone' / 'python3.13')
     _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
     venv_calls = _venv_calls(calls)
     assert venv_calls and '--clear' in venv_calls[0], calls
@@ -1307,7 +1320,7 @@ def test_step_2_says_it_created_the_venv_where_none_was(
     install: Install, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # REVIEW.md INS-70: a fresh clone got the line of a re-run that kept its venv, which says "ready"
-    # (test_rerun_remakes_a_venv_only_when_a_python_older_than_3_12_made_it)
+    # (test_rerun_remakes_a_venv_only_when_another_python_than_3_13_made_it)
     module, calls = install
     venv = tmp_path / 'repo' / 'mcp_server' / 'venv'
     monkeypatch.setitem(vars(module), 'HERE', str(tmp_path / 'repo'))
@@ -1315,12 +1328,12 @@ def test_step_2_says_it_created_the_venv_where_none_was(
     def check_output(cmd: list[str], **kw: object) -> str:
         if not _venv_calls(calls):  # no venv yet, so no Python in it
             raise OSError('no such file')
-        return 'Python 3.12.10\n'
+        return 'Python 3.13.18\n'
 
     monkeypatch.setattr(subprocess, 'check_output', check_output)
     _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
-    assert _venv_calls(calls) == [[sys.executable, '-m', 'venv', str(venv)]], calls
-    assert _step2(capsys.readouterr().out) == ' MCP server environment created (Python 3.12.10): %s\n' % venv
+    assert _venv_calls(calls) == [_made(venv)], calls
+    assert _step2(capsys.readouterr().out) == ' MCP server environment created (Python 3.13.18): %s\n' % venv
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='symlinks')
@@ -1331,8 +1344,10 @@ def test_rerun_keeps_a_working_venv(install: Install, monkeypatch: pytest.Monkey
     assert not _venv_calls(calls), calls
 
 
-@pytest.mark.parametrize(('version', 'remade'), [('3.9.6', True), ('3.11.9', True), ('3.12.0', False)])
-def test_rerun_remakes_a_venv_only_when_a_python_older_than_3_12_made_it(
+@pytest.mark.parametrize(
+    ('version', 'remade'), [('3.9.6', True), ('3.12.10', True), ('3.13.0', False), ('3.14.0', True)]
+)
+def test_rerun_remakes_a_venv_only_when_another_python_than_3_13_made_it(
     install: Install,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1341,7 +1356,8 @@ def test_rerun_remakes_a_venv_only_when_a_python_older_than_3_12_made_it(
     remade: bool,
 ) -> None:
     # ROADMAP item 105: the installer kept any venv whose python still ran, so an install made with Python 3.10 went on
-    # running the server on 3.10 after the minimum became 3.12. 3.9 against 3.12: the versions compare as numbers
+    # running the server on 3.10 after the minimum became 3.12. Since ROADMAP item 138 the venv runs exactly 3.13, the
+    # one Python this project runs on, so a newer one is made again too
     module, calls = install
     here = tmp_path / 'repo'
     venv = str(here / 'mcp_server' / 'venv')
@@ -1350,49 +1366,163 @@ def test_rerun_remakes_a_venv_only_when_a_python_older_than_3_12_made_it(
     py = module.venv_python(venv)
 
     def check_output(cmd: list[str], **kw: object) -> str:
-        # only the venv's python answers, as the one an older Python made until the venv is made again (REVIEW.md
+        # only the venv's python answers, as the one another Python made until the venv is made again (REVIEW.md
         # TST-529: a fake answering anything couldn't tell which Python was asked)
         if cmd != [py, '--version']:
             pytest.fail('asked %r' % (cmd,))
         made = bool(_venv_calls(calls))
-        return 'Python %s\n' % ('3.12.10' if made else version)
+        return 'Python %s\n' % ('3.13.18' if made else version)
 
     monkeypatch.setattr(subprocess, 'check_output', check_output)
     _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
-    expected = [[sys.executable, '-m', 'venv', '--clear', venv]] if remade else []
-    assert _venv_calls(calls) == expected, calls
-    # REVIEW.md INS-43: made again, the venv lost the tests' packages, which the installer doesn't install
+    assert _venv_calls(calls) == ([_made(venv)] if remade else []), calls
+    # REVIEW.md INS-43: made again, the venv lost the tests' packages, which the installer doesn't install. uv makes a
+    # venv without pip, so the command is uv's
     step2 = _step2(capsys.readouterr().out)
-    said = 'made again: the one there ran Python %s' % version
-    assert (said in step2 and 'requirements-dev.txt' in step2) if remade else 'made again' not in step2, step2
+    dev = os.path.join(str(here), 'mcp_server', 'requirements-dev.txt')
+    said = 'made again: the one there ran Python %s. For the tests: %s' % (
+        version,
+        module.terminal_command(['uv', 'pip', 'install', '--python', venv, '-r', dev]),
+    )
+    assert said in step2 if remade else 'made again' not in step2, step2
     # REVIEW.md INS-70: kept or made again, a venv was there, and the line says "ready", not "created"
     assert step2.startswith(' MCP server environment ready ('), step2
 
 
-@pytest.mark.parametrize('platform', ['darwin', 'win32'])
-@pytest.mark.parametrize('in_a_venv', [False, True], ids=['a system Python', 'a venv'])
-def test_uninstall_runs_with_the_system_python_that_ran_the_installer(
-    install: Install, monkeypatch: pytest.MonkeyPatch, platform: str, in_a_venv: bool
+def test_uv_installs_the_packages_into_the_venv_from_this_folder(
+    install: Install, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # REVIEW.md INS-42: not a bare python3, 3.9 on a Mac with no other Python, which uninstall.py refuses. INS-44: in a
-    # venv (this repo's, which uninstall.py removes, or another, which may go), the Python it was made from, by the name
-    # every install of it has: `make altinstall` links no python3; py -3 needs the launcher
+    # ROADMAP item 138: uv makes the venv, and installs into it: a venv uv makes holds no pip. REVIEW.md INS-85: run in
+    # this folder, not the one the installer was started in, whose uv settings (a pyproject.toml's [tool.uv], a
+    # uv.toml) would otherwise apply: an exclude-newer there found no mcp
     module, _ = install
-    monkeypatch.setattr(sys, 'platform', platform)
-    monkeypatch.setattr(sys, 'executable', '/usr/local/bin/python3.12')
-    monkeypatch.setattr(sys, 'base_prefix', '/opt/py')
-    monkeypatch.setattr(sys, 'prefix', '/work/.venv' if in_a_venv else '/opt/py')
-    version = 'python%d.%d' % sys.version_info[:2]
-    expected = {
-        (False, 'darwin'): '/usr/local/bin/python3.12',
-        (False, 'win32'): '/usr/local/bin/python3.12',
-        (True, 'darwin'): os.path.join('/opt/py', 'bin', version),
-        (True, 'win32'): os.path.join('/opt/py', 'python.exe'),
-    }[(in_a_venv, platform)]
-    assert module.system_python() == expected
+    ran: list[tuple[list[str], object]] = []  # each command, with the folder it ran in
+    monkeypatch.setattr(subprocess, 'check_call', lambda cmd, **kw: ran.append((cmd, kw.get('cwd'))))
+    here = str(tmp_path / 'repo')
+    monkeypatch.setitem(vars(module), 'HERE', here)
+    _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
+    venv = os.path.join(here, 'mcp_server', 'venv')
+    requirements = os.path.join(here, 'mcp_server', 'requirements.txt')
+    assert ran == [
+        (_made(venv), here),
+        ([UV, 'pip', 'install', '-q', '--python', venv, '-r', requirements], here),
+    ], ran
+
+
+@pytest.mark.parametrize(('uv_run', 'made_by'), [(True, UV), (False, '/opt/uv')], ids=['uv run', 'a Python 3.13'])
+def test_the_uv_running_the_installer_comes_before_the_one_on_path(
+    install: Install, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, uv_run: bool, made_by: str
+) -> None:
+    # REVIEW.md INS-88: `uv run` sets UV to the uv that runs the installer, which PATH may not hold. A Python 3.13
+    # started without uv leaves it unset: the uv on PATH makes the venv. INS-91: only that uv's version is read: asked
+    # about another, the fake raises KeyError
+    module, calls = install
+    if not uv_run:
+        monkeypatch.delenv('UV')
+    monkeypatch.setattr(shutil, 'which', lambda name: {'claude': CLAUDE, 'uv': '/opt/uv'}.get(name))
+    monkeypatch.setitem(vars(module), 'uv_version', lambda uv: {made_by: UV_SAYS}[uv])
+    here = str(tmp_path / 'repo')
+    monkeypatch.setitem(vars(module), 'HERE', here)
+    _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
+    assert _venv_calls(calls) == [_made(os.path.join(here, 'mcp_server', 'venv'), made_by)], calls
+
+
+@pytest.mark.parametrize(
+    ('has_uv', 'version', 'expected'),
+    [
+        (
+            False,
+            None,
+            "Nothing was installed: uv wasn't found, and the installer makes the server's environment with it. "
+            'README.md, Requirements, shows how to install uv.',
+        ),
+        # REVIEW.md INS-87: a UV left by a uv since removed, and a uv before 0.8, which has no `uv venv --clear`
+        (
+            True,
+            None,
+            f"Nothing was installed: {UV} didn't run, and the installer makes the server's environment with uv. "
+            'README.md, Requirements, shows how to install uv.',
+        ),
+        (
+            True,
+            'uv 0.7.22 (Homebrew 2025-07-01)',
+            f'Nothing was installed: {UV} says "uv 0.7.22 (Homebrew 2025-07-01)", and the installer needs uv 0.8 or '
+            'later. README.md, Requirements, shows how to update uv.',
+        ),
+    ],
+    ids=['no uv', "a uv that doesn't run", 'uv 0.7'],
+)
+def test_without_a_working_uv_the_installer_installs_nothing_and_says_why(
+    install: Install,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    has_uv: bool,
+    version: str | None,
+    expected: str,
+) -> None:
+    # it says so before it asks where Claude Code gets the server (REVIEW.md INS-88: on a terminal, where it asks), or
+    # copies the plugin
+    module, calls = install
+    if has_uv:
+        monkeypatch.setitem(vars(module), 'uv_version', lambda uv: version)
+    else:
+        monkeypatch.delenv('UV')
+        monkeypatch.setattr(shutil, 'which', lambda name: None)
+    prompts = _on_a_terminal(monkeypatch, [])
+    with pytest.raises(SystemExit) as refused:
+        _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'))
+    assert str(refused.value) == expected
+    assert not prompts and 'Claude Code can get the server' not in capsys.readouterr().out
+    assert not calls and not (tmp_path / 'plugins').exists() and not os.path.exists(_skill(module))
+
+
+@pytest.mark.parametrize('version', ['uv 0.8.0', 'uv 1.2.0 (4d2a1c3 2027-03-01)'])
+def test_uv_0_8_or_later_makes_the_venv(
+    install: Install, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str
+) -> None:
+    # REVIEW.md INS-87: `uv venv --clear` came in uv 0.8.0 (uv's changelog, 2025-07-17)
+    module, calls = install
+    monkeypatch.setitem(vars(module), 'uv_version', lambda uv: version)
+    monkeypatch.setitem(vars(module), 'HERE', str(tmp_path / 'repo'))
+    _run(module, monkeypatch, '--plugins-dir', str(tmp_path / 'plugins'), '--no-skill')
+    assert [c[:2] for c in _venv_calls(calls)] == [[UV, 'venv']], calls
+
+
+def test_uv_version_asks_that_uv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # what find_uv reads, the one call the install fixture replaces: here the real one, uv's own run faked
+    uv = tmp_path / 'uv'
+    uv.write_text('')
+    asked: list[list[str]] = []
+
+    def check_output(cmd: list[str], **kw: object) -> str:
+        asked.append(cmd)
+        return UV_SAYS + '\n'
+
+    monkeypatch.setattr(subprocess, 'check_output', check_output)
+    module = load_script(INSTALL_PY)
+    assert module.uv_version(str(uv)) == UV_SAYS and asked == [[str(uv), '--version']]
+    assert module.uv_version(str(tmp_path / 'gone')) is None
+
+
+def test_the_skill_runs_the_installer_and_the_uninstaller_with_uv(install: Install) -> None:
+    # ROADMAP item 138: both run under uv's Python 3.13, as README.md's Install and Uninstall say. --no-project, as
+    # the skill runs them in another folder: in a folder with a pyproject.toml, `uv run` made a .venv and a uv.lock
+    # there (uv 0.13.6, 2026-12-07)
+    module, _ = install
     _, uninstall, every_folder = _skill_commands(module.skill_text('py', 'server.py'))
-    assert shlex.split(uninstall)[0] == _in_bash(expected, platform)
-    assert shlex.split(every_folder)[0] == _in_bash(expected, platform)  # the installer run again, for every folder
+    uv_run = ['uv', 'run', '--no-project', '--python', PYTHON]
+    assert shlex.split(uninstall) == [*uv_run, _in_bash(UNINSTALL_PY, sys.platform), '--yes']
+    assert shlex.split(every_folder) == [*uv_run, _in_bash(INSTALL_PY, sys.platform), '--scope', 'every-folder']
+
+
+def test_the_skill_gives_the_uninstaller_with_yes_on_the_users_word(install: Install) -> None:
+    # REVIEW.md INS-94: an agent's Bash has no terminal, where the uninstaller doesn't ask and removes nothing
+    module, _ = install
+    text = module.skill_text('py', 'server.py')
+    _, uninstall, _ = _skill_commands(text)
+    assert shlex.split(uninstall)[-1] == '--yes'
+    assert "run on the user's word: `%s`" % uninstall in ' '.join(text.split())
 
 
 @pytest.mark.parametrize(

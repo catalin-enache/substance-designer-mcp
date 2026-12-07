@@ -340,8 +340,8 @@ def selftest_sources() -> dict[str, str]:
     return sources
 
 
-# The scripts a user starts, with whatever python3 is installed: each refuses a Python older than the minimum before any
-# other import, and keeps to the syntax Python 3.9 parses (DECISIONS.md, Project rules; test_old_python.py)
+# The scripts a user starts, with whatever Python starts them: each refuses any Python but 3.13 before any other import,
+# and keeps to the syntax Python 3.9 parses (DECISIONS.md, Project rules; test_old_python.py)
 ENTRY_SCRIPTS = (
     'client/sd_run.py',
     'install.py',
@@ -349,7 +349,7 @@ ENTRY_SCRIPTS = (
     'scripts/review_lookup.py',
     'uninstall.py',
 )
-# The server, started by Claude Code with the venv's Python, which an older Python may have made: it refuses one the same
+# The server, started by Claude Code with the venv's Python, which another Python may have made: it refuses one the same
 # way, saying to run install.py again (REVIEW.md SRV-176)
 SERVER_SCRIPT = 'mcp_server/server.py'
 VERSION_CHECKED = (*ENTRY_SCRIPTS, SERVER_SCRIPT)  # each checks the Python first, readable by 3.9

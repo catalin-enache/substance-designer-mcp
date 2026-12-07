@@ -116,8 +116,9 @@ findings' tests first, run together**, point 4):
 - **What goes in the entry,** for a review's probe: the probe in short and what it measured, in the scenario, so the
   agent addressing the finding can start its test from it.
 
-**When the final check fails,** the runner first reruns each failing test alone, in the same brief: a unit test by name,
-with lint and types; on macOS, a live check through the pool with its category alone, `mcp_server/venv/bin/python
+**When the final check fails,** the runner first reruns each failing test alone, in the same brief, or the lead for a
+final check of docs changed alone, which it runs itself (`.claude/rules/docs-tests.md`): a unit test by name, with lint
+and types; on macOS, a live check through the pool with its category alone, `mcp_server/venv/bin/python
 tests/test_all_tools --only <category>`, which also makes the pool's checks for it (its quit and crash dumps, and the
 start checks if they ran in it). The check that every tool was exercised, made only over a full run, names the tools no
 check ran for: the categories whose checks exercise them are rerun alone, and if they pass with checks run for those
@@ -143,7 +144,7 @@ A test the branch was to make robust that fails at random unchecks the branch's 
 the test's row (DECISIONS.md). One
 that fails alone too is a failure (DECISIONS.md, Project rules).
 Each failure goes in `REVIEW.md` (the user, 2026-11-19). The runner reports the
-failures, the lead writes each one, as a new finding or a reopened one (the `address-review` skill, step 4), and the
+failures of the full suites, the lead writes each one, as a new finding or a reopened one (the `address-review` skill, step 4), and the
 developer fixes them. The developer reruns only the failing tests until they pass, and the unit tests that read the
 source of the files the fixes change (`.claude/rules/python.md`): unit tests by name (the summary lists the failing ones)
 with lint and types; a live check in a scratch run (failing only in the full run: run it beside other Designers, with
@@ -156,7 +157,7 @@ lead tells the user it must run again. Fixes only elsewhere (`tests/unit/`, `ins
 configs) need only the unit suite again.
 
 **When a Designer crashed or hung:** a crash leaves a dump in that Designer's `Sentry-Crashpad/completed` (`pending`
-while its upload waits; GUIDE.md, Environment facts). `python3 scripts/read_crash_dump.py [dump]` reads one (macOS
+while its upload waits; GUIDE.md, Environment facts). `mcp_server/venv/bin/python scripts/read_crash_dump.py [dump]` reads one (macOS
 arm64; with no dump, the newest of any Designer's): the crash handler's database the dump lies in (it names the
 Designer's home, and so its port), the exception, the messages Crashpad kept (often an abort's reason), the crashing
 thread's frames, its registers and the top of its stack as text (a string held there can name what was being changed),
@@ -185,9 +186,9 @@ asks:
 
 What each suite is:
 
-- `mcp_server/venv/bin/python -m pytest`: unit tests, no Designer, about a minute (`pip install -r
-  mcp_server/requirements-dev.txt` once). `test_types.py` runs mypy strict (`mypy.ini`) over every Python file:
-  annotate everything. (The typing rules: `.claude/rules/python.md`.) `sd`'s modules star-import each
+- `mcp_server/venv/bin/python -m pytest`: unit tests, no Designer, about a minute (`uv pip install
+  --python mcp_server/venv -r mcp_server/requirements-dev.txt` once). `test_types.py` runs mypy strict (`mypy.ini`)
+  over every Python file: annotate everything. (The typing rules: `.claude/rules/python.md`.) `sd`'s modules star-import each
   other in cycles, so in the whole-repo run some sd return types come out `Any` (`no-any-return`): annotate the local
   (`node: SDNode = g.newNode(...)`). The formatter can move a trailing
   `# type: ignore` or `# noqa` off its line when it rewraps a statement (mypy then reports it): put it back.

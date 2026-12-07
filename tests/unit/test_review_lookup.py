@@ -90,7 +90,7 @@ def repo(tmp_path: Path) -> Path:
 @pytest.mark.parametrize('path', LOOKUP_DOCS)
 def test_every_doc_runs_the_script_and_copies_no_commands(path: str) -> None:
     text = read(path)
-    assert 'python3 scripts/review_lookup.py HLP-56' in text
+    assert 'mcp_server/venv/bin/python scripts/review_lookup.py HLP-56' in text
     assert 'git log --format' not in text and 'git log -p' not in text and 'awk' not in text
 
 
@@ -1200,7 +1200,7 @@ def test_a_cleaned_up_file_passes_the_checks_on_the_file() -> None:
     cleaned = _cleaned_up(read('REVIEW.md'))
     assert _used_twice(cleaned) == [] and _counter_problems(cleaned) == [] and _status_problems(cleaned) == []
     assert _unquestioned(cleaned) == []
-    assert 'python3 scripts/review_lookup.py HLP-56' in cleaned
+    assert 'mcp_server/venv/bin/python scripts/review_lookup.py HLP-56' in cleaned
     # REVIEW.md TST-624: the cleanup leaves the table by model's section with its header row, and no rows
     assert '\n## Reviews by model\n' in cleaned and _by_model_rows(cleaned) == []
 

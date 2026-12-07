@@ -16,7 +16,7 @@ holds, and how a changed agent file reaches the agents.
 | `analyst` | A question whose answer means reading across many files or the git history: where something lives, how a flow works, what a change would touch, why a line is there. It returns a brief with `file:line` references. Every web search, and the lead's web fetches: documentation on the web (Claude Code's, Designer's, a library's). Also a conclusion of the lead's to check (below) |
 | `reviewer` | An area or a diff to review, through the `project-code-review` skill |
 | `developer` | A unit of implementation with a run-observe-adjust loop: a step of PLAN.md named in the brief, part of a ROADMAP item, REVIEW.md findings, or the fixes a failed final check needs. One runs at a time: two would edit the same files (the user, 2026-11-19) |
-| `runner` | The full suites once the user asks for them (the final check), chosen categories the user asks for, a review's probes (the `project-code-review` skill), and a Designer that crashed or hung |
+| `runner` | The full suites once the user asks for them (the final check, but for docs changed alone, whose docs tests the lead runs itself: `.claude/rules/docs-tests.md`), chosen categories the user asks for, a review's probes (the `project-code-review` skill), and a Designer that crashed or hung |
 
 **The `analyst` and the `reviewer` only read, by their instructions:** their files say which commands their Bash may
 run, and no hook enforces it (DECISIONS.md, No agent has a write guard).

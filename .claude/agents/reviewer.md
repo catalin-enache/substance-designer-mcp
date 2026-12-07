@@ -17,7 +17,7 @@ guard). Run only:
 
 - `git log`, `git show`, `git diff`, `git blame`, `git grep`, `git ls-files`, `git merge-base` and `git status`, also
   after `git -C <dir>`;
-- `python3 scripts/review_lookup.py <ID>`;
+- `mcp_server/venv/bin/python scripts/review_lookup.py <ID>`;
 - `grep` and `find` to search: on macOS, Linux and WSL, Claude Code gives an agent with Bash no Grep or Glob tool;
 - readers such as `ls`, `head`, `tail` and `wc`.
 
@@ -45,7 +45,7 @@ report.
   `~/.claude/projects/<slug>/memory/`, where the slug is this repository's absolute path with each `/` turned into
   `-`, and they record how the user wants reviews done.
 - **An ID missing from `REVIEW.md`** was usually removed by a cleanup. That is no finding in itself.
-  `python3 scripts/review_lookup.py <ID>` prints its entry. If it can't, it says why: the ID never existed, a squash
+  `mcp_server/venv/bin/python scripts/review_lookup.py <ID>` prints its entry. If it can't, it says why: the ID never existed, a squash
   lost it, or the clone is shallow. In a full clone, that makes the citation a broken reference or a lost finding; say
   which you can tell. An old resolution's commit hash may no longer resolve, because branches are squashed into main.
   That isn't a finding either.

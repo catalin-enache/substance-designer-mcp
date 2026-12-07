@@ -2,6 +2,7 @@
 config all live in tmp_path, and the `claude` CLI is intercepted."""
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -32,10 +33,16 @@ AGAIN = '(to remove: quit every Designer, then run uninstall.py again)'
 # puts the copy of Designer's preferences back (REVIEW.md INS-59); elsewhere a run again keeps it again (INS-58)
 AGAIN_LATER = '(to remove: once no Designer runs, run uninstall.py again)'
 BY_HAND = '(to remove: once no Designer runs, delete %s by hand)'
+# the last line of a run with no terminal to ask on, and without --yes (REVIEW.md INS-94)
+NO_TERMINAL = (
+    'Nothing removed: there is no terminal to ask on. To remove what is listed, run uninstall.py again with --yes.'
+)
 
 
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.SimpleNamespace:
+    # no terminal, also under pytest -s: input() reads no line, as in Claude Code's Bash (REVIEW.md INS-94)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO())
     spec = importlib.util.spec_from_file_location('uninstall', os.path.join(ROOT, 'uninstall.py'))
     assert spec is not None and spec.loader is not None  # a .py file that exists
     module = importlib.util.module_from_spec(spec)
@@ -141,9 +148,22 @@ def test_dry_run_and_no_answer_remove_nothing(
     assert 'Will remove:' in out and str(env.other) in out
     # the run says it removed nothing, rather than ending on the list
     assert out.strip().splitlines()[-1] == 'Nothing removed (--dry-run).', out
+    monkeypatch.setattr(sys.stdin, 'isatty', lambda: True)  # a terminal, where it asks
     monkeypatch.setattr('builtins.input', lambda prompt: 'n')
     run(env, monkeypatch)
     assert 'Nothing removed.' in capsys.readouterr().out
+    assert (env.plugins / PLUGIN).exists() and env.token.exists() and env.venv.exists()
+    assert (env.skills / 'substance-designer').exists() and not env.calls
+
+
+def test_without_a_terminal_and_without_yes_it_removes_nothing_and_names_yes(
+    env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md INS-94: in Claude Code's Bash, stdin is no terminal, and input() raised EOFError (measured by the lead,
+    # 2026-12-07). As the installer asks only on a terminal, the uninstaller removes nothing there, and says how to
+    run(env, monkeypatch)
+    out = capsys.readouterr().out
+    assert 'Will remove:' in out and out.strip().splitlines()[-1] == NO_TERMINAL, out
     assert (env.plugins / PLUGIN).exists() and env.token.exists() and env.venv.exists()
     assert (env.skills / 'substance-designer').exists() and not env.calls
 
@@ -364,18 +384,44 @@ def test_one_failure_does_not_stop_the_rest(
     assert '  - Designer plugin: %s: [Errno 13] Access is denied' % locked in closing, out
 
 
+@pytest.mark.parametrize(
+    ('active', 'advice'),
+    [
+        (None, 'Run it with uv instead'),
+        ('other', 'Run it with uv instead'),
+        ('venv', 'That venv is active, and uv runs the Python of an active venv. Run `deactivate`, then'),
+    ],
+    ids=['run with it', 'another venv active', 'active'],
+)
 def test_warns_when_run_with_the_venvs_own_python(
-    env: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    env: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    active: str | None,
+    advice: str,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(sys, 'prefix', str(env.venv))
-    monkeypatch.setattr(sys, 'base_prefix', os.path.join(str(env.venv), 'made from'))
+    # REVIEW.md TST-1293: a repository whose path has a space, which the note's command quotes (uv_run reads HERE)
+    monkeypatch.setitem(vars(env.module.install), 'HERE', str(tmp_path / 'My Tools'))
+    if active is None:
+        monkeypatch.delenv('VIRTUAL_ENV', raising=False)
+        # REVIEW.md INS-92: from inside the venv, where an empty VIRTUAL_ENV, read as a path, would name it
+        monkeypatch.chdir(env.venv)
+    else:  # the venv activated, mcp_server/venv or another one
+        monkeypatch.setenv('VIRTUAL_ENV', str(env.venv if active == 'venv' else env.other))
     run(env, monkeypatch, '--dry-run')
-    # REVIEW.md INS-42: not a bare python3, 3.9 on a Mac with no other Python, which this refuses: the Python the venv was
-    # made from (install.system_python, tested in test_install.py). INS-46: quoted for the user's terminal, cmd.exe
-    # included, which takes no single quotes: the space in its path between double quotes
+    # REVIEW.md INS-42: not a bare python3, 3.9 on a Mac with no other Python, which this refuses: uv's Python 3.13, as
+    # README.md's Uninstall says (ROADMAP item 138). INS-46: quoted for the user's terminal, cmd.exe included, which
+    # takes no single quotes: the space in its path between double quotes
     out = capsys.readouterr().out
     install = env.module.install
-    assert install.terminal_command(install.uninstall_args()) in out and install.system_python() in out, out
+    command = install.terminal_command(install.uninstall_args())
+    assert command.startswith('uv run --no-project --python 3.13 ') and 'My Tools' in command, command
+    # REVIEW.md INS-86: `uv run` takes an active venv's Python when it is a 3.13, as mcp_server/venv is (measured), so
+    # the command alone would run it there again: the note says why, and to deactivate the venv first
+    note = "Note: this runs with the MCP server's own Python (mcp_server/venv), which it removes. %s: %s\n"
+    assert out.startswith(note % (advice, command)), out
 
 
 def test_someone_elses_sd_bridge_is_never_reported_as_removed(

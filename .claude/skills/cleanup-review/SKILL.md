@@ -56,7 +56,7 @@ if that earlier commit, on main, has it. The steps below protect that.
 8. **Commit the cleanup,** with only the changes to `REVIEW.md` in that commit. On a branch, the user's request
    includes it. On `main`, ask the user first.
    The lookup can't find a removal that isn't committed.
-9. **After the commit,** run `python3 scripts/review_lookup.py <ID>` for the first and last IDs you removed, each of which
+9. **After the commit,** run `mcp_server/venv/bin/python scripts/review_lookup.py <ID>` for the first and last IDs you removed, each of which
    must print its whole entry, and for an ID that never existed, which must say so. If the cleanup was on a branch,
    run these again once it is on main.
 10. **Report:** the file's size before and after, the entries removed and left open, and the lookup results, or that

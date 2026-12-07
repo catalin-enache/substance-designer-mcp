@@ -62,11 +62,18 @@ def test_docs_mention_the_current_name() -> None:
         assert PLUGIN in text and os.path.basename(TOKEN_FILE) in text, doc
 
 
-def test_project_constants_imports_only_the_standard_library() -> None:
-    # Designer's Python imports it, for the self-test's Designer scripts, and so does install.py before any venv exists
-    with open(os.path.join(ROOT, 'project_constants.py'), encoding='utf-8') as f:
+# what runs without the venv's packages: project_constants in Designer's Python too, for the self-test's Designer
+# scripts; install.py and uninstall.py, with the modules they import, on uv's Python 3.13 (REVIEW.md TST-1294)
+WITHOUT_THE_VENV = ('project_constants.py', 'designer_preferences.py', 'install.py', 'uninstall.py')
+
+
+@pytest.mark.parametrize('module', WITHOUT_THE_VENV)
+def test_what_runs_without_the_venv_imports_only_the_standard_library(module: str) -> None:
+    # each may import the others of the list
+    allowed = sys.stdlib_module_names | {name.removesuffix('.py') for name in WITHOUT_THE_VENV}
+    with open(os.path.join(ROOT, module), encoding='utf-8') as f:
         tree = ast.parse(f.read())
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
     imported |= {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
-    outside = sorted(name for name in imported if name.split('.')[0] not in sys.stdlib_module_names)
+    outside = sorted(name for name in imported if name.split('.')[0] not in allowed)
     assert not outside, outside

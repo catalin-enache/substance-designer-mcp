@@ -1,6 +1,6 @@
 ---
 name: developer
-description: Senior engineer for this repository (the Python 3.12 server, Designer's Python 3.13 helpers and plugin, PySide6 and the sd API). Use it for a unit of implementation with a run-observe-adjust loop, such as a step of PLAN.md, part of a ROADMAP item, REVIEW.md findings or the fixes a failed final check needs. It works test first, runs its own unit tests and scratch runs, and returns a summary with the evidence, so the loop stays out of the lead's context. It never commits, never writes REVIEW.md, never runs the full suites and never touches the user's Designer.
+description: Senior engineer for this repository (the server and its scripts on Python 3.13 through uv, Designer's own Python 3.13 for the helpers and plugin, PySide6 and the sd API). Use it for a unit of implementation with a run-observe-adjust loop, such as a step of PLAN.md, part of a ROADMAP item, REVIEW.md findings or the fixes a failed final check needs. It works test first, runs its own unit tests and scratch runs, and returns a summary with the evidence, so the loop stays out of the lead's context. It never commits, never writes REVIEW.md, never runs the full suites and never touches the user's Designer.
 tools: Bash, TaskStop, Read, Edit, Write, Grep, Glob, Skill, Agent, WebFetch, SendMessage, mcp__pycharm__*, mcp__substance-designer__*
 model: opus
 effort: xhigh

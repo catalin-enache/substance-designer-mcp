@@ -20,7 +20,7 @@ import pytest
 from docs_text import repo_files
 
 from conftest import ROOT, mypy_config, mypy_files
-from project_constants import MIN_PYTHON
+from project_constants import PYTHON_VERSION
 from server_tools.lifecycle import DESIGNER_APP
 
 
@@ -52,9 +52,9 @@ def test_mypy_finds_nothing_without_designer(tmp_path: Path) -> None:
     _assert_mypy_finds_nothing(tmp_path, {})
 
 
-def test_mypy_checks_as_the_minimum_python() -> None:
-    """Every file, the scripts a user starts included, uses what the minimum Python has (DECISIONS.md, Project rules)."""
-    assert mypy_config()['python_version'] == '%d.%d' % MIN_PYTHON
+def test_mypy_checks_as_the_python_every_file_runs_on() -> None:
+    """Every file, the scripts a user starts included, uses what Python 3.13 has (DECISIONS.md, Project rules)."""
+    assert mypy_config()['python_version'] == '%d.%d' % PYTHON_VERSION
 
 
 def test_mypy_reaches_the_python_files_in_hidden_folders() -> None:
@@ -101,9 +101,7 @@ def _mypy(tmp_path: Path, *args: str, env: dict[str, str] | None = None) -> subp
     """mypy run from the repository's root, where it finds mypy.ini, with a cache in tmp_path. Its output is never
     coloured, so a test can read it (REVIEW.md TST-499)."""
     if importlib.util.find_spec('mypy') is None:
-        pytest.fail(
-            'mypy is not installed: mcp_server/venv/bin/python -m pip install -r mcp_server/requirements-dev.txt'
-        )
+        pytest.fail('mypy is not installed: uv pip install --python mcp_server/venv -r mcp_server/requirements-dev.txt')
     return subprocess.run(
         [sys.executable, '-m', 'mypy', '--no-color-output', '--cache-dir', str(tmp_path / '.cache'), *args],
         cwd=ROOT,

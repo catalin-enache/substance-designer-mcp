@@ -14,9 +14,8 @@ review of code that isn't a diff, and whenever findings are to be recorded in `R
 PR review, so it usually lasts as long as a branch. `DECISIONS.md` is the memory for the whole project.
 
 **A review runs no tests,** neither the unit tests nor the live self-test: reviewers read the code and the tests and
-assess them. Tests are run by the agent that changes the code and, for the final check, by the `runner` agent, at the
-points AGENTS.md (Running the tests) sets. A review
-through the built-in `/code-review` runs none either, and when its findings are to be recorded, suspicions it can't
+assess them. Tests are run by the agent that changes the code and, for the final check's full suites, by the `runner`
+agent, at the points AGENTS.md (Running the tests) sets. A review through the built-in `/code-review` runs none either, and when its findings are to be recorded, suspicions it can't
 settle by reading are settled as in step 4 before anything goes in `REVIEW.md`.
 Whether a test fails without its fix and passes with it is judged by reading it, or, where reading can't settle it,
 with a scratch probe (below); never by running the test.
@@ -98,7 +97,7 @@ not reproducible, won't fix, moved to ROADMAP.md), with a resolution line giving
 ## Findings no longer in REVIEW.md
 
 An ID cited in code, tests or docs but missing from `REVIEW.md` was usually removed by a cleanup. That alone isn't a
-dangling reference, so don't report it. When you need the entry, run `python3 scripts/review_lookup.py HLP-56`, from
+dangling reference, so don't report it. When you need the entry, run `mcp_server/venv/bin/python scripts/review_lookup.py HLP-56`, from
 any folder of the repo. It prints the entry whether it is still in the file or was removed. If it can't, it says why:
 the ID never existed, a squash lost it, or the clone is shallow. `.claude/agents/reviewer.md` (Before reviewing) says
 what a reviewer reports of that, and of an old resolution's commit hash that no longer resolves. New resolutions
@@ -121,7 +120,7 @@ their numbers. A reference may use the same ID as one of main's for a different 
 from what this branch added, before merging main: `git diff main...HEAD`.
 
 **If `REVIEW.md` is missing,** a new file from the template starts every counter at 0, and going on from there would
-reuse numbers. Before writing any finding, run `python3 scripts/review_lookup.py --last-used` and put what it prints in
+reuse numbers. Before writing any finding, run `mcp_server/venv/bin/python scripts/review_lookup.py --last-used` and put what it prints in
 the new file's **Last used**; a prefix it leaves out stays at 0. Only what was committed counts. In a shallow clone it
 refuses, because the history isn't there, so stop and tell the user. That test file also fails while `REVIEW.md` is
 missing, which says the file has to come back.
