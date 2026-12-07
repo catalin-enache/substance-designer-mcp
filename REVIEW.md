@@ -31,7 +31,7 @@ command-line client, example and `scripts/`, **TST** tests and the docs outside 
 `.claude/` (agents, hooks, skills, rules, `settings.json`). A finding over several files takes the prefix of its first
 location. A new area gets a new prefix, added here.
 
-**Last used:** PLG-45, SRV-345, HLP-372, INS-73, TST-1251, AGT-147.
+**Last used:** PLG-45, SRV-345, HLP-372, INS-84, TST-1287, AGT-147.
 
 A new finding takes the next number for its area, and whoever writes it updates this line in the same edit. Only a
 new finding raises it, and a cleanup leaves it as it is. Nothing lowers a committed number; dropping a finding before
@@ -49,9 +49,9 @@ of the repo. If it can't, it says why: the ID never existed, a squash lost it, o
 | High | 0 | 0 |
 | Medium-high | 0 | 0 |
 | Medium | 0 | 0 |
-| Low-medium | 0 | 0 |
-| Low | 0 | 7 |
-| **Total** | **0** | **7** |
+| Low-medium | 0 | 6 |
+| Low | 0 | 48 |
+| **Total** | **0** | **54** |
 
 ## Reviews by model
 
@@ -91,7 +91,21 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 | 2026-12-07, item 137's close (its ROADMAP result, README's run time, `git merge-base` for the reading agents) | Opus (developer) | 1 | 0 | 0 | 217,127 | 11 min |
 | 2026-12-07, the entire branch against main | Opus | 2 | 3 [3 Low] | 3 [3 Low] | 311,488 | 8 min |
 | 2026-12-07, the Opus round's fixes | Opus (developer) | 1 | 0 | 0 | 47,364 | 5 min |
-| **Total** | | **9** | **7 [7 Low]** | **7 [7 Low]** | **1,607,762** | **63 min** |
+| 2026-12-07, item 136's step 0a (the Claude Desktop probe and its checklist) | Opus (developer) | 1 | 0 | 0 | 299,469 | 21 min |
+| 2026-12-07, item 136's step 0a, a Sonnet round | Sonnet | 2 | 13 [2 Low-medium, 11 Low] | 13 [2 Low-medium, 11 Low] | 272,973 | 8 min |
+| 2026-12-07, the fixes of item 136's step 0a round | Opus (developer) | 1 | 0 | 0 | 81,344 | 7 min |
+| 2026-12-07, the fixes of item 136's step 0a, a Sonnet round | Sonnet | 2 | 11 [1 Low-medium, 10 Low] | 11 [1 Low-medium, 10 Low] | 268,634 | 6 min |
+| 2026-12-07, six fixes of the step 0a fixes' round (TST-1269 to TST-1271, TST-1273 to TST-1275) | Opus (developer) | 1 | 0 | 0 | 32,743 | 4 min |
+| 2026-12-07, item 136's step 1 (Claude Desktop's config module, the installer's question, the uninstaller, `entry.py`) | Opus (developer) | 1 | 0 | 0 | 438,908 | 34 min |
+| 2026-12-07, step 1: the question skipped without Claude Desktop | Opus (developer) | 1 | 0 | 0 | 11,063 | 3 min |
+| 2026-12-07, item 136's step 1 and six fixes of step 0a, a Sonnet round | Sonnet | 3 | 13 [3 Low-medium, 10 Low] | 13 [3 Low-medium, 10 Low] | 601,498 | 12 min |
+| 2026-12-07, the fixes of step 1's round (INS-74 to INS-82, TST-1276 to TST-1279) | Opus (developer) | 1 | 0 | 0 | 101,506 | 13 min |
+| 2026-12-07, the fixes of step 1's round, a Sonnet round | Sonnet | 2 | 7 [7 Low] | 7 [7 Low] | 358,856 | 8 min |
+| 2026-12-07, the last fixes of step 1 (INS-83, INS-84, TST-1280 to TST-1284) | Opus (developer) | 1 | 0 | 0 | 28,396 | 6 min |
+| 2026-12-07, item 136's close: the branch's code removed on the user's word, README and ROADMAP | Opus (developer) | 1 | 0 | 0 | 139,680 | 5 min |
+| 2026-12-07, the entire branch against main | Opus | 1 | 3 [3 Low] | 3 [3 Low] | 135,636 | 7 min |
+| 2026-12-07, the Opus round's fixes (TST-1285 to TST-1287) | Opus (developer) | 1 | 0 | 0 | 11,373 | 1 min |
+| **Total** | | **28** | **54 [6 Low-medium, 48 Low]** | **54 [6 Low-medium, 48 Low]** | **4,389,841** | **198 min** |
 
 ## Review log
 
@@ -154,6 +168,131 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 
 ---
 
+### 2026-12-07: step 0a of ROADMAP item 136 (the Claude Desktop probe), a Sonnet round
+
+- **Scope:** `git diff 1232a09 521c6bf -- . ':(exclude)PLAN.md'`: `tests/claude_desktop/probe.py` (new), its unit
+  tests, `conftest.with_client`, `test_waits.py`, and README.md's "Measuring Claude Desktop" with its How it works row.
+- **How:** two reviewers (Sonnet): the code and tests, and README's checklist against the probe and step 0 as the user
+  approved it. No tests run. The lead read every quoted line, and the SDK's `func_metadata.py:205-226` and `:532-536`
+  for TST-1254.
+- **Not verified:** none. What only step 0b can show (whether Claude Desktop sends a progress token, rewrites its file
+  as it quits, stamps `mcp.log` in UTC, updates on a reopen) is in the fixes, which hold either way.
+- **Settled as not findings:** the assertion message "the names alone: a value may be a secret"
+  (`test_claude_desktop_probe.py:58`) gives the reason the report holds names, and the check pins the names; the
+  stdio test's missing timeout on `initialize()` (DECISIONS.md, Low-value findings about the tests and docs); two
+  concurrent calls sharing a number (a window of nanoseconds).
+- **Settled by the plan:** where the checklist lives and when it leaves README.md, which the docs reviewer raised as
+  Unspecified: the plan the user approved keeps the probe and its checklist for a check after each Claude Desktop update
+  (item 136's step 4). `probe_text` split into `probe_text` and `probe_text_raised` is the lead's choice of
+  2026-12-07, told to the user: the key is read from the tool's listing.
+- **Findings:** TST-1252 to TST-1264: 2 Low-medium, 11 Low.
+- **Longest chain still growing:** none.
+- **Suggested order:** all in one go: the probe's code (TST-1252, TST-1254 to TST-1257), then the checklist
+  (TST-1253, TST-1258 to TST-1264).
+- **Checked and found fine:** every tool and field of step 0a, the text's exact length and markers, the progress
+  token's test (the dispatcher's own), the cancellation reaching the probe, `_meta` in `tools/list`, the image as
+  content with no output schema, `with_client`'s other callers, `test_waits.py`'s entry, each test failing without its
+  code; the checklist's coverage of 0b, Cowork included, and every tool name, argument and log line it cites.
+
+### 2026-12-07: the fixes of item 136's step 0a, a Sonnet round
+
+- **Scope:** `git diff 3c3b694 bd579a8 -- . ':(exclude)PLAN.md'`: the probe, its tests, README.md's checklist and the
+  round's resolutions in REVIEW.md.
+- **How:** two reviewers (Sonnet): the code and tests, and the checklist. No tests run. The lead read every quoted
+  line.
+- **Resolutions assessed:** TST-1252 and TST-1254 to TST-1264 hold in the code. TST-1253 is questioned by TST-1265,
+  TST-1266 and TST-1267; TST-1252's checklist side by TST-1271.
+- **Not verified:** none. Where the Code tab's probe logs (TST-1270) is for 0b itself to show.
+- **Settled as not findings:** a call refused by its arguments not counted as received (no checklist argument is out
+  of range); one assertion message over two checks (pytest prints the failing part); no test cancelling a wait
+  without progress (the same `except`); the longer waits with progress left unmeasured when the shortest one returns
+  whole (the real server sends none: the lead's call); whether the 117,000-character chat fills with both texts (0b
+  shows it, and TST-1264's fix gives each size its own chat).
+- **Findings:** TST-1265 to TST-1275: 1 Low-medium, 10 Low.
+- **Longest chain still growing:** TST-1253 → TST-1265, TST-1266, TST-1267, generation 2; TST-1252 → TST-1271,
+  generation 2.
+- **Suggested order:** the lead brings the user a design for the config's edits first (AGENTS.md, Rethink the design
+  when fixes chain): TST-1265 to TST-1268 and part of TST-1272 depend on it. The rest in one go.
+- **Checked and found fine:** every tool name, argument and log line the checklist cites; each of the round's test
+  changes failing without its fix; `get_guide`'s output schema as the guard of "as the server's are".
+
+### 2026-12-07: item 136's step 1 and six fixes of step 0a, a Sonnet round
+
+- **Scope:** `git diff bd579a8 56867c5 -- . ':(exclude)PLAN.md'`: `claude_desktop_config.py` and
+  `tests/claude_desktop/entry.py` (new), `install.py`, `uninstall.py`, their tests and the conftest guard, README.md and
+  `.claude/rules/install.md`, the probe's six fixes, and the resolutions in REVIEW.md.
+- **How:** three reviewers (Sonnet): the module with `entry.py`; the installer and the uninstaller; the docs and the
+  probe's fixes. No tests run. The lead read every quoted line. Whether `pgrep` sees Claude Desktop from an agent's Bash
+  (a sandbox could hide it): this Bash listed 955 processes, PyCharm's, iTerm's and Finder's among them, so nothing
+  hides other apps' processes from it; Claude Desktop wasn't running.
+- **Resolutions assessed:** TST-1265 to TST-1268, TST-1269 to TST-1275 hold. TST-1265 is questioned by INS-76 and
+  INS-81, TST-1267 by INS-81, TST-1275 by TST-1279.
+- **Not verified:** the Windows branch of `running()`: whether `(Get-Process -Name claude -ErrorAction
+  SilentlyContinue).Path` exits 0 with no such process (if 1, every write on Windows is refused), and Claude Desktop's
+  process paths there. No Windows machine here; the code and README say it is unverified. A run on Windows with
+  Claude Desktop closed, then open, settles it.
+- **Settled as not findings:** the Code tab loading Claude Desktop's servers (README cites Claude Code's docs, which the
+  research read on 2026-12-05; 0b's step 5 measures it, and step 4 updates README); "the step's last line" before an
+  "It runs:" line (wording only); "Standard library only" with `project_constants` (itself standard library only, the
+  point being no venv); each write replacing the backup (the backup is the file before that write, as said); step 7
+  after a failed removal (its lines say why, and the backup stays until the user decides).
+- **Not worth a fix:** no `timeout` on the process listing (a hung `pgrep` or PowerShell; the repo's other `pgrep`
+  calls have none); another user's Claude Desktop counted as running; a lone surrogate or absurdly deep JSON in the
+  config; a change to the file between the read and the write; `entry.py` deleting a backup already gone.
+- **Findings:** INS-74 to INS-82, TST-1276 to TST-1279: 3 Low-medium, 10 Low. INS-74 found by all three reviewers.
+- **Longest chain still growing:** TST-1253 → TST-1265 → INS-76, INS-81, generation 3.
+- **Suggested order:** INS-74, INS-75, INS-76 first; then the rest in one go.
+- **Checked and found fine:** Claude Code's part unchanged; the question's flow on every path; every case's line,
+  with nothing of another entry; `--dry-run` writing nothing; the copy's check and the order of writes; mode, inode and
+  extended attributes kept; the guard reaching every unit test; the docs against the code; each test failing without
+  its code but those above.
+
+### 2026-12-07: the fixes of item 136's step 1, a Sonnet round
+
+- **Scope:** `git diff 9678e3a 267988d -- . ':(exclude)PLAN.md'`: `claude_desktop_config.py`, `install.py`,
+  `uninstall.py`, their tests, README.md, the probe's test, and the resolutions in REVIEW.md.
+- **How:** two reviewers (Sonnet): the code and tests, and the docs. No tests run. The lead read every quoted line.
+- **Resolutions assessed:** INS-74 to INS-82, TST-1276 to TST-1279 hold. Questioned: INS-76 by INS-83, INS-75 by
+  INS-84, TST-1278 by TST-1280, INS-74 by TST-1281.
+- **Notes, not entries:** under INS-81, its 'mcpServers no object' row (generation 4, a test leftover); under INS-76,
+  a Ctrl-C during the write itself (not worth code).
+- **Settled as not findings:** `_failed`'s docstring wording, a generation-4 docs point, goes with INS-83's fix; a backup
+  write cut midway (the config is untouched, and its line says so); `entry.py`'s "The backup stays" after a line naming
+  it (outside the diff, harmless); README not saying the backup holds the whole file (made readable by its owner only).
+- **Findings:** INS-83, INS-84, TST-1280 to TST-1284: 7 Low.
+- **Longest chain still growing:** TST-1253 → TST-1265 → INS-76 → INS-83, generation 4.
+- **Converged:** the step's round found only a few Low ones (the `project-code-review` skill, step 7); once the
+  developer fixes them, step 1's reviews are done.
+- **Checked and found fine:** the put-back never writes other bytes than those read, nor removes a file it didn't make;
+  an update keeps every other key and entry; each changed line but INS-83's and INS-84's; each new test failing without
+  its fix but INS-83's branch and INS-81's row.
+
+### 2026-12-07: the branch's code removed, on the user's word
+
+- The user dropped Claude Desktop's Chat as a client ("i dont want anymore claude chat as a client for our mcp. clade
+  code in CLI and cloude code in claude desktop is good enough"), then: "remove it all, no archive, skip the check".
+  Every file the branch changed is back to `main`'s version and its new files are gone: `claude_desktop_config.py`,
+  `tests/claude_desktop/`, their tests. The findings above, TST-1252 to TST-1284 and INS-74 to INS-84, stay as the
+  record of their reviews; the code they name exists only in this branch's history.
+- What the branch keeps: README.md's paragraph on where the server works (Claude Code in a terminal and in Claude
+  Desktop's Code tab), and ROADMAP item 136 checked with the decision.
+
+### 2026-12-07: the entire branch against main, an Opus round
+
+- **Scope:** `git diff main...claude-desktop-client -- . ':(exclude)PLAN.md' ':(exclude)REVIEW.md'` at a3354b4:
+  README.md's paragraph in "Where the tools are available" and ROADMAP item 136's row.
+- **How:** one reviewer (Opus), the diff being a few lines of docs. No tests run. The lead read every quoted line.
+- **Not checked, on the user's word** ("skip the check"): whether the Code tab differs from a terminal where README
+  assumes one: a variable exported only in the shell reaching a Claude Desktop started from the Dock, `/mcp`, and
+  "exit and run `claude --continue`". Told to the user at the convergence report.
+- **Settled as not findings:** Cowork dropped with Chat (the lead's reading, told to the user, who didn't object); no
+  DECISIONS.md entry for the clients (README keeps the decision); items 134 and 135 naming Claude Desktop (their
+  history as of their check).
+- **Findings:** TST-1285 to TST-1287: 3 Low.
+- **Converged:** an Opus round of the entire branch found only a few Low ones (the `project-code-review` skill, step 7).
+- **Checked and found fine:** no file or reference of the removed code left outside REVIEW.md and PLAN.md; no other doc
+  contradicting the paragraph but TST-1285's; item 136's quotes and finding ranges.
+
 ## High
 
 ## Medium-high
@@ -161,6 +300,118 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 ## Medium
 
 ## Low-medium
+
+- [x] **TST-1252 · `probe_wait` can't wait without progress when the client sends a token, the real server's case** · `tests/claude_desktop/probe.py:150-172`, `:3-4` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `probe_wait` calls `ctx.report_progress` every 10 s, which sends a notification whenever the request
+    carries a progress token. The real server never sends progress. The module docstring promises "how long a tool
+    call may run, with and without progress notifications", but without progress happens only when the client sends
+    no token.
+  - **Scenario.** Claude Desktop sends a token: the 70 s and 250 s waits of README's checklist then measure a call kept
+    alive by progress, not a long Designer job with none, and step 2c reads the wrong case.
+  - **Fix.** A parameter of `probe_wait` that turns the progress off, with a unit test; the checklist's waits without
+    progress, as the real server's calls are, and one with it, to see whether progress changes the cut.
+  - **Resolution: done**.
+    - **Test:** `test_probe_wait_sends_progress_only_when_asked_and_logs_its_start_and_end` failed with "none by
+      default, even with a progress token", 5 notifications seen.
+    - **Cause:** `probe_wait` reported progress whenever the request carried a token.
+    - **Fix:** `probe_wait(seconds, progress=False)`: without it the wait sends nothing, as the server's tools do,
+      and sleeps in one piece. Its start line logs `progress: on/off, progress token: yes/no`. The checklist's 30, 70
+      and 250 s waits send none; the shortest one cut is then sent again with progress.
+    - **Also covered:** the cancel test asks for progress, so it still cancels at its first notification.
+  - Questioned by TST-1271 (2026-12-07)
+
+- [x] **TST-1253 · The checklist edits Claude Desktop's config while it runs, and never checks the result** · `README.md:400-410`, `:449-450` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Steps 1 and 7 have the agent write `claude_desktop_config.json` first and the user quit Claude Desktop
+    afterwards. ROADMAP item 136 records Claude Desktop rewriting its own preferences in that file while it runs. Nothing
+    checks that the file still parses after either write, nor that step 7's removal held. The backup's place isn't
+    named. Step 1's "Without one, stop" leaves the entry in the user's config. Its `started:` check can match a line
+    from an earlier start.
+  - **Scenario.** Claude Desktop writes its file as it quits, from its own copy: step 7's removal is undone and the
+    probe starts at every launch, with nothing to notice it. A write that breaks the JSON stops Claude Desktop loading
+    the user's other servers.
+  - **Fix.** Quit first, then the agent writes and checks that the file parses, then the user opens Claude Desktop; in
+    both steps. Name the backup's place and keep it until step 7's check passes. After step 7's reopen, check that no
+    `probe` entry is in the file. "Stop" becomes "stop, then step 7". The `started:` line counted is one written after
+    the reopen.
+  - **Resolution: done**.
+    - **Test:** none fits: README's steps only. The lead read steps 1 and 7.
+    - **Fix:** steps 1 and 7 run: quit Claude Desktop; the agent writes, then checks that the file parses
+      (`python3 -m json.tool`) and holds, or lacks, the entry, putting the backup back if it doesn't parse; then the
+      user opens Claude Desktop. The backup is `claude_desktop_config.json.before-probe`, beside the file, kept until
+      step 7's check passes. Step 1 counts a `started:` line written after the reopen, and "stop" goes to step 7.
+      Step 7 ends with no `probe` entry in the file and no new `started:` line after the reopen.
+  - Questioned by TST-1265, TST-1266, TST-1267 (2026-12-07)
+
+- [x] **TST-1265 · The checklist's config checks can't see another server lost, and step 7 then deletes the backup** · `README.md` (Measuring Claude Desktop, steps 1 and 7) · confirmed · follows TST-1253, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Steps 1 and 7 check only that the file parses and holds, or lacks, a `probe` entry. The agent edits the
+    file itself, so a slip that drops or changes another server's entry, or a write cut midway, passes both checks;
+    step 7 then deletes the backup, the only copy of the original. An entry of the user's own named `probe` is
+    overwritten in step 1 and removed in step 7.
+  - **Scenario.** The agent's edit loses another server's entry: both checks pass, the backup goes, and the user finds
+    the server missing later.
+  - **Fix.** For the lead to decide: every check this needs (the other entries unchanged, a write checked before it
+    replaces the file, no `probe` entry there before) is what step 1's checked write must do for the installer.
+  - **Resolution: done**, by the design the user approved (2026-12-07): the config's edits are code, step 1's module
+    `claude_desktop_config.py`, not hand edits.
+    - **Test:** `test_claude_desktop_config.py::test_a_new_text_that_fails_its_check_is_never_written`,
+      `::test_someone_elses_entry_of_that_name_is_left_as_it_is`,
+      `test_claude_desktop_entry.py::test_someone_elses_probe_entry_is_left_as_it_is`, failing before the module.
+    - **Cause:** the checklist's checks could see only that the file parsed and held, or lacked, `probe`.
+    - **Fix:** the module writes a copy and checks it against every other key and entry of the file as read before
+      the file is touched; only an entry that runs the probe is touched; `entry.py remove` deletes the backup only
+      after a removal that read back. README's steps 1 and 7 run `entry.py`.
+  - Questioned by INS-76, INS-81 (2026-12-07)
+
+- [x] **INS-74 · A rerun of the installer replaces this server's whole Claude Desktop entry, dropping the user's `env`** · `claude_desktop_config.py:198-210` (`add`); `tests/unit/test_claude_desktop_config.py:147-156`; `README.md` (Where the tools are available) · confirmed · found 2026-12-07 by three reviewers (Sonnet, Sonnet, Sonnet)
+  - **Defect.** `add` builds `{"command", "args"}`, compares the whole entry for 'unchanged', and writes that over ours
+    on 'updated'. Any other key the user put in ours, `env` first, is gone, with only "updated" said.
+    `test_ours_different_is_updated` encodes it. README says a rerun "updates it".
+  - **Scenario.** Claude Desktop, a GUI app, doesn't inherit a shell's variables, so the user adds `SD_DESIGNER_APP` in
+    the entry's `env` (item 136's step 4 will say to). The next installer run takes the default yes, as the entry is
+    ours, and drops it.
+  - **Fix.** Set only `command` and `args` on our entry, keeping its other keys; compare those two for 'unchanged'.
+    README shows the entry's shape where the manual install points.
+  - **Resolution: done**.
+    - **Test:** `test_ours_already_the_same_writes_nothing` (ours with `env`) and
+      `test_ours_different_is_updated_keeping_its_other_keys` failed.
+    - **Cause:** `add` built `{command, args}` and compared the whole entry.
+    - **Fix:** on ours, `add` sets only `command` and `args`, and 'unchanged' compares those two alone. README shows the
+      entry's shape and says a key such as `env` stays.
+  - Questioned by TST-1281 (2026-12-07)
+
+- [x] **INS-75 · The installer's "answer: no" line says the config holds no entry of this server when it couldn't read it, or holds another's** · `install.py:676-683` (`_claude_desktop_said`) · confirmed · found 2026-12-07 by two reviewers (Sonnet, Sonnet)
+  - **Defect.** For no, only 'not found' prints `found.said`; every case but 'ours' prints "its config holds no entry of
+    this server": an unusable file nothing could read, and an entry of that name running another path, such as this
+    project before its folder moved. The test covers no unusable case.
+  - **Scenario.** A hand-broken config and a run without a terminal: step 3 says the config holds no entry of ours.
+  - **Fix.** For 'unusable' and 'another', print `found.said`, with what another entry runs, as the yes path does; the
+    test gets those cases.
+  - **Resolution: done**.
+    - **Test:** `test_claude_desktop_no_leaves_its_config_as_it_is`, its 'another' and 'not JSON' cases, failed.
+    - **Fix:** for the answer no, every case but ours, none and no file prints `find`'s line, 'another' adding
+      "It runs:". The 'another' row of `test_the_claude_desktop_default_is_yes_only_with_this_servers_entry_there`
+      updated to it.
+  - Questioned by INS-84 (2026-12-07)
+
+- [x] **INS-76 · A write that fails after the file was opened leaves the user's config cut, and the line doesn't say so** · `claude_desktop_config.py:246-250`, `:288-297` · confirmed · follows TST-1265, generation 3 · found 2026-12-07 by two reviewers (Sonnet, Sonnet)
+  - **Defect.** `_write_in_place` opens with `'wb'`, which empties the file first. A write that then fails (no space,
+    an I/O error, Ctrl-C), or one that doesn't read back, leaves the file empty or cut, and the line is the one an
+    `open` that failed gives, with the file untouched. Nothing puts the file back, though the bytes read are in memory.
+    Raised at generation 3: a defect of the code that writes the user's file.
+  - **Scenario.** The write is cut: Claude Desktop can't parse its config and loads none of the user's servers; the
+    line reads as if the file were as before.
+  - **Fix.** After a failure past the `open`, write the bytes read back, and say which happened: put back as it was, or
+    couldn't be, with the backup to copy over it.
+  - **Resolution: done**.
+    - **Test:** `test_a_write_cut_midway_puts_the_config_back_or_says_it_couldnt` failed: a cut write that raises, a cut
+      write that doesn't read back, and a put-back that fails too.
+    - **Cause:** `'wb'` empties the file first, and the failure's line was the untouched one's.
+    - **Fix:** `_failed` says "left as it is" when the file still holds the bytes read; otherwise it writes them back,
+      or removes a file it created, and says "put back as it was" or "couldn't be put back… Copy its backup over it".
+    - **Also covered:** a failed `open` (`test_a_write_that_fails_untouched_…`) and the uninstaller's line.
+  - Questioned by INS-83 (2026-12-07)
+  - Note (2026-12-07): a Ctrl-C during the in-place write itself is not put back (`_write` catches `OSError`):
+    its window is one small write, with the backup beside the file; not worth code (AGENTS.md, Keep it simple).
 
 ## Low
 
@@ -298,3 +549,392 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
       then gives the GPU's load while each category runs alone."
     - **Also covered:** "own load" and "in the summary" are left only in unrelated text (`scene3d.py`, `state3d.py`,
       `runner.md`'s failing lines).
+
+- [x] **TST-1254 · The probe's text results are carried twice, in `structuredContent` too, and nothing says so** · `tests/claude_desktop/probe.py:128-131`, `:174-177`; `tests/unit/test_claude_desktop_probe.py:40-43` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** In the venv's `mcp` SDK, a tool annotated `-> str` gets an output schema, and its result carries the
+    text in `content` and again as `structuredContent` `{"result": text}` (`func_metadata.py:532-536`, `:211-226`).
+    The real server's `-> str` tools are the same, so the probe is faithful, but neither its docstring nor the
+    checklist says so, and the unit test reads only `content`.
+  - **Scenario.** A 60,000-character text is cut in Chat: the lead reading 0b can't tell whether the cap counts the
+    text or the result, which is about twice as long.
+  - **Fix.** The unit test pins the shape; the docstring and the checklist say a text is carried twice, as the real
+    server's are.
+  - **Resolution: done**.
+    - **Test:** the text test pins `structured_content == {'result': text}`; it passed before the fix, as the
+      behaviour was right and the docs were missing. `test_the_probes_texts_have_the_output_schema_of_the_servers_texts`
+      backs "as the server's are" against `get_guide`'s output schema, measured first in a scratch run.
+    - **Fix:** one sentence in the probe's docstring and one in the checklist's step 3. No variant tool.
+
+- [x] **TST-1255 · `calls_answered` counts calls received, not answered** · `tests/claude_desktop/probe.py:90-97`, `:125-127` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `_Call.__init__` raises the count as a call starts, so a wait still running, cancelled or cut already
+    counts. The tool's docstring, the key and the log's "stopped, N calls answered" say answered.
+  - **Scenario.** A cut 250 s wait in the first chat counts as answered when step 3 compares the second chat's count.
+  - **Fix.** Name the count by what the code counts: calls received.
+  - **Resolution: done**.
+    - **Test:** the process test failed with `KeyError: 'calls_received'`, the stdio test on the line
+      `stopped, 0 calls received`.
+    - **Cause:** the count goes up as a call starts.
+    - **Fix:** "received" in the key, the class, the log's lines, the docstrings and the checklist.
+
+- [x] **TST-1256 · The probe's log times carry no time zone** · `tests/claude_desktop/probe.py:81-84` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `datetime.now().isoformat(...)` writes local time with no offset. Step 6 sets the probe's lines beside
+    `mcp.log`'s, whose zone isn't known here.
+  - **Scenario.** `mcp.log` stamps in UTC: a wait's end and Claude Desktop's cut look hours apart.
+  - **Fix.** Write the offset (`datetime.now().astimezone()`).
+  - **Resolution: done**.
+    - **Test:** the assertions on `STARTED` and the log's first line carrying an offset failed.
+    - **Fix:** both use `datetime.now().astimezone()`; the docstring and step 6 say the times carry their offset
+      from UTC.
+
+- [x] **TST-1257 · One image call can be named right by a guess, 1 time in 10** · `README.md:421`; `tests/claude_desktop/probe.py` (`probe_image`) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `probe_image` picks 1 of 10 named colours, and the checklist asks for one call.
+  - **Scenario.** The model doesn't see the image but names the right colour: README records that images reach the model.
+  - **Fix.** Ask for the image twice, or more colours, so a lucky guess is rare.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** the image is asked for twice: two right answers by a guess, 1 time in 100.
+
+- [x] **TST-1258 · Step 6 reads a missing `stopped` line as a killed process, while Claude Desktop still runs** · `README.md:444-447` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "a process with none was killed": step 6 comes before step 7's quit, so every live process, the shared
+    one included, has no `stopped` line yet. A wait with a `start` and neither `end` nor `cancelled` is the same: still
+    running, or killed. A process Claude Desktop ends at its quit may not get its line written either.
+  - **Scenario.** The lead records the shared Chat process as killed.
+  - **Fix.** Say what a missing line can mean, and check the live ones with `ps`. Read only the probe's lines of
+    `mcp.log`, which also holds the user's other servers' traffic.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** step 6 says a process with no `stopped` line is still running or was killed, which `ps -p <pid>`
+      tells, and a wait with neither `end` nor `cancelled` is still running or ended with its process. The agent
+      reads only `mcp.log`'s lines that name the probe.
+
+- [x] **TST-1259 · Step 3's "one process or two" sentence leaves the comparison to the reader** · `README.md:413-416`, `:427-430` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "Note its `pid`: the first chat's means one process for every chat" never says a different pid means
+    two. Step 4 doesn't say to compare Cowork's pid with Chat's, nor that Cowork listing no probe tools is a result.
+    The list to note from `probe_process` leaves out `parent_pid` and `environment_names`, which item 136 asks for.
+  - **Scenario.** The user notes a pid without comparing it, and step 4's result isn't read against Chat's.
+  - **Fix.** Spell out each comparison and what each outcome means; add the two fields to what to note.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** step 2 adds `parent_pid`, `environment_names`, `client` and `protocol_version` to what to note, and
+      states the comparison once: the same `pid` is a shared process, another is one of its own. Cowork listing no
+      probe tools is a result to note.
+
+- [x] **TST-1260 · Claude Desktop's version is noted before step 1's restart** · `README.md:398` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The version is noted first, then step 1 quits and reopens Claude Desktop, which can apply an update.
+    0c records the results with the version.
+  - **Scenario.** The reopen installs an update: the results carry the version before it.
+  - **Fix.** Note the version after step 1's reopen.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** the version is noted after step 1's reopen.
+
+- [x] **TST-1261 · The waits don't tell the user to leave them alone** · `README.md:422-423` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** A `cancelled` line is the measurement of Claude Desktop's cut, but the user's Stop also writes one.
+  - **Scenario.** The user stops the 250 s wait: the log reads as Claude Desktop's cancellation.
+  - **Fix.** Say not to stop or send anything during a wait, and to note the time if they did.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** the checklist says not to stop or send anything during a wait, as a stop writes a `cancelled` line
+      too, and to note the time of any stop.
+
+- [x] **TST-1262 · The clean-up names no scratch folder and leaves leftovers unsaid** · `README.md:432`, `:449-450` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Step 5's scratch folder has no place, yet step 7 deletes it. The Code tab's session leaves its folder
+    in `~/.claude.json`; the chats, the Cowork task and the Always allow answers stay. README's Claude Code suite says
+    so of its own leftover; this section is silent.
+  - **Scenario.** The agent deletes a folder whose path nothing fixed.
+  - **Fix.** Name where the scratch folder goes; say in one sentence what stays and that it does no harm.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** the scratch folder is `~/claude-desktop-probe`, named at the section's top; step 7 says what stays and
+      does no harm: the chats, the Cowork task, the Always allow answers and the Code tab's entry in `~/.claude.json`.
+
+- [x] **TST-1263 · README's How it works row says the probe runs in your terminal** · `README.md:62` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The row's "Runs where" is "Your terminal", and the row now adds the probe, which Claude Desktop starts.
+  - **Fix.** Name Claude Desktop in that cell for the probe.
+  - **Resolution: done**.
+    - **Test:** none fits: a table cell.
+    - **Fix:** the cell reads "Your terminal (the probe server: Claude Desktop)".
+
+- [x] **TST-1264 · The first chat holds every text, which may fill its context before the last** · `README.md:424-428` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Step 2 sends six texts, about 434,000 characters with the 16,000-character description, in one chat
+    after the other measurements, each possibly carried twice (TST-1254).
+  - **Scenario.** The chat fills: the 117,000-character texts come back cut or refused for the chat's size, and the
+    lead reads that as the result's cap.
+  - **Fix.** The texts in a chat of their own, each size in a new chat if needed, so no earlier result fills it.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** each text size goes in a new chat of its own, the first one opening with probe_process.
+
+- [x] **TST-1266 · The checklist's failure paths leave the config, its backup and the probe's entry unnamed** · `README.md` (Measuring Claude Desktop, steps 1 and 7) · confirmed · follows TST-1253, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Step 7's reopen check has no failing branch, and the text says to delete the backup right after it.
+    Step 1's "the measurement stops there" names neither a reopen nor step 7. Nothing says a measurement given up in
+    steps 2 to 6 still ends with step 7.
+  - **Scenario.** Step 7's check finds the entry back: the agent, following the text, deletes the backup anyway.
+  - **Fix.** Each failing check keeps the backup and says what comes next; however the measurement ends, step 7 runs.
+  - **Resolution: done**.
+    - **Test:** `test_a_refusal_while_claude_desktop_runs_keeps_the_config_and_the_backup`,
+      `test_remove_with_no_probe_entry_says_so_and_keeps_a_backup`.
+    - **Fix:** any outcome but a removal says "The backup stays: …"; the checklist says step 7 runs however the
+      measurement ends, and what to do on each failure.
+
+- [x] **TST-1267 · "Closed" is taken on the user's word, while Claude Desktop may write its file as it quits** · `README.md` (Measuring Claude Desktop, steps 1 and 7) · confirmed · follows TST-1253, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The agent edits right after the user's ⌘Q. A Claude Desktop still quitting can write its own copy over
+    the edit, which step 7's checks then miss.
+  - **Fix.** The agent checks that no Claude Desktop process runs before it writes.
+  - **Resolution: done**.
+    - **Test:** `test_a_write_is_refused_while_claude_desktop_runs`, and the installer's, uninstaller's and
+      `entry.py`'s refusal tests, with the process check stubbed.
+    - **Fix:** `running()` (`pgrep -x Claude` on macOS; on Windows, `Get-Process` by its path, unverified there) is
+      checked before the read, and no write happens while Claude Desktop runs.
+  - Questioned by INS-81 (2026-12-07)
+
+- [x] **TST-1268 · `python3 -m json.tool` prints the whole config into the agent's context** · `README.md` (Measuring Claude Desktop, steps 1 and 7) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `json.tool <file>` prints the file, which can hold other servers' `env` values, keys included.
+  - **Scenario.** The user's config holds an API key in another server's `env`: it lands in the agent's transcript, twice.
+  - **Fix.** A check that prints nothing but its verdict.
+  - **Resolution: done**.
+    - **Test:** every case's test asserts that a `SECRET` in another entry's `env` is absent from the printed lines.
+    - **Fix:** no `json.tool`; `entry.py` prints only its verdict, and the module's lines name no other entry.
+
+- [x] **TST-1269 · Step 6 reads `mcp.log`'s probe lines with no cap** · `README.md` (Measuring Claude Desktop, step 6) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The probe's lines in `mcp.log` may hold whole results of up to 117,000 characters, carried twice, and
+    the 16,000-character description.
+  - **Fix.** Say to read them cut, after measuring their length.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** step 6 says the probe's lines in `mcp.log` may hold whole results of over 100,000 characters, so the
+      agent measures their length first and reads them cut.
+
+- [x] **TST-1270 · Step 6 names no log for the Code tab's probe process** · `README.md` (Measuring Claude Desktop, steps 5 and 6) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The Code tab is Claude Code, which starts the probe from the scratch folder's `.mcp.json` and may keep
+    its stderr elsewhere than `~/Library/Logs/Claude/`. Step 6 reads only that folder.
+  - **Fix.** Say the Code tab's process may log elsewhere, and that its `pid` from `probe_process` is then the record;
+    0b shows which.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** step 6 says the Code tab's probe may log elsewhere, the Code tab being Claude Code; if no log line
+      carries its `pid`, the `probe_process` result noted in step 5 is its record.
+
+- [x] **TST-1271 · Two sentences of the waits say more than the probe does** · `README.md` (Measuring Claude Desktop, step 2's waits) · confirmed · follows TST-1252, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** "That wait sends progress every 10 s" holds only when the request carries a token; "A stop writes a
+    `cancelled` line too, as Claude Desktop's cut does" assumes the cut cancels the call, which 0b measures.
+  - **Fix.** Narrow both, as generation 2 allows.
+  - **Resolution: done**, narrowed only (generation 2).
+    - **Test:** none fits: two sentences.
+    - **Fix:** "That wait sends progress every 10 s if Claude Desktop's request carries a progress token, which the
+      log's `start` line says"; "A stop can write a `cancelled` line too, which would look like Claude Desktop cutting
+      the call".
+
+- [x] **TST-1272 · The log checks after a reopen name no moment after which they mean anything** · `README.md` (Measuring Claude Desktop, steps 1 and 7) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Claude Desktop starts its servers some time after it opens. A check made at once finds no `started:`
+    line in step 1, and proves nothing in step 7.
+  - **Fix.** Check once the probe's tools are listed in Chat (step 1); in step 7, the file's check is the one that
+    counts.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** step 1 checks the log once the probe's tools are listed in a chat; step 7 has no log check, the file's
+      read-back being the one that counts.
+
+- [x] **TST-1273 · The checklist doesn't say how the notes reach the agent, nor what to answer the text tools' prompts** · `README.md` (Measuring Claude Desktop, steps 2 to 6) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The user notes many values, and step 6 checks "the answers you noted", but nothing says to tell the
+    agent, which can't see Claude Desktop's window. Step 3 names no answer for a permission prompt of the text tools.
+  - **Fix.** One sentence at the top: tell the agent each note, or paste the result; Always allow for every prompt.
+  - **Resolution: done**.
+    - **Test:** none fits: the checklist only.
+    - **Fix:** the section's top says to tell the agent each note, or paste Claude's answer, as it goes, and to answer
+      every permission prompt with Always allow.
+
+- [x] **TST-1274 · The probe's docstring says it measures how much of the instructions reaches the model** · `tests/claude_desktop/probe.py:6` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The instructions are about 190 characters with the code word near the start: the probe shows whether
+    they reach the model, not how much of them.
+  - **Fix.** Narrow the sentence.
+  - **Resolution: done**.
+    - **Test:** none fits: a docstring.
+    - **Fix:** "how much of a long result and of a long tool description reaches the model, and whether the server's
+      instructions do".
+
+- [x] **TST-1275 · The MIDDLE marker overwrites a line's newline and the next line's offset** · `tests/claude_desktop/probe.py` (`_text`) · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The marker is written at the text's half, column 93 of a line, so it overwrites that line's end and
+    the next line's first characters. The docstring says each line starts with its offset.
+  - **Scenario.** A cut falls just after the middle: the model quotes an offset that isn't one.
+  - **Fix.** Place the marker so every line keeps its offset, or narrow the docstring.
+  - **Resolution: done**.
+    - **Test:** `test_probe_text_is_as_long_as_asked_with_its_markers_at_the_start_middle_and_end` checks each line's
+      first 7 characters against its offset, and refuses lengths of 200 and 350. It failed on line 0, whose offset
+      the START marker overwrote; the old 40,000-character text had 399 lines, line 200 beginning `0020100`.
+    - **Cause:** the markers were spliced into a stream of characters, over offsets and newlines.
+    - **Fix:** `_text` builds whole 100-character lines (`_line`, `LINE = 100`): START after line 0's offset, MIDDLE
+      after the middle line's, END over the last line's last 10 characters. `chars` is a multiple of 100, at least
+      300; the checklist's sizes fit.
+    - **Also covered:** the START marker, which had the same overwrite.
+  - Questioned by TST-1279 (2026-12-07)
+
+- [x] **INS-77 · The refusal's advice doesn't fit a failed process listing, nor a rerun whose default is no** · `claude_desktop_config.py:111-125`, `:188-190`; `install.py` (`give_claude_desktop`) · confirmed · found 2026-12-07 by two reviewers (Sonnet, Sonnet)
+  - **Defect.** When `pgrep` or PowerShell fails, the line still says to quit Claude Desktop and run again, which can't
+    help. After a refusal of a new entry, "run the installer again" without a terminal takes the default no.
+  - **Fix.** The can't-tell case says the listing failed and the file can be edited by hand; the installer's refusal
+    names `--claude-desktop yes`.
+  - **Resolution: done**.
+    - **Test:** the refusal tables of the module, the installer and the uninstaller failed.
+    - **Fix:** `refusal_advice(why, again)`, shared by the module and the uninstaller's kept item: when the processes
+      couldn't be listed, "with Claude Desktop quit, the file can be edited by hand"; the installer's line says to run
+      it with `--claude-desktop yes` again. README updated.
+
+- [x] **INS-78 · `GOT` maps to a `tuple[str, str]` whose two strings mean different things** · `install.py:807-815` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The word for the last line's "(answer: …)" and the step to do then, read by `got[0]` and `got[1]`
+    (`.claude/rules/python.md`, the most specific type).
+  - **Fix.** A `NamedTuple`, as `Registration` is.
+  - **Resolution: done**.
+    - **Test:** none fits: a type; lint and types pass.
+    - **Fix:** `Got(word, then)`, a `NamedTuple`.
+
+- [x] **INS-79 · The 'unchanged' last line says "quit and reopen Claude Desktop if it is open"** · `install.py:814` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Every other line says to quit Claude Desktop completely; on macOS, closing its window doesn't quit it.
+  - **Fix.** The same words as the others.
+  - **Resolution: done**.
+    - **Test:** the 'ours, the same' row of `test_claude_desktop_yes_gives_it_the_server` failed.
+    - **Fix:** "quit Claude Desktop completely and reopen it, if it is open".
+
+- [x] **INS-80 · The `Case` comment and `add`'s docstring say 'added' is an entry put in a new file** · `claude_desktop_config.py:48`, `:193-197` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `add` returns 'added' for an entry put in an existing file too, the common case.
+  - **Fix.** "ours put in, a new file included".
+  - **Resolution: done**.
+    - **Test:** none fits: a comment and a docstring.
+    - **Fix:** both say "a new file included".
+
+- [x] **INS-81 · `_keeps_the_rest`'s checks beyond the other servers have no test, and `add`'s order comment none** · `claude_desktop_config.py:253-270`, `:199`; `tests/unit/test_claude_desktop_config.py:210-226` · confirmed · follows TST-1265 and TST-1267, generation 3 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The check test loses a server only: dropping the comparison of the other top-level keys, the check that
+    our entry is there (or gone after a remove), or the not-an-object guard passes every test. Nothing fixes that
+    `running()` comes before the read, which the comment at `:199` gives as its reason.
+  - **Fix, within generation 3:** the existing check test takes the other cases as parameters, no new test, as the
+    check guards the user's config (DECISIONS.md, Low-value findings: anything that can touch the user's work is still
+    raised); the order comment narrowed to what the code does.
+  - **Resolution: done**, within generation 3: the existing test's parameters, no new test.
+    - **Test:** `test_a_new_text_that_fails_its_check_is_never_written` takes 6 cases; each new one passed at once, the
+      code being right, and failed with the check it guards removed (restored after).
+    - **Fix:** the order comment narrowed to "listed before the file is read".
+  - Note (2026-12-07): the 'mcpServers no object' row doesn't bite on its clause: removed, the add still fails its
+    check, our entry missing. Only a removal of the only entry would; the resolution's "each" says too much there.
+
+- [x] **INS-82 · A comment names `tasklist`, which the code doesn't use** · `claude_desktop_config.py:34-36`; `tests/unit/test_claude_desktop_config.py:354` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Both say Claude Code's `claude.exe` matches "`tasklist`'s filter"; the code runs `Get-Process -Name
+    claude`, also case-insensitive, so the reason holds but a reader looks for `tasklist`.
+  - **Fix.** Name `Get-Process`.
+  - **Resolution: done**.
+    - **Test:** none fits: comments.
+    - **Fix:** both name `Get-Process`.
+
+- [x] **TST-1276 · No installer test can see `--claude-desktop` stop the question** · `tests/unit/test_install.py:1121-1128` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `test_both_flags_ask_nothing` has no Claude Desktop folder, so the question is skipped flag or not;
+    every test on a terminal with the flag lacks the folder too. Nothing covers the flag on a terminal with the folder,
+    nor `--scope` alone there, where only Claude Desktop's question comes.
+  - **Fix.** Give the test the folder, with its config written or untouched as the flag says; a case with `--scope`
+    alone whose prompts are Claude Desktop's only.
+  - **Resolution: done**.
+    - **Test:** `test_each_flag_answers_its_own_question`, with the folder and 4 cases, replaces
+      `test_both_flags_ask_nothing`; it passed at once and failed with the flag made the question's default only.
+
+- [x] **TST-1277 · No test shows the uninstaller's Claude Desktop restart line is its own** · `tests/unit/test_uninstall.py` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** Every test removing Claude Desktop's entry also removes Claude Code's registration, so a prefix put in
+    Claude Code's restart tuple passes.
+  - **Fix.** One test with only Claude Desktop's entry left: its line, and neither Claude Code's nor Designer's.
+  - **Resolution: done**.
+    - **Test:** a "Claude Desktop's entry" row in `test_the_restart_line_follows_what_the_run_removed`, failing with
+      the prefix put in Claude Code's tuple.
+
+- [x] **TST-1278 · README's "After updating this folder" leaves Claude Desktop out** · `README.md:174-179` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** It says to rerun the installer, restart Designer and reconnect Claude Code; a running Claude Desktop
+    keeps the old server process.
+  - **Fix.** Name Claude Desktop: quit it completely and reopen it.
+  - **Resolution: done**.
+    - **Test:** none fits: README.
+    - **Fix:** "After updating this folder" says to quit Claude Desktop completely and reopen it.
+  - Questioned by TST-1280 (2026-12-07)
+
+- [x] **TST-1279 · The MIDDLE marker's test allows it a line early or late** · `tests/unit/test_claude_desktop_probe.py:127` · confirmed · follows TST-1275, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** `abs(text.index(middle) - 20_000) <= 100`: with whole lines the marker's place is exact, 20,008.
+  - **Fix.** Assert the exact index.
+  - **Resolution: done**, generation 2.
+    - **Test:** `text.index(middle) == 20_008`, failing with the marker a line off.
+
+- [x] **INS-83 · A cut write into a file that wasn't there is removed, said as "put back as it was", and that branch has no test** · `claude_desktop_config.py:314-322` (`_failed`), `:18-19` · confirmed · follows INS-76, generation 4 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** With no file before, `_failed` removes the cut file, then `_holds(path, None)` holds, and the line says
+    "put back as it was". Deleting the `data is None` branch passes every test. `then` is keyed on the backup, not on
+    whether a file was there, so a failed put-back of a file without a backup would say "It was not there before". A
+    code defect, so raised at generation 4. The module's docstring says "puts the bytes read back" for both.
+  - **Fix.** Say the file it had made was removed; key `then` on `data is None`; tests with no file before, the put-back
+    working and failing; the docstring as the code does it.
+  - **Resolution: done**.
+    - **Test:** `test_a_write_cut_midway_into_a_new_file_removes_it_or_says_it_couldnt`, the cut file removed or not,
+      failed: it said "put back as it was", then "couldn't be put back" without the file it had made.
+    - **Cause:** `_failed` said the same for no file before as for a file put back, and chose its advice by the backup.
+    - **Fix:** "so the file it had made was removed", or "and the file it had made couldn't be removed: … It was not
+      there before: delete it"; the advice follows whether a file was there. The docstring and README say a new file is
+      removed.
+
+- [x] **INS-84 · The answer-no line says "its config holds no entry" when there is no config file** · `install.py:683-686` · confirmed · follows INS-75, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** 'no file' joins 'ours' and 'none' in "(answer: no): its config holds no entry of this server"; `find`'s
+    own line says there is no config file.
+  - **Fix.** 'no file' prints `found.said`; its test row changes with it.
+  - **Resolution: done**.
+    - **Test:** the 'no file' rows of `test_claude_desktop_no_leaves_its_config_as_it_is` and
+      `test_the_claude_desktop_default_is_yes_only_with_this_servers_entry_there` failed.
+    - **Fix:** for the answer no, only 'ours' and 'none' keep the installer's own wording; 'no file' prints `find`'s
+      line.
+
+- [x] **TST-1280 · README's Troubleshooting row for a version mismatch names only `/mcp`** · `README.md:702` · confirmed · follows TST-1278, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** After a `git pull`, a running Claude Desktop keeps the old server: this row is its symptom, but it says
+    to reconnect `/mcp`, which Claude Desktop lacks, unlike "After updating this folder".
+  - **Fix.** Add: Claude Desktop, quit it completely and reopen it.
+  - **Resolution: done**. The row adds "In Claude Desktop, quit it completely and reopen it."
+
+- [x] **TST-1281 · README's entry for a hand edit is a fragment, with Windows paths unescaped** · `README.md:246-254` · confirmed · follows INS-74, generation 2 · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The refusal sends people to edit the file by hand. README shows the entry without its `"mcpServers"`
+    object, and a Windows path pasted as written has `\T`, `\s` as JSON escapes, which breaks the file.
+  - **Fix.** One sentence: inside `"mcpServers": { … }`, added if the file has none; backslashes doubled on Windows.
+  - **Resolution: done**. The entry goes inside `"mcpServers": { … }`, added if the file has none; on Windows each
+    backslash is doubled.
+
+- [x] **TST-1282 · README says the installer asks to quit a running Claude Desktop, also when nothing needs writing** · `README.md:256-259` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** With our entry already the same, `add` returns 'unchanged' before it looks at the processes: nothing is
+    written and nothing asked, the common rerun after a `git pull`.
+  - **Fix.** "To write, Claude Desktop must be closed"; an entry already the same is left, with no ask.
+  - **Resolution: done**. "To write the file, the installer needs Claude Desktop closed"; an entry already the same
+    gets no write and no question.
+
+- [x] **TST-1283 · README doesn't say how to replace another entry named `substance-designer`, this server from an old folder included** · `README.md:264` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** The installer shows what it runs and leaves it; the uninstaller can't remove it. Claude Code's bullets
+    say how to replace theirs.
+  - **Fix.** One sentence: it may be this server from another folder; with Claude Desktop quit, edit or delete it, then
+    run the installer again.
+  - **Resolution: done**. Another entry may be this server from another folder: quit Claude Desktop, edit or delete it,
+    then run the installer again.
+
+- [x] **TST-1284 · README's diagram and How it works say only Claude Code starts the server** · `README.md:40`, `:55` · confirmed · found 2026-12-07 by a reviewer (Sonnet)
+  - **Defect.** README now registers the server in Claude Desktop, which starts it too.
+  - **Fix.** "started by Claude Code or Claude Desktop".
+  - **Resolution: done**. The diagram and How it works say "started by Claude Code or Claude Desktop".
+
+- [x] **TST-1285 · README's first line and Requirements still say "or any MCP client"** · `README.md:3`, `:126` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** The new paragraph says Claude Desktop's Chat and Cowork aren't supported, while line 3 says "Claude Code
+    (or any MCP client)" and Requirements "Claude Code (`claude` command), or any MCP client".
+  - **Scenario.** A Chat user reads the first line and Requirements, installs, and only then finds Chat unsupported.
+  - **Fix.** Name Claude Code, in a terminal or in Claude Desktop's Code tab, in both places.
+  - **Resolution: done**. Line 3: "Lets Claude Code, in a terminal or in Claude Desktop's Code tab, drive …";
+    Requirements: "Claude Code (`claude` command), in a terminal or in Claude Desktop's Code tab".
+
+- [x] **TST-1286 · The Code tab's claim cites the user's general impression as if it were an observation of this server** · `README.md:183-185`; `ROADMAP.md:136` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** ROADMAP gives "the user's observation, 2026-12-07" as a source that the Code tab gets this server; the
+    user's words were "it looks like cloud code in cloude desktop app behaves like claude code in CLI". The check with
+    Designer was skipped on the user's word, so only Claude Code's docs show that the registration reaches the Code tab.
+  - **Fix.** Narrow: README says what the docs show, the registration reaching both; ROADMAP quotes the user's
+    impression as what it is.
+  - **Resolution: done**, narrowed. README: "Claude Code's docs say that MCP servers registered for Claude Code in a
+    terminal work in the Code tab too, so the installer's registration reaches both"; ROADMAP quotes the user's
+    impression as such.
+
+- [x] **TST-1287 · ROADMAP item 136 reads "Done" under its title, though it was dropped** · `ROADMAP.md:136` · confirmed · found 2026-12-07 by a reviewer (Opus)
+  - **Defect.** ROADMAP's checked items not built say so in their title, items 48 ("won't do: the user's decision") and
+    12 ("not built: the user's decision"); item 136's says nothing and its result opens "Done (2026-12-07), dropped".
+  - **Fix.** "(dropped: the user's decision, 2026-12-07)" in the title; the result opens "Dropped".
+  - **Resolution: done**. The title ends "(dropped: the user's decision, 2026-12-07)", and the result opens "Dropped".

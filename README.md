@@ -1,9 +1,10 @@
 # Substance Designer MCP
 
-Lets Claude Code (or any MCP client) drive a running **Adobe Substance 3D Designer**: run
-Python with the full `sd` API inside Designer, build and edit graphs, preview and measure any
-node, take screenshots of Designer's panels (including the 3D view), expose parameters, and
-render or export the results. No Automation Toolkit (`pysbs`) needed.
+Lets Claude Code, in a terminal or in Claude Desktop's Code tab, drive a running **Adobe
+Substance 3D Designer**: run Python with the full `sd` API inside Designer, build and edit
+graphs, preview and measure any node, take screenshots of Designer's panels (including the 3D
+view), expose parameters, and render or export the results. No Automation Toolkit (`pysbs`)
+needed.
 
 Tested with Designer 16.0.7 on macOS. Windows uses the same code with Windows default paths,
 but hasn't been tested yet. How the pieces fit together: [How it works](#how-it-works).
@@ -123,7 +124,7 @@ changes to your graphs, Claude can take a snapshot and afterwards show you exact
   even on macOS 26: install a newer one, for example from python.org or Homebrew. On an older Python
   each script says it needs 3.12+. The tests run on 3.12. The installer and `designer_status` show
   which Python the server uses.
-- Claude Code (`claude` command), or any MCP client
+- Claude Code (`claude` command), in a terminal or in Claude Desktop's Code tab
 
 ## Install
 
@@ -179,6 +180,12 @@ Then:
    `substance-designer: … ✔ Connected`.
 
 ### Where the tools are available
+
+The server works in Claude Code, in a terminal and in Claude Desktop's Code tab. The Code tab
+is Claude Code inside Claude Desktop. Claude Code's docs say that MCP servers registered for
+Claude Code in a terminal work in the Code tab too, so the installer's registration reaches
+both ([Coming from the CLI](https://code.claude.com/docs/en/desktop#coming-from-the-cli)).
+Claude Desktop's Chat and Cowork aren't supported (the maintainer's choice, 2026-12-07).
 
 The installer asks whether Claude Code gets the server in every folder or in this folder only.
 Every folder is the default, unless this server is registered in this folder only. With this
