@@ -654,6 +654,12 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   from a function graph open (the `editor` part of the `functions` checks). The dock's "Fit in view (selection)" (F)
   fits the selection, or everything when nothing is selected; `open_graph` fits every node, frame and free comment by
   wheel zoom instead.
+- **Graph views**, for code that uses their ids ("designer facts", the `editor_open_and_zoom` check of the graph views):
+  - Opening a graph other than the current one adds a graph view, also for a graph that has one already. Opening the
+    current graph again adds none.
+  - A graph's older views stay in `getGraphViewIDCount/At`, hidden, until the call ends. A later call finds them gone.
+  - The view shown is the last of the graph's views in `getGraphViewIDAt`'s order. Give `focusGraphNode` that one, as
+    `open_graph`'s `node_id` does.
 - **The editor's selection**, which `describe_graph(selected=True)` reads ("designer facts", the `editor_open_and_zoom`
   checks of the selection getters):
   - `getQtForPythonUIMgr().getCurrentGraphSelectedNodes()` gives the selected nodes, a Dot too.

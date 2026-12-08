@@ -289,7 +289,9 @@ def open_graph(
         views = [v for v in views if _same_graph(ui.getGraphFromGraphViewID(v), g)]
         if not views:
             raise RuntimeError('graph opened but no graph view shows it')
-        ui.focusGraphNode(views[0], node)
+        # the last in getGraphViewIDAt's order, the one shown: a graph opened again after another graph gets a new view,
+        # and its older ones stay hidden until the call ends (the editor_open_and_zoom check of the graph views)
+        ui.focusGraphNode(views[-1], node)
         _process_events()
         print('focused node %s %s' % (node.getIdentifier(), node_kind(node)))
         _say_fx_maps_not_opened(g, [node])

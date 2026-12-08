@@ -1,15 +1,17 @@
 """The editor: open_graph's targets and zoom, screenshot_designer('graph') with crops, describe_graph's reading of the
-editor's selection, the Parameters panel as setSelected selects and a package is unloaded, parentItem() on the graph
-view's items, and the nodes a frame's drag moves."""
+editor's selection, the graph views as graphs open, the Parameters panel as setSelected selects and a package is
+unloaded, parentItem() on the graph view's items, and the nodes a frame's drag moves."""
 
 import asyncio
 import re
 from collections.abc import Sequence
+from textwrap import dedent
 
 from test_all_tools.common import (
     POLL_S,
     TEST_GRAPH,
     Ctx,
+    call_failed,
     check,
     designer_script,
     expect,
@@ -18,6 +20,7 @@ from test_all_tools.common import (
     positions,
     refused,
     said,
+    script_path,
     skip,
     text,
 )
@@ -25,7 +28,8 @@ from test_all_tools.common import (
 
 async def run(ctx: Ctx) -> None:
     """open_graph targets and zoom, the graph screenshot with crops, and describe_graph of the editor's selection, with
-    the Designer facts of the Parameters panel, parentItem, the selection getters and a frame's drag."""
+    the Designer facts of the graph views, the Parameters panel, parentItem, the selection getters and a frame's
+    drag."""
     c, G, clouds, slope = ctx.c, ctx.G, ctx.clouds, ctx.slope
     # --- editor + screenshots
     t = text(await c('open_graph', {'graph': TEST_GRAPH, 'node_id': slope}))
@@ -157,6 +161,7 @@ async def run(ctx: Ctx) -> None:
     check('screenshot_designer', 'error on a bad crop', r_.is_error and 'left < right' in text(r_), text(r_))
     await check_describe_graph_lists_the_editors_selection(ctx)
     await check_describe_graph_refuses_a_function_graph_in_front(ctx)
+    await check_how_graph_views_come_and_go(ctx)
     # these four last: each leaves no graph in the editor
     await check_set_selected_leaves_the_parameters_panel_alone(ctx)
     await check_parent_item_hands_a_scene_item_to_python(ctx)
@@ -223,6 +228,71 @@ async def check_describe_graph_refuses_a_function_graph_in_front(ctx: Ctx) -> No
         )
     finally:
         await c('open_graph', G)
+
+
+# The script runs after the helpers, which run_designer_script doesn't send, and calls their open_graph
+WITH_OPEN_GRAPH = dedent("""
+    import runpy
+    runpy.run_path(%r, {'ARGS': %r, 'OPEN_GRAPH': open_graph})""")
+# What graph_views_facts.py prints for each opening, after `<case> | `
+VIEWS_ADDED = {
+    'A opened': 'its views +1',
+    'A opened again': 'its views +0',
+    'B opened': 'its views +1',
+    'A opened after B': 'its views +1',
+    'the self-test graph opened again': 'its views +1',
+}
+
+
+async def check_how_graph_views_come_and_go(ctx: Ctx) -> None:
+    """In one call, through the helpers' open_graph: opening a graph other than the editor's adds a graph view, also
+    for a graph that has one already, and opening the editor's graph again adds none. Each opening is read as the change
+    in the graph's own views. A graph's older views stay in the count, hidden, and the one shown is the last of them in
+    getGraphViewIDAt's order, which open_graph's node_id focuses. A later call finds the older views gone: one view
+    left in all, the self-test graph's (GUIDE.md, Designer UI). The script works in a package of its own, closed
+    again."""
+    c = ctx.c
+    path = script_path('editor_open_and_zoom/graph_views_facts')
+    result = await c(
+        'execute_designer_code', {'code': ctx.helper_source + WITH_OPEN_GRAPH % (path, {'graph': TEST_GRAPH})}
+    )
+    t = text(result)
+    if call_failed(result):  # as designer_script says a script's error, which the lines below wouldn't show
+        print(t)
+        check('execute_designer_code', 'graph_views_facts ran', False, t.strip().splitlines()[-1])
+    expect(
+        t,
+        "opening a graph other than the editor's adds a graph view, also for a graph that has one, opening the editor's "
+        'graph again adds none, and the older views stay in the count till the call ends (GUIDE.md, Designer UI)',
+        VIEWS_ADDED,
+    )
+    expect(
+        t,
+        "the view shown is the last of the graph's views in getGraphViewIDAt's order (GUIDE.md, Designer UI)",
+        {"A's views shown": '[False, True]'},
+    )
+    focused = said(t, "node_id with A's views piled")
+    check(
+        'open_graph',
+        "node_id focuses the view shown, with the graph's views piled in one call",
+        focused == 'the node nearest the centre of the view shown: far',
+        focused,
+    )
+    _panel_left(t, 'graph_views_facts.py')
+    # the views in all, every graph's, read in later calls until one is left, the self-test graph's. Nothing signals
+    # when: read every POLL_S
+    want = 'VIEWS=1 %s' % [TEST_GRAPH]
+    for _ in range(30):  # a safety net, not the reads expected
+        left = text(await designer_script(c, 'editor_open_and_zoom/graph_views'))
+        if want in left:
+            break
+        await asyncio.sleep(POLL_S)
+    check(
+        'designer facts',
+        "a later call finds the older views gone: one view left in all, the self-test graph's (GUIDE.md, Designer UI)",
+        want in left,
+        left.strip(),
+    )
 
 
 # What parameters_panel_facts.py prints for each case, after `<case> | `
