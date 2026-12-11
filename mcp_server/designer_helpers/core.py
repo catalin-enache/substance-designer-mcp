@@ -114,12 +114,16 @@ def _library_refusal(reason: str) -> RuntimeError:
 
 def _same_graph(a: SDGraph | None, b: SDGraph | None) -> bool:
     """True when a and b are the same graph: the same identifier in the same package (two open
-    packages can each have a graph with one name). Packages are told apart by file: copies of one
-    file (a snapshot of a saved package opened to recover, a duplicate) share its UID (measured;
-    REVIEW.md HLP-53). Only two packages that were never saved are told apart by UID."""
+    packages can each have a graph with one name, _same_package)."""
     if a is None or b is None or a.getIdentifier() != b.getIdentifier():
         return False
-    pa, pb = a.getPackage(), b.getPackage()
+    return _same_package(a.getPackage(), b.getPackage())
+
+
+def _same_package(pa: SDPackage, pb: SDPackage) -> bool:
+    """True when pa and pb are the same package: the same file, or for two never saved, the same UID. Packages are told
+    apart by file: copies of one file (a snapshot of a saved package opened to recover, a duplicate) share its UID
+    (measured; REVIEW.md HLP-53). Only two packages that were never saved are told apart by UID."""
     fa, fb = pa.getFilePath() or '', pb.getFilePath() or ''
     if fa or fb:
         return bool(fa and fb) and os.path.normcase(os.path.normpath(fa)) == os.path.normcase(os.path.normpath(fb))

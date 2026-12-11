@@ -1,4 +1,4 @@
-"""Output: save_package, export_outputs, render_sbs, sbsar_info, preview_maps (sbscooker,
+"""Output: save_package, close_package, export_outputs, render_sbs, sbsar_info, preview_maps (sbscooker,
 sbsrender)."""
 
 import contextlib
@@ -17,14 +17,15 @@ from PIL import Image as PILImage
 from pydantic import Field
 
 from .core import (
-    OPEN_GRAPH,
     SBSCOOKER,
     SBSRENDER,
     Box,
     Graph,
+    GraphOrPath,
     NoneIfEmpty,
     _bridge,
     _checked,
+    _edit,
     _helpers_call,
     _local_path,
     _tool,
@@ -38,25 +39,38 @@ from .snapshots import _v
 _Value = float | int | bool | list[float]
 
 
+def _graph_or_file(graph_or_path: str | None) -> str | None:
+    """A graph identifier as it is, or a .sbs file made absolute (_local_path)."""
+    if graph_or_path and graph_or_path.lower().endswith('.sbs'):
+        return _local_path(graph_or_path)
+    return graph_or_path
+
+
 @_tool(read_only=False, destructive=True, idempotent=True, open_world=False)
 def save_package(
-    graph_or_path: Annotated[
-        str | None,
-        Field(
-            description="A graph identifier or the package's file path (default: the graph open in Designer's UI, while "
-            'you are the only agent).'
-        ),
-        OPEN_GRAPH,
-    ] = None,
+    graph_or_path: GraphOrPath = None,
     save_as: Annotated[
         str | None, Field(description='New absolute .sbs path (required for packages that were never saved).')
     ] = None,
 ) -> str:
     """Save an open package from Designer. A package using a graph of a never-saved package is refused until
     that one is saved: Designer would open a dialog and wait for a person."""
-    if graph_or_path and graph_or_path.lower().endswith('.sbs'):
-        graph_or_path = _local_path(graph_or_path)
-    return _checked(_bridge(_helpers_call('save_package(%r, %r)' % (graph_or_path, _local_path(save_as))), timeout=120))
+    call = 'save_package(%r, %r)' % (_graph_or_file(graph_or_path), _local_path(save_as))
+    return _checked(_bridge(_helpers_call(call), timeout=120))
+
+
+# not idempotent: a name two open builds share closes the one in the editor, and the same call again the other
+# (REVIEW.md SRV-360)
+@_tool(read_only=False, destructive=True, idempotent=False, open_world=False)
+def close_package(graph_or_path: GraphOrPath = None) -> str:
+    """Close an open package in Designer as it is, saved or not: its unsaved changes are dropped, with no dialog and
+    no save. To keep them, save_package first. The result names each package closed, says whether unsaved changes
+    were dropped, and says when the graph in the editor was closed: the editor then shows no graph. One undo step:
+    undo_edits takes the close back, the package with it.
+    Refused: a package of Designer's library, and a package another open package uses, saved or not: closed, it would
+    stay loaded as that one's dependency, outside the user packages. Close the one using it first."""
+    target = _graph_or_file(graph_or_path)
+    return _edit('close_package(%r)' % target, 'Claude: close package' + (' ' + target if target else ''))
 
 
 # why renders differ run to run: ROADMAP item 17

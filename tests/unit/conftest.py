@@ -409,6 +409,20 @@ class FakeGraph:
         return self.package
 
 
+def fake_package(file: str, graph: str, *uses: mock.MagicMock, modified: bool = False) -> mock.MagicMock:
+    """Stands for a package holding one graph, a FakeGraph named `graph`, its UID made from that name. It uses a graph of
+    each package of `uses`, as Designer lists its dependencies: each one's file and package."""
+    p = mock.MagicMock()
+    p.getFilePath.return_value = file
+    p.getUID.return_value = '{%s}' % graph
+    p.isModified.return_value = modified
+    p.getChildrenResources.return_value = [FakeGraph(graph, p)]
+    p.getDependencies.return_value = [
+        types.SimpleNamespace(getFilePath=lambda d=d: d.getFilePath(), getPackage=lambda d=d: d) for d in uses
+    ]
+    return p
+
+
 class FakeOutput:
     """Stands for a graph's output node, with its usages: its 'usages' annotation, as core._usage_names reads it (an
     SDValueArray of SDValueUsage), or None with no usage, as Designer gives an output without one."""

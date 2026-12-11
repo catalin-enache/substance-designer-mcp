@@ -71,6 +71,10 @@ CATEGORIES: list[Step] = [
     # reload, and what the editor opens of it
     fx_maps.run,
     graph_edit_wire.run,  # 21 s: connect/move/disconnect/delete ops, execute_designer_code, describe_graph, preview_node
+    # 19 s (2026-12-11, a scratch run with its server's start and its Designer's launch: 19.3 s): save_package,
+    # close_package and undo_edits taking a close back, the Designer fact of a package unloaded while in use, snapshots
+    # of a saved package, copied bitmaps
+    save.run,
     # 16 s (2026-11-23, two scratch runs, with their server's start: 15.5 s, 16.7 s): open_graph,
     # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Parameters panel,
     # the selection getters and parentItem
@@ -84,7 +88,6 @@ CATEGORIES: list[Step] = [
     lookup.run,  # 6 s: same-named and library graphs; a node with several outputs
     discovery.run,  # 5 s: search_nodes, describe_node
     graph_edit_create.run,  # 3 s: create_graph, add ops
-    save.run,  # 2 s: save_package, snapshots of a saved package, copied bitmaps
     graph_edit_output_fields.run,  # 2 s: naming and tagging output nodes, on a graph of their own
     undo.run,  # 13 s (2026-11-22, two scratch runs: 14.2 s, 12.1 s): one tool call = one undo step
     script_runner.run,  # 1 s: run_designer_script

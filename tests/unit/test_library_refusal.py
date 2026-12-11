@@ -71,6 +71,17 @@ REFUSALS = [
         lambda h: h._package_of(None),
         LIBRARY + " belongs to Designer's library; not saving it",
     ),
+    ('closing by name', lambda h: closed(h).close_package('bevel'), BY_NAME),
+    (
+        'closing by file',
+        lambda h: h.close_package(LIBRARY),
+        LIBRARY + " belongs to Designer's library; not closing it. ",
+    ),
+    (
+        'closing the editor graph',
+        lambda h: h.close_package(None),
+        LIBRARY + " belongs to Designer's library; not closing it. ",
+    ),
     ('the file edit by name', lambda h: closed(h).package_file_of('bevel'), BY_NAME),
     (
         'the file edit of the open one by name',
@@ -96,6 +107,7 @@ def test_every_path_refuses_with_one_way_to_keep_a_copy(
     assert message.endswith(WAY), why
     assert 'save_as' not in message and '\n' not in message, why  # set_link_display reports the last line
     helpers._PM.savePackage.assert_not_called()
+    helpers._PM.unloadUserPackage.assert_not_called()
 
 
 def test_a_save_with_the_refused_graph_saves_nothing(helpers: types.ModuleType) -> None:

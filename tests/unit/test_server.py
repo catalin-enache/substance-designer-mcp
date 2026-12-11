@@ -166,6 +166,8 @@ HINTS: dict[str, Hints] = {
     'execute_designer_code': (False, True, False, True),
     'run_designer_script': (False, True, False, True),
     'save_package': (False, True, True, False),
+    # a name two open builds share closes the one in the editor, and the same call again the other (REVIEW.md SRV-360)
+    'close_package': (False, True, False, False),
     'export_outputs': (False, True, True, False),
     'render_sbs': (False, True, True, False),
     # neither read-only nor destructive

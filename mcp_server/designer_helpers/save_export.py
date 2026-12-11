@@ -1,4 +1,4 @@
-"""Saving packages (never a Designer library package) and exporting outputs."""
+"""Saving and closing packages (never a Designer library package) and exporting outputs."""
 
 from .core import (
     _PM,
@@ -9,19 +9,25 @@ from .core import (
     SDSBSCompGraph,
     SDTexture,
     _annotation_text,
+    _current_graph,
     _is_library_package,
     _library_refusal,
     _output_nodes,
     _refuse_unsaved_dependencies,
+    _same_package,
+    _shown_as,
     _texture,
     find_graph,
     os,
 )
 
 
-def _package_of(identifier: str | None) -> tuple[SDPackage, SDSBSCompGraph | None]:
-    """The package to save: never one of Designer's own library packages, which saving would
-    overwrite in Designer's install folder."""
+def _package_of(
+    identifier: str | None, refused: str = 'not saving it (saving it elsewhere would re-point the loaded library)'
+) -> tuple[SDPackage, SDSBSCompGraph | None]:
+    """The package to save or close, and the graph that named it, None for a file: never one of Designer's own library
+    packages, which saving would overwrite in Designer's install folder. `refused` says what the refusal doesn't do. A
+    .sbs file no open user package has is refused as such, not as a graph's name (REVIEW.md HLP-393)."""
     pkg: SDPackage | None
     g: SDSBSCompGraph | None
     if not identifier:
@@ -34,13 +40,12 @@ def _package_of(identifier: str | None) -> tuple[SDPackage, SDSBSCompGraph | Non
                 pkg = p
                 break
         if pkg is None:
+            if identifier.lower().endswith('.sbs'):
+                raise RuntimeError('No open user package has the file %s.' % identifier)
             g = find_graph(identifier)
             pkg = g.getPackage()
     if _is_library_package(pkg):
-        raise _library_refusal(
-            "%s belongs to Designer's library; not saving it (saving it elsewhere would re-point the loaded "
-            'library)' % pkg.getFilePath()
-        )
+        raise _library_refusal("%s belongs to Designer's library; %s" % (pkg.getFilePath(), refused))
     return pkg, g
 
 
@@ -58,6 +63,66 @@ def save_package(identifier: str | None = None, path: str | None = None) -> None
             raise RuntimeError('package was never saved; pass a path')
         _PM.savePackage(pkg)
         print('saved', pkg.getFilePath())
+
+
+def _package_said(pkg: SDPackage) -> str:
+    """A package as close_package names it: its file, or for one never saved its graphs and UID."""
+    if pkg.getFilePath():
+        return pkg.getFilePath()
+    graphs = [repr(r.getIdentifier()) for r in pkg.getChildrenResources(True) if isinstance(r, SDSBSCompGraph)]
+    return 'a never-saved package holding %s (UID %s)' % (', '.join(graphs) or 'no graph', pkg.getUID())
+
+
+def _uses(user: SDPackage, pkg: SDPackage) -> bool:
+    """Whether `user` uses a graph of `pkg`. A dependency whose file is gone has no package (core,
+    _refuse_unsaved_dependencies), and a package's own graphs aren't listed (GUIDE.md, Packages and files)."""
+    used = (d.getPackage() for d in user.getDependencies())
+    return any(u is not None and _same_package(u, pkg) for u in used)
+
+
+def _dropped(pkg: SDPackage) -> str:
+    """What closing `pkg` dropped, as close_package says it."""
+    if not pkg.getFilePath():
+        return 'dropping all of it, as it had no file'
+    return 'dropping its unsaved changes' if pkg.isModified() else 'which had no unsaved changes'
+
+
+def close_package(identifier: str | None = None) -> None:
+    """Close the package of a graph or of a file (default: the graph open in the UI), every open copy of its file, as it
+    is: unsaved changes are dropped, with no dialog. Refuses:
+
+    - a library package (_package_of);
+    - a package that isn't a user package, as one whose graph the editor shows, opened from an instance while the
+      package is loaded only as the instance's package's dependency (REVIEW.md HLP-392);
+    - a package another open package uses, saved or not (the user's decision, 2026-12-11; REVIEW.md HLP-391). Unloaded,
+      it would leave the user packages but stay loaded as that package's dependency (GUIDE.md, Packages and files;
+      REVIEW.md HLP-394, HLP-395).
+
+    Each package is unloaded once, from one listing: unloading a package twice crashed Designer (describe.py,
+    _unload_new_packages). Everything said is read before the first unload."""
+    pkg, _ = _package_of(identifier, 'not closing it')
+    packages = list(_PM.getUserPackages())
+    closing = [p for p in packages if _same_package(p, pkg)]
+    name = _package_said(pkg)
+    if not closing:
+        raise RuntimeError(
+            "%s isn't one of the open user packages, so nothing was closed. Designer has it loaded only as another "
+            "package's dependency." % name
+        )
+    users = ' and '.join(_package_said(p) for p in packages if _uses(p, pkg))
+    if users:
+        raise RuntimeError(
+            "%s is used by %s, so it wasn't closed. Closed, it would stay loaded as their dependency, outside the user "
+            'packages. Close %s first.' % (name, users, users)
+        )
+    closed = name if len(closing) == 1 else 'one of the %d open copies of %s' % (len(closing), name)
+    said = ['closed %s, %s' % (closed, _dropped(p)) for p in closing]
+    shown = _current_graph()
+    if shown is not None and _same_package(shown.getPackage(), pkg):
+        said.append("the graph in Designer's editor, %s, was closed: the editor shows no graph now" % _shown_as(shown))
+    for p in closing:
+        _PM.unloadUserPackage(p)
+    print('\n'.join(said))
 
 
 def _output_ident(node: SDNode, i: int) -> str:

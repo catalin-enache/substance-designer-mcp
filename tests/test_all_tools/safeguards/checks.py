@@ -1,5 +1,5 @@
-"""Refusals and failure paths: no unload of unsaved changes, bad node ids, failed restores in
-sweep_param, Designer library packages, two open graphs with one name."""
+"""Refusals and failure paths: no unload of unsaved changes by set_link_display's reload, bad node ids, failed restores
+in sweep_param, Designer library packages, two open graphs with one name."""
 
 import os
 import re

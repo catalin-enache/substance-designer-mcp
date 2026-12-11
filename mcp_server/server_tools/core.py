@@ -238,6 +238,14 @@ Graph = Annotated[
     Field(description="The graph identifier (default: the graph open in Designer's UI, while you are the only agent)."),
     OPEN_GRAPH,
 ]
+GraphOrPath = Annotated[
+    str | None,
+    Field(
+        description="A graph identifier or the package's file path (default: the graph open in Designer's UI, while you "
+        'are the only agent).'
+    ),
+    OPEN_GRAPH,
+]
 Output = Annotated[
     str | None,
     Field(

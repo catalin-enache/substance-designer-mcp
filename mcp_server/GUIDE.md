@@ -71,7 +71,7 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Bigger logic:** `run_designer_script` (a script on disk, preferred for anything long) or `execute_designer_code`;
   `cancel_designer_job` aborts. First read every section of the guide's scripting part, which `get_guide('scripting')`
   lists, and hand back its receipt: until then those two refuse to run.
-- **Output:** `save_package`; `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats);
+- **Output:** `save_package`; `close_package` for your scratch packages, as they are; `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats);
   `preview_maps` for rendered files. After a change that should leave the output as it was, export again into a new
   folder and compare it with the folder exported before: `preview_maps(compare_to=...)`.
 - **Diagnose:** `read_designer_log` when the bridge misbehaves.
@@ -227,11 +227,18 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   (`savePackage`, `savePackageAs`, `saveCopyOfPackageAs`, measured): the call waits for a person, a timer calling
   `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first; in a script, check
   `pkg.getDependencies()` for an empty `getFilePath()`. A saved dependency with unsaved changes opens none. A
-  never-saved package closed while in use stays such a dependency until the nodes using it are deleted; a package's own
-  graphs aren't listed. A dependency whose file is gone has a path and `getPackage()` `None`, and saves with no dialog.
+  never-saved package unloaded while in use (`unloadUserPackage`, as a script does) stays such a dependency until the
+  nodes using it are deleted; a package's own graphs aren't listed. A dependency whose file is gone has a path and
+  `getPackage()` `None`, and saves with no dialog.
+- **A package unloaded while another uses it stays loaded** (`unloadUserPackage`; "designer facts", the `save` check
+  of a saved package unloaded while in use): it leaves `getUserPackages()` but stays in `getPackages()` until the
+  package using it is closed. The nodes using it compute again as before. So `close_package` refuses a package another
+  open package uses, saved or not: close the one using it first.
 - `pkgMgr.saveCopyOfPackageAs(pkg, path)` writes a copy without changing the package's path or saved state (what
   snapshots use); `savePackageAs` changes both. `SDPackage.isModified()` tells whether a package has unsaved changes. To
-  close earlier builds of a generated graph, unload every user package containing its identifier.
+  close a build of a generated graph, `close_package` it before building the graph again under the same name: two open
+  builds sharing a graph name can't be told apart by name. Builds already sharing a name: close a saved one by its file
+  path, the one in the editor by name; any other needs a script that unloads those builds' packages.
 - `SDPackage.getUID()` is the file's `<fileUID>`: unchanged by saving or Save As, and shared by a copy of the file
   loaded again and by a `saveCopyOfPackageAs` copy. A .sbs whose package-level `<fileUID>` (the first, before
   `<dependencies>`) is rewritten loads with the new UID. A package using another's graph stores the dependency by file
