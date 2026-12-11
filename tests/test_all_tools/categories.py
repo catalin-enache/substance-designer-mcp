@@ -76,12 +76,14 @@ CATEGORIES: list[Step] = [
     # the selection getters and parentItem
     editor_open_and_zoom.run,
     inputs.run,  # 15 s: set_graph_size, expose ops, list_graph_inputs, remove_graph_input
+    # 15 s (2026-12-11, two scratch runs, each in a Designer just started, its preparation, checks and clean-up: 15.3 s,
+    # 15.2 s): snapshot_graph, list_snapshots, diff_graph, arrange_graph, frame and comment ops
+    layout.run,
     bridge.run,  # 11 s: designer_status, cancel_designer_job, bridge security and queue, sd_run.py
     example.run,  # 10 s: examples/build_dwarf_trimsheet.py
     lookup.run,  # 6 s: same-named and library graphs; a node with several outputs
     discovery.run,  # 5 s: search_nodes, describe_node
     graph_edit_create.run,  # 3 s: create_graph, add ops
-    layout.run,  # 2 s: snapshot_graph, list_snapshots, diff_graph, arrange_graph, add_frame, add_comment
     save.run,  # 2 s: save_package, snapshots of a saved package, copied bitmaps
     graph_edit_output_fields.run,  # 2 s: naming and tagging output nodes, on a graph of their own
     undo.run,  # 13 s (2026-11-22, two scratch runs: 14.2 s, 12.1 s): one tool call = one undo step

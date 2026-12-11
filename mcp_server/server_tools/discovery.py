@@ -89,10 +89,11 @@ def describe_graph(
     selected: Annotated[
         bool,
         Field(
-            description="Lists only the nodes selected in Designer's editor, as node_ids lists them, then names the "
-            "frames, comments and pins selected too; a selected link isn't read. A graph given must be the one in the "
-            'editor. Not with node_ids, node_id, parameter, function, frame, upstream_of or summary. Opening another '
-            'graph in the editor drops the selection.'
+            description="Lists only the nodes selected in Designer's editor, as node_ids lists them. Then it counts the "
+            "frames, comments and pins selected too, and gives each frame and comment the line a whole graph's listing "
+            "gives it; a selected link isn't read. A graph given must be the one in the editor. Not with node_ids, "
+            'node_id, parameter, function, frame, upstream_of or summary. Opening another graph in the editor drops the '
+            'selection.'
         ),
     ] = False,
     frame: Annotated[
@@ -130,8 +131,12 @@ def describe_graph(
     ] = False,
 ) -> str:
     """List a graph's nodes: id, type (atomic name, instance:<library graph>, bitmap:<image> or svg:<image>), position,
-    an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`); and, for a
-    whole graph, its package's function graphs, each with its inputs and its output's type. With node_id or function, it
+    an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`). For a whole
+    graph, it also gives a line per frame, then per comment, and its package's function graphs, each with its inputs and
+    its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
+    gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are written as JSON
+    writes a string. Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
+    aren't listed. With node_id or function, it
     shows a function instead: its node count and output node, then its text as set_function's expression, when that
     text compiles back to the same nodes. Set back, the text builds one get node of each name and leaves out the nodes
     feeding nothing the output reads, and a line says so when that changes the nodes. Otherwise a line says why, then
@@ -145,7 +150,8 @@ def describe_graph(
     kept as Designer holds it, and a line before the list says why. A line there also says what building a function
     from its expression changes in its nodes, which set_fx_map does only for a changed expression. Two nodes may share
     one parameter set, which the list can't show: a change of one changes the other. With selected, it lists the nodes
-    the user selected in the editor, or says none is.
+    the user selected in the editor, then counts the frames, comments and pins selected and gives each frame and comment
+    its line; or it says nothing is selected.
     With frame, it lists the nodes in that frame, and its first line names the frame and their count.
     With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
     back the walk went. With summary, it gives the graph's overview instead of its nodes."""

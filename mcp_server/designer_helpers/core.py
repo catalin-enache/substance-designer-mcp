@@ -5,6 +5,7 @@ other parts use these)."""
 # share one namespace, so each name is imported once, here
 import contextlib as contextlib
 import html as html
+import json as json
 import math as math
 import os as os
 import re as re
@@ -32,6 +33,7 @@ from sd.api.sdbasetypes import float2
 from sd.api.sdconnection import SDConnection
 from sd.api.sddefinition import SDDefinition as SDDefinition
 from sd.api.sdgraph import SDGraph as SDGraph
+from sd.api.sdgraphobject import SDGraphObject as SDGraphObject
 from sd.api.sdnode import SDNode as SDNode
 from sd.api.sdpackage import SDPackage as SDPackage
 from sd.api.sdpackagemgr import SDPackageMgr
@@ -122,6 +124,16 @@ def _same_graph(a: SDGraph | None, b: SDGraph | None) -> bool:
     if fa or fb:
         return bool(fa and fb) and os.path.normcase(os.path.normpath(fa)) == os.path.normcase(os.path.normpath(fb))
     return bool(pa.getUID()) and pa.getUID() == pb.getUID()
+
+
+def _graph_view_id(g: SDGraph) -> int | None:
+    """The id of g's graph view, for the UI manager's calls that take one, or None when g has none, as a graph not in the
+    editor. The id stays while Designer's Home screen hides the view (REVIEW.md HLP-388). A graph opened again after
+    another gets a new view, and its older ones stay hidden until the call ends: the last in getGraphViewIDAt's order is
+    the one shown (GUIDE.md, Graph views)."""
+    ui = _ui_mgr()
+    views = (ui.getGraphViewIDAt(i) for i in reversed(range(ui.getGraphViewIDCount())))
+    return next((v for v in views if _same_graph(ui.getGraphFromGraphViewID(v), g)), None)
 
 
 def _package_name(pkg: SDPackage) -> str:
@@ -294,7 +306,7 @@ def _finite(v: float) -> bool:
 
 def _position(value: Json | Shown | Sequence[float], what: str = 'position') -> tuple[float, float]:
     """[x, y] as two numbers, checked before anything is created or moved: read after, a bad one
-    left the new node (or comment) behind (REVIEW.md HLP-46). `value` is an op's JSON, or a tool's position."""
+    left the new node (or comment) behind (REVIEW.md HLP-46). `value` is an op's JSON, or a value as fmt shows it."""
     if isinstance(value, (list, tuple)) and len(value) == 2 and not any(isinstance(v, bool) for v in value):
         pair = cast(Sequence[str | float], value)  # float() refuses another item: TypeError, caught below
         try:  # numbers, or numeric strings as float() reads them (REVIEW.md HLP-50)

@@ -64,7 +64,7 @@ from .describe_functions import _function_graphs_line
 from .edits import _node, atomic_definition_ids
 from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output
-from .layout import _frame_area, _inside, graph_objects_summary
+from .layout import _frame_area, _inside, graph_objects_summary, object_lines
 
 
 def _output_tags_text(node: SDNode) -> str:
@@ -105,9 +105,10 @@ def describe_graph(
     hint: str = _MORE_HINT,
     part: tuple[str, list[SDNode]] | None = None,
 ) -> None:
-    """Lists a graph's nodes, and its package's function graphs (a function: describe_function). `hint` is
-    what the line past `limit` says to do. `part`, what describe_frame and describe_upstream chose, lists those nodes
-    instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes")."""
+    """Lists a graph's nodes, and its frames, comments and package's function graphs (a function: describe_function).
+    `hint` is what the line past `limit` says to do. `part`, what describe_frame and describe_upstream chose, lists those
+    nodes instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes"). With `node_ids` or
+    `part`, the frames, comments and function graphs aren't listed."""
     g = find_graph(identifier)
     nodes = _nodes(g)
     print('graph %s: %d nodes' % (g.getIdentifier(), len(nodes)) + ('; ' + part[0] if part else ''))
@@ -119,6 +120,12 @@ def describe_graph(
     except (Exception, APIException):
         pass
     if not (node_ids or part):  # focused on some nodes, a description leaves them out (REVIEW.md HLP-242)
+        try:
+            lines = object_lines(list(g.getGraphObjects()))
+        except (Exception, APIException) as e:  # said, as a graph with none says nothing
+            lines = ['frames and comments: not read (%s)' % e]
+        for line in lines:
+            print(line)
         try:
             listed = _function_graphs_line(g.getPackage())
         except (Exception, APIException) as e:  # said, as a package with none says nothing
@@ -172,9 +179,10 @@ def describe_graph(
 
 def describe_selected(identifier: str | None = None, include_params: bool = False, limit: int = 400) -> None:
     """describe_graph(selected=True): the graph in the editor, only its nodes selected there (describe_graph's
-    node_ids), then a line naming the frames, comments and pins selected too. A graph given must be the one in the
-    editor. The getters read the graph in the editor, and raise once no graph view is left there, so the graph is
-    checked first (GUIDE.md, Designer UI)."""
+    node_ids), then a line counting the frames, comments and pins selected too, then each frame and comment on
+    describe_graph's line (object_lines). A graph given must be the one in the editor. The getters read the graph in the
+    editor, and raise once no graph view is left there, so the graph is checked first. The objects they give read as
+    getGraphObjects()'s do (GUIDE.md, Designer UI)."""
     from sd.api.sdgraphobjectcomment import SDGraphObjectComment
     from sd.api.sdgraphobjectframe import SDGraphObjectFrame
     from sd.api.sdgraphobjectpin import SDGraphObjectPin
@@ -196,20 +204,22 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
     ui = _ui()
     node_ids = [n.getIdentifier() for n in ui.getCurrentGraphSelectedNodes() or []]
     objects = list(ui.getCurrentGraphSelectedObjects() or [])
-    named = ['frame %r' % o.getTitle() for o in objects if isinstance(o, SDGraphObjectFrame)]
-    for label, kind in (('comment', SDGraphObjectComment), ('pin', SDGraphObjectPin)):
+    counts = []
+    for label, kind in (('frame', SDGraphObjectFrame), ('comment', SDGraphObjectComment), ('pin', SDGraphObjectPin)):
         count = sum(isinstance(o, kind) for o in objects)
         if count:
-            named.append(_counted(count, label))
+            counts.append(_counted(count, label))
     if not node_ids:  # describe_graph lists every node for no node_ids
-        if named:
-            print('graph %s: no node selected in the editor, only %s' % (g.getIdentifier(), ', '.join(named)))
-        else:
+        if not counts:
             print('graph %s: nothing selected in the editor' % g.getIdentifier())
-        return
-    describe_graph(g, node_ids, include_params, limit, hint=_RAISE_LIMIT)
-    if named:
-        print('also selected: ' + ', '.join(named))
+            return
+        print('graph %s: no node selected in the editor, only %s' % (g.getIdentifier(), ', '.join(counts)))
+    else:
+        describe_graph(g, node_ids, include_params, limit, hint=_RAISE_LIMIT)
+        if counts:
+            print('also selected: ' + ', '.join(counts))
+    for line in object_lines(objects):
+        print(line)
 
 
 def describe_frame(identifier: str | None, title: str, include_params: bool = False, limit: int = 400) -> None:

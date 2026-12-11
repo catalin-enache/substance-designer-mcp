@@ -1,5 +1,6 @@
 """What editor_open_and_zoom's checks read: the self-test graph with a clouds_2 instance and a slope blur apart from
-each other, and a frame titled 'Shape' around them (open_graph fits it)."""
+each other, a frame titled 'Shape' around them (open_graph fits it), a comment on the slope blur and a free comment
+below the frame (describe_graph(selected=True) lists them)."""
 
 from test_all_tools.common import TEST_GRAPH, Ctx, prepared_call, refs
 
@@ -21,6 +22,9 @@ async def prepare(ctx: Ctx) -> None:
                         'ref': 'slope',
                         'position': [-300, 0],
                     },
+                    {'op': 'add_frame', 'title': 'Shape', 'nodes': ['clouds', 'slope']},
+                    {'op': 'add_comment', 'text': 'on the slope', 'on': 'slope'},
+                    {'op': 'add_comment', 'text': 'below the frame', 'position': [-450, 200]},
                 ],
                 **ctx.G,
             },
@@ -28,4 +32,3 @@ async def prepare(ctx: Ctx) -> None:
     )
     ctx.clouds = added['clouds']
     ctx.slope = added['slope']
-    await prepared_call(c, 'add_frame', {'node_ids': [ctx.clouds, ctx.slope], 'title': 'Shape', **ctx.G})

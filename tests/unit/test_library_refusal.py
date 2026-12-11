@@ -140,8 +140,6 @@ EDITS = [
     ('remove_graph_input', lambda h, g: h.remove_graph_input(g, 'i')),
     ('set_graph_size', lambda h, g: h.set_graph_size(g, 10)),
     ('arrange_graph', lambda h, g: h.arrange_graph(g)),
-    ('add_frame', lambda h, g: h.add_frame(g, ['1'], 't')),
-    ('add_comment', lambda h, g: h.add_comment(g, 't')),
     ('sweep_param', lambda h, g: h.sweep_param(g, '1', 'p', [1], '/tmp')),
     ('function_target', lambda h, g: h.function_target(g, '1', None)),
     ('set_function', lambda h, g: h.set_function(g, {}, {})),

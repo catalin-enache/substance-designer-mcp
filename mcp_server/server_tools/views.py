@@ -359,9 +359,7 @@ def open_graph(
     node_id: Annotated[
         str | None, Field(description="Centres the view on one node (Designer's own focus, zoomed in close).")
     ] = None,
-    node_ids: Annotated[
-        list[str] | None, Field(description='Fits the view to these nodes (their bounding box).')
-    ] = None,
+    node_ids: Annotated[list[str] | None, Field(description='Fits the view to these nodes and their comments.')] = None,
     frame: Annotated[str | None, Field(description="Fits the view to a frame, by the frame's title.")] = None,
     rect: Annotated[
         NoneIfEmpty[Four], Field(description='Fits the view to [x, y, width, height] in graph units.')

@@ -26,6 +26,7 @@ async def prepare(ctx: Ctx) -> None:
                     },
                     {'op': 'add', 'definition': 'levels', 'ref': 'lv', 'position': [0, 0]},
                     {'op': 'add', 'definition': 'output', 'ref': 'out', 'position': [300, 0]},
+                    {'op': 'add_frame', 'title': 'Shape', 'nodes': ['clouds', 'slope']},
                 ],
                 **ctx.G,
             },
@@ -33,7 +34,6 @@ async def prepare(ctx: Ctx) -> None:
     )
     ctx.clouds = added['clouds']
     ctx.slope = added['slope']
-    await prepared_call(c, 'add_frame', {'node_ids': [ctx.clouds, ctx.slope], 'title': 'Shape', **ctx.G})
     await prepared_call(c, 'open_graph', {'graph': TEST_GRAPH})
     if not ctx.was_running:  # the 3D view's checks, which use it, skip in the user's Designer
         await prepared_call(c, 'create_graph', {'name': VIEW3D_GRAPH, 'size_log2': 9})  # not opened: the editor stays

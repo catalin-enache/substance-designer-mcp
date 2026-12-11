@@ -45,7 +45,7 @@ fact.
   to 10 s, reached the limit in 3 of 5 single edits, 35 to 255 paints during it (REVIEW.md HLP-343, a runner's probe,
   2026-11-29). With the Rasterizer on screen, the drain ended within the accumulation, 0.02 to 0.73 s (10 of 10), and
   read the gap busy (5 of 5). The self-test's editor_panels_and_fit checks a 2D shot right after an edit with the GPU
-  Pathtracer drawing.
+  path tracer drawing, the renderer Designer 16.0.7 named GPU Pathtracer.
   With the GPU Pathtracer on screen, some gaps lasted seconds. Of 10 gaps, each after two edits back to back, 7 lasted
   0.019 to 0.158 s and 3 lasted 3.38 to 3.51 s. Through each long gap, Designer's main thread held the drain's loop. The
   drain's limit is checked between events, not a deadline: in each of the 10 pairs, the first drain, limited to 1 s, ran

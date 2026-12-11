@@ -61,7 +61,7 @@ def test_the_count_is_read_from_the_overlay(helpers: types.ModuleType, texts: li
 
 
 def test_the_count_waited_for_is_the_rasterizers_whole_accumulation(helpers: types.ModuleType) -> None:
-    # the GPU Pathtracer counts on: its render is taken at the Rasterizer's whole accumulation (the user's choice)
+    # the GPU path tracer counts on: its render is taken at the Rasterizer's whole accumulation (the user's choice)
     assert helpers.SAMPLES == 8
 
 

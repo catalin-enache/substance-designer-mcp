@@ -65,9 +65,9 @@ renderer from the 3D panel's title, the AOV and the Override Material of each ma
 
 What it relies on:
 - The default state file is `user_view3d_settings.sbsscn` in Qt's AppDataLocation, in a folder named after Designer's
-  major and minor version (`16.0`), or the user's Default State File (state3d._state_default_path). Save writes it,
-  and the textures of a graph whose outputs are on the mesh into the folder beside it. With no graph's outputs there,
-  Save writes no folder, and deletes one there.
+  major and minor version (`16.1` on Designer 16.1.0), or the user's Default State File (state3d._state_default_path).
+  Save writes it, and the textures of a graph whose outputs are on the mesh into the folder beside it. With no graph's
+  outputs there, Save writes no folder, and deletes one there.
 - Reset Scene reads the file once it has returned, in Designer's event loop. From then until the load has ended, the
   Scene menu checks no mesh. A Save before the load has ended saved a scene without its mesh, and the scene then ended
   at Designer's defaults. A mesh file of the user's own, held by its URL (state3d.USERS_MESH), the menu checks none
@@ -125,7 +125,7 @@ What it relies on:
   Displacement toggle. The AOV's menu lists its entries once the view has drawn on screen, and keeps them hidden or
   minimized. It lists none in a Designer just started, before the view's first frame, and for a while after a renderer
   switch, past the view's settle with the Rasterizer set back. Under OpenGL it lists none, as Adobe's 3D view page says
-  "AOVs are only available when using the Rasterizer and GPU Pathtracer 3D renderers":
+  "AOVs are only available when using the Rasterizer and GPU path tracer 3D renderers":
   https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/workspace/3d-view/3d-view. A pick of another entry than the one checked
   restarts the view's count on screen; hidden or minimized it draws nothing, the render the one before. The Explorer's
   View Outputs In 3D View and the relink keep the AOV (facts' aov_menu.py, its checks).
@@ -152,7 +152,9 @@ What it relies on:
   framed camera.
 - The 3D panel's title is `<mesh> - <renderer>`. The mesh is the Scene menu's name of it, or for a mesh of the
   user's own its file's name without the extension (`box` for Designer's box.fbx). The renderer is the one the
-  Renderer menu checks: Rasterizer, GPU Pathtracer or OpenGL (2026-11-27, facts' check of the title).
+  Renderer menu checks: Rasterizer, GPU path tracer or OpenGL (Designer 16.1.0, 2026-12-11, facts' check of the
+  title). Designer 16.0.7's menu and title named the GPU path tracer "GPU Pathtracer". The measurements made on
+  16.0.7 keep that name (REVIEW.md TST-1319).
 - A Save made with Designer hidden holds the camera as the view last drew it on screen, so the 3D view as text doesn't
   put the window on screen (2026-11-27, facts' check of a known view: a load settled on screen, then Designer hidden).
   Minimized, or covered by a window of Designer's own, as_text read the same: the first six lines of a known state
@@ -237,7 +239,7 @@ AOV_LOADED = 'Beauty'  # the AOV a load shows (the module docstring)
 OPENGL = 'OpenGL'  # the renderer whose AOV menu lists no entry (the module docstring)
 # aov= refused under OpenGL, before anything changes (the user's choice, 2026-11-29; why: the module docstring)
 NO_AOV = (
-    "aov %r: the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU Pathtracer list them (its "
+    "aov %r: the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU path tracer list them (its "
     'Renderer menu)'
 )
 # aov= refused before anything changes, the 3D view's toolbar lacking its AOV button (REVIEW.md HLP-352)

@@ -1,4 +1,4 @@
-"""Editing graphs: apply_edits (every node and connection edit), create_graph, and exposed inputs
+"""Editing graphs: apply_edits (every node, connection, frame and comment edit), create_graph, and exposed inputs
 (list_graph_inputs, remove_graph_input, set_graph_size)."""
 
 from typing import Annotated
@@ -76,6 +76,14 @@ Each op is a dict:
 {"op": "delete", "node": "lv"}
 {"op": "expose", "node": "lv", "param": "...", "input_id"?: "...", "label"?: "...", "default"?: ...,
  "min"?: 0, "max"?: 1, "step"?: 0.1, "group"?: "..."}
+{"op": "add_frame", "title": "Wear", "nodes"?: ["lv", ...], "position"?: [x, y], "size"?: [w, h],
+ "color"?: [r, g, b(, a)], "description"?: "..."}
+{"op": "edit_frame", "frame": "Wear", "at"?: [x, y], "title"?: ..., "nodes"?: ..., "position"?: ..., "size"?: ...,
+ "color"?: ..., "description"?: ...}
+{"op": "delete_frame", "frame": "Wear", "at"?: [x, y]}
+{"op": "add_comment", "text": "...", "on"?: "lv", "position"?: [x, y]}
+{"op": "edit_comment", "comment": "<its text>", "on"?: "lv", "at"?: [x, y], "text"?: ..., "position"?: ...}
+{"op": "delete_comment", "comment": "<its text>", "on"?: "lv", "at"?: [x, y]}
 add: definition is atomic ('levels', 'blend') or library ('tile_generator', 'hbao.sbs/hbao', 'materials/pbr/bricks_001');
   position is the node's centre, by default to the right of the existing nodes; params as in set, and a bad one
   refuses the whole add, so no node is left.
@@ -127,17 +135,46 @@ expose: a node parameter as a graph input (same type as the parameter; enums bec
   like Designer's own "Expose" action. The input starts at the parameter's current value
   unless default is given; min/max/step/group set the slider. The input then shows up in
   sbsar_info and can be set with render_sbs(params=...). Refuses a parameter that already has a
-  function with nodes (replacing it would lose that logic)."""
+  function with nodes (replacing it would lose that logic).
+Frames and comments: positions are the graph's, a frame's or comment's top-left corner, as describe_graph lists them.
+  An op names a frame by its exact title, a comment by its exact text, each as describe_graph prints it (a JSON string);
+  on narrows a comment to that node's, at to the one listed at [x, y], rounded as the listing rounds. Every name is
+  matched against the graph as the call found it, before any op runs: no match, or several that differ, refuses the
+  call, listing each match where it is and what tells them apart. Several alike in all that describe_graph lists, and a
+  frame's description, can't be told apart: an op takes one no earlier op of the call took, and its line numbers that
+  copy in the order describe_graph lists them, "copy 2 of 2 identical". A frame or comment added in a call can't be
+  named in it: its add op gives every field. nodes and
+  add_comment's on take refs and node ids; edit_comment's and delete_comment's on a node id, as a node the call adds
+  has no comment when the call starts.
+add_frame: nodes fits the frame around them and their comments (40 out, 30 more on top); position and size set it,
+  over what nodes gave; it needs nodes, or both. A size must be at least 1, and Designer keeps whole units of it. A
+  colour's channels run 0 to 1, and its alpha is 1 if left out; without color, it is (0.1, 0.55, 1, 0.25). The
+  description is the text shown in the frame. Only the editor's graph view gives a node's height and a comment's size:
+  for a graph not in the editor, the fit takes each node as 96 units square and each comment as its top-left corner,
+  so a taller node or a comment's text may reach past the frame. It takes so too a comment the editor's graph view
+  doesn't draw, as every comment while Designer's Home screen hides the view. The line says what the fit set, with the
+  comments it took, and names the 96-unit squares and counts the corners when it took them.
+edit_frame: the fields given, at least one; nodes refits the frame around them, as add_frame fits it.
+add_comment: on attaches it to that node, which it moves and is deleted with. It goes below the node, its left edge on
+  the node's, unless position places it. For a graph not in the editor it goes below a 96-unit node, and a taller one
+  may hide its top. The line says which. Without on, position is needed.
+edit_comment: its text, or its position; a node's comment stays that node's.
+delete_frame, delete_comment: the one named."""
 
 
 @_tool(read_only=False, destructive=True, idempotent=False, open_world=False)
 def apply_edits(ops: Annotated[list[JsonObject], Field(description=OPS)], graph: Graph = None) -> str:
     """Edit a graph: one or more ops in one call and one undo step.
     Refs let later ops use nodes added earlier in the batch ("ref" is optional, a string other than "graph";
-    the result prints each new node's id). Every field's name, every node an op names, and every position, is
-    checked before any op runs: a field the op doesn't take, an unknown id, a ref not added by an earlier op, a node an
-    earlier delete op removes, "graph" anywhere but a set op, a position that isn't [x, y], or a wrong identifier, label or
-    usage (see ops) refuses the whole batch, nothing changed. Other mistakes (a missing field, a wrong connector or parameter id, a bad value) show only when their op
+    the result prints each new node's id). Every field's name, every node, frame and comment an op names, and every
+    position, is checked before any op runs. These refuse the whole batch, nothing changed:
+    - a field the op doesn't take, an unknown id, a ref not added by an earlier op, a node an earlier delete op removes,
+      "graph" anywhere but a set op, a position that isn't [x, y], or a wrong identifier, label or usage;
+    - a frame or comment op's missing field, a title, text or name that isn't text, nodes that isn't a non-empty list,
+      a bad size, colour or at, or an edit of nothing;
+    - a frame's or comment's name matching none, or several that differ, one an earlier op of the call deletes or
+      whose node it deletes, or identical copies all taken by earlier ops of the call (see ops).
+    Other mistakes (a node op's missing field or bad value, a wrong connector or parameter id) show only when their op
     runs: ops run in order and stop at the first failing one. If the batch had changed something, Designer's Undo takes
     it back and the error says so. If that Undo can't be made, the error says what stays applied, with the
     nodes added; if it was sent but not seen landing, the error says to look first. An error saying none of these:

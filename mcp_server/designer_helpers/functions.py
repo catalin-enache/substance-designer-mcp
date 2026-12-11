@@ -21,8 +21,6 @@ while the inputs are set leaves an existing function graph with the new function
 error says unless the call's rollback takes its step back (server_tools/core.py, _failure); a new function graph is
 deleted."""
 
-import json
-
 from .core import (
     _SIZE_UNIT,
     APIException,
@@ -52,6 +50,7 @@ from .core import (
     _value,
     cast,
     fmt,
+    json,
 )
 from .edits import _image_inputs, _made_absolute, _make_value, _node, _parameter
 from .graph_inputs import (

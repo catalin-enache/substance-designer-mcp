@@ -58,8 +58,12 @@ Parameters are described in each tool's schema; this is when to reach for which.
   back to `set_function`.
 - **Build or change an FX-Map's graph:** `set_fx_map`. To change one, read it with
   `describe_graph(node_id=<the FX-Map node>)`, edit that node list, and give it back to `set_fx_map`.
-- **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then `add_frame`
-  per logical section and `add_comment` for non-obvious choices.
+- **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then
+  `apply_edits` `add_comment` ops for non-obvious choices, then an `add_frame` op per logical section, whose `nodes`
+  fit takes in those nodes' comments. `edit_frame`'s `nodes` refits a frame after a re-arrange. `add_comment` puts a
+  node's comment 32 below its body by default, so give `arrange_graph` a `spacing` of [200, 200] when nodes 96 units
+  high carry comments: at its default 150, a comment of one line reaches into the node below, and 200 apart, comments
+  of one and two lines reach none. A taller node, such as a Tile Sampler, needs more room.
   - **Portals when the wires get cluttered.** Check with `screenshot_designer('graph')` after `open_graph`. Signs: one
     output fanning out to many nodes, wires crossing sections, a bundle you can't follow. Then
     `set_link_display(mode='portal')`, typically `fanout_at_least=4` plus `longer_than=1000`, screenshot again, and keep
@@ -192,8 +196,29 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   default): set the inheritance first, then the value. Compare computed pixels with a tolerance: two computes of one
   setting differed by 2/65535, and raw buffers carry row padding.
 - Frames: `SDGraphObjectFrame.sNew(graph)` with `setTitle`, `setPosition` (top-left), `setSize`, `setColor`,
-  `setDescription`; comments: `SDGraphObjectComment.sNew(graph)` or `sNewAsChild(node)` with `setDescription`; list them
-  with `graph.getGraphObjects()`.
+  `setDescription`; comments: `SDGraphObjectComment.sNew(graph)` or `sNewAsChild(node)` with `setPosition` (top-left)
+  and `setDescription`; list them with `graph.getGraphObjects()`.
+- **A comment made with `sNewAsChild(node)` is the node's** ("designer facts", the `editor_open_and_zoom` check of a
+  node's comment, which also measures a free comment drawn from its top-left corner):
+  - Its `getPosition` is its top-left corner's offset from the node's centre, and the graph view draws it there. It is
+    (0, 0) as made: the comment then starts at the node's centre, over the node.
+  - It moves with the node, its offset unchanged.
+  - Deleting the node deletes it.
+- **A node's body, as `getGraphNodeBBox` gives it** ("designer facts", the `editor_open_and_zoom` check of a node's
+  body):
+  - `getUIMgr().getGraphNodeBBox(viewID, node)` gives its top-left corner, width and height, from a graph view's id.
+    Only the graph in the editor has a view (Graph views, under Designer UI).
+  - A levels node's body is 96 units square. A Pixel Processor fed four images is 136.67 high.
+  - It gives a body changed in the same script at once, before Designer processes any event.
+  - A node's comment 32 units below the body has its top at or below the bottom of the node's scene item.
+  - `apply_edits`' `add_comment` and a frame's `nodes` read the body so, with the graph in the editor, and take a
+    96-unit square without it (layout's and `editor_open_and_zoom`'s checks of the ops).
+  - A comment's scene item, the selectable one at z -100 whose top-left corner is the comment's, is there at once,
+    before Designer processes any event, as large as after. A change of its text resizes it at once. A frame's `nodes`
+    fit and `open_graph`'s fits of nodes and of the whole graph read it so. Out of the editor, a frame's fit takes a
+    comment's top-left corner alone. Each of these fits takes the corner of a comment the graph view doesn't draw too,
+    and its line counts them. A frame's fit so takes every comment while the Home screen is in front (Designer UI),
+    where `getGraphNodeBBox` still reads the graph's bodies through its view's id, but no graph view is visible.
 
 ## Packages and files
 
@@ -652,8 +677,8 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   graph of the package too: it is then the current graph, and the graph panel's title is its identifier. A node's
   function (a Pixel Processor's `perpixel`, a levels node's `leveloutlow`) it opens as the node's graph instead, also
   from a function graph open (the `editor` part of the `functions` checks). The dock's "Fit in view (selection)" (F)
-  fits the selection, or everything when nothing is selected; `open_graph` fits every node, frame and free comment by
-  wheel zoom instead.
+  fits the selection, or everything when nothing is selected; `open_graph` fits every node, frame and comment by wheel
+  zoom instead.
 - **Graph views**, for code that uses their ids ("designer facts", the `editor_open_and_zoom` check of the graph views):
   - Opening a graph other than the current one adds a graph view, also for a graph that has one already. Opening the
     current graph again adds none.
@@ -663,8 +688,9 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
 - **The editor's selection**, which `describe_graph(selected=True)` reads ("designer facts", the `editor_open_and_zoom`
   checks of the selection getters):
   - `getQtForPythonUIMgr().getCurrentGraphSelectedNodes()` gives the selected nodes, a Dot too.
-    `getCurrentGraphSelectedObjects()` gives the selected frames, comments (a node's own too) and pins. Each is
-    empty, not None, when nothing is selected. A selected link is in neither. The sd API marks
+    `getCurrentGraphSelectedObjects()` gives the selected frames, comments (a node's own too) and pins, each reading as
+    `getGraphObjects()`'s does: its title, text, position, size, colour and node. Each getter gives an empty array, not
+    None, when nothing is selected. A selected link is in neither. The sd API marks
     `getCurrentGraphSelection()` deprecated in favour of the first (`sd/api/qtforpythonuimgrwrapper.py`).
   - They read the graph in the editor, and show a `setSelected` at once, before any event is processed. Opening the
     graph already there keeps its selection. Opening another gives that graph's, and the first graph's selection is
@@ -687,7 +713,9 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   How: `server_tools/lifecycle.py`.
 - `getQtForPythonUIMgr().getMainWindow()` is a **hidden** QMainWindow; the window the user sees is a top-level
   `QStackedWidget` with two pages, the main window and the **Home screen** (current after a fresh start). While Home
-  shows, no panel reports itself visible, so `launch_designer` and `open_graph` close it first.
+  shows, no panel reports itself visible, so `launch_designer` and `open_graph` close it first. Help > "Home
+  screen..." shows it again, from a script too, once the Help menu's `aboutToShow` has filled it (the
+  `editor_open_and_zoom` check of a frame's fit behind it).
 - PySide wrappers for Designer's Qt objects go stale ("Internal C++ object already deleted") unless you keep Python
   references to their parents; menus fill lazily (emit `menu.aboutToShow` first).
 - **Never install a Python event filter on the application** (`QApplication.instance().installEventFilter`): it is

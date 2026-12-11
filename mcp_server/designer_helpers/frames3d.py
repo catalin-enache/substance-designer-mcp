@@ -76,7 +76,7 @@ paint. The rest was measured once.
   (_samples), and the waits then compare renders.
 
 So the waits (_Frames):
-- after a step: the count restarted, then at SAMPLES (the GPU Pathtracer's render is taken there, the user's choice),
+- after a step: the count restarted, then at SAMPLES (the GPU path tracer's render is taken there, the user's choice),
   or the restart's paint and the view off screen, which Qt's expose events say: a label left lower (Designer hidden
   mid-accumulation) draws nothing more. Off screen, where the view draws no paint, an UpdateRequest since the step
   says it took the step (REVIEW.md HLP-158). A step that restarts nothing within NO_RESTART changed nothing the view shows
@@ -86,7 +86,7 @@ So the waits (_Frames):
   the user's choice). With its Samples below 8, or its accumulation antialiasing off, the count stops below SAMPLES on
   screen. At Samples below 8, a settle after a restart runs to its net. The result names the count, off screen the one
   last drawn, and what may hold it there, a view still refining among them (below_rest), claiming neither;
-- with the Rasterizer's Samples above 8, if its count goes on past 8 as the GPU Pathtracer's does, the view reads as
+- with the Rasterizer's Samples above 8, if its count goes on past 8 as the GPU path tracer's does, the view reads as
   at rest at 8, and a render is taken mid-accumulation (_resting; not measured). With its antialiasing off, each paint
   reads 1. A restart is a count below the one before, so only the watch's first paint, with no count before it, reads
   as one: a wait that sees it, as the first step of a shot in a Designer already on screen, runs to its net and says
@@ -99,7 +99,7 @@ So the waits (_Frames):
 - after a load of the state file: its end (scene3d.py), then the count rising back to SAMPLES after its restart, the
   camera's glide over (settled). Each wait SETTLE_LIMIT at most, a safety net, but a mesh file's import's end,
   scene3d.IMPORT_LIMIT;
-- with a count past SAMPLES, as the GPU Pathtracer's, the view reads as at rest while it still accumulates (_resting;
+- with a count past SAMPLES, as the GPU path tracer's, the view reads as at rest while it still accumulates (_resting;
   not measured);
 - once the window is on screen: a restart and the count back; or, from a count at rest, two paints reading no restart
   and no UpdateRequest since the show, what tells nothing changed from a change made while it was off screen
@@ -122,7 +122,7 @@ from .core import Callable, Iterator, QtGui, QtWidgets, _children_of_class, cast
 from .screenshots import _3d_render
 from .waits import TICK, _event_signal, _settle, _until, _unwatch
 
-# the count a settled view is waited for: the Rasterizer's at rest at its defaults; the GPU Pathtracer counts on
+# the count a settled view is waited for: the Rasterizer's at rest at its defaults; the GPU path tracer counts on
 SAMPLES = 8
 # what a result adds of a count held below SAMPLES (_Frames.below_rest): the count, where it was read, and what may
 # hold it there
@@ -320,7 +320,7 @@ class _Frames:
 
     def _resting(self) -> bool:
         """Whether the overlay's count is at SAMPLES or past it: with the Rasterizer at its defaults, the view drew its
-        accumulation's last frame, on screen or before it went off. The GPU Pathtracer counts on past SAMPLES, so its
+        accumulation's last frame, on screen or before it went off. The GPU path tracer counts on past SAMPLES, so its
         view reads as at rest while it still accumulates (the module docstring)."""
         count = self.count()
         return count is not None and count >= SAMPLES

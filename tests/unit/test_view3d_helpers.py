@@ -1484,7 +1484,7 @@ def test_under_opengl_an_aov_is_refused_before_anything_changes(helpers: types.M
     with pytest.raises(RuntimeError) as refused:
         helpers._3d_set_up(aov='Shading normal')
     assert str(refused.value) == (
-        "aov 'Shading normal': the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU Pathtracer "
+        "aov 'Shading normal': the 3D view's renderer, OpenGL, lists no AOV; the Rasterizer and the GPU path tracer "
         'list them (its Renderer menu)'
     )
     assert designer.triggered() == []

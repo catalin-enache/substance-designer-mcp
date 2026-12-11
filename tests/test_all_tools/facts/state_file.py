@@ -7,8 +7,8 @@ home: `_sf_path`, which gives every path the checks use, refuses first.
 What the checks re-measure, as measured on macOS in Designers an agent started (Designer 16.0.7, 2026-11-25):
 
 - Scene > Save Current State As Default writes `user_view3d_settings.sbsscn` in Qt's AppDataLocation, in a folder
-  named after Designer's major and minor version (`16.0`): in the Designer's own home, where the user's is in theirs.
-  Once a graph's outputs are on the mesh, it also writes their textures as PNG files, into
+  named after Designer's major and minor version (`16.1` on Designer 16.1.0): in the Designer's own home, where the
+  user's is in theirs. Once a graph's outputs are on the mesh, it also writes their textures as PNG files, into
   `user_view3d_settings_resources/` beside it. Scene > Reset Scene loads the file. Neither shows a window or a dialog
   nor adds an undo step, the Designer hidden.
 - Reset Scene reads the file after it returns, in Designer's event loop: a file written right after the trigger is the
@@ -604,14 +604,14 @@ VIEW_SETTINGS = dedent("""
         # the file as saved: the session's renderer and toggle then changed, and the file loaded again
         print('RENDERER_SAVED=%s' % renderer)
         print('DISPLACEMENT_SAVED=%s' % displacement)
-        _sf_renderer('GPU Pathtracer')
+        _sf_renderer('GPU path tracer')
         print('RENDERER_SET=%s' % _sf_checked('Renderer'))
         print('DISPLACEMENT_SET=%s' % _sf_displacement(not displacement))
         _sf_load()
         print('RENDERER_LOADED=%s' % _sf_checked('Renderer'))
         print('DISPLACEMENT_LOADED=%s' % _sf_displacement())
     finally:
-        # kept's last load puts back the shadows and the environment as background, which the GPU Pathtracer changes
+        # kept's last load puts back the shadows and the environment as background, which the GPU path tracer changes
         renderer_back = _sf_renderer(renderer[0] if renderer else 'Rasterizer')
         print('PUT_BACK=%s' % (renderer_back and _sf_displacement(displacement) == displacement))""")
 VIEW_SETTINGS_SAID = (

@@ -177,8 +177,6 @@ HINTS: dict[str, Hints] = {
     'check_tiling': (False, False, True, False),
     'compare_to_reference': (False, False, True, False),
     'snapshot_graph': (False, False, False, False),
-    'add_frame': (False, False, False, False),
-    'add_comment': (False, False, False, False),
     'screenshot_designer': (False, False, False, False),
     'open_graph': (False, False, True, False),
 }
@@ -267,16 +265,18 @@ def test_every_argument_passed_live_is_a_parameter() -> None:
 
 
 def _dispatched_ops() -> dict[str, set[str]]:
-    """apply_edits op -> the op fields its branch reads, from the helpers' dispatcher (the code
-    that runs), not from the docstring (REVIEW.md TST-6)."""
+    """apply_edits op -> the op fields it reads: those its branch of the helpers' dispatcher reads (the code that runs),
+    not the docstring's (REVIEW.md TST-6), and for an op naming a frame or a comment, the fields _check_batch matches
+    it by before any op runs (_NAME_FIELDS)."""
     body = designer_helpers.source().split('def apply_edits(', 1)[1].split('\ndef ', 1)[0]
     parts = re.split(r'\n\s+else:[^\n]*\n\s+raise', body, maxsplit=1)
     # the dispatcher ends at its else branch; without it the last op would take in the rest of
     # apply_edits (REVIEW.md TST-83)
     assert len(parts) == 2, "apply_edits' dispatcher has no `else: raise` branch to end at"
     branches = re.split(r"\n\s+(?:el)?if kind == '(\w+)':", parts[0])
+    named = _helpers_table('_NAME_FIELDS')
     return {
-        kind: {a or b for a, b in re.findall(r"op(?:\['(\w+)'\]|\.get\('(\w+)')", code)}
+        kind: {a or b for a, b in re.findall(r"op(?:\['(\w+)'\]|\.get\('(\w+)')", code)} | set(named.get(kind, ()))
         for kind, code in zip(branches[1::2], branches[2::2], strict=False)
     }
 
@@ -320,14 +320,15 @@ def test_every_apply_edits_op_field_is_passed_live() -> None:
 def test_apply_edits_checks_the_node_fields_of_every_op() -> None:
     # the pre-check (_check_batch) knows every op the dispatcher runs and checks each field that names
     # a node; an op or a node field added only to the dispatcher would run unchecked
-    import ast
-
-    block = designer_helpers.source().split('_NODE_FIELDS: dict[str, tuple[str, ...]] = ', 1)[1].split('\n}', 1)[0]
-    node_fields = cast(dict[str, tuple[str, ...]], ast.literal_eval(block + '\n}'))
+    node_fields = _helpers_table('_NODE_FIELDS')
     dispatched = _dispatched_ops()
     assert dispatched and set(node_fields) == set(dispatched)
     for kind, fields in dispatched.items():
-        assert fields & {'node', 'from', 'to'} == set(node_fields[kind]), (kind, fields, node_fields[kind])
+        assert fields & {'node', 'from', 'to', 'on', 'nodes'} == set(node_fields[kind]), (
+            kind,
+            fields,
+            node_fields[kind],
+        )
 
 
 def test_apply_edits_ops_description_lists_every_op_and_field() -> None:
@@ -502,28 +503,31 @@ def test_every_tools_graph_can_be_left_out_except_open_graphs(monkeypatch: pytes
     assert "export_outputs(None, '/tmp/renders'," in sent[-1]
 
 
-def _op_fields() -> dict[str, tuple[str, ...]]:
-    """_OP_FIELDS, read from the helpers' source."""
+def _helpers_table(name: str) -> dict[str, tuple[str, ...]]:
+    """A table of the helpers, op -> fields (batch.py's _OP_FIELDS, _NODE_FIELDS, _NAME_FIELDS), read from their
+    source."""
     import ast
 
-    block = re.search(r'_OP_FIELDS[^=]*= (\{.*?\n\})', designer_helpers.source(), re.S)
-    assert block is not None, 'no _OP_FIELDS table in batch.py'
+    block = re.search(r'^%s[^=]*= (\{.*?\n\})' % name, designer_helpers.source(), re.S | re.M)
+    assert block is not None, 'no %s table in batch.py' % name
     return cast(dict[str, tuple[str, ...]], ast.literal_eval(block.group(1)))
 
 
 def test_the_op_fields_are_the_ones_each_op_reads() -> None:
     # REVIEW.md HLP-62: the table the pre-check refuses by can't drift from what the ops use
-    assert {k: set(v) for k, v in _op_fields().items()} == _dispatched_ops()
+    assert {k: set(v) for k, v in _helpers_table('_OP_FIELDS').items()} == _dispatched_ops()
 
 
 def test_the_self_test_passes_no_field_an_op_doesnt_take() -> None:
     # how from_output went unnoticed (TST-113)
-    allowed = _op_fields()
+    allowed = _helpers_table('_OP_FIELDS')
     # kinds outside the table are the self-test's own unknown-op checks
     passed = {k: v for k, v in _selftest_op_fields().items() if k in allowed}
     wrong = {k: sorted(v - set(allowed[k])) for k, v in passed.items() if v - set(allowed[k])}
-    # the one on purpose: the self-test's batch/checks.py check that such a field is refused
-    assert wrong == {'add': ['postion']}, 'op fields no op takes, in tests/test_all_tools/: %s' % wrong
+    # the ones on purpose: the self-test's batch/checks.py and layout/checks.py checks that such a field is refused
+    assert wrong == {'add': ['postion'], 'add_frame': ['colour']}, (
+        'op fields no op takes, in tests/test_all_tools/: %s' % (wrong)
+    )
 
 
 def _sent_by_script(
@@ -597,8 +601,6 @@ def test_the_json_parameters_keep_the_schemas_agents_saw(tool: str, name: str) -
 # The parameters that take a fixed number of values (their descriptions), and the least and most their schemas allow; for a
 # list of such items, those of each item; and the array parameters that take any number (REVIEW.md SRV-177)
 _FIXED: dict[tuple[str, str], tuple[int, int, str]] = {  # (least, most, the values' JSON type)
-    ('add_comment', 'position'): (2, 2, 'number'),
-    ('add_frame', 'color'): (3, 4, 'number'),
     ('analyze_reference', 'reference_region'): (4, 4, 'integer'),
     ('arrange_graph', 'spacing'): (2, 2, 'number'),
     ('compare_to_reference', 'region'): (4, 4, 'integer'),
@@ -616,7 +618,6 @@ _FIXED_ITEMS: dict[tuple[str, str], tuple[int, int, str]] = {  # the same, of ea
 }
 _A_VALUE: dict[str, Json] = {'integer': 1, 'number': 1, 'string': 'a'}  # one of each JSON type
 _ANY_LENGTH = {
-    ('add_frame', 'node_ids'),
     ('apply_edits', 'ops'),
     ('arrange_graph', 'node_ids'),
     ('describe_graph', 'node_ids'),
@@ -670,8 +671,6 @@ def test_a_list_of_items_of_a_fixed_length_says_it_in_its_schema(tool: str, name
 
 # What each of those tools needs besides the parameter tested
 _REQUIRED: dict[str, dict[str, Json]] = {
-    'add_comment': {'text': 't'},
-    'add_frame': {'node_ids': ['a'], 'title': 't'},
     'analyze_reference': {'reference_path': 'r.png'},
     'arrange_graph': {},
     'compare_to_reference': {'node_id': 'n', 'reference_path': 'r.png'},

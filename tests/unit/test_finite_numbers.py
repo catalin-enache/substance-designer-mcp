@@ -18,8 +18,6 @@ INF, NAN = float('inf'), float('nan')
 REFUSED = [
     ('open_graph', {'graph': 'g', 'rect': [0, 0, INF, 100]}, 'rect[2]'),
     ('arrange_graph', {'spacing': [NAN, 150]}, 'spacing[0]'),
-    ('add_frame', {'node_ids': ['a'], 'title': 't', 'color': [0.1, 0.2, INF, 1]}, 'color[2]'),
-    ('add_comment', {'text': 't', 'position': [0, -INF]}, 'position[1]'),
     ('set_link_display', {'longer_than': INF}, 'longer_than'),
     ('sweep_param', {'node_id': 'n', 'param': 'p', 'values': [0.5, NAN]}, 'values[1]'),
     (

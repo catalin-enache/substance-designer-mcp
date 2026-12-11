@@ -73,8 +73,9 @@ seen failing and passing):
 
 - **The run's start checks** (`--first`; which category runs them: `workers.py`'s docstring): the `get_guide` checks
   (instructions' length, the refusal before it is called and the tool working after, the core and the scripting part's
-  sections returned), Designer started, and the Home screen check (no panel visible while it shows), measurable only right
-  after a fresh start, since Home can't be shown again once closed.
+  sections returned), Designer started, and the Home screen check (no panel visible while it shows), which reads the Home
+  screen Designer shows as it starts. Help > "Home screen..." shows it again in a running Designer, as
+  `editor_open_and_zoom`'s check of a frame's fit behind it does.
 - **What the pool's parent checks** (`workers.py`): every worker's quit and the crash dumps (`check_the_quits`), every
   tool exercised over all the workers (and which were all skipped), the `unit tests` check, Designer's preferences
   plist as before the run (`check_the_preferences`: `--only` runs it too, through the pool); and its scheduling: the

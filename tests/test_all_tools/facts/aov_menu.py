@@ -15,7 +15,7 @@ Designer code they send. What the checks re-measure, as measured on macOS in Des
   3 of 3).
 - With OpenGL set, the 3D panel's title names it, as the set-up reads the renderer (scene3d._renderer_shown); the
   renderer set back lists the 8 again. aov= is refused under OpenGL before anything changes, as Adobe's 3D view page
-  gives AOVs to the Rasterizer and the GPU Pathtracer only (designer_helpers/scene3d.py's docstring).
+  gives AOVs to the Rasterizer and the GPU path tracer only (designer_helpers/scene3d.py's docstring).
 
 Measured by probes, not checked here:
 - each hidden pick brought one UpdateRequest (10 of 10). A hidden wait with no pick, then a render and the menu's
@@ -57,7 +57,7 @@ from textwrap import dedent
 # module docstring's probes; REVIEW.md TST-1107)
 FILL_LIMIT = 10.0
 
-# the AOV menu's entries, as it lists them once the 3D view has drawn with the Rasterizer or the GPU Pathtracer
+# the AOV menu's entries, as it lists them once the 3D view has drawn with the Rasterizer or the GPU path tracer
 AOVS = [
     'Beauty',
     'Material albedo',
@@ -99,10 +99,10 @@ AOV = '_AM_FILL_LIMIT = %r\n' % FILL_LIMIT + dedent("""
 # The renderer checked printed after RENDERER=. Then Designer's window on screen, the menu listing its entries: each
 # shader model of %r picked for the material the mesh uses, then the AOV menu's entries and those checked printed
 # after LISTED=, then each entry picked in the reverse order, Beauty last, and the entries checked after each printed
-# after PICKED=, both with the model. Then the GPU Pathtracer set, the renderer checked and its entries printed after
+# after PICKED=, both with the model. Then the GPU path tracer set, the renderer checked and its entries printed after
 # GPU= once it lists any; then the renderer set back, the renderer checked and its entries printed after BACK= once
 # it lists any. Each pick
-# waited for on the view's frames. A Renderer menu lacking the GPU Pathtracer raises (view3d._menu_action), which
+# waited for on the view's frames. A Renderer menu lacking the GPU path tracer raises (view3d._menu_action), which
 # prints neither
 LISTED = AOV + dedent("""
     _am_was = _sf_checked('Renderer')
@@ -123,7 +123,7 @@ LISTED = AOV + dedent("""
                     _am_picked.append(_sf_aov())
                 print('PICKED=' + json.dumps([_am_model, _am_picked]))
             _screen.again()
-            _sf_renderer('GPU Pathtracer')
+            _sf_renderer('GPU path tracer')
             _am_filled(_frames)
             print('GPU=' + json.dumps([_sf_checked('Renderer'), _am_names()]))  # the renderer set (REVIEW.md TST-1106)
             _sf_renderer(_am_back)

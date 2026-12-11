@@ -1,5 +1,5 @@
-"""Readable graphs: arrange_graph, add_frame, add_comment, set_link_display (a file-level edit:
-snapshot, save, edit the .sbs, reload).
+"""Readable graphs: arrange_graph, set_link_display (a file-level edit: snapshot, save, edit the .sbs, reload).
+Frames and comments are apply_edits' ops (edits.py).
 
 Designer's own UI portals are Dot nodes (`passthrough`): a transmitter given an ID (`<userId v="p1"/>` on its
 `compNode`) and a receiver that picks it in its Input Portal field, stored as an ordinary connection from the
@@ -24,7 +24,6 @@ from pydantic import Field
 
 from .core import (
     XY,
-    Color,
     Graph,
     Link,
     NoneIfEmpty,
@@ -54,32 +53,6 @@ def arrange_graph(
     """Tidy a graph: left-to-right columns by data flow, ordered to reduce crossing links,
     outputs in the last column. Only positions change (connections are never touched). One undo step."""
     return _edit('arrange_graph(%r, %r, %r)' % (graph, node_ids, spacing or (200.0, 150.0)), 'Claude: arrange graph')
-
-
-@_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
-def add_frame(
-    node_ids: Annotated[list[str], Field(description='The nodes the frame goes around.')],
-    title: Annotated[str, Field(description="The frame's title.")],
-    graph: Graph = None,
-    color: Annotated[NoneIfEmpty[Color], Field(description='[r, g, b(, a)] 0..1.')] = None,
-    description: Annotated[str | None, Field(description='Text shown in the frame.')] = None,
-) -> str:
-    """Draw a titled frame around nodes (e.g. one per section of a material). One undo step."""
-    return _edit(
-        'add_frame(%r, %r, %r, %r, %r)' % (graph, node_ids, title, color, description), 'Claude: add frame ' + title
-    )
-
-
-@_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
-def add_comment(
-    text: Annotated[str, Field(description="The comment's text.")],
-    graph: Graph = None,
-    node_id: Annotated[str | None, Field(description='The node the comment is attached to.')] = None,
-    position: Annotated[NoneIfEmpty[XY], Field(description='[x, y] of a free-standing comment.')] = None,
-) -> str:
-    """Add a comment to a graph: attached to node_id, or free-standing at position.
-    One undo step."""
-    return _edit('add_comment(%r, %r, %r, %r)' % (graph, text, node_id, position), 'Claude: add comment')
 
 
 _DISPLAY: dict[str, str | None] = {'portal': '1', 'wire': None}

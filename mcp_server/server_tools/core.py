@@ -204,11 +204,11 @@ JsonObject = Annotated[dict[str, JsonValue], WithJsonSchema({'additionalProperti
 AnyJson = Annotated[JsonValue, WithJsonSchema({})]
 
 
-def _array(items: Literal['integer', 'number', 'string'], least: int, most: int | None = None) -> WithJsonSchema:
-    """The schema of a parameter holding `least` (to `most`) values of the JSON type `items`: pydantic would describe a
-    tuple's every position, which costs agents more to read. A call with another number is still refused before the
-    tool runs, by the tuple type (REVIEW.md SRV-177)."""
-    return WithJsonSchema({'type': 'array', 'items': {'type': items}, 'minItems': least, 'maxItems': most or least})
+def _array(items: Literal['integer', 'number', 'string'], count: int) -> WithJsonSchema:
+    """The schema of a parameter holding `count` values of the JSON type `items`: pydantic would describe a tuple's
+    every position, which costs agents more to read. A call with another number is still refused before the tool runs,
+    by the tuple type (REVIEW.md SRV-177)."""
+    return WithJsonSchema({'type': 'array', 'items': {'type': items}, 'minItems': count, 'maxItems': count})
 
 
 # The parameters of a fixed number of values (REVIEW.md SRV-177)
@@ -216,9 +216,6 @@ XY = Annotated[tuple[float, float], _array('number', 2)]  # [x, y], [dx, dy], [r
 Four = Annotated[tuple[float, float, float, float], _array('number', 4)]  # a rect, a crop's fractions
 Box = Annotated[tuple[int, int, int, int], _array('integer', 4)]  # [x0, y0, x1, y1] in pixels
 Pixel = Annotated[tuple[int, int], _array('integer', 2)]  # [x, y] in pixels
-Color = Annotated[
-    tuple[float, float, float] | tuple[float, float, float, float], _array('number', 3, 4)
-]  # [r, g, b(, a)]
 Link = Annotated[tuple[str, str], _array('string', 2)]  # [to_node, input]
 T = TypeVar('T')
 
@@ -229,7 +226,7 @@ def _empty_is_none(value: object) -> object:
     return None if value == [] else value
 
 
-NoneIfEmpty = Annotated[T | None, BeforeValidator(_empty_is_none)]  # an optional XY, Four, Box or Color: None, or []
+NoneIfEmpty = Annotated[T | None, BeforeValidator(_empty_is_none)]  # an optional XY, Four or Box: None, or []
 
 # Marks a parameter that names the graph a call works on, and means the one open in Designer's UI when left out. Once
 # several agents work, _tool() refuses a call that leaves it out: each one's open_graph changes which graph is open

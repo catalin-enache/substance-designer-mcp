@@ -1,8 +1,7 @@
 """describe_selected (designer_helpers), what describe_graph(selected=True) runs: the graph in Designer's editor, only its
-nodes selected there, with a faked UI manager. What the UI manager gives, measured, and the tool in Designer:
-editor_open_and_zoom's checks."""
+nodes selected there, then its frames and comments selected, each on describe_graph's line, with a faked UI manager.
+What the UI manager gives, measured, and the tool in Designer: editor_open_and_zoom's checks."""
 
-import sys
 import types
 from collections.abc import Callable, Sequence
 from types import SimpleNamespace
@@ -10,30 +9,20 @@ from typing import NoReturn
 from unittest import mock
 
 import pytest
+from describe_fakes import Comment, Frame, Node, Pin, fake_graph_objects
 
 from conftest import FakeGraph
 
-
-class Frame:
-    """Stands for SDGraphObjectFrame."""
-
-    def __init__(self, title: str) -> None:
-        self.title = title
-
-    def getTitle(self) -> str:
-        return self.title
-
-
-class Comment:
-    """Stands for SDGraphObjectComment."""
-
-
-class Pin:
-    """Stands for SDGraphObjectPin."""
-
-
-def node(identifier: str) -> SimpleNamespace:
-    return SimpleNamespace(getIdentifier=lambda: identifier)
+SHAPE = Frame('Shape', (-100, -50.6), (300, 200))
+WOOD = Frame('Wood', (500, 0), (100, 100), (1, 0, 0, 1))
+FREE = Comment('a "note"', (-300.7, 20))
+ON_NODE = Comment('on 7', (-48, 70), Node('7', x=100, y=100))
+PIN = Pin()
+# describe_graph's lines of each (test_describe_objects.py)
+SHAPE_LINE = 'frame "Shape" at (-100, -51) size 300x200 color (0.1, 0.55, 1, 0.25)'
+WOOD_LINE = 'frame "Wood" at (500, 0) size 100x100 color (1, 0, 0, 1)'
+FREE_LINE = 'comment at (-301, 20): "a \\"note\\""'
+ON_NODE_LINE = 'comment on node 7 at (52, 170): "on 7"'
 
 
 def never() -> NoReturn:
@@ -68,9 +57,7 @@ EDITOR = FakeGraph('G', mock.MagicMock())
 def selection_helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     """The helpers, sd's graph classes the fakes above."""
     vars(faked_helpers)['SDSBSCompGraph'] = FakeGraph
-    sd = sys.modules['sd']  # every sd module is this one fake (conftest's faked_helpers)
-    for name, fake in (('SDGraphObjectFrame', Frame), ('SDGraphObjectComment', Comment), ('SDGraphObjectPin', Pin)):
-        monkeypatch.setattr(sd, name, fake)
+    fake_graph_objects(monkeypatch)
     return faked_helpers
 
 
@@ -112,27 +99,43 @@ def test_nothing_selected_is_one_line(
 def test_the_selected_nodes_are_described_as_node_ids_focuses_them(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], identifier: str | None
 ) -> None:
-    in_editor(helpers, EDITOR, lambda: [node('2'), node('1')], list)
+    in_editor(helpers, EDITOR, lambda: [Node('2'), Node('1')], list)
     helpers.describe_selected(identifier, True, 5)
     assert capsys.readouterr().out == "describe_graph(G, ['2', '1'], True, 5)\n"
 
 
-def test_frames_comments_and_pins_selected_too_are_named_after_the_nodes(
+def test_frames_comments_and_pins_selected_too_are_counted_then_frames_and_comments_listed_after_the_nodes(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    in_editor(
-        helpers, EDITOR, lambda: [node('1')], lambda: [Frame('Shape'), Comment(), Pin(), Frame('Wood'), Comment()]
-    )
+    # frames first, then comments, each in the getter's order; pins only counted
+    in_editor(helpers, EDITOR, lambda: [Node('1')], lambda: [SHAPE, FREE, PIN, WOOD, ON_NODE])
     helpers.describe_selected(None, False, 400)
-    assert capsys.readouterr().out == (
-        "describe_graph(G, ['1'], False, 400)\nalso selected: frame 'Shape', frame 'Wood', 2 comments, 1 pin\n"
-    )
+    assert capsys.readouterr().out.splitlines() == [
+        "describe_graph(G, ['1'], False, 400)",
+        'also selected: 2 frames, 2 comments, 1 pin',
+        SHAPE_LINE,
+        WOOD_LINE,
+        FREE_LINE,
+        ON_NODE_LINE,
+    ]
 
 
-def test_frames_alone_selected_say_no_node_is(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    in_editor(helpers, EDITOR, list, lambda: [Frame('Shape'), Comment()])
+def test_frames_and_comments_alone_selected_say_no_node_is_then_list_them(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    in_editor(helpers, EDITOR, list, lambda: [ON_NODE, SHAPE])
     helpers.describe_selected(None, False, 400)
-    assert capsys.readouterr().out == "graph G: no node selected in the editor, only frame 'Shape', 1 comment\n"
+    assert capsys.readouterr().out.splitlines() == [
+        'graph G: no node selected in the editor, only 1 frame, 1 comment',
+        SHAPE_LINE,
+        ON_NODE_LINE,
+    ]
+
+
+def test_pins_alone_selected_are_counted(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    in_editor(helpers, EDITOR, list, lambda: [PIN, PIN])
+    helpers.describe_selected(None, False, 400)
+    assert capsys.readouterr().out == 'graph G: no node selected in the editor, only 2 pins\n'
 
 
 def test_another_graph_is_refused_naming_the_one_in_the_editor(helpers: types.ModuleType) -> None:

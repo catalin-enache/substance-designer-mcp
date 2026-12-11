@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import sys
@@ -19,9 +20,12 @@ from test_all_tools.common import (
     check,
     clipboard_text,
     designer_script,
+    drawn_rects,
     helper_lines,
+    holds,
     is_image,
     prepared_call,
+    refs,
     set_clipboard_text,
     skip,
     text,
@@ -1479,7 +1483,7 @@ async def check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> No
 
 
 USERS_2D_VIEW = "it would change the 2D view of the user's Designer"
-GPU, RASTERIZER = 'GPU Pathtracer', 'Rasterizer'  # two of the 3D view's renderers, as its Renderer menu lists them
+GPU, RASTERIZER = 'GPU path tracer', 'Rasterizer'  # two of the 3D view's renderers, as its Renderer menu lists them
 # what a 2D, graph or window shot says after a wait for Designer's render (designer_helpers/screenshots.py,
 # COMPUTED_SHOT)
 COMPUTED_SHOT_SAID = "Shot: waited for Designer's render: Designer was computing"
@@ -1675,20 +1679,20 @@ async def check_a_3d_shot_right_after_two_edits_shows_the_last_edits_material(ct
     _check_edited(name, before, shot, oracle, COMPUTED_SAID)
 
 
-async def check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_pathtracer_draws(
+async def check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_path_tracer_draws(
     ctx: Ctx,
 ) -> None:
     """A 2D shot through save_screenshot, the helper screenshot_designer('2d') calls, right after an apply_edits on
-    VIEW3D_SLOW, its outputs on the 3D view, the GPU Pathtracer set and Designer's window transparent in front
+    VIEW3D_SLOW, its outputs on the 3D view, the GPU path tracer set and Designer's window transparent in front
     (window_states' way). The checks:
-    - the 3D view's title ends with the GPU Pathtracer once it is set;
+    - the 3D view's title ends with the GPU path tracer once it is set;
     - the shot says it waited for Designer's render;
     - each run of Designer's events its wait made was limited to at most the user's 1 s (engine.DRAIN_CAP), each
       drain's limit recorded by a spy (engine_runs.drained_shot);
     - the title ends with the Rasterizer once the renderer is set back to it, for the checks after.
     The case the cap is for: REVIEW.md HLP-343. macOS only, in a Designer the self-test started."""
     c = ctx.c
-    name = "2d right after an edit, the GPU Pathtracer drawing on screen: its wait ends with Designer's run"
+    name = "2d right after an edit, the GPU path tracer drawing on screen: its wait ends with Designer's run"
     if ctx.was_running or sys.platform != 'darwin':
         skip('screenshot_designer', name, USERS_3D_VIEW if ctx.was_running else 'macOS only')
         return
@@ -3379,6 +3383,78 @@ async def check_the_minimized_way_shows_none_of_designers_windows_as_its_window_
     )
 
 
+async def check_open_graph_fits_a_free_comment_far_from_the_nodes(ctx: Ctx) -> None:
+    """open_graph's default fit takes in a free comment far from the nodes (REVIEW.md HLP-39)."""
+    c, helper_source = ctx.c, ctx.helper_source
+    t = text(await designer_script(c, 'editor_panels_and_fit/far_comment', graph=TEST_GRAPH))
+    fitted = text(await c('open_graph', {'graph': TEST_GRAPH}))
+    seen = text(
+        await c(
+            'execute_designer_code',
+            {
+                'code': helper_source
+                + (
+                    dedent("""
+                        mw = _APP.getQtForPythonUIMgr().getMainWindow(); view = _graph_view(mw)
+                        seen = view.mapToScene(view.viewport().rect()).boundingRect()
+                        from sd.api.sdgraphobjectcomment import SDGraphObjectComment
+                        g = find_graph(%r)
+                        notes = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectComment) and o.getDescription() == 'far away']
+                        print('FAR_COMMENT_INSIDE=%%s' %% all(seen.contains(o.getPosition().x, o.getPosition().y) for o in notes))
+                        for o in notes:
+                            g.deleteGraphObject(o)""")
+                )
+                % TEST_GRAPH
+            },
+        )
+    )
+    check(
+        'open_graph',
+        'a free comment far from the nodes is fitted too',
+        'COMMENT=ok' in t and 'FAR_COMMENT_INSIDE=True' in seen,
+        fitted.strip()[-100:] + ' | ' + seen.strip()[-60:],
+    )
+
+
+async def check_open_graph_fits_a_nodes_comment_far_from_its_node(ctx: Ctx) -> None:
+    """open_graph's default fit takes in a node's comment where it is in the graph's coordinates, as it takes a free
+    one, and the whole of it, as the graph view draws it: a comment of 31 lines placed far below the graph's lowest
+    node, a blur added for it (REVIEW.md HLP-384, HLP-387). Deleting the blur deletes its comment (GUIDE.md, Nodes and
+    graphs)."""
+    c, G = ctx.c, ctx.G
+    tall = 'far below its node' + '\nline' * 30
+    t = text(
+        await c(
+            'apply_edits',
+            {
+                'ops': [
+                    {'op': 'add', 'definition': 'blur', 'ref': 'low', 'position': [0, 400]},
+                    {'op': 'add_comment', 'text': tall, 'on': 'low', 'position': [-48, 1800]},
+                ],
+                **G,
+            },
+        )
+    )
+    low = refs(t).get('low', '')  # none when the call failed, taken back whole
+    try:
+        fitted = text(await c('open_graph', {'graph': TEST_GRAPH}))
+        drawn = drawn_rects(text(await designer_script(c, 'shared/drawn_rects', nodes=[], comments=[tall])))
+        note, seen = drawn.get('COMMENT %s' % json.dumps(tall)), drawn.get('VIEW')
+        check(
+            'open_graph',
+            "a node's comment far from its node is fitted too, the whole of it",
+            note is not None
+            and abs(note[0] + 48) < 0.5
+            and abs(note[1] - 1800) < 0.5
+            and seen is not None
+            and holds(seen, note),
+            '%s | view %s | comment %s' % (fitted.strip()[-100:], seen, note),
+        )
+    finally:
+        if low:
+            await c('apply_edits', {'ops': [{'op': 'delete', 'node': low}], **G})
+
+
 async def run(ctx: Ctx) -> None:
     """Every panel's screenshot, the clipboard, fitting the whole graph, then the 3D view set up, then the window
     checks: all those up to the window checks off screen watched for a window of Designer's in front of the user's
@@ -3545,35 +3621,8 @@ async def run(ctx: Ctx) -> None:
             'ERROR' in t and 'the graph in the editor is' in t,
             t.strip()[-150:],
         )
-        # a free comment far from the nodes is fitted too (REVIEW.md HLP-39)
-        t = text(await designer_script(c, 'editor_panels_and_fit/far_comment', graph=TEST_GRAPH))
-        fitted = text(await c('open_graph', {'graph': TEST_GRAPH}))
-        seen = text(
-            await c(
-                'execute_designer_code',
-                {
-                    'code': helper_source
-                    + (
-                        dedent("""
-                            mw = _APP.getQtForPythonUIMgr().getMainWindow(); view = _graph_view(mw)
-                            seen = view.mapToScene(view.viewport().rect()).boundingRect()
-                            from sd.api.sdgraphobjectcomment import SDGraphObjectComment
-                            g = find_graph(%r)
-                            notes = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectComment) and o.getDescription() == 'far away']
-                            print('FAR_COMMENT_INSIDE=%%s' %% all(seen.contains(o.getPosition().x, o.getPosition().y) for o in notes))
-                            for o in notes:
-                                g.deleteGraphObject(o)""")
-                    )
-                    % TEST_GRAPH
-                },
-            )
-        )
-        check(
-            'open_graph',
-            'a free comment far from the nodes is fitted too',
-            'COMMENT=ok' in t and 'FAR_COMMENT_INSIDE=True' in seen,
-            fitted.strip()[-100:] + ' | ' + seen.strip()[-60:],
-        )
+        await check_open_graph_fits_a_free_comment_far_from_the_nodes(ctx)
+        await check_open_graph_fits_a_nodes_comment_far_from_its_node(ctx)
         await c(
             'execute_designer_code',
             {'code': helper_source + VIEW_SELECT % ('view.scene().clearSelection()', TEST_GRAPH)},
@@ -3607,7 +3656,7 @@ async def run(ctx: Ctx) -> None:
         await check_a_2d_shot_with_designer_idle_waits_for_no_render(ctx)
         await check_designers_engine_empties_its_label_between_the_passes_of_two_edits(ctx)
         await check_a_3d_shot_right_after_two_edits_shows_the_last_edits_material(ctx)
-        await check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_pathtracer_draws(ctx)
+        await check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_path_tracer_draws(ctx)
         await check_a_3d_shot_after_an_edit_the_view_doesnt_show_waits_for_no_restart(ctx)
         await check_a_hidden_designers_window_is_brought_in_front_for_a_3d_shot_once_its_unhide_took(ctx)
         await check_a_cover_wider_than_the_screen_keeps_its_width_and_covers_designers_window(ctx)

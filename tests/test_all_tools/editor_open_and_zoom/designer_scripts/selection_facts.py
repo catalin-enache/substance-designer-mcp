@@ -3,8 +3,10 @@ selection), in a package of its own, opened in the editor and closed again. Each
 view as select_items.py does (setSelected, as the API can't select), then reads getCurrentGraphSelectedNodes() and
 getCurrentGraphSelectedObjects() at once, before any event is processed; the cases opening a graph read once its events
 are. One line per case:
-`CASE=<name> current=<the editor's graph> scene=<items selected> nodes=<their kinds> objects=<their classes>`. The
-editor is left with no graph, which checks.py reads once the graph's view is gone.
+`CASE=<name> current=<the editor's graph> scene=<items selected> nodes=<their kinds> objects=<their classes>`, then,
+when some object is selected, ` same=<bool>`: whether each reads as one of getGraphObjects()'s does, its class, text and
+position, a frame's title, size and colour, a comment's node. The editor is left with no graph, which checks.py reads
+once the graph's view is gone.
 
 ARGS: graph, the self-test's graph. Once its package is unloaded, the script selects that graph in the Explorer, which
 turns the Parameters panel off the package without opening a graph in the editor (GUIDE.md, Designer UI), and prints
@@ -18,6 +20,8 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QGraphicsItem, QGraphic
 from sd.api.qtforpythonuimgrwrapper import QtForPythonUIMgrWrapper
 from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
 from sd.api.sdbasetypes import float2
+from sd.api.sdgraph import SDGraph
+from sd.api.sdgraphobject import SDGraphObject
 from sd.api.sdgraphobjectcomment import SDGraphObjectComment
 from sd.api.sdgraphobjectframe import SDGraphObjectFrame
 from sd.api.sdgraphobjectpin import SDGraphObjectPin
@@ -74,6 +78,25 @@ def kind(n: SDNode) -> str:
     return definition.getId().split('::')[-1] if definition is not None else '?'
 
 
+def shown(o: SDGraphObject) -> str:
+    """What an object reads as: its class, text and position, a frame's title, size and colour, a comment's node."""
+    position = o.getPosition()
+    read: list[object] = [type(o).__name__, o.getDescription(), position.x, position.y]
+    if isinstance(o, SDGraphObjectFrame):
+        size, color = o.getSize(), o.getColor()
+        read += [o.getTitle(), size.x, size.y, color.r, color.g, color.b, color.a]
+    if isinstance(o, SDGraphObjectComment):
+        parent = o.getParent()
+        read.append(parent.getIdentifier() if parent else None)
+    return repr(read)
+
+
+def same(objects: list[SDGraphObject], graph: SDGraph | None) -> bool:
+    """Whether each of `objects` reads as one of `graph`'s getGraphObjects() does."""
+    every = {shown(o) for o in graph.getGraphObjects()} if graph else set()
+    return all(shown(o) in every for o in objects)
+
+
 def read(case: str, s: QGraphicsScene) -> None:
     """Prints the case's line: what the getters give, read at once, and what `s` selects."""
     current = ui.getCurrentGraph()
@@ -87,6 +110,7 @@ def read(case: str, s: QGraphicsScene) -> None:
             None if nodes is None else sorted(kind(n) for n in nodes),
             None if objects is None else sorted(type(o).__name__ for o in objects),
         )
+        + (' same=%s' % same(list(objects), current) if objects else '')
     )
 
 

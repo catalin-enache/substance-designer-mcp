@@ -34,6 +34,12 @@ TYPOS: list[tuple[dict[str, Json], str]] = [
     ({'op': 'move', 'node': '1', 'position': [1, 2], 'x': 1}, 'x'),
     ({'op': 'delete', 'node': '1', 'nodes': ['1']}, 'nodes'),
     ({'op': 'expose', 'node': '1', 'param': 'p', 'minimum': 0}, 'minimum'),
+    ({'op': 'add_frame', 'title': 't', 'nodes': ['1'], 'ref': 'f'}, 'ref'),  # frames and comments take no refs
+    ({'op': 'edit_frame', 'frame': 'F', 'node_ids': ['1']}, 'node_ids'),
+    ({'op': 'delete_frame', 'frame': 'F', 'title': 'F'}, 'title'),
+    ({'op': 'add_comment', 'text': 't', 'node': '1'}, 'node'),
+    ({'op': 'edit_comment', 'comment': 'c', 'on_node': '1', 'text': 'd'}, 'on_node'),
+    ({'op': 'delete_comment', 'comment': 'c', 'text': 'c'}, 'text'),
 ]
 
 
@@ -247,7 +253,7 @@ def test_only_a_change_of_case_still_warns(helpers: types.ModuleType, capsys: py
 
 
 def test_a_bad_position_is_said_as_the_json_sent(helpers: types.ModuleType) -> None:
-    """add_comment's position reaches the helpers as a tuple, the tool's type (REVIEW.md SRV-177): the refusal says it as
-    the agent sent it, a list (REVIEW.md HLP-188)."""
+    """A position can reach _position as a tuple, as fmt shows a value: the refusal says it as an agent sends it, a list
+    (REVIEW.md HLP-188)."""
     with pytest.raises(RuntimeError, match=r'not \[1e\+31, 20\.0\]$'):
         helpers._position((1e31, 20.0))

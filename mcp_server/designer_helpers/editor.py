@@ -13,6 +13,7 @@ from .core import (
     _current_graph,
     _function_definitions,
     _graph_to_edit,
+    _graph_view_id,
     _main_window,
     _nodes,
     _position,
@@ -32,7 +33,16 @@ from .describe import _package_uids, _unload_new_packages
 from .edits import _graph_node, _node, atomic_definition_ids
 from .functions import _function_graph
 from .graph_inputs import _fx_map_graph
-from .layout import _frame_area, _nodes_bbox
+from .layout import (
+    _around,
+    _bounds,
+    _comment_boxes,
+    _drawn_objects,
+    _frame_area,
+    _nodes_bbox,
+    _undrawn,
+    _with_comments,
+)
 from .screenshots import _PANEL_AREAS, _graph_view, _visible_dock
 
 
@@ -98,13 +108,16 @@ def leave_home_screen() -> None:
 def _fit_area(
     g: SDGraph, node_ids: list[str] | None = None, frame: str | None = None, rect: Sequence[float] | None = None
 ) -> tuple[float, float, float, float, str]:
-    """(x, y, w, h) in graph units: a frame (by title), the nodes' bounding box, or rect."""
+    """(x, y, w, h) in graph units, then what it holds: a frame (by title), the box around the nodes and their comments
+    (_comment_boxes; REVIEW.md HLP-387), counting those the graph view doesn't draw (HLP-389), or rect."""
     if frame is not None:
         x, y, w, h, title = _frame_area(g, frame)
         return x, y, w, h, 'frame %r' % title
     if node_ids:
-        nodes, (left, top, right, bottom) = _nodes_bbox(g, node_ids)
-        return left, top, right - left, bottom - top, '%d node(s)' % len(nodes)
+        nodes, bodies = _nodes_bbox(g, node_ids)
+        # open_graph closed Designer's Home screen first, so the graph view shows the comments (REVIEW.md HLP-388)
+        (left, top, right, bottom), comments, undrawn = _with_comments(g, nodes, bodies, _drawn_objects())
+        return left, top, right - left, bottom - top, _around(len(nodes), comments) + _undrawn(undrawn)
     x, y, w, h = (float(v) for v in cast(Sequence[float], rect))  # the callers pass one of the three
     if w <= 0 or h <= 0:
         raise RuntimeError('rect is [x, y, width, height] with a positive width and height')
@@ -143,15 +156,18 @@ def _wheel_zoom(view: QtWidgets.QGraphicsView, notches: int) -> None:
 
 
 def _whole_graph_rect(g: SDGraph) -> tuple[float, float, float, float, str] | None:
-    """(x, y, w, h, description) around every node, frame and free comment of g (a comment has a
-    position but no size; one attached to a node sits with it), or None for an empty graph."""
+    """(x, y, w, h, description) around every node, frame and comment of g, or None for an empty graph. A comment counts
+    as the graph view draws it, in the graph's coordinates, a node's comment too, or as a box of one unit at its corner
+    when the view doesn't draw it, which the description counts (_comment_boxes; REVIEW.md HLP-39, HLP-384, HLP-387,
+    HLP-389, HLP-390)."""
     from sd.api.sdgraphobjectcomment import SDGraphObjectComment
     from sd.api.sdgraphobjectframe import SDGraphObjectFrame
 
     nodes = _nodes(g)
-    frames = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectFrame)]
-    comments = [o for o in g.getGraphObjects() if isinstance(o, SDGraphObjectComment) and o.getParent() is None]
-    boxes = [(x, y, x + 1, y + 1) for x, y in (_xy(o.getPosition()) for o in comments)]  # REVIEW.md HLP-39
+    objects = list(g.getGraphObjects())
+    frames = [o for o in objects if isinstance(o, SDGraphObjectFrame)]
+    comments = [o for o in objects if isinstance(o, SDGraphObjectComment)]
+    boxes, undrawn = _comment_boxes(comments, _drawn_objects() if comments else None)  # Home closed, as for _fit_area
     if nodes:
         boxes.append(_nodes_bbox(g, [n.getIdentifier() for n in nodes])[1])
     for f in frames:
@@ -159,14 +175,14 @@ def _whole_graph_rect(g: SDGraph) -> tuple[float, float, float, float, str] | No
         boxes.append((x, y, x + w, y + h))
     if not boxes:
         return None
-    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    left, top, right, bottom = _bounds(boxes)
     return (
         left,
         top,
         right - left,
         bottom - top,
-        'the whole graph (%d node(s), %d frame(s), %d comment(s))' % (len(nodes), len(frames), len(comments)),
+        'the whole graph (%d node(s), %d frame(s), %d comment(s)%s)'
+        % (len(nodes), len(frames), len(comments), _undrawn(undrawn)),
     )
 
 
@@ -285,13 +301,10 @@ def open_graph(
                 print('could not fit the view: %s' % e)
     if node_id:
         node = _graph_node(g, node_id)  # never the graph: focusGraphNode with it crashed Designer (REVIEW.md HLP-41)
-        views = [ui.getGraphViewIDAt(i) for i in range(ui.getGraphViewIDCount())]
-        views = [v for v in views if _same_graph(ui.getGraphFromGraphViewID(v), g)]
-        if not views:
+        view = _graph_view_id(g)  # the one shown (the editor_open_and_zoom check of the graph views)
+        if view is None:
             raise RuntimeError('graph opened but no graph view shows it')
-        # the last in getGraphViewIDAt's order, the one shown: a graph opened again after another graph gets a new view,
-        # and its older ones stay hidden until the call ends (the editor_open_and_zoom check of the graph views)
-        ui.focusGraphNode(views[-1], node)
+        ui.focusGraphNode(view, node)
         _process_events()
         print('focused node %s %s' % (node.getIdentifier(), node_kind(node)))
         _say_fx_maps_not_opened(g, [node])

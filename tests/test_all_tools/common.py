@@ -848,13 +848,71 @@ async def described(ctx: Ctx, node_ids: list[str] | None = None) -> str:
 
 
 async def delete_frames(c: Call, *titles: str) -> None:
-    """Delete the frames of the self-test graph titled `titles`: a check's clean-up after add_frame."""
+    """Delete the frames of the self-test graph titled `titles`: a check's clean-up after its add_frame ops."""
+    await _delete_graph_objects(c, 'frame', titles)
+
+
+async def delete_comments(c: Call, *texts: str) -> None:
+    """Delete the comments of the self-test graph whose text is one of `texts`, free or a node's: a check's clean-up
+    after its comments."""
+    await _delete_graph_objects(c, 'comment', texts)
+
+
+# a frame's and a comment's sd class, and its getter of what names it: a frame's title, a comment's text
+_GRAPH_OBJECTS: dict[Literal['frame', 'comment'], tuple[str, str]] = {
+    'frame': ('SDGraphObjectFrame', 'getTitle'),
+    'comment': ('SDGraphObjectComment', 'getDescription'),
+}
+
+
+async def _delete_graph_objects(c: Call, noun: Literal['frame', 'comment'], names: tuple[str, ...]) -> None:
+    """Delete the self-test graph's frames or comments (`noun`) named by one of `names` (_GRAPH_OBJECTS)."""
+    kind, getter = _GRAPH_OBJECTS[noun]
     code = dedent("""\
-        from sd.api.sdgraphobjectframe import SDGraphObjectFrame
+        from sd.api.%s import %s
         for o in g.getGraphObjects():
-            if isinstance(o, SDGraphObjectFrame) and o.getTitle() in %r:
+            if isinstance(o, %s) and o.%s() in %r:
                 g.deleteGraphObject(o)""")
-    await c('execute_designer_code', {'code': GRAPH_OF % TEST_GRAPH + code % (titles,)})
+    await c('execute_designer_code', {'code': GRAPH_OF % TEST_GRAPH + code % (kind.lower(), kind, kind, getter, names)})
+
+
+async def frame_descriptions(c: Call) -> list[tuple[str, str]]:
+    """The self-test graph's frames, each as its title and description, sorted: describe_graph lists no description."""
+    code = dedent("""\
+        import json
+        from sd.api.sdgraphobjectframe import SDGraphObjectFrame
+        frames = [(o.getTitle(), o.getDescription()) for o in g.getGraphObjects() if isinstance(o, SDGraphObjectFrame)]
+        print('FRAMES=' + json.dumps(sorted(frames)))""")
+    t = text(await c('execute_designer_code', {'code': GRAPH_OF % TEST_GRAPH + code}))
+    found = re.search(r'FRAMES=(.*)', t)
+    frames: object = json.loads(found.group(1)) if found is not None else None
+    if not (
+        isinstance(frames, list)
+        and all(isinstance(f, list) and len(f) == 2 and all(isinstance(v, str) for v in f) for f in frames)
+    ):  # the run's except reports it, as the check can't go on (REVIEW.md TST-63)
+        raise RuntimeError('the frames were not read: %s' % t.strip()[-200:])
+    return [(title, said) for title, said in frames]
+
+
+def object_lines(t: str) -> list[str]:
+    """describe_graph's lines of frames and comments, in its order."""
+    return [line for line in t.splitlines() if line.startswith(('frame "', 'comment '))]
+
+
+Rect = tuple[float, float, float, float]  # left, top, right, bottom, in graph units
+
+
+def drawn_rects(t: str) -> dict[str, Rect]:
+    """What designer_scripts/shared/drawn_rects.py printed, `t`: where the graph view in the editor draws nodes and
+    comments, and the part of the graph it shows, keyed `NODE <id>`, `COMMENT <its text as JSON writes it>` and `VIEW`.
+    A script that failed is a failed check (designer_script), and its keys are missing."""
+    found = re.findall(r'^(NODE \S+|COMMENT .+|VIEW) \| (\S+),(\S+),(\S+),(\S+)$', t, re.M)
+    return {key: (float(left), float(top), float(right), float(bottom)) for key, left, top, right, bottom in found}
+
+
+def holds(outer: Rect, inner: Rect) -> bool:
+    """Whether the rectangle `outer` holds `inner` whole, edges included."""
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
 
 
 class Unprepared(Exception):

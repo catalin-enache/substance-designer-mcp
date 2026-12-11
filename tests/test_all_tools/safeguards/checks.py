@@ -112,6 +112,16 @@ async def run(ctx: Ctx) -> None:
             lambda p: [{**first, 'node': p}, {'op': 'disconnect', 'node': 'graph', 'input': 'input1'}],
             "node 'graph' not found",
         ),
+        (
+            "'graph' as a comment's node",
+            lambda p: [{**first, 'node': p}, {'op': 'add_comment', 'text': 'hlp41', 'on': 'graph'}],
+            "node 'graph' not found",
+        ),
+        (
+            "'graph' among a frame's nodes",
+            lambda p: [{**first, 'node': p}, {'op': 'add_frame', 'title': 'hlp41', 'nodes': [p, 'graph']}],
+            "node 'graph' not found",
+        ),
         ('an unknown op', lambda p: [{**first, 'node': p}, {'op': 'bogus', 'node': p}], "unknown op 'bogus'"),
         (
             'a ref used before its add',
@@ -226,11 +236,6 @@ async def run(ctx: Ctx) -> None:
             await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in sorted(new)], **G})
     # nor for the tools that need a node: a clear refusal, nothing changed (REVIEW.md HLP-41)
     refused = "node 'graph' not found"
-
-    def comments(t: str) -> int:
-        m = re.search(r'comments: (\d+)', t)
-        return int(m.group(1)) if m else 0
-
     r_ = await c(
         'apply_edits',
         {'ops': [{'op': 'expose', 'node': 'graph', 'param': '$randomseed', 'input_id': 'hlp41_probe'}], **G},
@@ -251,15 +256,6 @@ async def run(ctx: Ctx) -> None:
     ):
         r_ = await c(tool, {**args, 'graph': TEST_GRAPH})
         check(tool, "node_id 'graph' is refused", r_.is_error and refused in text(r_), text(r_).strip()[-120:])
-    comments_before = comments(text(await c('describe_graph', G)))
-    r_ = await c('add_comment', {'text': 'hlp41', 'node_id': 'graph', **G})
-    after = comments(text(await c('describe_graph', G)))
-    check(
-        'add_comment',
-        "node_id 'graph' is refused, no comment added",
-        r_.is_error and refused in text(r_) and after == comments_before,
-        text(r_).strip()[-100:] + ' | comments %d -> %d' % (comments_before, after),
-    )
     r_ = await c('sweep_param', {'node_id': ctx.clouds, 'param': 'scale', 'values': [7], 'view_node': 'graph', **G})
     check('sweep_param', "view_node 'graph' is refused", r_.is_error and refused in text(r_), text(r_).strip()[-120:])
     # an empty node_id is no name for the graph either, as in apply_edits' set op (REVIEW.md HLP-45)
@@ -512,10 +508,17 @@ async def run(ctx: Ctx) -> None:
             print('STATE', g.getIdentifier(), len(g.getNodes()), g.getPackage().isModified())""")
         state = text(await c('execute_designer_code', {'code': lib_state}))
         edits: list[tuple[str, dict[str, Json]]] = [
-            ('apply_edits', {'ops': [{'op': 'add', 'definition': 'levels'}]}),
+            (
+                'apply_edits',
+                {
+                    'ops': [
+                        {'op': 'add', 'definition': 'levels'},
+                        {'op': 'add_frame', 'title': 'x', 'position': [0, 0], 'size': [100, 100]},
+                        {'op': 'add_comment', 'text': 'x', 'position': [0, 0]},
+                    ]
+                },
+            ),
             ('arrange_graph', {}),
-            ('add_frame', {'node_ids': ['1'], 'title': 'x'}),
-            ('add_comment', {'text': 'x', 'position': [0, 0]}),
             ('set_graph_size', {'size_log2': 9}),
             ('remove_graph_input', {'input_id': 'x'}),
             ('sweep_param', {'node_id': '1', 'param': 'x', 'values': [1]}),

@@ -185,7 +185,7 @@ async def check_the_guide(c: Call, instructions: str) -> None:
 
 
 async def check_the_start(c: Call, t: str, was_running: bool, helper_source: str) -> None:
-    """launch_designer's answer `t`, and the Home screen, measurable only right after a fresh start."""
+    """launch_designer's answer `t`, and the Home screen Designer shows as it starts."""
     check(
         'launch_designer',
         'already running' if was_running else 'started from closed',
@@ -196,10 +196,10 @@ async def check_the_start(c: Call, t: str, was_running: bool, helper_source: str
         skip(
             'designer facts',
             'while the Home screen shows, no panel is visible',
-            'Home shows only after a fresh start, and Designer was already running',
+            'Home shows by itself only as Designer starts, and Designer was already running',
         )
     else:
-        # Home can't be shown again once closed, so this is measured on the start itself (REVIEW.md TST-64)
+        # the Home screen Designer shows as it starts, which launch_designer closed (REVIEW.md TST-64)
         m = re.search(r'panels visible: (\d+) before, (\d+) after', t)
         panels = text(
             await c('execute_designer_code', {'code': helper_source + "\nprint('PANELS=%d' % _visible_panels())"})

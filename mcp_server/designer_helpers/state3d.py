@@ -112,7 +112,7 @@ Not measured:
 - a turn sideways from below the south pole, a pitch under -90, where _camera_moved turns the yaw the other way, as
   over the north pole;
 - a turn up from a camera upside down;
-- a render under each shader model with the GPU Pathtracer (shot3d.py records the Rasterizer's).
+- a render under each shader model with the GPU path tracer (shot3d.py records the Rasterizer's).
 """
 
 import shutil

@@ -1,8 +1,13 @@
-"""A compositing graph as describe_frame, describe_upstream and describe_summary read it, for test_describe_parts.py and
-test_describe_summary.py: its nodes, their kinds, centres, connections and functions, its frames, and its package with
-its graphs and function graphs."""
+"""A compositing graph as describe_graph, describe_frame, describe_upstream, describe_summary and describe_selected read
+it, for test_describe_parts.py, test_describe_summary.py, test_describe_objects.py and test_describe_selected.py: its
+nodes, their kinds, centres, connections and functions, its frames, comments and pins, and its package with its graphs
+and function graphs."""
 
+import sys
+from collections.abc import Sequence
 from types import SimpleNamespace
+
+import pytest
 
 from conftest import FakeOutput
 
@@ -159,13 +164,25 @@ class Node:
 
 
 class Frame:
-    """Stands for SDGraphObjectFrame: its title, its top-left corner and its size."""
+    """Stands for SDGraphObjectFrame: its title, its top-left corner, its size, its colour, the one add_frame gives a
+    frame without one unless given (_FRAME_COLOR, designer_helpers/layout.py), and its description."""
 
-    def __init__(self, title: str, position: tuple[float, float], size: tuple[float, float]) -> None:
-        self.title, self.position, self.size = title, position, size
+    def __init__(
+        self,
+        title: str,
+        position: tuple[float, float],
+        size: tuple[float, float],
+        color: tuple[float, float, float, float] = (0.1, 0.55, 1.0, 0.25),
+        description: str = '',
+    ) -> None:
+        self.title, self.position, self.size, self.color = title, position, size, color
+        self.description = description
 
     def getTitle(self) -> str:
         return self.title
+
+    def getDescription(self) -> str:
+        return self.description
 
     def getPosition(self) -> SimpleNamespace:
         return SimpleNamespace(x=self.position[0], y=self.position[1])
@@ -173,21 +190,54 @@ class Frame:
     def getSize(self) -> SimpleNamespace:
         return SimpleNamespace(x=self.size[0], y=self.size[1])
 
+    def getColor(self) -> SimpleNamespace:
+        r, g, b, a = self.color
+        return SimpleNamespace(r=r, g=g, b=b, a=a)
+
+
+class Comment:
+    """Stands for SDGraphObjectComment: its text, its top-left corner, and the node it is attached to, if any. A
+    node's comment gives its corner from the node's centre, as Designer does (GUIDE.md, Nodes and graphs)."""
+
+    def __init__(self, text: str, position: tuple[float, float], node: Node | None = None) -> None:
+        self.text, self.position, self.node = text, position, node
+
+    def getDescription(self) -> str:
+        return self.text
+
+    def getPosition(self) -> SimpleNamespace:
+        return SimpleNamespace(x=self.position[0], y=self.position[1])
+
+    def getParent(self) -> Node | None:
+        return self.node
+
+
+class Pin:
+    """Stands for SDGraphObjectPin, which the helpers never read: a read of one raises AttributeError."""
+
+
+def fake_graph_objects(monkeypatch: pytest.MonkeyPatch) -> None:
+    """sd's frame, comment and pin classes the fakes above, in the one faked sd module of conftest's faked_helpers."""
+    sd = sys.modules['sd']
+    for name, fake in (('SDGraphObjectFrame', Frame), ('SDGraphObjectComment', Comment), ('SDGraphObjectPin', Pin)):
+        monkeypatch.setitem(vars(sd), name, fake)
+
 
 class Graph:
-    """Stands for a compositing graph: its nodes, in the graph's order, its frames, its package, which lists it (a
-    package of its own unless given), and its $outputsize, log2 of each side. Without a size, describe_graph and the
-    summary skip its line. The summary's fixture sets the helpers' SDSBSCompGraph to this class."""
+    """Stands for a compositing graph: its nodes, in the graph's order, its frames, comments and pins in theirs, its
+    package, which lists it (a package of its own unless given), and its $outputsize, log2 of each side. Without a
+    size, describe_graph and the summary skip its line. The summary's fixture sets the helpers' SDSBSCompGraph to this
+    class."""
 
     def __init__(
         self,
         nodes: list[Node],
-        frames: list[Frame] | None = None,
+        objects: Sequence[Frame | Comment | Pin] = (),
         identifier: str = 'G',
         package: Package | None = None,
         size: tuple[int, int] | None = None,
     ) -> None:
-        self.nodes, self.frames, self.identifier, self.size = nodes, frames or [], identifier, size
+        self.nodes, self.objects, self.identifier, self.size = nodes, list(objects), identifier, size
         self.package = package or Package()
         self.package.resources.append(self)
 
@@ -212,5 +262,5 @@ class Graph:
     def getNodeFromId(self, identifier: str) -> Node | None:
         return next((n for n in self.nodes if n.identifier == identifier), None)
 
-    def getGraphObjects(self) -> list[Frame]:
-        return self.frames
+    def getGraphObjects(self) -> list[Frame | Comment | Pin]:
+        return self.objects

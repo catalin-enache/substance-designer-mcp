@@ -1698,7 +1698,7 @@ async def check_a_3d_shot_puts_a_mesh_file_the_user_showed_back(ctx: Ctx) -> Non
     )
 
 
-RENDERERS = ['Rasterizer', 'GPU Pathtracer', 'OpenGL']  # the 3D view's Renderer menu's, in its order (2026-11-27)
+RENDERERS = ['Rasterizer', 'GPU path tracer', 'OpenGL']  # the 3D view's Renderer menu's, in its order (2026-12-11)
 
 
 async def check_the_3d_panels_title_names_the_mesh_then_the_renderer(ctx: Ctx) -> None:
@@ -2034,11 +2034,11 @@ async def check_after_a_load_the_3d_view_follows_the_graph_once_another_graph_an
 
 async def check_a_state_file_load_resets_the_aov_and_keeps_the_renderer_and_displacement(ctx: Ctx) -> None:
     """The AOV set to Material roughness, then a load. Then, the file saved with the Rasterizer and the Displacement
-    toggle as they were, the GPU Pathtracer set and the toggle flipped, then a load: both stay as the session has them
+    toggle as they were, the GPU path tracer set and the toggle flipped, then a load: both stay as the session has them
     (state_file.py; REVIEW.md TST-893, TST-904)."""
     F = 'designer facts'
     what_aov = "a state file's load puts the 3D view's AOV back to Beauty"
-    what_renderer = "a state file's load keeps the session's renderer and Displacement toggle, the GPU Pathtracer set"
+    what_renderer = "a state file's load keeps the session's renderer and Displacement toggle, the GPU path tracer set"
     if skipped_in_users(ctx, what_aov, what_renderer):
         return
     async with state_file.kept(ctx):
@@ -2050,23 +2050,23 @@ async def check_a_state_file_load_resets_the_aov_and_keeps_the_renderer_and_disp
         F,
         what_renderer,
         said['RENDERER_SAVED'] == "['Rasterizer']"
-        and said['RENDERER_SET'] == said['RENDERER_LOADED'] == "['GPU Pathtracer']"
+        and said['RENDERER_SET'] == said['RENDERER_LOADED'] == "['GPU path tracer']"
         and said['DISPLACEMENT_SET'] == said['DISPLACEMENT_LOADED'] != said['DISPLACEMENT_SAVED']
         and said['PUT_BACK'] == 'True',
         detail,
     )
 
 
-async def check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_pathtracer(
+async def check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_path_tracer(
     ctx: Ctx,
 ) -> None:
     """With the Rasterizer set, Designer's window on screen and the graph's outputs on the mesh, the 3D view's AOV
     menu lists aov_menu.AOVS under each shader model of MODELS_ORDER, Beauty checked. Each entry picked is then the one
-    checked. With the GPU Pathtracer set, it lists the same once the view has drawn, and the same again once the
-    renderer is set back. A Renderer menu lacking the GPU Pathtracer fails, Designer's error said (aov_menu.py; ROADMAP
+    checked. With the GPU path tracer set, it lists the same once the view has drawn, and the same again once the
+    renderer is set back. A Renderer menu lacking the GPU path tracer fails, Designer's error said (aov_menu.py; ROADMAP
     item 81)."""
     models = "the 3D view's AOV menu lists Beauty and 7 more under each shader model, each picked the one checked"
-    gpu = "the 3D view's AOV menu lists the same entries under the GPU Pathtracer once it has drawn"
+    gpu = "the 3D view's AOV menu lists the same entries under the GPU path tracer once it has drawn"
     if skipped_in_users(ctx, models, gpu):
         return
     c = ctx.c
@@ -2091,7 +2091,7 @@ async def check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_
     check(
         'designer facts',
         gpu,
-        gpu_listed == [[['GPU Pathtracer'], aov_menu.AOVS]] and back == [[['Rasterizer'], aov_menu.AOVS]],
+        gpu_listed == [[['GPU path tracer'], aov_menu.AOVS]] and back == [[['Rasterizer'], aov_menu.AOVS]],
         'the renderer checked, then listed %s; listed again with the renderer set back %s | %s'
         % (gpu_listed, back, ' '.join(t.split())[-100:]),
     )
@@ -2150,7 +2150,7 @@ async def check_under_opengl_aov_is_refused_before_anything_changes(ctx: Ctx) ->
     """With OpenGL set, the 3D panel's title names it, as the set-up reads the renderer; set back, the renderer lists
     aov_menu.AOVS again. screenshot_designer('3d', aov=...) under OpenGL is refused before anything changes, saying so:
     the user's default state file and its folder stay byte for byte, no step said (designer_helpers/scene3d.py; ROADMAP
-    item 81, the user's choice, 2026-11-29: Adobe's 3D view page gives AOVs to the Rasterizer and the GPU Pathtracer
+    item 81, the user's choice, 2026-11-29: Adobe's 3D view page gives AOVs to the Rasterizer and the GPU path tracer
     only, scene3d.py's docstring). The renderer is set back in a `finally`."""
     fact = "the 3D panel's title names OpenGL once it is set, and the renderer set back lists the 8 AOVs again"
     refused = "screenshot_designer('3d', aov=...) under OpenGL is refused before anything changes, saying so"
@@ -2827,7 +2827,7 @@ async def run(ctx: Ctx) -> None:
     await check_designers_frame_gives_the_view_tables_poses(ctx)
     await check_after_a_load_the_3d_view_follows_the_graph_once_another_graph_and_it_are_opened(ctx)
     await check_a_state_file_load_resets_the_aov_and_keeps_the_renderer_and_displacement(ctx)
-    await check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_pathtracer(ctx)
+    await check_the_3d_views_aov_menu_lists_its_entries_under_each_shader_model_and_the_gpu_path_tracer(ctx)
     await check_an_aov_picked_restarts_the_3d_views_count_on_screen_and_draws_nothing_hidden(ctx)
     await check_view_outputs_in_3d_view_and_the_relink_keep_the_aov(ctx)
     await check_under_opengl_aov_is_refused_before_anything_changes(ctx)
