@@ -9,6 +9,7 @@ from typing import Literal, TypedDict, Unpack
 
 import numpy as np
 import pytest
+from mcp.server.mcpserver import Image as MCPImage
 from PIL import Image
 
 from conftest import patch_server, server
@@ -173,3 +174,10 @@ def test_preview_maps_checks_the_crop(tmp_path: Path, crop: list[int], message: 
     Image.new('L', (32, 16), 200).save(tmp_path / 'height.png')
     with pytest.raises(server.ToolError, match=message):
         server.preview_maps(str(tmp_path), crop=crop)
+
+
+def test_without_compare_to_the_result_is_the_image_alone(tmp_path: Path) -> None:
+    # a tolerance that would fail every compared map changes nothing without compare_to (REVIEW.md TST-1325, TST-1332)
+    Image.new('L', (2, 2), 200).save(tmp_path / 'height.png')
+    result = server.preview_maps(str(tmp_path), tolerance=0)
+    assert len(result) == 1 and isinstance(result[0], MCPImage)

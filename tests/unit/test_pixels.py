@@ -4,7 +4,7 @@ import os
 import numpy as np
 import numpy.typing as npt
 import pytest
-from PIL import ImageDraw
+from image_files import drawn_labels
 
 from conftest import fake_bridge, server
 from project_constants import Json
@@ -165,15 +165,8 @@ def _swept_labels(
             lines.append('SWEEP=' + json.dumps(meta))
         return '\n'.join([*lines, 'restored n.%s to ()' % param])
 
-    drawn: list[str] = []
-    draw_text = ImageDraw.ImageDraw.text
-
-    def text_of(self: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, fill: tuple[int, int, int]) -> None:
-        drawn.append(text)  # _labelled's call: its position, its text and its colour
-        draw_text(self, xy, text, fill=fill)
-
     fake_bridge(monkeypatch, bridge)
-    monkeypatch.setattr(ImageDraw.ImageDraw, 'text', text_of)
+    drawn = drawn_labels(monkeypatch)
     server.sweep_param('n', param, values, tile_size=tile_size)
     return drawn
 
@@ -211,10 +204,12 @@ def test_a_value_too_long_for_its_tile_is_labelled_by_its_place(
     assert _swept_labels(monkeypatch, temp_folders, param, values, tile_size) == labels
 
 
-def _diff(a: Pixels, b: Pixels, names: str = 'RGBA', box: tuple[int, int, int, int] | None = None) -> list[str]:
-    """node_stats(against=...)'s lines for a against b, both of `names`, over the whole image or `box`, at the default
-    tolerance."""
-    return measure._diff_lines(a, names, b, names, box or (0, 0, a.shape[1], a.shape[0]), 0.002)
+def _diff(
+    a: Pixels, b: Pixels, names: str = 'RGBA', box: tuple[int, int, int, int] | None = None, tolerance: float = 0.002
+) -> list[str]:
+    """node_stats(against=...)'s lines for a against b, both of `names`, over the whole image or `box`, at `tolerance`
+    (node_stats' default unless given)."""
+    return measure._diff_lines(a, names, b, names, box or (0, 0, a.shape[1], a.shape[0]), tolerance)
 
 
 def _same(names: str) -> list[str]:
@@ -255,6 +250,20 @@ def test_a_difference_equal_to_the_tolerance_is_not_counted() -> None:
     a = np.zeros((1, 3, 1))
     b = np.array([0.002, 0.0021, 0.001]).reshape(1, 3, 1)
     assert _diff(a, b, 'L') == ['L diff: max 0.002100 at (1,0)  mean 0.001700  over 0.002: 1 px (33.33%)']
+
+
+def test_a_difference_equal_to_the_tolerance_is_not_counted_between_values_neither_0() -> None:
+    # REVIEW.md SRV-352: fl(132/255) - fl(130/255) is above fl(2/255), as Designer's 8-bit values decode
+    a = np.array([31, 130]).reshape(1, 2, 1) / 255
+    b = np.array([33, 132]).reshape(1, 2, 1) / 255
+    lines = _diff(a, b, 'L', tolerance=2 / 255)
+    assert len(lines) == 1 and lines[0].endswith('over 0.00784314: 0 px (0.00%)'), lines
+
+
+def test_a_small_tolerance_is_in_plain_notation() -> None:
+    # REVIEW.md SRV-359, the same '%g' as preview_maps' first line: 3/65535 read 4.57771e-05
+    lines = _diff(np.zeros((1, 1, 1)), np.zeros((1, 1, 1)), 'L', tolerance=3 / 65535)
+    assert lines == ['L diff: max 0.000000 at (0,0)  mean 0.000000  over 0.0000457771: 0 px (0.00%)'], lines
 
 
 def test_colour_with_alpha_against_colour_compares_r_g_and_b() -> None:

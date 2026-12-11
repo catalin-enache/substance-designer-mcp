@@ -72,7 +72,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
   `cancel_designer_job` aborts. First read every section of the guide's scripting part, which `get_guide('scripting')`
   lists, and hand back its receipt: until then those two refuse to run.
 - **Output:** `save_package`; `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats);
-  `preview_maps` for rendered files.
+  `preview_maps` for rendered files. After a change that should leave the output as it was, export again into a new
+  folder and compare it with the folder exported before: `preview_maps(compare_to=...)`.
 - **Diagnose:** `read_designer_log` when the bridge misbehaves.
 
 **Loop:** search/describe → build (script or `apply_edits`) → `describe_graph` + `preview_node` on intermediate nodes →

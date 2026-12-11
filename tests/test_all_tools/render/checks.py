@@ -2,7 +2,9 @@
 
 import os
 import re
+import shutil
 import subprocess
+from ast import literal_eval
 from textwrap import dedent
 
 from test_all_tools.common import (
@@ -472,3 +474,100 @@ async def run(ctx: Ctx) -> None:
     check('preview_maps', 'side by side', is_image(r_), '')
     r_ = await c('preview_maps', {'map_dir': render_dir, 'names': ['height'], 'crop': [0, 0, 128, 128]})
     check('preview_maps', 'crop', is_image(r_), '')
+    await check_preview_maps_compares_a_folder_with_a_copy(ctx)
+    await check_preview_maps_passes_a_graph_computed_again(ctx)
+    await check_preview_maps_finds_a_map_a_parameter_changed(ctx)
+
+
+async def check_preview_maps_compares_a_folder_with_a_copy(ctx: Ctx) -> None:
+    # compare_to (ROADMAP.md item 1): a folder of exported maps against a copy of itself, which no render noise reaches
+    before = os.path.join(ctx.scratch, 'compare_before')
+    await ctx.c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': before})
+    copy = os.path.join(ctx.scratch, 'compare_copy')
+    shutil.copytree(before, copy)
+    r_ = await ctx.c('preview_maps', {'map_dir': before, 'compare_to': copy})
+    lines = text(r_).splitlines()
+    kinds = [content.type for content in r_.content]
+    check(
+        'preview_maps',
+        'compare_to: a folder against a copy of itself, every map identical, its text then an image',
+        not r_.is_error
+        and kinds == ['text', 'image']
+        and len(lines) == 2
+        and lines[0].startswith('1 of 1 maps match')
+        and lines[1].startswith('PASS  height: identical'),
+        '%s | %s' % (kinds, ' / '.join(lines)),
+    )
+
+
+async def check_preview_maps_passes_a_graph_computed_again(ctx: Ctx) -> None:
+    # compare_to (ROADMAP.md item 1): two exports of the graph, computed again between them, pass at the default
+    # tolerance, which such noise set (REVIEW.md TST-1323). Two exports back to back are byte-identical, as Designer
+    # reuses its result (ROADMAP.md item 17), so the size changes and is set back between them. The check can't require
+    # the maps to differ: a graph computed again so gave identical maps in some runs (REVIEW.md TST-1323), so a
+    # difference proves nothing reliable. Its detail says whether they differed, and by how much
+    c, G = ctx.c, ctx.G
+    first, again = os.path.join(ctx.scratch, 'again_first'), os.path.join(ctx.scratch, 'again_second')
+    await c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': first})
+    t = text(await c('list_graph_inputs', G))
+    size = re.search(r'^size: overridable, default (\d+) px', t, re.M)  # as the preparation made it
+    check('self-test', 'the render graph has an overridable size', size is not None, t)
+    if size is None:
+        return
+    log2 = int(size.group(1)).bit_length() - 1
+    try:  # computed again: its size changed, then set back
+        t = text(await c('set_graph_size', {'size_log2': log2 - 1, 'overridable': True, **G}))
+        halved = 'size: overridable, default %d px' % 2 ** (log2 - 1) in t  # else the exports are back to back
+        check('self-test', 'the compare_to check halves the size, so the graph computes again', halved, t)
+    finally:
+        t = text(await c('set_graph_size', {'size_log2': log2, 'overridable': True, **G}))
+        check('self-test', 'the compare_to check puts the size back as it was', size.group(0) in t, t)
+    if not halved:
+        return
+    await c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': again})
+    t = text(await c('preview_maps', {'map_dir': again, 'compare_to': first}))
+    passed = re.search(r'^PASS  height: (identical|max \d+/65535)', t, re.M)  # identical, or the largest difference
+    check(
+        'preview_maps',
+        'compare_to: an export of the graph computed again passes at the default tolerance',
+        passed is not None,
+        passed.group(0) if passed else t,
+    )
+
+
+async def check_preview_maps_finds_a_map_a_parameter_changed(ctx: Ctx) -> None:
+    # compare_to (ROADMAP.md item 1): an export after a change of the graph's input `floor` against the export before it
+    # fails on the height map it changes, and passes with a tolerance above its largest difference: the same two
+    # folders, so no render noise decides either
+    c, G = ctx.c, ctx.G
+    before, after = os.path.join(ctx.scratch, 'floor_before'), os.path.join(ctx.scratch, 'floor_after')
+    await c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': before})
+    t = text(await c('apply_edits', {'ops': [{'op': 'set', 'node': 'graph', 'params': {'floor': [0.6] * 4}}], **G}))
+    was = re.search(r'^graph\.floor: (.+) -> ', t, re.M)  # the set op's old -> new
+    check('self-test', "the set op answers floor's value before it", was is not None, t)
+    if was is None:
+        return
+    try:
+        await c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': after})
+    finally:  # floor as it was, for the checks after this one (REVIEW.md TST-1326)
+        floor = [float(v) for v in literal_eval(was.group(1))]
+        back = text(await c('apply_edits', {'ops': [{'op': 'set', 'node': 'graph', 'params': {'floor': floor}}], **G}))
+        check(
+            'self-test',
+            'the compare_to check puts floor back as it was',
+            re.search(r'^graph\.floor: .* -> %s$' % re.escape(was.group(1)), back, re.M) is not None,
+            back,
+        )
+    t = text(await c('preview_maps', {'map_dir': after, 'compare_to': before}))
+    largest = re.search(r'^FAIL  height: max (\d+)/65535', t, re.M)
+    check('preview_maps', 'compare_to: a map a parameter changed fails', largest is not None, t)
+    if largest is None:
+        return
+    above = (int(largest.group(1)) + 1) / 65535
+    t = text(await c('preview_maps', {'map_dir': after, 'compare_to': before, 'tolerance': above}))
+    check(
+        'preview_maps',
+        'tolerance: above the largest difference, the changed map passes',
+        re.search(r'^PASS  height: max %s/65535' % largest.group(1), t, re.M) is not None,
+        t,
+    )

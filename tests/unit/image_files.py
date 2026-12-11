@@ -1,8 +1,8 @@
-"""Image files for the tests of the reading the reference tools share (image_reading.py's _open_image, compare.py's
-_load_reference, analyze_reference): files Pillow writes from 8-bit, 32-bit or float pixels, files of each format
-with an EXIF orientation, and files Pillow refuses or reads only in part; the framing of a PNG chunk, for PNGs written byte by
-byte; and strips of flat swatches of known colours. For their tests (test_image_reading.py, test_reference.py,
-test_compare.py, test_pil_facts.py)."""
+"""Image files for the tests of the reading the reference tools and preview_maps share (image_reading.py's _open_image,
+compare.py's _load_reference, analyze_reference, preview_maps): files Pillow writes from 8-bit, 32-bit or float pixels,
+files of each format with an EXIF orientation, and files Pillow refuses or reads only in part, a 16-bit RGBA PNG among
+them; the framing of a PNG chunk, for PNGs written byte by byte; and strips of flat swatches of known colours. And the
+labels the tools draw on their tiles. The unit tests that use them import them from here."""
 
 import struct
 import zlib
@@ -11,7 +11,8 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-from PIL import ExifTags, Image
+import pytest
+from PIL import ExifTags, Image, ImageDraw
 
 RGB8 = tuple[int, int, int]  # a colour as 8-bit values
 RGBA8 = tuple[int, int, int, int]
@@ -44,6 +45,19 @@ def halves_png(tmp_path: Path) -> str:
 def png(path: Path, pixels: npt.NDArray[np.uint8]) -> str:
     """The 8-bit pixels (H, W), (H, W, 3) or (H, W, 4) as a PNG."""
     Image.fromarray(pixels).save(path)
+    return str(path)
+
+
+def png_rgba16(path: Path, pixels: npt.NDArray[np.uint16]) -> str:
+    """The 16-bit pixels (H, W, 4) as a 16-bit RGBA PNG, written byte by byte: Pillow can't write one."""
+    h, w, _ = pixels.shape
+    raw = b''.join(b'\x00' + row.astype('>u2').tobytes() for row in pixels)
+    path.write_bytes(
+        b'\x89PNG\r\n\x1a\n'
+        + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 16, 6, 0, 0, 0))
+        + png_chunk(b'IDAT', zlib.compress(raw))
+        + png_chunk(b'IEND', b'')
+    )
     return str(path)
 
 
@@ -104,3 +118,16 @@ def broken_png(path: Path) -> str:
         + png_chunk(b'IEND', b'')
     )
     return str(path)
+
+
+def drawn_labels(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The labels the tools draw on their tiles from now on (measure._labelled's call of ImageDraw.text), in order."""
+    drawn: list[str] = []
+    draw_text = ImageDraw.ImageDraw.text
+
+    def text_of(self: ImageDraw.ImageDraw, xy: tuple[float, float], text: str, fill: tuple[int, int, int]) -> None:
+        drawn.append(text)  # _labelled's call: its position, its text and its colour
+        draw_text(self, xy, text, fill=fill)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, 'text', text_of)
+    return drawn

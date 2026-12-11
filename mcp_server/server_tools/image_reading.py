@@ -1,7 +1,8 @@
 """Reading image files, for the tools that take one: the reference tools (compare.py, reference.py) and preview_maps
-(output.py). _open_image loads a file at its own pixel size, in the orientation its docstring gives, and _integer_scale
-gives an integer grey image's range. For the reference tools, _reference_pixels turns the image into pixels 0..1,
-_opaque and _finite pick the pixels they read, and _non_finite says how many are left out."""
+(output.py, and map_comparison.py for its compare_to). _open_image loads a file at its own pixel size, in the
+orientation its docstring gives, and _integer_scale gives an integer grey image's range. For the reference tools and
+compare_to, _reference_pixels turns the image into pixels 0..1. For the reference tools, _opaque and _finite pick the
+pixels they read, and _non_finite says how many are left out."""
 
 import os
 
@@ -83,7 +84,8 @@ def _reference_pixels(im: PILImage.Image, scale: float | None) -> tuple[Pixels, 
     """Image -> (pixels 0..1 as (H, W, C) floats, 'RGBA' or 'L'; a grayscale image with alpha
     is 'L' with alpha as a second channel). PIL reads 16-bit RGBA PNGs as 8-bit; 16-bit grayscale
     and float (mode F) keep their precision. An integer grey image's values are divided by `scale`: _integer_scale of
-    the image `im` is, or was cut or sampled from (None for another mode)."""
+    the image `im` is, or was cut or sampled from (None for another mode). The reference tools and preview_maps'
+    compare_to (map_comparison.py) read their files through it."""
     if im.mode in ('I', 'I;16', 'I;16B', 'I;16L', 'F'):
         a = np.array(im).astype(np.float64)
         if scale:

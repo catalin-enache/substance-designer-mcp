@@ -4,28 +4,12 @@ node_stats. And what the image opener (image_reading.py's _open_image) relies on
 uses (REVIEW.md SRV-232), and Pillow turning a TIFF by its orientation as it loads it. Measured with the Pillow in
 mcp_server/venv."""
 
-import struct
-import zlib
 from pathlib import Path
 
 import numpy as np
-import numpy.typing as npt
 import pytest
-from image_files import jpeg_with_an_exif_not_tiff, png_chunk, turned
+from image_files import jpeg_with_an_exif_not_tiff, png_rgba16, turned
 from PIL import ExifTags, Image, ImageOps, TiffImagePlugin
-
-
-def _png_rgba16(path: str, pixels: npt.NDArray[np.uint16]) -> None:
-    """A 16-bit RGBA PNG (Pillow can't write one), pixels: uint16 array (H, W, 4)."""
-    h, w, _ = pixels.shape
-    raw = b''.join(b'\x00' + row.astype('>u2').tobytes() for row in pixels)
-    with open(path, 'wb') as f:
-        f.write(
-            b'\x89PNG\r\n\x1a\n'
-            + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 16, 6, 0, 0, 0))
-            + png_chunk(b'IDAT', zlib.compress(raw))
-            + png_chunk(b'IEND', b'')
-        )
 
 
 def test_16bit_grayscale_png_loads_as_I16(tmp_path: Path) -> None:
@@ -37,7 +21,7 @@ def test_16bit_grayscale_png_loads_as_I16(tmp_path: Path) -> None:
 
 def test_16bit_rgba_png_loads_as_8bit(tmp_path: Path) -> None:
     path = tmp_path / 'rgba16.png'
-    _png_rgba16(str(path), np.full((2, 2, 4), [40000, 1000, 65535, 65535], np.uint16))
+    png_rgba16(path, np.full((2, 2, 4), [40000, 1000, 65535, 65535], np.uint16))
     im = Image.open(path)
     assert im.mode == 'RGBA'
     assert im.getpixel((0, 0)) == (40000 >> 8, 1000 >> 8, 255, 255)  # only the high byte survives

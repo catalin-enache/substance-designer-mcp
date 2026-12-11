@@ -30,7 +30,8 @@ from .core import (
     _tool,
 )
 from .image_reading import _integer_scale, _open_image
-from .measure import _crop_box, _sheet
+from .map_comparison import _compared_maps
+from .measure import _crop_box, _fitted, _sheet
 from .snapshots import _v
 
 # a value for an exposed input (render_sbs params)
@@ -346,30 +347,79 @@ def _load_8bit(path: str) -> PILImage.Image:
     return im.convert('RGB')
 
 
+def _maps_folder(path: str) -> str:
+    """The folder `path`, absolute; a ToolError when it is no folder."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isdir(path):
+        raise ToolError('%s is not a folder' % path)
+    return path
+
+
+def _maps(folder: str) -> dict[str, str]:
+    """The PNG maps in `folder`, by file stem: stem -> path."""
+    return {os.path.splitext(f)[0]: os.path.join(folder, f) for f in os.listdir(folder) if f.endswith('.png')}
+
+
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def preview_maps(
     map_dir: Annotated[str, Field(description='The folder holding the maps.')],
-    names: Annotated[list[str] | None, Field(description='Picks maps by file stem (default: all).')] = None,
+    names: Annotated[
+        list[str] | None,
+        Field(description='Picks maps by file stem (default: all, those of both folders with compare_to).'),
+    ] = None,
     tile_size: Annotated[int, Field(description="Each map's longest side in the preview, in pixels.")] = 384,
-    crop: Annotated[NoneIfEmpty[Box], Field(description='[x0, y0, x1, y1] in source pixels to zoom in.')] = None,
-) -> Image:
-    """Return a side-by-side preview of rendered maps (PNG files in map_dir)."""
-    map_dir = os.path.abspath(os.path.expanduser(map_dir))
-    if not os.path.isdir(map_dir):
-        raise ToolError('%s is not a folder' % map_dir)
-    found = sorted(os.path.splitext(f)[0] for f in os.listdir(map_dir) if f.endswith('.png'))
+    crop: Annotated[
+        NoneIfEmpty[Box],
+        Field(
+            description='[x0, y0, x1, y1] in source pixels to zoom in; with compare_to, the part of both maps compared.'
+        ),
+    ] = None,
+    compare_to: Annotated[
+        str | None,
+        Field(description="A folder of maps to compare map_dir's with, such as an export made before a change."),
+    ] = None,
+    tolerance: Annotated[
+        float,
+        Field(
+            ge=0,
+            description='With compare_to: a map matches when no pixel differs by more than this, in 0..1 units (the '
+            'default is about two 8-bit steps).',
+        ),
+        # the default: twice the largest noise measured between two exports of a graph computed again, one 8-bit step
+        # (257/65535), rounded up (ROADMAP.md item 17)
+    ] = 0.008,
+) -> list[str | Image]:
+    """Return a side-by-side preview of rendered maps (PNG files in map_dir).
+    With compare_to, it compares the maps of map_dir with those of compare_to instead, paired by file stem, and returns
+    text, then a sheet of difference tiles, or the text alone when no map could be compared. The first line counts the
+    maps that match within tolerance and names the others. A line per map then gives PASS or FAIL, the largest
+    difference and the mean, in 1/65535 and in 8-bit steps, how many pixels differ at all and how many by more than
+    tolerance, and the precision each map was read at. A pixel's difference is the largest over its channels. These
+    maps fail, not compared:
+    - a map missing from one folder;
+    - maps of different sizes;
+    - a grey map against a colour one.
+    Pillow reads a 16-bit colour PNG at 8 bits only, so its figures are no finer than an 8-bit step. A compared map's
+    tile is white at its largest difference and black where none. Renders computed again aren't bit-identical, so a
+    FAIL with a few pixels over the tolerance can be that noise. The line's counts tell it from a change."""
+    folder = _maps_folder(map_dir)
+    other = _maps_folder(compare_to) if compare_to else None
+    mine, theirs = _maps(folder), _maps(other) if other else {}
+    found = sorted(mine.keys() | theirs.keys())
+    folders = folder if other is None else '%s or %s' % (folder, other)
     if not found:
-        raise ToolError('no .png files in %s' % map_dir)
+        raise ToolError('no .png files in %s' % folders)
     missing = [n for n in names or [] if n not in found]
     if missing:
         raise ToolError(
-            'no map called %s in %s; there are: %s' % (', '.join(repr(n) for n in missing), map_dir, ', '.join(found))
+            'no map called %s in %s; there are: %s' % (', '.join(repr(n) for n in missing), folders, ', '.join(found))
         )
-    tiles: list[PILImage.Image] = []
-    for stem in names or found:
-        im = _load_8bit(os.path.join(map_dir, stem + '.png'))
-        if crop:  # checked like every other region (REVIEW.md SRV-23)
-            im = im.crop(_crop_box(crop, im.width, im.height, 'crop for %s' % stem))
-        scale = tile_size / max(im.size)
-        tiles.append(im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale)))))
-    return _sheet(tiles)
+    if other is None:
+        tiles: list[PILImage.Image] = []
+        for stem in names or found:
+            im = _load_8bit(mine[stem])
+            if crop:  # checked like every other region (REVIEW.md SRV-23)
+                im = im.crop(_crop_box(crop, im.width, im.height, 'crop for %s' % stem))
+            tiles.append(_fitted(im, tile_size))
+        return [_sheet(tiles)]
+    return _compared_maps(names or found, mine, theirs, crop, tolerance, tile_size)

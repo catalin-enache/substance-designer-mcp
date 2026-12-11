@@ -156,6 +156,19 @@ def _node_pixels(
     return data, layout, meta
 
 
+def _over(differences: Values, tolerance: float) -> int:
+    """How many of the differences are over `tolerance`. One equal to it isn't, also when the floats of the two values
+    it comes from round it up: 132/255 - 130/255 is above 2/255 by about 1e-16 (REVIEW.md SRV-352). The margin, 1e-9,
+    is far below a 16-bit step (1.5e-5)."""
+    return int(np.count_nonzero(differences > tolerance + 1e-9))
+
+
+def _figure(value: float, digits: int = 3) -> str:
+    """`value` to `digits` significant digits, never in scientific notation: a mean of a few pixels' noise reads
+    0.000000678, and one of a whole map's change 22900."""
+    return np.format_float_positional(value, precision=digits, unique=False, fractional=False, trim='-')
+
+
 def _diff_lines(a: Pixels, a_names: str, b: Pixels, b_names: str, box: Box, tolerance: float) -> list[str]:
     """One line per channel both images have, by name (_channel_names), in a's order. Each line gives the largest
     absolute difference and where it is, the mean, and how many pixels differ by more than `tolerance`. a and b are
@@ -167,10 +180,10 @@ def _diff_lines(a: Pixels, a_names: str, b: Pixels, b_names: str, box: Box, tole
         d = a[y0:y1, x0:x1, a_names.index(name)] - b[y0:y1, x0:x1, b_names.index(name)]
         np.abs(d, out=d)
         y, x = np.unravel_index(np.argmax(d), d.shape)
-        over = np.count_nonzero(d > tolerance)
+        over = _over(d, tolerance)
         lines.append(
-            '%s diff: max %.6f at (%d,%d)  mean %.6f  over %g: %d px (%.2f%%)'
-            % (name, d[y, x], x + x0, y + y0, d.mean(), tolerance, over, 100 * over / d.size)
+            '%s diff: max %.6f at (%d,%d)  mean %.6f  over %s: %d px (%.2f%%)'
+            % (name, d[y, x], x + x0, y + y0, d.mean(), _figure(tolerance, 6), over, 100 * over / d.size)
         )
     return lines
 
@@ -287,6 +300,13 @@ def _labelled(im: PILImage.Image, label: str, short: str | None = None) -> PILIm
         shown = short
     draw.text((4, 3), shown[:LABEL_CHARS], fill=(230, 230, 230))
     return tile
+
+
+def _fitted(im: PILImage.Image, tile_size: int, resample: PILImage.Resampling | None = None) -> PILImage.Image:
+    """The image scaled, up or down, so that its longest side is `tile_size` pixels, as preview_maps shows a map;
+    `resample` as Pillow's resize takes it, its own filter if None."""
+    scale = tile_size / max(im.size)
+    return im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), resample)
 
 
 def _sheet(tiles: list[PILImage.Image], gap: int = 6) -> Image:
