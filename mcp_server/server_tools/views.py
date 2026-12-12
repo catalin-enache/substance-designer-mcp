@@ -8,11 +8,12 @@ from typing import Annotated
 
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
-from PIL import Image as PILImage
+from PIL import Image as PILImage, ImageChops
 from pydantic import Field
 
 from .core import (
     XY,
+    Box,
     Four,
     Graph,
     NoneIfEmpty,
@@ -52,10 +53,27 @@ def preview_node(
     max_size: Annotated[
         int, Field(description="The image's longest side in pixels, at most (a larger image is scaled down).")
     ] = 512,
+    tiled: Annotated[
+        bool,
+        Field(
+            description='The image shifted by half its width and half its height, wrapping round, as the middle of a '
+            '2x2 tiling shows it. Its edges then meet in a cross through the middle, where a seam shows as a line.'
+        ),
+    ] = False,
+    crop: Annotated[
+        NoneIfEmpty[Four],
+        Field(
+            description="[left, top, right, bottom] as fractions 0-1 of the node's image, after tiled: that part at "
+            'full resolution, before max_size scales it down.'
+        ),
+    ] = None,
 ) -> list[str | Image]:
     """Compute the graph in Designer and return the image produced by one node (any node, not
     just outputs).
+    With tiled or crop, a line beside the image says what was done: the size of the node's image, the shift, the crop's
+    box in pixels of the image it was cut from (the shifted one with tiled), and the size shown.
     The call may add a temporary output node and delete it, within one undo step."""
+    _check_crop(crop)
     tmp_dir = tempfile.mkdtemp(prefix='sd_preview_')
     out_path = os.path.join(tmp_dir, 'node.png')
     try:
@@ -72,14 +90,64 @@ def preview_node(
         if not os.path.exists(out_path):
             # Keep only the final error line(s) from Designer's traceback
             raise ToolError(text.strip().splitlines()[-1] if text.strip() else 'preview failed')
-        im = _load_8bit(out_path)
-        im.thumbnail((max_size, max_size))
+        im, line = _previewed(_load_8bit(out_path), tiled, crop, max_size, 'image of node %s' % node_id)
         buf = io.BytesIO()
         im.save(buf, format='PNG')
         note = _output_note_in(text)
-        return [Image(data=buf.getvalue(), format='png'), *([note] if note else [])]
+        return [Image(data=buf.getvalue(), format='png'), *filter(None, (note, line))]
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _previewed(
+    im: PILImage.Image, tiled: bool, crop: Four | None, max_size: int, what: str
+) -> tuple[PILImage.Image, str | None]:
+    """Returns preview_node's image as shown, and the line saying what was done to it (None with neither tiled nor
+    crop). The steps, in order:
+    - tiled: the image shifted right and down by its integer halves, wrapping round;
+    - crop: the part `crop`, at full resolution (_fraction_box, `what` naming the image in its refusal);
+    - the image scaled down to max_size."""
+    if not tiled and crop is None:
+        im.thumbnail((max_size, max_size))
+        return im, None
+    w, h = im.size
+    said = ["The node's image is %dx%d." % (w, h)]
+    if tiled:
+        dx, dy = w // 2, h // 2
+        im = ImageChops.offset(im, dx, dy)
+        said.append(
+            'Shifted %d px right and %d px down, wrapping round: its edges meet at x=%d and y=%d.' % (dx, dy, dx, dy)
+        )
+    if crop is not None:
+        box = _fraction_box(crop, im.size, what)
+        im = im.crop(box)
+        said.append(
+            'Cropped to pixels %s (left, top, right, bottom)%s.' % (list(box), ' of the shifted image' if tiled else '')
+        )
+    full = im.size
+    im.thumbnail((max_size, max_size))
+    if im.size == full:
+        said.append('Shown at %dx%d, at full resolution.' % full)
+    else:
+        said.append('Shown scaled down to %dx%d.' % im.size)
+    return im, ' '.join(said)
+
+
+def _check_crop(crop: Four | None) -> None:
+    """Refuses a crop that isn't [left, top, right, bottom] as fractions 0-1, with left < right and top < bottom:
+    screenshot_designer's and preview_node's, before anything reaches Designer."""
+    if crop is not None and (not all(0.0 <= v <= 1.0 for v in crop) or not (crop[0] < crop[2] and crop[1] < crop[3])):
+        raise ToolError('crop is [left, top, right, bottom] as fractions 0-1, with left < right and top < bottom')
+
+
+def _fraction_box(crop: Four, size: tuple[int, int], what: str) -> Box:
+    """The box in pixels of `crop`, [left, top, right, bottom] as fractions of an image of `size`. Refuses a crop
+    under a pixel, ending its message with `what`: what the image is, and anything said after it."""
+    w, h = size
+    box = (round(crop[0] * w), round(crop[1] * h), round(crop[2] * w), round(crop[3] * h))
+    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+        raise ToolError('crop %r is less than a pixel of the %dx%d %s' % (list(crop), w, h, what))
+    return box
 
 
 # a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83's case of about 20 s, not targeted
@@ -240,8 +308,7 @@ def screenshot_designer(
     With as_text, '3d' renders nothing and uses no clipboard: it says what the 3D view shows, a line each, and leaves
     Designer's window as it is. It saves the session's state to the default 3D state file to read it, then puts the
     user's file back. A backup an earlier call left is put back, or removed, before the Save, and said first."""
-    if crop is not None and (not all(0.0 <= v <= 1.0 for v in crop) or not (crop[0] < crop[2] and crop[1] < crop[3])):
-        raise ToolError('crop is [left, top, right, bottom] as fractions 0-1, with left < right and top < bottom')
+    _check_crop(crop)
     options = {
         'graph': graph,
         'mesh': mesh,
@@ -308,11 +375,7 @@ def screenshot_designer(
             raise ToolError((text.strip().splitlines()[-1] if text.strip() else 'screenshot failed') + said)
         im = PILImage.open(out_path).convert('RGB')
         if crop is not None:
-            w, h = im.size
-            box = (round(crop[0] * w), round(crop[1] * h), round(crop[2] * w), round(crop[3] * h))
-            if box[2] - box[0] < 1 or box[3] - box[1] < 1:
-                raise ToolError('crop %r is less than a pixel of the %dx%d panel%s' % (list(crop), w, h, said))
-            im = im.crop(box)
+            im = im.crop(_fraction_box(crop, im.size, 'panel' + said))
         im.thumbnail((max_size, max_size))
         buf = io.BytesIO()
         im.save(buf, format='PNG')

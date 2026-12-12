@@ -72,9 +72,10 @@ next fix: ask whether another design would need none of them, and bring the rewr
 thing is very important").
 
 **A branch's plan is in PLAN.md** (repo root), the lead's: the main session, which talks with the user. If it is
-there, read it before anything else, at the start of a session and after a compaction, and continue from it. How the
-lead writes it, keeps it current and ends it with the branch: the `delegate` skill. A subagent never writes PLAN.md. It
-reads it only when its brief names it, and a reviewer never: it holds the lead's own account of the work.
+there, read it before anything else, at the start of a session and after a compaction, and continue from it. Its steps,
+and the items nested in them, are numbered checkboxes, each checked once done. How the lead writes it, keeps it current
+and ends it with the branch: the `delegate` skill. A subagent never writes PLAN.md. It reads it only when its brief
+names it, and a reviewer never: it holds the lead's own account of the work.
 
 **Reviews go in REVIEW.md** (repo root, committed with the changes it records), the memory per branch: the lead
 writes it from the reviewers' and the developer's reports. DECISIONS.md is the memory for the whole project. The

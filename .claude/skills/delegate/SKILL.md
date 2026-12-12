@@ -30,7 +30,12 @@ change of an agent's default model is proposed to the user first.
 
 **PLAN.md** (AGENTS.md, Working on this project) may not be there yet. If it isn't, research the branch's work first,
 with analysts, and write it in steps, each in full detail, with what is done, what is left, a section Where things
-stand (AGENTS.md: updated before each commit) and, in a section Waiting for the user, the decisions waiting. The user reads the whole plan and approves it before the developer starts: the loop runs only after that. Keep it
+stand (AGENTS.md: updated before each commit) and, in a section Waiting for the user, the decisions waiting. Write it
+from [PLAN-TEMPLATE.md](PLAN-TEMPLATE.md), in this folder, which gives its sections. Each step is a checkbox followed
+by its number and title in bold. Each item nested in a step is a checkbox numbered by its step: 1.1, 1.2. The lead
+checks a step or an item as soon as it is done. A step with items is done once all its items are (the user,
+2026-12-12: "The plan steps should have checkmarks and be numbered. Nestings in steps should be numbered as well.
+Every step or nesting done gets is checkmark checked"). The user reads the whole plan and approves it before the developer starts: the loop runs only after that. Keep it
 current: a step done, a risk found, and the lead's choices (**The loop is the lead's**, below). PLAN.md is the
 branch's memory and dies with the branch (the user, 2026-11-19). It may be committed on the branch, but never enters
 `main`.

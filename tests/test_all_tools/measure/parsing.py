@@ -1,6 +1,15 @@
-"""Reading node_stats' comparison lines in measure's checks."""
+"""Reading node_stats' comparison lines, and preview_node's images, in measure's checks."""
 
+import base64
+import io
 import re
+
+import numpy as np
+import numpy.typing as npt
+from mcp.types import CallToolResult
+from PIL import Image
+
+from test_all_tools.common import picture
 
 # node_stats(against=...)'s line for one channel: its name, the largest difference, the mean, the pixels over the
 # tolerance
@@ -26,3 +35,13 @@ def refusal(t: str) -> str:
     """A node_stats error's text without the client's prefix, so that the 150 characters common.check prints hold
     both nodes and their sizes or formats (REVIEW.md TST-839)."""
     return t.removeprefix(REFUSED)
+
+
+def pixels(r: CallToolResult) -> npt.NDArray[np.int16]:
+    """A tool result's image as an array of its RGB values, signed so that two can be subtracted."""
+    return np.asarray(Image.open(io.BytesIO(base64.b64decode(picture(r)))).convert('RGB'), np.int16)
+
+
+def largest(difference: npt.NDArray[np.int16]) -> int:
+    """The largest absolute value of a difference of two images' pixels."""
+    return int(np.abs(difference).max())

@@ -610,6 +610,7 @@ _FIXED: dict[tuple[str, str], tuple[int, int, str]] = {  # (least, most, the val
     ('node_stats', 'region'): (4, 4, 'integer'),
     ('open_graph', 'rect'): (4, 4, 'number'),
     ('preview_maps', 'crop'): (4, 4, 'integer'),
+    ('preview_node', 'crop'): (4, 4, 'number'),
     ('screenshot_designer', 'crop'): (4, 4, 'number'),
     ('screenshot_designer', 'orbit'): (2, 2, 'number'),
     ('screenshot_designer', 'pan'): (2, 2, 'number'),
@@ -679,6 +680,7 @@ _REQUIRED: dict[str, dict[str, Json]] = {
     'node_stats': {'node_id': 'n'},
     'open_graph': {'graph': 'g'},
     'preview_maps': {'map_dir': '.'},
+    'preview_node': {'node_id': 'n'},
     'screenshot_designer': {},
     'set_link_display': {},
 }

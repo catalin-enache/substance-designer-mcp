@@ -1,9 +1,10 @@
-"""Measuring: node_stats, sweep_param, check_tiling and read_designer_log."""
+"""Measuring: node_stats, sweep_param, check_tiling, preview_node's tiled and crop, and read_designer_log."""
 
 import os
 import re
 from textwrap import dedent
 
+import numpy as np
 from mcp.types import CallToolResult
 
 from test_all_tools.common import (
@@ -16,12 +17,13 @@ from test_all_tools.common import (
     check,
     designer_script,
     helper_lines,
+    image_size,
     is_image,
     near,
     refs,
     text,
 )
-from test_all_tools.measure.parsing import compared, diffs, refusal
+from test_all_tools.measure.parsing import compared, diffs, largest, pixels, refusal
 
 
 def _a_feeding_pair(G: dict[str, str]) -> dict[str, Json]:
@@ -285,6 +287,57 @@ async def check_an_abort_removing_a_measures_temporary_output_still_removes_it(c
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': alone}], **G})
 
 
+async def check_preview_node_shows_the_seams_and_a_part_at_full_size(ctx: Ctx) -> None:
+    """preview_node's tiled and crop on the tileable clouds, at the node's own size (node_stats gives it). Tiled, the
+    image is the whole one shifted by half its width and half its height, wrapping round, so that its edges meet in
+    the middle: it differs from the whole image as it is. A crop inside the image, away from its edges, is that part of
+    the node's image, pixel for pixel. Each result says what was done in a line beside the image. Two computes of the
+    node may differ by an 8-bit step."""
+    c, G, clouds = ctx.c, ctx.G, ctx.clouds
+    size = re.search(r': (\d+)x(\d+) ', text(await c('node_stats', {'node_id': clouds, **G})))
+    w, h = (int(size.group(1)), int(size.group(2))) if size else (0, 0)
+    whole = await c('preview_node', {'node_id': clouds, 'max_size': 4096, **G})
+    plain = pixels(whole) if is_image(whole) and image_size(whole) == (w, h) else None  # (0, 0) without a size
+    tiled = await c('preview_node', {'node_id': clouds, 'tiled': True, 'max_size': 4096, **G})
+    said = (
+        "The node's image is %dx%d. Shifted %d px right and %d px down, wrapping round: its edges meet at x=%d and "
+        'y=%d. Shown at %dx%d, at full resolution.' % (w, h, w // 2, h // 2, w // 2, h // 2, w, h)
+    )
+    # the largest differences from the whole image shifted, at most an 8-bit step, and from it as it is, more
+    shifted: int | None = None
+    unshifted: int | None = None
+    if plain is not None and is_image(tiled) and image_size(tiled) == (w, h):
+        got = pixels(tiled)
+        shifted = largest(got - np.roll(plain, (h // 2, w // 2), axis=(0, 1)))
+        unshifted = largest(got - plain)
+    check(
+        'preview_node',
+        'tiled: the image shifted by half its size, wrapping round, and a line saying so',
+        shifted is not None and unshifted is not None and shifted <= 1 < unshifted and said in text(tiled),
+        'largest difference from the whole image shifted %s, as it is %s | %s'
+        % (shifted, unshifted, text(tiled) or text(whole)),
+    )
+    crop = [0.25, 0.5, 0.75, 0.75]
+    left, top, right, bottom = box = [round(w * crop[0]), round(h * crop[1]), round(w * crop[2]), round(h * crop[3])]
+    part = await c('preview_node', {'node_id': clouds, 'crop': crop, 'max_size': 4096, **G})
+    said = (
+        "The node's image is %dx%d. Cropped to pixels %s (left, top, right, bottom). Shown at %dx%d, at full "
+        'resolution.' % (w, h, box, right - left, bottom - top)
+    )
+    apart = (
+        largest(pixels(part) - plain[top:bottom, left:right])
+        if plain is not None and is_image(part) and image_size(part) == (right - left, bottom - top)
+        else None
+    )
+    check(
+        'preview_node',
+        "crop: that part of the node's image, pixel for pixel, and a line saying so",
+        apart is not None and apart <= 1 and said in text(part),
+        '%s, largest difference from that part of the whole image %s | %s'
+        % (image_size(part) if is_image(part) else '', apart, text(part)),
+    )
+
+
 async def check_node_stats_against(ctx: Ctx) -> None:
     """node_stats(against=...) on uniform colours, whose 8-bit values are exact (the 'exact known colour' check in
     `run`). A node against itself differs nowhere. Against one whose R is 0.2 higher, R differs by 0.2 at each of the
@@ -469,6 +522,7 @@ async def run(ctx: Ctx) -> None:
     t = text(await c('check_tiling', {'node_id': grad, 'axis': 'vertical', **G}))
     check('check_tiling', 'vertical gradient has a seam', 'VISIBLE SEAM' in t, t.splitlines()[-1])
     await c('apply_edits', {'ops': [{'op': 'delete', 'node': grad}], **G})
+    await check_preview_node_shows_the_seams_and_a_part_at_full_size(ctx)
     t = text(await c('read_designer_log', {'contains': PLUGIN, 'lines': 5}))
     check('read_designer_log', 'finds bridge start', 'listening on' in t, t.splitlines()[0])
     # a warning of our own, so the filter has something to find (REVIEW.md TST-4)

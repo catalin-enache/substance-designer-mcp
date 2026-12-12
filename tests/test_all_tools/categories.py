@@ -47,7 +47,7 @@ CATEGORIES: list[Step] = [
     # set_function, function graphs of the package, sampling images, the tools reading functions
     functions.run,
     # 88 s (2026-11-24, two scratch runs, with their server's start: 88.2 s, 87.6 s): node_stats, sweep_param,
-    # check_tiling, read_designer_log
+    # check_tiling, preview_node's tiled and crop, read_designer_log
     measure.run,
     # 46 s (2026-11-22, two scratch runs, with their server's start: 45.3 s, 46.3 s): set ops, inheritance and seed
     # facts, a Gradient Map's keys and a Curve's points

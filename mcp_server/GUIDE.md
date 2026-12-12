@@ -40,7 +40,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
   then `frame=` or `upstream_of=` for the part you need.
 - **Safety net:** `undo_edits`, `snapshot_graph`, `list_snapshots`, `diff_graph` (the rules).
 - **Look:** `preview_node` (any node, even one feeding no output), `screenshot_designer` (what the user sees),
-  `open_graph` (open the graph first, so the user and screenshots see it). A material on a mesh, in Designer's own
+  `open_graph` (open the graph first, so the user and screenshots see it). `preview_node(tiled=True)` shows a map's
+  tiling seams, and `crop=` a detail at full resolution, up to `max_size`. A material on a mesh, in Designer's own
   renderer: `screenshot_designer('3d', graph=...)`; `mesh='Plane'`, `view='Top'` and `tiling=2` show how it repeats.
   A material made for one asset is judged on it: `mesh=` takes the path of the asset's mesh file.
   `shader_model` renders the material under another shader model, and `aov` one of its channels alone, by the 3D
@@ -48,7 +49,8 @@ Parameters are described in each tool's schema; this is when to reach for which.
   `screenshot_designer('3d', as_text=True)`.
 - **Measure:** `node_stats` (exact numbers; prefer them to eyeballing), `check_tiling` (trim sheets only need
   horizontal), `compare_to_reference` for tones against a reference image (add it to the graph with an `apply_edits`
-  `bitmap` op if wanted). `node_stats(against=...)` compares two outputs pixel by pixel, of two nodes or of one.
+  `bitmap` op if wanted). `preview_node(tiled=True, crop=...)` shows a seam `check_tiling` reports.
+  `node_stats(against=...)` compares two outputs pixel by pixel, of two nodes or of one.
   `analyze_reference` reads a photo's palette as Gradient Map keys; its result says how to read its errors.
 - **Tune a value:** `sweep_param`, not edit-rebuild-look loops.
 - **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
