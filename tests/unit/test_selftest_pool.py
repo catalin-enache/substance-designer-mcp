@@ -1730,7 +1730,7 @@ def test_the_pool_checks_designers_preferences_are_as_before_it(
     else:
         n = len(workers.names())
         line = _the_line(out)
-        # the counts first: a check's detail is cut at 150 characters (REVIEW.md TST-361)
+        # the counts first: common.check cuts a check's detail (REVIEW.md TST-361)
         assert (
             line.startswith('FAIL') and '| 2 values changed, %d keys added (changed: session.instancePID, ' % n in line
         )

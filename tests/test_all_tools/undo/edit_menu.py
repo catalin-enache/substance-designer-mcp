@@ -159,7 +159,7 @@ class Sent:
 
     def detail(self) -> str:
         """The check's detail: how many sends, and when the graph showed it; or what went wrong, after how many sends
-        when more than one, first, so the 150 characters common.check keeps hold it (REVIEW.md TST-662)."""
+        when more than one, first, so the part of a detail common.check keeps holds it (REVIEW.md TST-662)."""
         resent = 'sent %d times, the action before never fired; ' % self.sends if self.sends > 1 else ''
         if self.shown is not None:
             return '%sdescribe_graph showed it %.1f s after the last send' % (resent or 'sent once; ', self.shown)
@@ -184,7 +184,7 @@ class Sent:
         return "the Edit menu's action fired; describe_graph didn't show the %s within %d s" % (self.which, LANDING_S)
 
     def say(self) -> None:
-        """Prints, each on a line of its own, what a check's detail can't hold (common.check cuts it at 150 characters):
+        """Prints, each on a line of its own, what a check's detail can't hold (common.check cuts it):
         Designer's state as the action was last scheduled; the app in front then and as the reads ended; the action's
         state as it fired, or that it hadn't when read, or that it may still fire; the graph as last read. A refusal is
         printed whole instead (REVIEW.md TST-685)."""

@@ -109,7 +109,7 @@ def _shot(a: 'np.ndarray[tuple[int, int], np.dtype[np.float64]]') -> SimpleNames
 def test_a_failed_shot_is_said_whole_on_a_line_of_its_own(
     renders: ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # REVIEW.md TST-334: a check's detail is cut at 150 characters, which hid why a shot failed
+    # REVIEW.md TST-334: a check's detail was cut at 150 characters, which hid why a shot failed
     error = 'Error executing tool screenshot_designer: RuntimeError: ' + 'why it failed, ' * 20
     failed = tool_result(error + '\nits last line', error=True)
     renders.say_failed('the set-up check', _shot(_checker(8)), failed)

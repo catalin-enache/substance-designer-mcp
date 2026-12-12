@@ -2460,7 +2460,7 @@ async def run(ctx: Ctx) -> None:
             and all("'%s'" % o in out_line.group(1) for o in outs)
             and all(re.search(r'^\s+%s\s+CONNECTOR' % i, t, re.M) for i in ins)
         )
-        check(F, '%s connectors' % definition, ok, out_line.group(0) if out_line else t[:150])
+        check(F, '%s connectors' % definition, ok, out_line.group(0) if out_line else t)
     t = text(await designer_script(c, 'facts/api_basics', graph=TEST_GRAPH, node=lv, source=slope))
     check(F, '29 atomic nodes', 'ATOMIC=29' in t, t)
     check(F, 'APIException is not an Exception', 'APIEXC_BASE_ONLY=True' in t, t)
@@ -2629,7 +2629,7 @@ async def run(ctx: Ctx) -> None:
         and pattern.group(1) == '9'
         and 'Image input=1, Square=2' in pattern.group(2)
         and 'Brick=9' in pattern.group(2),
-        pattern.group(0).strip()[:150] if pattern else 'Pattern_Type not found',
+        pattern.group(0).strip() if pattern else 'Pattern_Type not found',
     )
     aniso = added_id(
         text(

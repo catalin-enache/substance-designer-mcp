@@ -153,6 +153,26 @@ def test_a_refused_set_up_is_one_failed_check_named_after_its_check(capsys: pyte
     assert capsys.readouterr().out.splitlines() == [refusal]
 
 
+def test_a_failing_checks_detail_keeps_1000_characters_and_a_passing_ones_150(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # REVIEW.md TST-1352: every detail was cut at 150 characters, so a failing check_tiling line, 154 characters, lost
+    # the end of its verdict
+    common = fresh('common')
+    line = (
+        'Horizontal tiling (left/right edges): seam step 0.0061 vs 0.0039 (ratio 1.58), against the mean step beside the'
+        ' seam; worst 0.0061 at row 0: probably fine'
+    )
+    common.check('check_tiling', 'a failing check', False, line)
+    common.check('check_tiling', 'a passing check', True, line)
+    common.check('check_tiling', 'a long failure', False, 'x' * 1200)
+    assert capsys.readouterr().out.splitlines() == [
+        'FAIL  %-22s a failing check | %s' % ('check_tiling', line),
+        'PASS  %-22s a passing check | %s' % ('check_tiling', line[:150]),
+        'FAIL  %-22s a long failure | %s' % ('check_tiling', 'x' * 1000),
+    ]
+
+
 @pytest.mark.parametrize(
     ('through_a_check', 'named'),
     [

@@ -492,7 +492,7 @@ ADD_TAKES = 'int,int2,int3,int4,float,float2,float3,float4'  # the table's types
 def test_the_definitions_check_names_the_first_difference_in_short(
     capsys: pytest.CaptureFixture[str], changed: dict[str, tuple[str, list[str]] | None], detail: str
 ) -> None:
-    # REVIEW.md TST-701: the detail printed both whole entries, which common.check cuts at 150 characters
+    # REVIEW.md TST-701: the detail printed both whole entries, which common.check then cut at 150 characters
     functions = fresh('functions.checks')
     printed = functions.compiler_table()
     for name, change in changed.items():

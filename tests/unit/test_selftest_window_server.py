@@ -379,7 +379,7 @@ def test_each_check_and_skip_is_recorded_with_its_time() -> None:
 def test_the_stayed_behind_check_prints_each_stretch_in_front_whole(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # a check's detail is cut at 150 characters (common.check): the lines come after it, each whole
+    # common.check cuts a check's detail: the lines come after it, each whole
     editor = fresh('editor_panels_and_fit.checks')
     common = sys.modules['test_all_tools.common']
     monkeypatch.setattr(sys, 'platform', 'darwin')

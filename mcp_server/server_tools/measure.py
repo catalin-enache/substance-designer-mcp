@@ -427,24 +427,61 @@ def sweep_param(
     return ['\n'.join(lines), _sheet(tiles)]
 
 
+FLAT = 1e-9  # a mean step this small is zero: check_tiling's steps beside the seam, or over its whole image
+
+
 def _seam_report(data: Pixels, axis_name: str, seam_axis: int) -> str:
-    """Compare the wrap-around seam with typical neighbour steps along one axis."""
+    """check_tiling's line for one axis: the wrap-around seam's step against the steps beside it, their ratio, its
+    verdict and the seam's worst row or column.
+
+    The seam step is the mean step from the last line of pixels to the first, which meet when the image is tiled. The
+    ratio compares it with the mean step beside the seam, from the first line to the second and from the last but one
+    to the last. Each mean runs over every row or column and every channel. The line says which case it took:
+    - the steps beside the seam;
+    - the mean step over the whole image, where the steps beside the seam are zero (their mean is at most FLAT);
+    - a ratio of 0, where the whole image is flat along the axis or is one pixel across it;
+    - no verdict, where the seam's step or the one it is compared with isn't finite: the image holds NaN or infinite
+      pixels (REVIEW.md SRV-363).
+    The verdict: up to 1.5 the image tiles seamlessly, up to 3 probably fine, above that the seam is visible.
+
+    Against the mean step over the whole image alone, a seamless sine whose steepest part sat on the seam scored 1.58
+    (ROADMAP item 13)."""
     a = np.moveaxis(data, seam_axis, 0)  # axis 0 = direction across the seam
-    steps = np.abs(np.diff(a, axis=0))  # all interior neighbour differences
     seam = np.abs(a[0] - a[-1])  # first vs last line (they meet when tiled)
-    interior_mean = float(steps.mean())
     seam_mean = float(seam.mean())
-    ratio = seam_mean / interior_mean if interior_mean > 1e-9 else (0.0 if seam_mean < 1e-9 else float('inf'))
+    across = len(a) > 1  # one pixel across has no step, and the mean of none would warn
+    # the two steps beside the seam, of equal size: the mean of their means is the mean over both
+    beside = float(np.abs(a[1] - a[0]).mean() + np.abs(a[-1] - a[-2]).mean()) / 2 if across else 0.0
+    horizontal = axis_name == 'horizontal'
+    edges = '%s tiling (%s edges)' % (axis_name.capitalize(), 'left/right' if horizontal else 'top/bottom')
+    if beside > FLAT:
+        typical, against = beside, 'against the mean step beside the seam'
+    else:  # only then is every step of the image read
+        typical = float(np.abs(np.diff(a, axis=0)).mean()) if across else 0.0
+        against = (
+            'against the mean step over the whole image, as the steps beside the seam are zero'
+            if typical > FLAT
+            else 'as the image is flat from %s' % ('left to right' if horizontal else 'top to bottom')
+        )
+    # NaN fails every comparison with FLAT, and read as a flat image that tiles seamlessly
+    if not np.isfinite([seam_mean, typical]).all():
+        return '%s: no verdict, as the image holds NaN or infinite pixels' % edges
+    ratio = seam_mean / typical if typical > FLAT else 0.0
     worst = float(seam.max())
     per_pos = seam.max(axis=-1)  # worst channel per position along the seam
     worst_at = int(np.argmax(per_pos))
     verdict = 'tiles seamlessly' if ratio <= 1.5 else 'probably fine' if ratio <= 3 else 'VISIBLE SEAM'
-    where = 'row' if axis_name == 'horizontal' else 'column'
-    return (
-        '%s tiling (left/right edges): seam step %.4f vs typical %.4f (ratio %.2f), worst %.4f at %s %d: %s'
-        if axis_name == 'horizontal'
-        else '%s tiling (top/bottom edges): seam step %.4f vs typical %.4f (ratio %.2f), worst %.4f at %s %d: %s'
-    ) % (axis_name.capitalize(), seam_mean, interior_mean, ratio, worst, where, worst_at, verdict)
+    return '%s: seam step %.4f vs %.4f (ratio %.2f), %s; worst %.4f at %s %d: %s' % (
+        edges,
+        seam_mean,
+        typical,
+        ratio,
+        against,
+        worst,
+        'row' if horizontal else 'column',
+        worst_at,
+        verdict,
+    )
 
 
 @_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
@@ -457,8 +494,9 @@ def check_tiling(
     ] = 'both',
 ) -> str:
     """Measure whether a node's output tiles: compares the jump across the wrap-around seam
-    (left/right edges for 'horizontal', top/bottom for 'vertical') with the typical jump between
-    neighbouring pixels. Ratio ~1 = seamless; above ~3 a seam is likely visible.
+    (left/right edges for 'horizontal', top/bottom for 'vertical') with the jumps right beside it.
+    Where those are zero, it compares it with the mean jump over the whole image, and the line says so.
+    Ratio ~1 = seamless; above ~3 a seam is likely visible.
     The call may add a temporary output node and delete it, within one undo step."""
     if axis not in ('horizontal', 'vertical', 'both'):
         raise ToolError("axis must be 'horizontal', 'vertical' or 'both'")

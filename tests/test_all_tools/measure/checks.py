@@ -21,6 +21,7 @@ from test_all_tools.common import (
     is_image,
     near,
     refs,
+    refused,
     text,
 )
 from test_all_tools.measure.parsing import compared, diffs, largest, pixels, refusal
@@ -338,6 +339,32 @@ async def check_preview_node_shows_the_seams_and_a_part_at_full_size(ctx: Ctx) -
     )
 
 
+async def check_tiling_a_sine_steepest_on_the_seam_tiles(ctx: Ctx) -> None:
+    """check_tiling compares the seam with the steps beside it (ROADMAP item 13). A Pixel Processor computes a sine of
+    one period across the width, at 16 bits. It is 0.5 at the left and right edges, where it is steepest: tiled, the
+    seam is as steep as the steps beside it, so it tiles seamlessly. Against the mean step over the whole image, it read
+    1.58, 'probably fine'."""
+    c, G = ctx.c, ctx.G
+    ops: list[dict[str, Json]] = [
+        {'op': 'add', 'definition': 'pixelprocessor', 'params': {'colorswitch': False, '$format': 1}}
+    ]
+    sine = added_id(text(await c('apply_edits', {'ops': ops, **G})))
+    try:
+        if refused(
+            await c('set_function', {'node_id': sine, 'expression': '0.5 + 0.5 * sin(6.2831853 * $pos.x)', **G})
+        ):
+            return
+        t = text(await c('check_tiling', {'node_id': sine, 'axis': 'horizontal', **G}))
+        check(
+            'check_tiling',
+            'a sine steepest on the seam tiles seamlessly, against the steps beside the seam',
+            'against the mean step beside the seam;' in t and t.endswith(': tiles seamlessly'),
+            t.splitlines()[-1],
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': sine}], **G})
+
+
 async def check_node_stats_against(ctx: Ctx) -> None:
     """node_stats(against=...) on uniform colours, whose 8-bit values are exact (the 'exact known colour' check in
     `run`). A node against itself differs nowhere. Against one whose R is 0.2 higher, R differs by 0.2 at each of the
@@ -522,6 +549,7 @@ async def run(ctx: Ctx) -> None:
     t = text(await c('check_tiling', {'node_id': grad, 'axis': 'vertical', **G}))
     check('check_tiling', 'vertical gradient has a seam', 'VISIBLE SEAM' in t, t.splitlines()[-1])
     await c('apply_edits', {'ops': [{'op': 'delete', 'node': grad}], **G})
+    await check_tiling_a_sine_steepest_on_the_seam_tiles(ctx)
     await check_preview_node_shows_the_seams_and_a_part_at_full_size(ctx)
     t = text(await c('read_designer_log', {'contains': PLUGIN, 'lines': 5}))
     check('read_designer_log', 'finds bridge start', 'listening on' in t, t.splitlines()[0])

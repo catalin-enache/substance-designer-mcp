@@ -69,15 +69,22 @@ skipped: list[tuple[str, str]] = []
 # stretch is placed between (window_server.said)
 checked: list[tuple[float, str]] = []
 times: dict[str, float] = {}  # seconds each category took: __main__.py's run_steps
+PASS_DETAIL = 150  # characters of a passing check's detail that check() prints
+# characters of a failing check's detail that check() prints. At 150, a tool's line whose outcome came last lost it
+# (REVIEW.md TST-1352).
+FAIL_DETAIL = 1000
 
 
 def check(tool: str, name: str, ok: bool, detail: str = '') -> None:
+    """Record a check and print its line: PASS or FAIL, the tool, the check's name, and its detail on one line, cut to
+    PASS_DETAIL or FAIL_DETAIL characters."""
     # a condition built from a value mypy can't type may still be [] or None, like `refs and not missing` once was
     # (REVIEW.md TST-29)
     ok = bool(ok)
     results.setdefault(tool, []).append(ok)
     checked.append((time.monotonic(), '%s: %s' % (tool, name)))
-    print('%s  %-22s %s | %s' % ('PASS' if ok else 'FAIL', tool, name, detail.strip()[:150].replace('\n', ' / ')))
+    shown = detail.strip()[: PASS_DETAIL if ok else FAIL_DETAIL].replace('\n', ' / ')
+    print('%s  %-22s %s | %s' % ('PASS' if ok else 'FAIL', tool, name, shown))
 
 
 NO_LINE = 'no line '  # how said()'s note on a missing line starts
@@ -943,7 +950,7 @@ def refused(result: CallToolResult) -> bool:
     if not result.is_error:
         return False
     # the MCP server's refusal is 'Error executing tool <tool>: <why>': the tool named once, more of `why` in the
-    # detail's 150 characters
+    # detail
     tool, _, why = text(result).strip().removeprefix('Error executing tool ').partition(': ')
     check(tool, '%s: a set-up refused' % sys._getframe(1).f_code.co_name, False, why)
     return True

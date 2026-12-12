@@ -754,12 +754,11 @@ NO_ACTION = (  # as UNDO_REDO prints it (common.py), about 115 characters
 
 
 def test_a_refused_resend_prints_its_state_whole(undo: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    # REVIEW.md TST-685: the FAIL line keeps 150 characters, and cut a resent NO_ACTION right before "'Undo'
+    # REVIEW.md TST-685: the FAIL line kept 150 characters then, and cut a resent NO_ACTION right before "'Undo'
     # enabled=False", the fact that explains it; say() printed nothing for a refused send
     c, _ = _designer(lambda u, r, since: CHANGED, fired=[NOT_FIRED], undo=[SCHEDULED, NO_ACTION])
     asyncio.run(undo.check_one_undo_puts_an_outputs_fields_back(_ctx(c)))
     out = capsys.readouterr().out
-    assert 'enabled=False' not in _line(out, SET), _line(out, SET)  # cut there, as the check keeps 150
     assert any(line.endswith(NO_ACTION) for line in _said(out)), _said(out)
 
 

@@ -53,8 +53,7 @@ def _seam(data: Pixels, axis_name: str) -> str:
 
 
 def test_seam_periodic_pattern_tiles() -> None:
-    # triangle wave, one period across the width: every step (seam included) is the same size.
-    # (A sine scores ~1.58 when its steepest part sits on the seam; see ROADMAP.)
+    # triangle wave, one period across the width: every step (seam included) is the same size
     wave = 1 - np.abs(np.arange(64) - 32) / 32
     data = np.tile(wave, (32, 1))[:, :, None]
     report = _seam(data, 'horizontal')
@@ -77,6 +76,108 @@ def test_seam_vertical_axis() -> None:
 
 def test_seam_flat_image() -> None:
     assert '(ratio 0.00)' in _seam(np.zeros((8, 8, 1)), 'horizontal')
+
+
+def test_seam_a_sine_steepest_on_the_seam_tiles() -> None:
+    # one period across the width, starting at 0: its steepest part sits on the seam, which is as steep as the steps
+    # beside it. Against the mean step of the whole image, it scored 1.58, 'probably fine' (ROADMAP item 13).
+    wave = 0.5 + 0.5 * np.sin(2 * np.pi * np.arange(64) / 64)
+    report = _seam(np.tile(wave, (32, 1))[:, :, None], 'horizontal')
+    assert '(ratio 1.00), against the mean step beside the seam;' in report and 'tiles seamlessly' in report
+
+
+@pytest.mark.parametrize(
+    'axis_name, said',
+    [
+        (
+            'horizontal',
+            'Horizontal tiling (left/right edges): seam step 1.0000 vs 0.0159 (ratio 63.00), against the mean step over'
+            ' the whole image, as the steps beside the seam are zero; worst 1.0000 at row 0: VISIBLE SEAM',
+        ),
+        (
+            'vertical',
+            'Vertical tiling (top/bottom edges): seam step 1.0000 vs 0.0159 (ratio 63.00), against the mean step over'
+            ' the whole image, as the steps beside the seam are zero; worst 1.0000 at column 0: VISIBLE SEAM',
+        ),
+    ],
+)
+def test_seam_between_equal_lines_falls_back_to_the_whole_image(axis_name: str, said: str) -> None:
+    # a ramp from 0 to 1 with two equal lines at each end, as a clamped edge gives: the steps beside the seam are 0.
+    # Those lines change along their length, so they aren't flat, as the line said of them (REVIEW.md SRV-362).
+    ramp = np.concatenate([[0.0, 0.0], np.linspace(0, 1, 60), [1.0, 1.0]])
+    data = np.tile(ramp, (32, 1))[:, :, None] + np.linspace(0, 0.5, 32)[:, None, None]
+    assert _seam(data if axis_name == 'horizontal' else data.transpose(1, 0, 2), axis_name) == said
+
+
+def test_seam_a_busy_image_with_smooth_edges_shows_its_seam() -> None:
+    # columns alternating 0 and 1, between two gentle steps of 0.01 at each edge: the seam's 0.1 is ten times the steps
+    # beside it, though far below the image's mean step, against which it read 'tiles seamlessly'
+    row = np.concatenate([[0.40, 0.41], np.arange(60) % 2, [0.51, 0.50]])
+    report = _seam(np.tile(row, (32, 1))[:, :, None], 'horizontal')
+    assert '(ratio 10.00), against the mean step beside the seam;' in report and 'VISIBLE SEAM' in report
+
+
+def test_seam_a_step_too_small_to_count_is_flat() -> None:
+    # one 16-bit step in one row, away from the seam's neighbours: the mean step over the image is below FLAT, the
+    # seam's is not. gradient_linear_2 at 512 px read so from left to right in Designer, and its ratio was inf.
+    data = np.full((64, 512, 1), 0.25)
+    data[3, 100:] += 1 / 65535
+    report = _seam(data, 'horizontal')
+    assert '(ratio 0.00), as the image is flat from left to right;' in report and 'tiles seamlessly' in report
+
+
+@pytest.mark.filterwarnings('error')
+@pytest.mark.parametrize(
+    'axis_name, shape, said',
+    [
+        (
+            'horizontal',
+            (8, 1, 1),
+            'Horizontal tiling (left/right edges): seam step 0.0000 vs 0.0000 (ratio 0.00), as the image is flat from'
+            ' left to right; worst 0.0000 at row 0: tiles seamlessly',
+        ),
+        (
+            'vertical',
+            (1, 8, 1),
+            'Vertical tiling (top/bottom edges): seam step 0.0000 vs 0.0000 (ratio 0.00), as the image is flat from'
+            ' top to bottom; worst 0.0000 at column 0: tiles seamlessly',
+        ),
+    ],
+)
+def test_seam_one_pixel_across_is_flat(axis_name: str, shape: tuple[int, int, int], said: str) -> None:
+    # an image 1 pixel across the seam has no step: numpy's mean of an empty slice warned, which the mark raises
+    assert _seam(np.full(shape, 0.5), axis_name) == said
+
+
+# inf minus inf warns before the line reports it: the warning, listed in every run's summary, says nothing more (the
+# user, 2026-12-12)
+@pytest.mark.filterwarnings('ignore:invalid value encountered in subtract:RuntimeWarning')
+@pytest.mark.parametrize('bad', [np.nan, np.inf], ids=['nan', 'inf'])
+@pytest.mark.parametrize(
+    'axis_name, said',
+    [
+        ('horizontal', 'Horizontal tiling (left/right edges): no verdict, as the image holds NaN or infinite pixels'),
+        ('vertical', 'Vertical tiling (top/bottom edges): no verdict, as the image holds NaN or infinite pixels'),
+    ],
+    ids=['horizontal', 'vertical'],
+)
+def test_seam_nan_or_infinite_pixels_get_no_verdict(bad: float, axis_name: str, said: str) -> None:
+    # a seamless sine whose left tenth is NaN or inf, as a Pixel Processor at hdr_high_precision dividing by a zero
+    # taken from $pos.x gave in Designer. It read as a flat image that tiles seamlessly (REVIEW.md SRV-363).
+    data = np.tile(0.5 + 0.5 * np.sin(2 * np.pi * np.arange(64) / 64), (32, 1))[:, :, None]
+    data[:, :6] = bad
+    assert _seam(data, axis_name) == said
+
+
+@pytest.mark.parametrize('shape, column', [((32, 64, 1), 30), ((8, 1, 1), 0)], ids=['inside', 'one pixel across'])
+def test_seam_nan_off_the_seam_gets_no_verdict(shape: tuple[int, int, int], column: int) -> None:
+    # each half of the guard on its own (REVIEW.md TST-1354). Inside a flat image, a column of NaN makes only the step
+    # the seam is compared with NaN: the seam's own step is 0. One pixel across, the seam's step is NaN and there is no
+    # step to compare it with.
+    data = np.zeros(shape)
+    data[:, column] = np.nan
+    said = 'Horizontal tiling (left/right edges): no verdict, as the image holds NaN or infinite pixels'
+    assert _seam(data, 'horizontal') == said
 
 
 # REVIEW.md SRV-8: Designer's SBSPixelFormat also has RGB*, BGR8, BGRA8 and LUMALPHA*

@@ -452,7 +452,7 @@ def check_the_preferences(before: Preferences | None, ports: Collection[int]) ->
         return
     added = sorted(set(now) - set(saved))
     changed = sorted(key for key in saved if key not in now or now[key] != saved[key])
-    # the counts first: a check's detail is cut at 150 characters; every key whole on lines of their own (TST-361)
+    # the counts first: common.check cuts a check's detail; every key whole on lines of their own (TST-361)
     if changed:
         print('      values changed: %s' % ', '.join(changed))
     if added:

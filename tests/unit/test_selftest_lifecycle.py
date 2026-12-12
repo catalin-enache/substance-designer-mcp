@@ -627,7 +627,7 @@ def test_a_result_naming_a_sample_gives_its_text_and_where_the_main_thread_was(t
         path,
     )
     stacks, detail = samples.sampled(result)
-    # its calls only: check() prints 150 characters, which they fill (REVIEW.md TST-312)
+    # its calls only: check() cuts a detail, and they fill it (REVIEW.md TST-312)
     assert stacks == SAMPLE and detail == samples.main_thread(SAMPLE)
     path.unlink()
     assert samples.sampled(result) == ('', result), 'gone: the result itself'

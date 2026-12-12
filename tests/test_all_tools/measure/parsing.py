@@ -26,14 +26,14 @@ def diffs(t: str) -> dict[str, tuple[float, float, int]]:
 
 def compared(t: str) -> str:
     """node_stats' result from its `against` line on, or all of it without one. A check's detail is this part, as
-    common.check prints 150 characters and the stats lines before it would fill them (REVIEW.md TST-839)."""
+    common.check cuts a detail, and the stats lines before it would fill it (REVIEW.md TST-839)."""
     found = re.search(r'^against .*', t, re.M | re.S)
     return found.group(0) if found else t
 
 
 def refusal(t: str) -> str:
-    """A node_stats error's text without the client's prefix, so that the 150 characters common.check prints hold
-    both nodes and their sizes or formats (REVIEW.md TST-839)."""
+    """A node_stats error's text without the client's prefix, so that the part of a detail common.check prints
+    holds both nodes and their sizes or formats (REVIEW.md TST-839)."""
     return t.removeprefix(REFUSED)
 
 

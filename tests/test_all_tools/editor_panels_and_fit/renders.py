@@ -135,7 +135,7 @@ def difference(
 
 def say_failed(what: str, *shots: CallToolResult) -> None:
     """Prints, each on a line of its own, why a shot failed, or the sizes of two images of two sizes (difference()'s
-    NaN): a check's detail is cut at 150 characters (common.check; REVIEW.md TST-334)."""
+    NaN): common.check cuts a check's detail (REVIEW.md TST-334)."""
     for i, r in enumerate(shots, 1):
         if not is_image(r):
             print(
@@ -153,8 +153,8 @@ def say_failed(what: str, *shots: CallToolResult) -> None:
 def say_renders(*renders: tuple[str, str]) -> None:
     """Prints, for each render saved, given as (name, path), on a line of its own: its plane's width in the render's
     width, which gives its zoom, its mean grey and its path. A render with no plane edge (plane_columns: no column 25
-    levels from its corner) is all plane or all background: its mean grey tells which. For a check that failed: a
-    check's detail is cut at 150 characters (common.check), and the renders stay with its scratch folder
+    levels from its corner) is all plane or all background: its mean grey tells which. For a check that failed:
+    common.check cuts a check's detail, and the renders stay with its scratch folder
     (__main__.one_run). A render not saved is said so, with its path (REVIEW.md TST-688)."""
     for name, path in renders:
         if not os.path.exists(path):

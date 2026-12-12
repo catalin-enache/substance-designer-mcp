@@ -75,7 +75,7 @@ async def run(ctx: Ctx) -> None:
         'preview_node',
         'an untagged node: the first output, stated',
         "'height', the first of 2" in text(r_),
-        text(r_)[:150],
+        text(r_),
     )
     r_ = await c('preview_node', {'node_id': bev, 'output': 'normal', 'max_size': 128, **G})
     check(

@@ -34,7 +34,7 @@ def in_shutdown(stacks: str) -> bool:
 
 def sampled(result: str) -> tuple[str, str]:
     """From a tool's result naming a sample: its text, and the detail for a check, where the main thread was (the path
-    left out: check() prints 150 characters, which the calls fill: REVIEW.md TST-312); ('', the result) when it names
+    left out: check() cuts a detail, and the calls fill it: REVIEW.md TST-312); ('', the result) when it names
     none, or the file is gone."""
     found = re.search(re.escape(QUIT_SAMPLED) + r' (\S+)', result)
     if not found or not Path(found.group(1)).is_file():

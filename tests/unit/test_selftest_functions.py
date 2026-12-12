@@ -20,9 +20,9 @@ def test_a_pixel_compare_with_nothing_wanted_fails() -> None:
     assert results.all_near({(0, 0): [0.5, 1.0]}, {(0, 0): [0.502, 1.0]})
 
 
-# a note as long as set_function's, which a build line before it would push past check()'s 150 characters
+# a note as long as set_function's, which a build line before it pushed past the 150 characters check() then printed
 NOTE = 'a note the check does not expect, ' + 'as long as a real one, ' * 3 + 'and no longer'
-# a set_function result whose build line is longer than check()'s 150 characters, its note wrong
+# a set_function result whose build line is longer than the 150 characters check() then printed, its note wrong
 WRONG = '7.perpixel: built 9 function nodes, its output a float4' + ' ' * 120 + '\n' + NOTE
 
 
@@ -74,7 +74,7 @@ def test_a_sampling_check_deletes_its_second_sampler_when_the_first_is_refused(n
 def test_a_sampling_checks_failure_shows_the_notes_it_compares(
     name: str, compared: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # REVIEW.md TST-747: check() prints a detail's first 150 characters, and these checks compare the result's end
+    # REVIEW.md TST-747: check() then printed a detail's first 150 characters, and these checks compare the result's end
     checks = fresh('functions.checks')
     asyncio.run(getattr(checks, name)(SimpleNamespace(c=_designer(), G={'graph': 'g'}, img='1', nm='2')))
     lines = capsys.readouterr().out.splitlines()
@@ -127,7 +127,8 @@ def test_a_read_back_resource_is_its_identifier_and_url(resource: list[str], fit
 
 
 def test_the_read_back_check_names_the_first_node_differing_and_its_fields_alone() -> None:
-    # REVIEW.md TST-1139: two whole nodes in the detail ran past check()'s 150 characters, the position left out
+    # REVIEW.md TST-1139: two whole nodes in the detail ran past the 150 characters check() then printed, the position
+    # left out
     results = fresh('functions.results')
     built: list[Node] = [
         {'definition': 'get_float1', 'type': 'float', 'constant': 'f', 'inputs': {}},

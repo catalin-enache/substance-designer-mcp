@@ -548,7 +548,7 @@ COUNTED_SHOT = dedent("""
 
 
 def _counts_said(seen: Printed) -> str:
-    """COUNTED_SHOT's counts in short, for a check's detail, which is cut at 150 characters (REVIEW.md TST-334): a
+    """COUNTED_SHOT's counts in short, for a check's detail, which common.check cuts (REVIEW.md TST-334): a
     load's restart holds at 1 while the camera glides, over dozens of paints."""
     if not (is_counts(seen) and seen):
         return 'counts %r' % (seen,)
@@ -610,8 +610,8 @@ async def check_a_set_up_a_plain_material_cant_show_is_said_to_change_nothing(ct
         said = ' / '.join(line for line in t.splitlines() if line.startswith('3D render: '))
         redrawn = REDRAWN_SAID in said and case in said and STALE_SAID not in said
         check('screenshot_designer', name, redrawn, said[-160:])
-        # the shot's last lines, an error's cause among them: a check's detail is cut at 150 characters (REVIEW.md
-        # TST-334, TST-1029)
+        # the shot's last lines, an error's cause among them: common.check cuts a check's detail (REVIEW.md TST-334,
+        # TST-1029)
         if not (held and redrawn):
             print('      the shot: %s' % ' / '.join(t.strip().splitlines()[-3:]))
 
@@ -1407,7 +1407,7 @@ async def check_designers_engine_says_when_an_edits_render_is_done(ctx: Ctx) -> 
         'identical (computing, before) %r, (after its run, at rest after) %r, (before, at rest after) %r'
         % (busy_is_before, done_is_after, before_is_after),
     )
-    if not saved:  # a snippet's error: its last lines, as a check's detail is cut at 150 characters (REVIEW.md TST-334)
+    if not saved:  # a snippet's error: its last lines, as common.check cuts a check's detail (REVIEW.md TST-334)
         print('      the run: %s' % ' / '.join((t + after).strip().splitlines()[-3:]))
 
 
@@ -1539,7 +1539,7 @@ async def check_designers_2d_view_shows_an_edits_image_once_the_2d_shots_wait_en
         read_value(t, 'IDLE') is True and done_is_after,
         'the run ended %r; identical (once the wait ended, at rest after) %r' % (read_value(t, 'IDLE'), done_is_after),
     )
-    if not saved:  # a snippet's error: its last lines, as a check's detail is cut at 150 characters (REVIEW.md TST-334)
+    if not saved:  # a snippet's error: its last lines, as common.check cuts a check's detail (REVIEW.md TST-334)
         print('      the run: %s' % ' / '.join(t.strip().splitlines()[-3:]))
 
 
@@ -1895,7 +1895,7 @@ async def check_the_3d_view_isnt_drawn_while_designers_window_is_off_screen(ctx:
         '      covered: %s'
         % {'False': 'drawn, Qt keeping the window exposed', 'True': 'not drawn'}.get(seen['covered'], seen['covered'])
     )
-    if not set_up:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+    if not set_up:  # common.check cuts a check's detail (REVIEW.md TST-334)
         print('      transparent in front: %s' % ' '.join('%s=%s' % item for item in transparent.items()))
     minimized = states['minimized']
     check(
@@ -2371,7 +2371,7 @@ async def check_a_3d_shot_puts_designers_window_on_screen_without_taking_focus(
                 print("      focus not judged: Designer was the active app before the shot, or its state wasn't read")
             if activated:
                 print('      Designer became the active app during the shot in each of %d tries' % tried)
-            if not ok:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+            if not ok:  # common.check cuts a check's detail (REVIEW.md TST-334)
                 for label, seen in (('before', before), ('off screen', off), ('after the shot', state)):
                     print('      %s: %s' % (label, ' '.join('%s=%s' % item for item in seen.items()) or 'not read'))
                 lines = [line for line in text(r).splitlines() if line.startswith("Designer's window: ")]
@@ -2487,7 +2487,7 @@ async def check_a_3d_shot_keeps_designers_window_transparent_and_click_through_w
                 covers,
             ),
         )
-        if not ok:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+        if not ok:  # common.check cuts a check's detail (REVIEW.md TST-334)
             lines = [line for line in t.splitlines() if line.startswith(("Designer's window: ", 'RENDER'))]
             print("      the shot's lines: %s" % (' / '.join(lines) or ' / '.join(t.strip().splitlines()[-3:])))
 
@@ -2628,7 +2628,7 @@ async def check_a_render_that_didnt_follow_a_set_up_is_said(ctx: Ctx) -> None:
             said_off and not said_on and said in off,
             'said with the window minimized: %s; on screen: %s' % (said_off, said_on),
         )
-        if not said_off or said_on:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+        if not said_off or said_on:  # common.check cuts a check's detail (REVIEW.md TST-334)
             for label, t in (('on screen', on), ('minimized', off)):
                 print('      %s: %s' % (label, ' / '.join(t.strip().splitlines()[-3:])))
 
@@ -2690,7 +2690,7 @@ async def check_a_window_covered_during_a_3d_shot_is_put_in_front_again(ctx: Ctx
     check('screenshot_designer', what, ok, 'the plane moved %.4f of the view left, %.4f wanted' % (moved, PANNED))
     if not judged:
         print('      put-back not judged: ' + NOT_JUDGED)
-    if not ok:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+    if not ok:  # common.check cuts a check's detail (REVIEW.md TST-334)
         lines = [line for line in t.splitlines() if line.startswith(("Designer's window: ", '3D render: ', 'covered'))]
         print("      the shot's lines: %s" % (' / '.join(lines) or 'none'))
         print('      after the shot: %s' % (' '.join('%s=%s' % item for item in state.items()) or 'not read'))
@@ -2801,7 +2801,7 @@ async def check_a_covered_window_goes_back_behind_its_cover_or_stays_in_front_on
         seen = (put_back[0] if put_back else 'not said') if judged else 'not judged: ' + NOT_JUDGED
         event_said = '' if happened else '%s not seen to happen; ' % event
         check('screenshot_designer', what, ok, '%s%s; order after: %s' % (event_said, seen, order))
-        if not ok:  # a check's detail is cut at 150 characters (REVIEW.md TST-334)
+        if not ok:  # common.check cuts a check's detail (REVIEW.md TST-334)
             lines = [one for one in t.splitlines() if one.startswith(("Designer's window: ", 'cover', 'its cover'))]
             print("      the shot's lines: %s" % ' / '.join(lines or t.strip().splitlines()[-3:]))
 

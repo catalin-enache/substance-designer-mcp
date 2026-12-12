@@ -281,7 +281,7 @@ async def run(ctx: Ctx) -> None:
     r_ = await c(
         'render_sbs', {'sbs_path': sbsar, 'output_dir': os.path.join(scratch, 'nope'), 'graph': 'no_such_graph'}
     )
-    check('render_sbs', 'error on unknown graph', r_.is_error and 'no_such_graph' in text(r_), text(r_)[:150])
+    check('render_sbs', 'error on unknown graph', r_.is_error and 'no_such_graph' in text(r_), text(r_))
     # a ready-made material from a subfolder of the library, in a graph of its own (ROADMAP item 41): added by its
     # path, computed in Designer, saved, and cooked, since the saved file refers to it as sbs://materials/pbr/...
     mat = {'graph': TEST_GRAPH + '_material'}
