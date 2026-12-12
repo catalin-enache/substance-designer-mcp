@@ -34,7 +34,8 @@ lists those that passed alone in ROADMAP.md.
 
 Start a suite, a run of several categories or a long probe as a background task. When it ends, a notification wakes you
 with its exit code and the path of its output file: read that file. Don't poll a process by its PID, and don't kill
-processes by name. To stop a run that hangs, call TaskStop with the task's ID (both measured, 2026-11-19).
+processes by name. To stop a run that hangs, call TaskStop with the task's ID (both measured, 2026-11-19). Never wait
+for a run by a name in its command line (the `live-check` skill, Waiting for a background run).
 
 ## Designer
 

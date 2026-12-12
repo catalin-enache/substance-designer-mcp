@@ -31,7 +31,7 @@ command-line client, example and `scripts/`, **TST** tests and the docs outside 
 `.claude/` (agents, hooks, skills, rules, `settings.json`). A finding over several files takes the prefix of its first
 location. A new area gets a new prefix, added here.
 
-**Last used:** PLG-45, SRV-363, HLP-395, INS-94, TST-1355, AGT-155.
+**Last used:** PLG-45, SRV-363, HLP-395, INS-94, TST-1355, AGT-158.
 
 A new finding takes the next number for its area, and whoever writes it updates this line in the same edit. Only a
 new finding raises it, and a cleanup leaves it as it is. Nothing lowers a committed number; dropping a finding before
@@ -50,8 +50,8 @@ of the repo. If it can't, it says why: the ID never existed, a squash lost it, o
 | Medium-high | 0 | 0 |
 | Medium | 0 | 0 |
 | Low-medium | 0 | 0 |
-| Low | 0 | 0 |
-| **Total** | **0** | **0** |
+| Low | 0 | 3 |
+| **Total** | **0** | **3** |
 
 ## Reviews by model
 
@@ -84,8 +84,29 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 
 | Review | Model | Instances | Real findings | Found only by this model | Tokens | Time |
 |---|---|---|---|---|---|---|
+| 2026-12-12, step 1 (the wait rule) | Opus (developer) | 1 | 0 | 0 | 190,926 | 8 min |
+| 2026-12-12, the first review (step 1) | Sonnet | 1 | 3 [3 Low] | 3 [3 Low] | 124,933 | 5 min |
+| 2026-12-12, the first review's fixes | Opus (developer) | 1 | 0 | 0 | 208,196 | 2 min |
+| **Total** | | **3** | **3 [3 Low]** | **3 [3 Low]** | **524,055** | **15 min** |
 
 ## Review log
+
+### 2026-12-12: the first review, step 1 (the wait rule)
+
+- **Scope:** `git diff 20b272b dee8746 -- . ':(exclude)PLAN.md'`.
+- **How:** one Sonnet reviewer, Markdown only. No tests run, no probes: every suspicion was settled by reading, the
+  developer's measurements of step 1 included (the Bash tool's `/bin/zsh -c` command line, `wait` on a child and on a
+  non-child). Not worth a fix: a test that holds the new section's heading, its two pointers and its key phrases, as
+  it would make the change one of code and the final check both full suites, for a rename that the lead's reading
+  catches. Settled by reading as no risk: the three `pgrep -f 'MacOS/Adobe Substance 3D Designer( |$)'` in the server,
+  `uninstall.py` and the self-test, outside the scope. A shell command line holds that path quoted or with its spaces
+  escaped, so `Designer` is followed by neither a space nor the line's end.
+- **Not verified:** none.
+- **Resolutions assessed:** none in scope.
+- **Findings:** AGT-156, AGT-157, AGT-158: 3 Low.
+- **Checked and found fine:** the pointer and the list entry name the section exactly; `man pgrep` supports the `-f`
+  and `-a` claims; `wait $pid` is a blocking wait on the shell's own child, not the PID polling `runner.md` forbids;
+  the slices of `test_agents.py` and `test_guide.py` that reach these skills still hold.
 
 ---
 
@@ -98,3 +119,41 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
 ## Low-medium
 
 ## Low
+
+- [x] **AGT-156 · The runner's and the developer's files don't point at the new wait rule** · `.claude/agents/runner.md:33-37` · confirmed · found 2026-12-12 by a reviewer (Sonnet)
+  - **Defect.** `runner.md`'s Long runs go in the background says to wait for the notification and not to poll a
+    process by its PID, but nothing about a name, the cause of the incident. `developer.md` has no pointer, and the
+    developer loads the `live-check` skill for live checks, not before a background unit run.
+  - **Scenario.** A runner or a developer waiting for its background run reads its own file's wait rule and writes a
+    loop on a name again.
+  - **Fix.** One pointer in each file to the `live-check` skill, Waiting for a background run, where the file speaks of
+    waiting for a run's end. The rule itself stays in the skill alone.
+  - **Resolution: done**.
+    - **Fix:** `runner.md`'s Long runs go in the background ends "Never wait for a run by a name in its command line
+      (the `live-check` skill, Waiting for a background run)". `developer.md`'s bullet on stopping what it left
+      running in the background ends with the same pointer. `docs/agent-workflow.md`'s list of the files that point
+      at each `live-check` section names both.
+
+- [x] **AGT-157 · The rule says "whoever started it", but its safe ways only work for a run the waiter started** · `.claude/skills/live-check/SKILL.md:120-125` · confirmed · found 2026-12-12 by a reviewer (Sonnet)
+  - **Defect.** The paragraph opens "Waiting for a background run, a probe, a scratch run or a suite, whoever started
+    it". The Bash tool's notification reaches only the agent whose command it was, and `wait` refuses a process that
+    isn't a child of its shell. The `delegate` skill's pointer says such a command "never looks for a process by its
+    name", which is broader than the rule's reason, a name in a command line.
+  - **Scenario.** A reader waiting for a run another agent started finds no way that works.
+  - **Fix.** Narrow the opening to a run the waiter started, and the pointer to "by a name in its command line".
+  - **Resolution: done**.
+    - **Fix:** the paragraph opens "Waiting for a background run that you started yourself, such as a probe, a scratch
+      run or a suite", its bold title unchanged, and the `delegate` skill's pointer says "never looks for a process by
+      a name in its command line".
+
+- [x] **AGT-158 · The rule's facts don't say where they were measured, and its test's cap reads as the loops' own** · `.claude/skills/live-check/SKILL.md:123-134` · confirmed · found 2026-12-12 by a reviewer (Sonnet)
+  - **Defect.** "The Bash tool runs each command in a `/bin/zsh -c` ..." and what `wait` returns and refuses were
+    measured on macOS on 2026-12-12 (the developer's report), but the paragraph marks only the loops' results as
+    measured. "one ran to its cap of 10 checks" doesn't say the test set that cap. The skill also covers Windows.
+  - **Scenario.** A reader on another OS takes the zsh fact as theirs, or takes the cap for a limit the loops have.
+  - **Fix.** Say the facts were measured on macOS on 2026-12-12, and that the cap was the test's.
+  - **Resolution: done**.
+    - **Fix:** the `wait` bullet and the `/bin/zsh -c` sentence are in the past tense, each "measured on macOS,
+      2026-12-12", from the developer's runs of step 1. The loops' results say a test in a scratch shell capped each
+      loop's checks, and "one ran to the test's cap of 10 checks".
+

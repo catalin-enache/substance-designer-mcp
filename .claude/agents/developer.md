@@ -101,7 +101,8 @@ report why. The unit is then wrong, not the check.
   which only reads. Apply the fixes yourself, then run the tests of the code they touch again, with lint and types.
 - Stop what you left running. A command that outlives its timeout is moved to the background and keeps running
   (Claude Code's tools reference, "Foreground commands that move to the background"). Stop it with TaskStop once you
-  don't need it, and before you report.
+  don't need it, and before you report. Never wait for a background run by a name in its command line (the
+  `live-check` skill, Waiting for a background run).
 - Leave these to the lead: reviews; commits; the full suites; writing `REVIEW.md`; a change to `DECISIONS.md` beyond
   names and paths.
 

@@ -93,7 +93,8 @@ status with SendMessage, tells the user, and starts the timer again. When the ru
 with TaskStop. The developer and the runner have SendMessage only to answer that question, to `main`, in a line or two,
 then go on. Measured 2026-11-19: a runner told to answer `main` did, and its answer reached the lead within seconds.
 The lead's question moved the runner's foreground command to the background without stopping it. A background
-`sleep 120` woke the lead when it ended.
+`sleep 120` woke the lead when it ended. A background command that waits for an end never looks for a process by a
+name in its command line (the `live-check` skill, Waiting for a background run).
 
 **What comes back is evidence, not a verdict:**
 

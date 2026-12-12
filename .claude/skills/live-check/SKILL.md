@@ -1,6 +1,6 @@
 ---
 name: live-check
-description: 'Use before writing, changing or running a live self-test check (tests/test_all_tools) or a scratch run with alone.run, for a "designer facts" check, for the final check before merging into main or when it fails, and for a Designer that crashed or hung. Covers alone.run and each category''s own preparation, the order (fail, then pass), what a scratch run can''t prove, how a scratch probe runs, a crash or a hung quit, the suites and their commands, the suite that runs the real Claude Code (tests/claude_code) among them, and Designer scripts versus inline snippets.'
+description: 'Use before writing, changing or running a live self-test check (tests/test_all_tools) or a scratch run with alone.run, for a "designer facts" check, for the final check before merging into main or when it fails, and for a Designer that crashed or hung. Covers alone.run and each category''s own preparation, the order (fail, then pass), what a scratch run can''t prove, how a scratch probe runs, waiting for a background run, a crash or a hung quit, the suites and their commands, the suite that runs the real Claude Code (tests/claude_code) among them, and Designer scripts versus inline snippets.'
 ---
 
 # Live checks and the suites
@@ -116,6 +116,22 @@ findings' tests first, run together**, point 4):
   agent addressing the finding writes the real test.
 - **What goes in the entry,** for a review's probe: the probe in short and what it measured, in the scenario, so the
   agent addressing the finding can start its test from it.
+
+**Waiting for a background run** that you started yourself, such as a probe, a scratch run or a suite:
+
+- **Wait for the Bash tool's notification** that the command ended.
+- **To wait inside one command,** start the run in that command and `wait` for it: `<command> & pid=$!`, then
+  `wait $pid`. `wait` returned the run's exit code once the run ended, and refused a process that wasn't a child of
+  the shell running it (measured on macOS, 2026-12-12).
+- **Never look for the run by a name in its command line,** as this loop does:
+  `until ! pgrep -f probe_a.py >/dev/null; do sleep 5; done`. `pgrep -f` matches every process whose command line
+  holds the name. The Bash tool ran each command in a `/bin/zsh -c` whose command line held the command's whole text
+  (measured on macOS, 2026-12-12). So any other command that names the run matches too, another wait loop among them.
+  macOS's `pgrep` leaves out only itself and its own ancestors (`man pgrep`, `-a`). Two wait loops on one name
+  therefore keep each other running after the run has ended. A runner's two loops on `probe_a.py` ran 2 h 11 min after
+  their probe had ended, until the lead stopped them (2026-12-12). A test in a scratch shell capped each loop's checks
+  (measured on macOS, 2026-12-12). One loop alone ended at its first check after the probe ended. Of two loops on one
+  name, one ran to the test's cap of 10 checks, and the other ended at its first check after that.
 
 **When the final check fails,** the runner first reruns each failing test alone, in the same brief, or the lead for a
 final check of docs changed alone, which it runs itself (`.claude/rules/docs-tests.md`): a unit test by name, with lint
