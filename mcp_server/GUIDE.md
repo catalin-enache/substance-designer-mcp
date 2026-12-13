@@ -338,11 +338,15 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   per `getPixelFormat()`, row stride `getRowPitch()`. Outputs seen so far are `RGBA*` or `LUM*` (even an imported RGB
   JPG or grey+alpha PNG computes as `RGBA8`). `SBSPixelFormat` has other layouts, none seen so far: `RGB*`, `BGR8`,
   `BGRA8` and `LUMALPHA*`.
-- `graph.compute()` computes the nodes feeding an **output node**, and takes about 0.9 s however small the graph, with
-  nothing changed since the last one too (measured: a 3-node 4×4 graph and a 63-node one): build what you need to read,
-  compute once, then read every node. `node.getPropertyValue(outputProp).get()` is then an `SDTexture`. A node feeding no output got no texture in a fresh
-  graph but did in the self-test's busier one, so rely on neither: attach a temporary output node, as `preview_node` and
-  `node_stats` do.
+- `graph.compute()` computes the nodes feeding an **output node**. In a graph with one, a compute takes over 0.5 s
+  however small the graph, with nothing changed since the last compute too ("designer facts", the `facts` check of
+  compute's floor). On 2026-12-13, on macOS with Designer 16.1.0, a 3-node 4×4 graph and a 63-node one took 0.91 to
+  1.53 s per compute. A `sample` of the main thread during computes found it sleeping inside Designer in 2105 of 2111
+  samples. Where each figure was measured: `tests/test_all_tools/facts/designer_scripts/compute_floor.py`.
+
+  Build what you need to read, compute once, then read every node. `node.getPropertyValue(outputProp).get()` is then an
+  `SDTexture`. A node feeding no output got no texture in a fresh graph but did in the self-test's busier one, so rely
+  on neither: attach a temporary output node, as `preview_node` and `node_stats` do.
 - **The greys of a colour image** ("designer facts", the `bitmaps` check of greys), measured in 32-bit float:
   - Grayscale Conversion's default `channelsweights`, (0.33, 0.33, 0.33, 0) as `describe_node` shows them, compute the
     mean of R, G and B, and so do those values set: red gave 0.3333 and white 1. Other weights are taken as given,

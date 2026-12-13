@@ -51,7 +51,7 @@ def _bridge(
 
 
 def _call(code: str) -> str:
-    """The helper call after the helpers' source (_helpers_call: the source, a blank line, the call, a newline), without
+    """The helper call after the helpers' start (_helpers_call: the start, a blank line, the call, a newline), without
     the newline."""
     return code[code.rindex('\n\n') + 2 :].rstrip('\n')
 

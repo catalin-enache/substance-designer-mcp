@@ -40,10 +40,10 @@ from test_all_tools.common import (
     codes_in,
     designer_script,
     graph_in_editor,
-    helpers_source,
     is_image,
     job_running,
     lan_address,
+    line_starting,
     plain_calls,
     raw_request,
     read_greeting,
@@ -86,6 +86,7 @@ async def run(ctx: Ctx) -> None:
     await check_a_relayed_answer_is_refused(ctx)
     await check_a_wait_cancelled_leaves_nothing_connected(ctx)
     await check_a_helpers_job_leaves_its_scope_to_be_freed(ctx)
+    await check_a_helpers_job_runs_the_helpers_compiled_for_its_version(ctx)
     await check_a_jobs_own_overload_leaves_its_scope_to_be_freed(ctx)
     await check_a_jobs_typing_subscripts_leave_its_scope_to_be_freed(ctx)
     with open(TOKEN_FILE) as f:
@@ -767,9 +768,56 @@ async def check_a_relayed_answer_is_refused(ctx: Ctx) -> None:
 
 
 async def check_a_helpers_job_leaves_its_scope_to_be_freed(ctx: Ctx) -> None:
-    """A job that runs the helpers' text leaves nothing of its scope alive once it ends (REVIEW.md HLP-182:
-    typing.overload kept its stubs, whose globals are the job's scope, until the next helpers job replaced them)."""
-    await scope_freed(ctx, helpers_source(), 'a job running the helpers leaves its scope to be freed once it ends')
+    """A job that runs the helpers as the tools send them leaves nothing of its scope alive once it ends (REVIEW.md
+    HLP-182: typing.overload kept its stubs, whose globals are the job's scope, until the next helpers job replaced
+    them). The job runs the helpers' code that Designer keeps compiled between jobs (server_tools/core.py,
+    HELPERS_START)."""
+    from server_tools.core import HELPERS_START
+
+    await scope_freed(ctx, HELPERS_START, 'a job running the helpers leaves its scope to be freed once it ends')
+
+
+# Read and replace what Designer's sys keeps under the helpers' attribute (server_tools/core.py, HELPERS_CACHE): a sha256
+# of what compiled the helpers' code, and that code
+_READ_KEPT = dedent("""\
+    import sys
+    kept = getattr(sys, %r, None)
+    print('KEPT', kept[0] if kept else None, id(kept[1]) if kept else None)""")
+_KEEP_STALE = dedent("""\
+    import sys
+    setattr(sys, %r, ('stale', compile('raise RuntimeError("stale helpers ran")', '<stale>', 'exec')))""")
+
+
+async def check_a_helpers_job_runs_the_helpers_compiled_for_its_version(ctx: Ctx) -> None:
+    """A tool's job keeps the helpers it compiled in Designer's sys, under a sha256 key, and the next tool's job runs
+    that code instead of compiling it again. Other helpers kept there, as after an edit of the helpers, are compiled
+    again in their place, under the key kept before (server_tools/core.py, _helpers_start). The unit tests
+    (tests/unit/test_plugin.py) check that other helpers, and the same ones kept compiled in another way, are
+    compiled again."""
+    from server_tools.core import HELPERS_CACHE
+
+    c = ctx.c
+
+    async def kept_after_a_helpers_job() -> str:
+        """The line saying what Designer's sys keeps after describe_node, a helpers job, then what that job did in
+        brackets: 'ran', or 'failed: ' and its error (REVIEW.md TST-1359)."""
+        described = await c('describe_node', {'definition': 'levels'})
+        read = text(await c('execute_designer_code', {'code': _READ_KEPT % HELPERS_CACHE}))
+        outcome = 'failed: ' + text(described).strip() if described.is_error else 'ran'
+        return '%s (%s)' % (line_starting(read, 'KEPT '), outcome)
+
+    first = await kept_after_a_helpers_job()
+    second = await kept_after_a_helpers_job()
+    await c('execute_designer_code', {'code': _KEEP_STALE % HELPERS_CACHE})
+    third = await kept_after_a_helpers_job()
+    key = re.fullmatch(r'KEPT ([0-9a-f]{64}) \d+ \(ran\)', first)
+    check(
+        'describe_node',
+        'a helpers job runs the helpers compiled for its version: kept under a sha256, reused by the next job, '
+        'compiled again in place of others',
+        key is not None and second == first and re.fullmatch(r'KEPT %s \d+ \(ran\)' % key[1], third) is not None,
+        '%s / then %s / after stale helpers %s' % (first, second, third),
+    )
 
 
 async def check_a_jobs_own_overload_leaves_its_scope_to_be_freed(ctx: Ctx) -> None:

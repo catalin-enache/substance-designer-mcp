@@ -299,8 +299,8 @@ def test_a_part_taking_designers_names_is_refused_as_a_module_of_its_own() -> No
 
 
 def _sent_by_tools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The scripts two tools send to Designer: describe_graph (helpers + call) and apply_edits (an edit,
-    the helpers + call wrapped in an undo group, as the argument of compile())."""
+    """The scripts two tools send to Designer: describe_graph (the helpers' start + call) and apply_edits (an edit,
+    the helpers' start + call wrapped in an undo group, as the argument of compile())."""
     sent: list[str] = []
 
     def bridge(code: str) -> str:
@@ -315,11 +315,13 @@ def _sent_by_tools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_tools_send_the_joined_parts_ahead_of_their_call(monkeypatch: pytest.MonkeyPatch) -> None:
     # REVIEW.md TST-77: comparing server.HELPERS with source() couldn't fail (one is defined as the
-    # other); this checks what a tool actually sends, on both paths (plain call, quick edit)
-    expected = designer_helpers.source() + '\n\n'
+    # other); this checks what a tool actually sends, on both paths (plain call, quick edit): the start running the
+    # joined parts, which Designer compiles once per version (server_tools/core.py, _helpers_start), then the call
+    helpers = designer_helpers.source()
+    expected = server._helpers_start(helpers) + '\n'
     for code in _sent_by_tools(monkeypatch):
         assert code.startswith(expected) and code[len(expected) :].split('(')[0] in ('describe_graph', 'apply_edits')
-    compile(designer_helpers.source(), 'designer_helpers', 'exec')
+    compile(helpers, 'designer_helpers', 'exec')
 
 
 def test_a_job_running_the_helpers_leaves_its_scope_to_be_freed(faked_helpers: types.ModuleType) -> None:

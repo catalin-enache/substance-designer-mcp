@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import queue
+import re
 import socket
 import stat
 import sys
@@ -833,6 +834,112 @@ def test_a_calls_exit_is_rolled_back_only_when_it_is_a_failure(
     result = plugin._run(server._with_undo('import sys\n' + end, 'Claude: code'), '<code>', None, threading.Event())
     assert result['ok'] is ok, result['error']
     assert (server.ROLLBACK_LINE + 'undone' in result['output']) is not ok
+
+
+# ---- the helpers compiled once per version, kept in sys between jobs (server_tools/core.py, _helpers_start)
+
+
+@pytest.fixture
+def no_helpers_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No helpers kept in this process's sys, as in a Designer just started, and none left after the test."""
+    monkeypatch.setattr(sys, server.HELPERS_CACHE, None, raising=False)
+
+
+def _compiled(monkeypatch: pytest.MonkeyPatch, start: str) -> list[str]:
+    """The texts starting with `start` that compile() is given from now to the end of the test."""
+    compiled: list[str] = []
+    real = builtins.compile
+
+    def counted(source: str, filename: str, mode: str) -> types.CodeType:
+        if source.startswith(start):
+            compiled.append(source)
+        return real(source, filename, mode)
+
+    monkeypatch.setattr(builtins, 'compile', counted)
+    return compiled
+
+
+@pytest.mark.parametrize('undo_step', [False, True], ids=['bare', 'in an undo step'])
+def test_two_jobs_compile_the_helpers_once(
+    plugin: types.ModuleType,
+    faked_helpers: types.ModuleType,
+    no_helpers_kept: None,
+    monkeypatch: pytest.MonkeyPatch,
+    undo_step: bool,
+) -> None:
+    # before, every job that sent the helpers compiled them (core.py, _helpers_start)
+    code = server._helpers_call("print('RAN')")
+    if undo_step:  # faked_helpers' one MagicMock stands for every sd module, sdhistoryutils too
+        monkeypatch.setitem(sys.modules, 'sd.api.sdhistoryutils', sys.modules['sd'])
+        code = server._with_undo(code, 'Claude: preview node', edit=False)
+    compiled = _compiled(monkeypatch, server.HELPERS)
+    for _ in range(2):
+        result: Reply = plugin._run(code, '<job>', None, threading.Event())
+        assert result['ok'] and result['output'] == 'RAN\n', result['error']
+    assert len(compiled) == 1, len(compiled)
+
+
+def test_other_helpers_are_compiled_in_place_of_the_kept_ones(
+    plugin: types.ModuleType, no_helpers_kept: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # helpers changed since the job before, as after an edit and a reconnect, or another server's on the same Designer
+    starts = {version: server._helpers_start('VERSION = %d\n' % version) for version in (1, 2)}
+    compiled = _compiled(monkeypatch, 'VERSION = ')
+    ran: list[str] = []
+    for version in (1, 1, 2, 1):
+        patch_server(monkeypatch, 'HELPERS_START', starts[version])
+        ran.append(plugin._run(server._helpers_call('print(VERSION)'), '<job>', None, threading.Event())['output'])
+    assert ran == ['1\n', '1\n', '2\n', '1\n']
+    assert compiled == ['VERSION = 1\n', 'VERSION = 2\n', 'VERSION = 1\n']  # only the latest is kept
+
+
+def test_the_same_helpers_kept_compiled_otherwise_are_compiled_again(
+    plugin: types.ModuleType, no_helpers_kept: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # REVIEW.md SRV-364: a Designer that stays open across a server restart keeps the code an earlier start compiled,
+    # here under another file name and keyed by the text alone. The same text, started now, runs as compiled now
+    text = 'def fail():\n    raise ValueError("ran")\n'
+    kept = (hashlib.sha256(text.encode('utf-8')).hexdigest(), compile(text, '<old>', 'exec'))
+    monkeypatch.setattr(sys, server.HELPERS_CACHE, kept)
+    patch_server(monkeypatch, 'HELPERS_START', server._helpers_start(text))
+    result: Reply = plugin._run(server._helpers_call('fail()'), '<job>', None, threading.Event())
+    assert 'File "<helpers>", line 2, in fail' in result['error'], result['error']
+
+
+def test_a_job_on_the_kept_helpers_gets_a_fresh_scope_and_leaves_it_to_be_freed(
+    plugin: types.ModuleType, no_helpers_kept: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    helpers = dedent("""\
+        import weakref
+
+        STATE = []
+
+
+        class Kept:
+            def method(self):  # its globals: the job's scope
+                pass
+    """)
+    patch_server(monkeypatch, 'HELPERS_START', server._helpers_start(helpers))
+    call = 'STATE.append(1); print(len(STATE), "kept" in globals()); kept = Kept(); _after_reply(weakref.ref(kept))'
+    for _ in range(2):  # the second job runs the code the first compiled
+        handed: list[Callable[[], object]] = []
+        result: Reply = plugin._run(server._helpers_call(call), '<job>', None, threading.Event(), handed)
+        assert result['output'] == '1 False\n', result['error']
+        [kept] = handed
+        gc.collect()
+        assert kept() is None, 'the job ended, its scope still held'
+
+
+def test_a_timeout_aborts_a_job_in_the_kept_helpers(
+    plugin: types.ModuleType, no_helpers_kept: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the plugin's tracer sees the kept code's lines, as it sees a job's own: the time limit and cancel_designer_job
+    # depend on it. The helpers' frames name their own file and line
+    patch_server(monkeypatch, 'HELPERS_START', server._helpers_start('def spin():\n    while True:\n        pass\n'))
+    plugin._run(server._helpers_call('pass'), '<job>', None, threading.Event())  # compiles and keeps them
+    result: Reply = plugin._run(server._helpers_call('spin()'), '<job>', 0.3, threading.Event())
+    assert 'ScriptAborted: timed out' in result['error'], result['error']
+    assert re.search(r'File "<helpers>", line [23], in spin', result['error']), result['error']
 
 
 # What typing keeps of a job, and with it the job's scope: the globals of the job's functions and methods

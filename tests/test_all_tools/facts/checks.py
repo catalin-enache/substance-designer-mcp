@@ -265,18 +265,18 @@ async def check_what_a_pass_over_a_graphs_nodes_reads(ctx: Ctx) -> None:
     )
 
 
-async def check_compute_takes_a_fixed_time(ctx: Ctx) -> None:
-    """graph.compute() takes at least about 0.9 s whatever the graph, with nothing changed too (GUIDE.md, Images): why
-    function_states reads many cells after one compute. Measured as a floor: above 0.5 s for each compute of a 3-node
-    4x4 graph, recomputed unchanged, and of a larger one."""
+async def check_compute_floor(ctx: Ctx) -> None:
+    """graph.compute() of a graph with an output node takes over 0.5 s, with nothing changed too (GUIDE.md, Images): why
+    function_states reads many cells after one compute. Measured by facts/designer_scripts/compute_floor.py: each
+    compute of a 3-node 4x4 graph, as built and unchanged, and of a larger one, unchanged."""
     c = ctx.c
     t = text(await designer_script(c, 'facts/compute_floor'))
-    small = re.search(r'SMALL 4x4 ([\d.]+) ([\d.]+) ([\d.]+)', t)
-    larger = re.search(r'LARGER \d+ nodes, unchanged ([\d.]+)', t)
+
+    waits = [float(s) for s in re.findall(r'^(?:SMALL|LARGER)=([\d.]+)$', t, re.M)]
     check(
         'designer facts',
-        'graph.compute() takes over 0.5 s: a 3-node 4x4 graph, recomputed unchanged, and a larger one',
-        small is not None and larger is not None and min(float(x) for x in (*small.groups(), larger.group(1))) > 0.5,
+        'graph.compute() takes over 0.5 s: a 3-node 4x4 graph, as built and recomputed unchanged, and a larger one',
+        len(waits) == 3 and all(w > 0.5 for w in waits) and 'SIZE=4x4' in t.splitlines(),
         t,
     )
 
@@ -2510,7 +2510,7 @@ async def run(ctx: Ctx) -> None:
         t,
     )
     await check_function_graph_states(ctx)
-    await check_compute_takes_a_fixed_time(ctx)
+    await check_compute_floor(ctx)
     # a graph's model is the same through a save and a reload, so a diff against a saved file reports no change
     # (REVIEW.md SRV-70)
     first, second = os.path.join(scratch, 'round_trip_1.sbs'), os.path.join(scratch, 'round_trip_2.sbs')

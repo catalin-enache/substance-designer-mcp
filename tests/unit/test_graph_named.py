@@ -67,7 +67,7 @@ def asked(monkeypatch: pytest.MonkeyPatch, faked_helpers: types.ModuleType) -> A
         code = undone(code) if '\n_step = ' in code else code
         # what a call does with a faked Designer says nothing
         with contextlib.suppress(Exception):
-            exec(code.removeprefix(server.HELPERS), vars(faked_helpers))
+            exec(code.removeprefix(server.HELPERS_START), vars(faked_helpers))
         return '--- ERROR ---\nRuntimeError: no graph here'
 
     fake_bridge(monkeypatch, bridge)

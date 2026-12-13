@@ -4,8 +4,8 @@ compares them.
 
 On a white uniform, a levels node's levelouthigh is its output. Everything happens in a package of this script's
 own, closed again, and each cell gets a fresh node, since setting the value deletes the function graph. The cells are
-built first and read after one graph.compute(): each takes about 0.9 s however small the graph (GUIDE.md, Images), and
-a cell's nodes are its own, so one compute serves them all."""
+built first and read after one graph.compute(): a compute is slow however small the graph (GUIDE.md, Images), and a
+cell's nodes are its own, so one compute serves them all."""
 
 import ctypes
 import os

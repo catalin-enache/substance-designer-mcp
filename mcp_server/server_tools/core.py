@@ -520,8 +520,38 @@ def _failure(output: str, error: str, code: str = '') -> tuple[str, str]:
     return output, ' '.join([_sentence(error.rstrip())] + [_sentence(note) for note in notes])
 
 
+HELPERS_CACHE = '_%s_helpers' % PLUGIN  # the attribute of Designer's sys keeping the helpers compiled (_helpers_start)
+
+
+def _helpers_start(helpers: str) -> str:
+    """The start of a job that runs `helpers`, the helpers' text: it runs their code in the job's own scope, and
+    compiles it only when Designer keeps none compiled from that text in the same way. Designer keeps the code in its
+    sys module, under HELPERS_CACHE, with the sha256 of what compile() is given: the text, the file name and the mode.
+    It keeps only the latest version. Other helpers, after an edit of the helpers or from another server, are compiled
+    again in their place, and so are the same ones that an earlier version of this start compiled in another way
+    (REVIEW.md SRV-364). Each job runs the code again, in its own scope, so nothing a job defines reaches the next.
+    Only the code stays, and it holds none of a job's objects.
+
+    In a traceback, the helpers' frames name the file <helpers>, at their own lines. Compiling the helpers took 0.29 s
+    in Designer 16.1.0, and running their code 0.02 to 0.04 s. A job running only the helpers took 0.55 s from the
+    server, and 0.27 s with them kept (measured 2026-12-13)."""
+    args = '%r, "<helpers>", "exec"' % helpers  # compile()'s arguments as the job gives them, all of them in the key
+    return dedent("""\
+        import sys as _mcp_sys
+        _mcp_helpers = getattr(_mcp_sys, %(cache)r, None)
+        if _mcp_helpers is None or _mcp_helpers[0] != %(key)r:
+            _mcp_helpers = %(key)r, compile(%(args)s)
+            setattr(_mcp_sys, %(cache)r, _mcp_helpers)
+        exec(_mcp_helpers[1], globals())
+    """) % {'cache': HELPERS_CACHE, 'key': hashlib.sha256(args.encode('utf-8')).hexdigest(), 'args': args}
+
+
+HELPERS_START = _helpers_start(HELPERS)  # built once, as the server reads the helpers once
+
+
 def _helpers_call(call: str) -> str:
-    return HELPERS + '\n\n' + call + '\n'
+    """A job's script: the helpers' start (HELPERS_START), a blank line, then `call`."""
+    return HELPERS_START + '\n' + call + '\n'
 
 
 OTHER_PROTOCOL = (
@@ -659,7 +689,7 @@ def _local_path(path: str | None) -> str | None:
 def _edit(call: str, label: str) -> str:
     # Quick edits run inside one undo step, like execute_designer_code. The limit only stops a
     # hang: a big apply_edits batch or a first use of many library packages can take minutes
-    return _checked(_bridge(_with_undo(HELPERS + '\n\n' + call + '\n', label), '<quick edit>', 300))
+    return _checked(_bridge(_with_undo(_helpers_call(call), label), '<quick edit>', 300))
 
 
 def _sentence(text: str) -> str:
