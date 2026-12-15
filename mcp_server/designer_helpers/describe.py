@@ -440,6 +440,20 @@ def _describe_function_node(found: _FunctionDefinition) -> None:
         print(line)
 
 
+def _output_to_read(node: SDNode, output: str | None) -> SDProperty:
+    """A node's output named `output`, or without a name the one taken by default, said when the node has others. A name
+    the node lacks is refused."""
+    outs = {p.getId(): p for p in node.getProperties(SDPropertyCategory.Output)}
+    if (output and output not in outs) or not outs:
+        raise RuntimeError(  # its node named, as node_stats(against=...) reads two (REVIEW.md HLP-255)
+            'output %r not on node %s; outputs: %s' % (output, node.getIdentifier(), list(outs))
+        )
+    if not output and len(outs) > 1:
+        output, how = _default_output(node, list(outs))
+        print(_output_note(how))
+    return outs[output or next(iter(outs))]
+
+
 def _with_node_texture(
     g: SDSBSCompGraph, node: SDNode, output: str | None, use: Callable[[SDTexture, SDProperty], None]
 ) -> None:
@@ -450,36 +464,25 @@ def _with_node_texture(
     and the next compute gave it (9 times in 9): so a second compute, only then (REVIEW.md HLP-100). That came from the
     plugin starting the job at once after the one before; it now waits first (REVIEW.md PLG-38), and the second compute
     stays as a defence."""
-    outs = list(node.getProperties(SDPropertyCategory.Output))
-    if output:
-        outs = [p for p in outs if p.getId() == output]
-    if not outs:
-        raise RuntimeError(  # its node named, as node_stats(against=...) reads two (REVIEW.md HLP-255)
-            'output %r not on node %s; outputs: %s'
-            % (output, node.getIdentifier(), [p.getId() for p in node.getProperties(SDPropertyCategory.Output)])
-        )
-    if not output and len(outs) > 1:
-        chosen, how = _default_output(node, [p.getId() for p in outs])
-        print(_output_note(how))
-        outs = [p for p in outs if p.getId() == chosen]
+    read = _output_to_read(node, output)
     g.compute()
-    texture = _texture(node, outs[0])
+    texture = _texture(node, read)
     if texture is not None:
-        use(texture, outs[0])
+        use(texture, read)
         return
     before = {n.getIdentifier() for n in _nodes(g)}
     try:
         try:
             temp_output = _new_node(g, 'sbs::compositing::output')
-            node.newPropertyConnectionFromId(outs[0].getId(), temp_output, 'inputNodeOutput')
+            node.newPropertyConnectionFromId(read.getId(), temp_output, 'inputNodeOutput')
             for _ in range(2):  # the second only when the first gave none (the docstring)
                 g.compute()
-                texture = _texture(node, outs[0])
+                texture = _texture(node, read)
                 if texture is not None:
                     break
             if texture is None:
                 raise RuntimeError('node %s produced no texture (are its inputs connected?)' % node.getIdentifier())
-            use(texture, outs[0])
+            use(texture, read)
         finally:
             _delete_new_nodes(g, before)
     except BaseException:

@@ -174,6 +174,7 @@ HINTS: dict[str, Hints] = {
     'launch_designer': (False, False, True, False),
     'cancel_designer_job': (False, False, True, False),
     'sweep_param': (False, False, True, False),
+    'fit_to_reference': (False, False, True, False),
     'preview_node': (False, False, True, False),
     'node_stats': (False, False, True, False),
     'check_tiling': (False, False, True, False),
@@ -607,6 +608,8 @@ _FIXED: dict[tuple[str, str], tuple[int, int, str]] = {  # (least, most, the val
     ('arrange_graph', 'spacing'): (2, 2, 'number'),
     ('compare_to_reference', 'region'): (4, 4, 'integer'),
     ('compare_to_reference', 'reference_region'): (4, 4, 'integer'),
+    ('fit_to_reference', 'region'): (4, 4, 'integer'),
+    ('fit_to_reference', 'reference_region'): (4, 4, 'integer'),
     ('node_stats', 'region'): (4, 4, 'integer'),
     ('open_graph', 'rect'): (4, 4, 'number'),
     ('preview_maps', 'crop'): (4, 4, 'integer'),
@@ -614,6 +617,8 @@ _FIXED: dict[tuple[str, str], tuple[int, int, str]] = {  # (least, most, the val
     ('screenshot_designer', 'crop'): (4, 4, 'number'),
     ('screenshot_designer', 'orbit'): (2, 2, 'number'),
     ('screenshot_designer', 'pan'): (2, 2, 'number'),
+    ('sweep_param', 'region'): (4, 4, 'integer'),
+    ('sweep_param', 'reference_region'): (4, 4, 'integer'),
 }
 _FIXED_ITEMS: dict[tuple[str, str], tuple[int, int, str]] = {  # the same, of each item
     ('node_stats', 'points'): (2, 2, 'integer'),
@@ -625,6 +630,7 @@ _ANY_LENGTH = {
     ('arrange_graph', 'node_ids'),
     ('describe_graph', 'node_ids'),
     ('export_outputs', 'outputs'),
+    ('fit_to_reference', 'parameters'),
     ('open_graph', 'node_ids'),
     ('preview_maps', 'names'),
     ('render_sbs', 'outputs'),
@@ -677,12 +683,14 @@ _REQUIRED: dict[str, dict[str, Json]] = {
     'analyze_reference': {'reference_path': 'r.png'},
     'arrange_graph': {},
     'compare_to_reference': {'node_id': 'n', 'reference_path': 'r.png'},
+    'fit_to_reference': {'parameters': [], 'reference_path': 'r.png', 'view_node': 'n'},
     'node_stats': {'node_id': 'n'},
     'open_graph': {'graph': 'g'},
     'preview_maps': {'map_dir': '.'},
     'preview_node': {'node_id': 'n'},
     'screenshot_designer': {},
     'set_link_display': {},
+    'sweep_param': {'node_id': 'n', 'param': 'p', 'values': [1]},
 }
 
 
@@ -715,6 +723,23 @@ def test_a_wrong_number_of_values_is_refused_before_anything_reaches_designer(
     of 3 with 'too many values to unpack', which didn't say what was wrong (REVIEW.md SRV-177)."""
     with pytest.raises(server.ToolError, match=r'validation error(.|\n)*%s' % name):
         call_tool(tool, {**_REQUIRED[tool], name: value})
+    assert sent == []
+
+
+_BOXES = [key for key, (_, _, kind) in _FIXED.items() if kind == 'integer']  # the [x0, y0, x1, y1] in pixels
+
+
+@pytest.mark.parametrize('box', [[10, 0, 10, 5], [100, 300, 200, 200], [-9, 0, 0, 5]], ids=str)
+@pytest.mark.parametrize(('tool', 'name'), _BOXES, ids=['%s.%s' % key for key in _BOXES])
+def test_a_box_that_is_empty_at_any_size_is_refused_before_designer(
+    sent: list[str], tool: str, name: str, box: list[Json]
+) -> None:
+    """The second one is an x, a y, a width and a height. A region so given cost a search ten computes before its refusal
+    (REVIEW.md SRV-379). One outside the output needs the output's size."""
+    what_to_give = 'two corners, not a width and a height: x1 greater than x0 and than 0, y1 greater than y0 and than 0'
+    says = re.escape('%s holds no pixel: give %s' % (box, what_to_give))
+    with pytest.raises(server.ToolError, match=r'%s(.|\n)*%s' % (name, says)):
+        call_tool(tool, {**_REQUIRED[tool], name: box})
     assert sent == []
 
 

@@ -1,4 +1,5 @@
-"""Reading node_stats' comparison lines, and preview_node's images, in measure's checks."""
+"""Reading node_stats' comparison lines, sweep_param's scores, fit_to_reference's best values and preview_node's images,
+in measure's checks."""
 
 import base64
 import io
@@ -22,6 +23,22 @@ def diffs(t: str) -> dict[str, tuple[float, float, int]]:
     {'R': (0.2, 0.2, 262144)}: per channel the largest difference, the mean, and how many pixels differ by more than
     the tolerance."""
     return {name: (float(top), float(mean), int(over)) for name, top, mean, over in DIFF.findall(t)}
+
+
+def scores(t: str) -> list[float]:
+    """The tone differences of sweep_param's values from its reference, in the order tried: the ends of its
+    'saturation = 0.4 (512x512): R ...; tone difference 0.000' lines."""
+    return [float(score) for score in re.findall(r'; tone difference ([\d.]+)$', t, re.M)]
+
+
+def best_values(t: str) -> dict[str, float]:
+    """Each parameter's best value, from the '12.saturation: 0.3 now, 0.743 best' lines of fit_to_reference's result."""
+    return {param: float(best) for param, best in re.findall(r'^\w+\.(\w+): [\d.]+ now, ([\d.]+) best', t, re.M)}
+
+
+def holding(param: str, value: float) -> str:
+    """The pattern of describe_graph's or list_graph_inputs' line for a parameter that holds `value`."""
+    return r'(?m)^\s*%s( \(\w+\))? = %s\b' % (re.escape(param), re.escape(str(value)))
 
 
 def compared(t: str) -> str:

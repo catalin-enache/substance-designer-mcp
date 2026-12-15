@@ -71,10 +71,13 @@ class ScriptRequest(_Script, total=False):
     timeout: float
 
 
+Control = Literal['cancel', 'status']
+
+
 class ControlRequest(TypedDict):
     """A control request: cancel or status."""
 
-    cmd: Literal['cancel', 'status']
+    cmd: Control
 
 
 # What a client sends: one JSON object

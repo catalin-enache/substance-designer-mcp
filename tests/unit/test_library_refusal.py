@@ -153,6 +153,8 @@ EDITS = [
     ('set_graph_size', lambda h, g: h.set_graph_size(g, 10)),
     ('arrange_graph', lambda h, g: h.arrange_graph(g)),
     ('sweep_param', lambda h, g: h.sweep_param(g, '1', 'p', [1], '/tmp')),
+    ('parameters_to_fit', lambda h, g: h.parameters_to_fit(g, [('1', 'p')], '2', None)),
+    ('try_values', lambda h, g: h.try_values(g, [('1', 'p')], [[1]], '/tmp', '2')),
     ('function_target', lambda h, g: h.function_target(g, '1', None)),
     ('set_function', lambda h, g: h.set_function(g, {}, {})),
     ('function_resource_target', lambda h, g: h.function_resource_target(g, 'f')),

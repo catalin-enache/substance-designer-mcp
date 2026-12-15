@@ -22,7 +22,8 @@ Timeout = Annotated[
 @_tool(read_only=False, destructive=False, idempotent=True, open_world=False, gated=False)
 def cancel_designer_job() -> str:
     """Abort the script currently running in Designer (and drop queued ones). Takes effect the
-    next time Python code runs, so one long C++ call (e.g. graph.compute()) finishes first."""
+    next time Python code runs, so one long C++ call (e.g. graph.compute()) finishes first. It ends a fit_to_reference
+    search, which gives the best values so far."""
     return _control('cancel', wait=10)
 
 

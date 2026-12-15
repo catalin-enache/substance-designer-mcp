@@ -87,7 +87,12 @@ def test_every_tool_that_falls_back_to_the_open_graph_is_refused_once_a_second_a
     monkeypatch.chdir(tmp_path)  # what a tool writes to the path 'x'
     patch_server(monkeypatch, 'SBSCOOKER', None)  # render_sbs and sbsar_info need not run it
     Image.new('L', (4, 4)).save(tmp_path / 'x.png')
-    needed: dict[str, dict[str, Json]] = {**NEEDED, 'compare_to_reference': {'reference_path': str(tmp_path / 'x.png')}}
+    reference: dict[str, Json] = {'reference_path': str(tmp_path / 'x.png')}
+    needed: dict[str, dict[str, Json]] = {
+        **NEEDED,
+        'compare_to_reference': reference,
+        'fit_to_reference': {**reference, 'parameters': [{'node_id': '1', 'param': 'x', 'min': 0, 'max': 1}]},
+    }
 
     async def job(client: Client) -> None:
         [agent] = await Agent.of(client, 1)

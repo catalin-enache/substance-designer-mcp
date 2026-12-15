@@ -1,11 +1,15 @@
-"""Measuring: node_stats, sweep_param, check_tiling, preview_node's tiled and crop, and read_designer_log."""
+"""Measuring: node_stats, sweep_param, fit_to_reference, check_tiling, compare_to_reference of an output holding NaN,
+preview_node's tiled and crop, and read_designer_log."""
 
+import asyncio
+import json
 import os
 import re
 from textwrap import dedent
 
 import numpy as np
 from mcp.types import CallToolResult
+from PIL import Image
 
 from test_all_tools.common import (
     ABORT_AT,
@@ -19,12 +23,23 @@ from test_all_tools.common import (
     helper_lines,
     image_size,
     is_image,
+    line_starting,
     near,
     refs,
     refused,
     text,
 )
-from test_all_tools.measure.parsing import compared, diffs, largest, pixels, refusal
+from test_all_tools.measure.fitting import (
+    ORANGE_AND_BLUE,
+    STONES,
+    a_colour_to_fit,
+    as_held,
+    as_reference,
+    batches_scored,
+    first_tries_written,
+    fit_steps,
+)
+from test_all_tools.measure.parsing import best_values, compared, diffs, holding, largest, pixels, refusal, scores
 
 
 def _a_feeding_pair(G: dict[str, str]) -> dict[str, Json]:
@@ -254,6 +269,496 @@ async def check_a_sweep_stopped_by_an_error_says_its_parameter_is_back(ctx: Ctx)
         )
     finally:  # as the checks after it find the node (run)
         await designer_script(c, 'shared/node_size_inheritance', graph=TEST_GRAPH, node=lv, relative_to_input=True)
+
+
+async def check_a_sweep_names_the_value_closest_to_a_reference(ctx: Ctx) -> None:
+    """A sweep of an HSL's saturation against a reference made from the node's own image at 0.4, one of the values
+    tried. That value is named the closest, with no difference, and the others score worse. The saturation is back
+    after it at 0.3, which is not its default. The reference file's right half is white, and reference_region leaves
+    it out. The strip holds the reference and the three values."""
+    c, G = ctx.c, ctx.G
+    async with a_colour_to_fit(ctx, saturation=0.4, light=0.5) as hsl:
+        path, region = await as_reference(ctx, hsl, 'saturation.png')
+        await c('apply_edits', {'ops': [{'op': 'set', 'node': hsl, 'params': {'saturation': 0.3}}], **G})
+        before = text(await c('describe_graph', {'node_ids': [hsl], 'include_params': True, **G}))
+        r_ = await c(
+            'sweep_param',
+            {
+                'node_id': hsl,
+                'param': 'saturation',
+                'values': [0.5, 0.4, 0.25],
+                'reference_path': path,
+                'reference_region': region,
+                'tile_size': 64,
+                **G,
+            },
+        )
+        t = text(r_)
+        found = scores(t)
+        size = None if r_.is_error else image_size(r_)
+        check(
+            'sweep_param',
+            'a reference made from one of the values: that value is the closest, the others worse',
+            len(found) == 3
+            and found[1] <= 0.002  # the reference is 8-bit
+            and min(found[0], found[2]) > 0.02
+            and t.splitlines()[-1].startswith('closest to saturation.png: saturation = 0.4, tone difference 0.00')
+            and ': close (' in t.splitlines()[-1],
+            t,
+        )
+        check(
+            'sweep_param',
+            'the strip of a sweep with a reference: the reference and the three values',
+            size == (4 * 64 + 3 * 6, 64 + 18),
+            str(size),
+        )
+        after = text(await c('describe_graph', {'node_ids': [hsl], 'include_params': True, **G}))
+        check(
+            'sweep_param',
+            'original restored after a sweep with a reference',
+            'restored' in t and before == after and re.search(r'saturation = 0\.3\b', before) is not None,
+            after[-200:],
+        )
+
+
+async def check_a_sweep_of_a_parameter_the_score_cant_see_names_no_value(ctx: Ctx) -> None:
+    """A gradient's rotation swept against a ramp: turned by half a turn, it has the same tones elsewhere, so no value
+    is named the closest."""
+    c, G = ctx.c, ctx.G
+    gradient = added_id(text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'gradient_linear_1'}], **G})))
+    path = os.path.join(ctx.scratch, 'tones.png')
+    Image.fromarray(np.arange(256, dtype=np.uint8)[None, :]).save(path)
+    try:
+        t = text(
+            await c(
+                'sweep_param',
+                {
+                    'node_id': gradient,
+                    'param': 'rotation',
+                    'values': [0, 2],
+                    'reference_path': path,
+                    'tile_size': 64,
+                    **G,
+                },
+            )
+        )
+        check(
+            'sweep_param',
+            "a parameter that doesn't change the tone difference: no value is named the closest",
+            re.search(
+                r"^closest to tones\.png: none, as rotation doesn't change the tone difference, 0\.00\d for each of "
+                r'the 2 values scored: close \(',
+                t,
+                re.M,
+            )
+            is not None,
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': gradient}], **G})
+
+
+async def check_nan_pixels_get_no_score_and_no_verdict(ctx: Ctx) -> None:
+    """A Pixel Processor whose function gives NaN on the left tenth of the image, a ramp on the rest. Its output format
+    is swept: the 32-bit float format keeps the NaN, so it gets no score. The 8-bit format has none: its output is the
+    reference's ramp, and it is named the closest. compare_to_reference, at the 32-bit float format, counts the NaN
+    pixels, gives no verdict and still shows its images. A region without them is compared (REVIEW.md SRV-366)."""
+    c, G = ctx.c, ctx.G
+    made = await c(
+        'apply_edits',
+        {'ops': [{'op': 'add', 'definition': 'pixelprocessor', 'params': {'colorswitch': False}}], **G},
+    )
+    ramp = added_id(text(made))
+    try:
+        # a division of constants is folded to 0 (REVIEW.md SRV-363), so the zero depends on $pos
+        nan_then_ramp = '((0.0 * $pos.x) / (0.0 * $pos.x)) if $pos.x < 0.1 else $pos.x'
+        if refused(await c('set_function', {'node_id': ramp, 'expression': nan_then_ramp, **G})):
+            return
+        x = (np.arange(512) + 0.5) / 512
+        nan_columns = int((x < 0.1).sum())
+        path = os.path.join(ctx.scratch, 'ramp.png')
+        Image.fromarray(np.tile((np.where(x < 0.1, 0, x) * 255).round().astype(np.uint8), (8, 1))).save(path)
+        t = text(
+            await c(
+                'sweep_param',
+                {
+                    'node_id': ramp,
+                    'param': '$format',
+                    'values': ['hdr_high_precision', '8_bits_per_channel'],
+                    'reference_path': path,
+                    'tile_size': 64,
+                    **G,
+                },
+            )
+        )
+        check(
+            'sweep_param',
+            'a value whose output holds NaN gets no score and is not the closest',
+            re.search(r'^\$format = 3 .*; no tone difference: \d+ non-finite pixels \(NaN or infinite\)$', t, re.M)
+            is not None
+            and t.splitlines()[-1].startswith('closest to ramp.png: $format = 0, tone difference 0.00'),
+            t,
+        )
+        as_float: Json = {'op': 'set', 'node': ramp, 'params': {'$format': 'hdr_high_precision'}}
+        await c('apply_edits', {'ops': [as_float], **G})
+        r_ = await c('compare_to_reference', {'node_id': ramp, 'reference_path': path, 'tile_size': 64, **G})
+        t = text(r_)
+        check(
+            'compare_to_reference',
+            'a node whose output holds NaN: counted, shown, no verdict',
+            "\nno comparison: the node's output holds %d non-finite pixels" % (nan_columns * 512) in t
+            and 'distributions' not in t
+            and 'to match' not in t
+            and any(x.type == 'image' for x in r_.content),
+            t,
+        )
+        t = text(
+            await c(
+                'compare_to_reference',
+                {
+                    'node_id': ramp,
+                    'reference_path': path,
+                    'region': [nan_columns, 0, 512, 512],
+                    'reference_region': [nan_columns, 0, 512, 8],
+                    **G,
+                },
+            )
+        )
+        check(
+            'compare_to_reference',
+            'a region without the NaN pixels is compared',
+            'luma distributions: close (EMD 0.00' in t and 'no comparison' not in t,
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': ramp}], **G})
+
+
+FIT_BACK = 'every parameter is back as it was'  # fit_to_reference's last line
+
+
+async def check_a_fit_finds_values_that_give_the_reference(ctx: Ctx) -> None:
+    """A search over an HSL's saturation and a graph input, against a reference made from the node's own image at values
+    the search isn't given. From values far from them, set by the last edit, it comes close. It gives the ops that set
+    the best values, and both parameters are back. The reference file's right half is white, and reference_region
+    leaves it out. undo_edits then takes back that edit, with the search's steps on the way: the values are those that
+    made the reference."""
+    c, G = ctx.c, ctx.G
+    async with a_colour_to_fit(ctx, saturation=0.75, light=0.4) as hsl:
+        made_with = await as_held(ctx, hsl)
+        path, region = await as_reference(ctx, hsl, 'wanted.png')
+        far: list[Json] = [
+            {'op': 'set', 'node': hsl, 'params': {'saturation': 0.3}},
+            {'op': 'set', 'node': 'graph', 'params': {'fit_light': 0.6}},
+        ]
+        await c('apply_edits', {'ops': far, **G})
+        before = await as_held(ctx, hsl)
+        r_ = await c(
+            'fit_to_reference',
+            {
+                'parameters': [
+                    {'node_id': hsl, 'param': 'saturation', 'min': 0, 'max': 1},
+                    {'node_id': 'graph', 'param': 'fit_light', 'min': 0.2, 'max': 0.7},
+                ],
+                'reference_path': path,
+                'reference_region': region,
+                'view_node': hsl,
+                'output': 'unique_filter_output',
+                'tries': 20,
+                'tile_size': 64,
+                **G,
+            },
+        )
+        t = text(r_)
+        after = await as_held(ctx, hsl)
+        score = re.search(r'^tone difference ([\d.]+) now, ([\d.]+) at the best values: close \(', t, re.M)
+        check(
+            'fit_to_reference',
+            'far from the values that made the reference, it comes close in 20 tries',
+            t.startswith('fit to wanted.png, 20 tries\n') and score is not None and float(score.group(1)) > 0.05,
+            t,
+        )
+        size = None if r_.is_error else image_size(r_)
+        check(
+            'fit_to_reference',
+            'its image: the reference, now and best',
+            size == (3 * 64 + 2 * 6, 64 + 18),
+            str(size),
+        )
+        check(
+            'fit_to_reference',
+            "every parameter is back after it, a node's and a graph input",
+            t.endswith(FIT_BACK) and before == after and made_with != before,
+            after[-300:],
+        )
+        undone = text(await c('undo_edits', {}))
+        check(
+            'undo_edits',
+            "after a search, it takes back the agent's last edit, the search's steps on the way",
+            fit_steps(undone) == 2 and await as_held(ctx, hsl) == made_with,
+            undone,
+        )
+        ops: list[Json] = json.loads(line_starting(t, 'apply_edits ops').partition(': ')[2] or '[]')
+        # from the far values again: the undo put back those that made the reference (REVIEW.md TST-1379)
+        await c('apply_edits', {'ops': [*far, *ops], **G})
+        held, best = await as_held(ctx, hsl), best_values(t)
+        unset = [param for param, value in best.items() if not re.search(holding(param, value), held)]
+        scored = text(
+            await c(
+                'compare_to_reference',
+                {
+                    'node_id': hsl,
+                    'reference_path': path,
+                    'reference_region': region,
+                    **G,
+                },
+            )
+        )
+        check(
+            'fit_to_reference',
+            'the ops it gives set the best values, which it scored',
+            len(best) == 2 and not unset and 'luma distributions: close' in scored,
+            '%s | best %s, not set: %s | %s' % (ops, best, unset, line_starting(scored, 'luma distributions')),
+        )
+
+
+async def check_a_cancel_during_a_fit_gives_the_best_so_far(ctx: Ctx) -> None:
+    """cancel_designer_job sent while a search's first batch runs, two of its tries made: the search ends, says after how
+    many tries, gives the best of them, and every parameter is back, an int one among them."""
+    c, G, clouds = ctx.c, ctx.G, ctx.clouds
+    path = os.path.join(ctx.scratch, 'dark.png')
+    Image.new('RGB', (8, 8), (40, 20, 10)).save(path)
+    async with a_colour_to_fit(ctx, saturation=0.5, light=0.6) as hsl:
+        before = await as_held(ctx, hsl, clouds)
+        search = asyncio.create_task(
+            c(
+                'fit_to_reference',
+                {
+                    'parameters': [
+                        {'node_id': clouds, 'param': 'scale', 'min': 1, 'max': 16},
+                        {'node_id': 'graph', 'param': 'fit_light', 'min': 0, 'max': 1},
+                    ],
+                    'reference_path': path,
+                    'view_node': hsl,
+                    'tries': 60,
+                    **G,
+                },
+            )
+        )
+        started = await first_tries_written(60)
+        said = text(await c('cancel_designer_job', {}))
+        t = text(await search)
+        after = await as_held(ctx, hsl, clouds)
+        stopped = re.match(r'fit to dark\.png, stopped after (\d+) of 60 tries: .*cancelled by client', t)
+        check(
+            'fit_to_reference',
+            'a cancel partway: the best so far, and after how many tries',
+            started
+            and stopped is not None
+            and 2 <= int(stopped.group(1)) < 60
+            and re.search(r'^tone difference|^no value tried', t, re.M) is not None,
+            '%s | %s' % (t, said),
+        )
+        check(
+            'fit_to_reference',
+            'every parameter is back after a cancel, an int one too',
+            t.endswith(FIT_BACK) and before == after and re.search(r'scale = 4\b', before) is not None,
+            after[-300:],
+        )
+
+
+async def check_a_search_the_client_cancels_sends_no_other_job(ctx: Ctx) -> None:
+    """The client cancels a search's call while its first batch runs, as Esc in Claude Code does: the SDK's client sends
+    `notifications/cancelled` when the call's task is cancelled. That batch ends by itself, no second one comes, and the
+    parameter is back (REVIEW.md SRV-373). undo_edits then counts the batches, one step each, on its way to the edit made
+    before the search (REVIEW.md TST-1377)."""
+    c, G = ctx.c, ctx.G
+    path = os.path.join(ctx.scratch, 'dark.png')
+    Image.new('RGB', (8, 8), (40, 20, 10)).save(path)
+    async with a_colour_to_fit(ctx, saturation=0.5, light=0.6) as hsl:
+        await c('apply_edits', {'ops': [{'op': 'set', 'node': hsl, 'params': {'saturation': 0.45}}], **G})
+        before = await as_held(ctx, hsl)
+        asked: list[Json] = [{'node_id': hsl, 'param': 'saturation', 'min': 0, 'max': 1}]
+        arguments: dict[str, Json] = {'parameters': asked, 'reference_path': path, 'view_node': hsl, 'tries': 20}
+        search = asyncio.create_task(c('fit_to_reference', {**arguments, **G}))
+        started = await first_tries_written(60)
+        search.cancel()
+        await batches_scored(60)
+        after = await as_held(ctx, hsl)  # two calls, the second of which would wait behind a second batch
+        undone = text(await c('undo_edits', {}))
+        batches = fit_steps(undone)
+        check(
+            'fit_to_reference',
+            'a call the client cancels sends no other job, the parameter back',
+            started and search.cancelled() and batches == 1 and before == after,
+            '%d batches | %s | %s' % (batches, undone, after[-200:]),
+        )
+
+
+async def check_an_hsl_nodes_hue_goes_round_once_every_half(ctx: Ctx) -> None:
+    """An HSL's images at hue 0, 0.5 and 1 are the same, no pixel more than an 8-bit step apart, and those at 0.3 and
+    0.8 too. Hue 0.25 gives another than 0. fit_to_reference searches a hue by it (server_tools/fit.py, HUE_TURN)."""
+    c, G = ctx.c, ctx.G
+    ops: list[Json] = [
+        {'op': 'add', 'definition': 'gradient', 'ref': 'map', 'params': {'gradientrgba': ORANGE_AND_BLUE}},
+        {'op': 'connect', 'from': ctx.clouds, 'to': 'map', 'input': 'input1'},
+    ]
+    at = {0.0: 'a', 0.25: 'b', 0.3: 'c', 0.5: 'd', 0.8: 'e', 1.0: 'f'}  # each hue's node
+    for hue, ref in at.items():
+        ops.append({'op': 'add', 'definition': 'hsl', 'ref': ref, 'params': {'hue': hue}})
+        ops.append({'op': 'connect', 'from': 'map', 'to': ref, 'input': 'input1'})
+    added = refs(text(await c('apply_edits', {'ops': ops, **G})))
+    try:
+        apart: dict[tuple[float, float], float] = {}
+        for one, other in ((0.0, 0.5), (0.0, 1.0), (0.3, 0.8), (0.0, 0.25)):
+            t = text(await c('node_stats', {'node_id': added[at[one]], 'against': added[at[other]], **G}))
+            found = diffs(t)
+            apart[one, other] = max(found[n][0] for n in 'RGB') if found else 1.0
+        another = apart.pop((0.0, 0.25))
+        check(
+            'designer facts',
+            "an HSL's hue goes round once every 0.5 (GUIDE.md)",
+            max(apart.values()) <= 1 / 255 + 1e-6 and another > 0.2,
+            'the largest difference of R, G and B between hues %s, and between 0 and 0.25 %s' % (apart, another),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': node} for node in added.values()], **G})
+
+
+async def check_a_search_over_a_hue_ends_on_the_references_colour(ctx: Ctx) -> None:
+    """Almost grey stones made purple by an HSL, searched from its middle values over every hue and every saturation, the
+    plain grey ones too. The search ends near the purple. Before the score compared colours and the hue was a place on a
+    circle, it ended on saturation 0, all grey, here (2026-12-15). A search whose saturations are all grey says that the
+    colour is lost."""
+    c, G = ctx.c, ctx.G
+    async with a_colour_to_fit(ctx, saturation=0.7, light=0.6, keys=STONES) as hsl:
+        await c('apply_edits', {'ops': [{'op': 'set', 'node': hsl, 'params': {'hue': 0.2}}], **G})
+        path, region = await as_reference(ctx, hsl, 'purple.png')
+        middle: list[Json] = [
+            {'op': 'set', 'node': hsl, 'params': {'hue': 0.5, 'saturation': 0.5}},
+            {'op': 'set', 'node': 'graph', 'params': {'fit_light': 0.5}},
+        ]
+        await c('apply_edits', {'ops': middle, **G})
+
+        async def search(most_saturated: float, tries: int) -> str:
+            asked: list[Json] = [
+                {'node_id': hsl, 'param': 'hue', 'min': 0, 'max': 1},
+                {'node_id': hsl, 'param': 'saturation', 'min': 0, 'max': most_saturated},
+                {'node_id': 'graph', 'param': 'fit_light', 'min': 0.2, 'max': 0.8},
+            ]
+            arguments: dict[str, Json] = {'parameters': asked, 'reference_path': path, 'reference_region': region}
+            return text(await c('fit_to_reference', {**arguments, 'view_node': hsl, 'tries': tries, **G}))
+
+        t = await search(1, 30)
+        check(
+            'fit_to_reference',
+            'a search over every hue and saturation ends on the colour, not on grey',
+            best_values(t).get('saturation', 0) > 0.5 and 'WARNING' not in t and ': different' not in t,
+            t,
+        )
+        t = await search(0.2, 10)
+        check(
+            'fit_to_reference',
+            'a search of grey saturations alone says that the colour is lost',
+            re.search(
+                r"^WARNING: the closest output has lost the reference's colour: it is 0\.0\d\d colourful", t, re.M
+            )
+            is not None,
+            t,
+        )
+
+
+async def check_a_region_scores_one_part_of_the_output(ctx: Ctx) -> None:
+    """An output whose left half is an HSL's image and whose right half is green, as two strips of a trim sheet are, a
+    Pixel Processor's. The reference is that left half at a saturation of 0.75. Of the left half alone, sweep_param names
+    0.75 the closest and fit_to_reference finds it, both close. The whole output differs from it by 0.218 at 0.75
+    (2026-12-15), so neither result holds without the region."""
+    c, G = ctx.c, ctx.G
+    async with a_colour_to_fit(ctx, saturation=0.75, light=0.4) as hsl:
+        path, _ = await as_reference(ctx, hsl, 'half.png')
+        half: list[Json] = [
+            0,
+            0,
+            256,
+            512,
+        ]  # of the output, and of the reference's file, which holds the HSL's whole image
+        added = await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'pixelprocessor', 'ref': 'halves'}], **G})
+        halves = refs(text(added))['halves']
+        try:
+            edits: list[Json] = [
+                {'op': 'connect', 'from': hsl, 'to': halves, 'input': 'input'},
+                {'op': 'set', 'node': hsl, 'params': {'saturation': 0.3}},
+            ]
+            await c('apply_edits', {'ops': edits, **G})
+            two_halves = 'sample(0, $pos) if $pos.x < 0.5 else float4(0.1, 0.8, 0.2, 1.0)'
+            if refused(await c('set_function', {'node_id': halves, 'expression': two_halves, **G})):
+                return
+            scored: dict[str, Json] = {'view_node': halves, 'reference_path': path, 'reference_region': half, **G}
+            swept: dict[str, Json] = {'node_id': hsl, 'param': 'saturation', 'values': [0.5, 0.75, 0.25], **scored}
+            searched: list[Json] = [{'node_id': hsl, 'param': 'saturation', 'min': 0, 'max': 1}]
+            fitted: dict[str, Json] = {'parameters': searched, 'tries': 10, **scored}
+            t = text(await c('sweep_param', {**swept, 'region': half})).splitlines()[-1]
+            check(
+                'sweep_param',
+                'a region of the output: its known value is the closest, and close',
+                t.startswith('closest to half.png: saturation = 0.75, tone difference 0.0') and ': close (' in t,
+                t,
+            )
+            t = text(await c('fit_to_reference', {**fitted, 'region': half}))
+            check(
+                'fit_to_reference',
+                'a region of the output: it comes close',
+                re.search(r'^tone difference [\d.]+ now, 0\.0\d\d at the best values: close \(', t, re.M) is not None
+                and 'saturation: 0.3 now, 0.75 best' in t
+                and '\nregion 256x512 of 512x512\n' in t
+                and t.endswith(FIT_BACK),
+                t,
+            )
+            outside = text(await c('sweep_param', {**swept, 'values': [0.5], 'region': [5000, 0, 5100, 10]}))
+            check(
+                'sweep_param',
+                'a region outside the output is refused, the parameter back',
+                re.search(r'region \[5000, 0, 5100, 10\] is empty for the 512x512 image\nrestored .* to 0\.3$', outside)
+                is not None,
+                outside,
+            )
+        finally:
+            await c('apply_edits', {'ops': [{'op': 'delete', 'node': halves}], **G})
+
+
+async def check_a_fit_refuses_what_it_cant_search(ctx: Ctx) -> None:
+    """A parameter of four numbers, and one a graph input drives: each refused, saying what to fit instead. So is an
+    output the view node lacks, before any parameter is set: no line then says they are back (REVIEW.md SRV-384)."""
+    c, G = ctx.c, ctx.G
+    path = os.path.join(ctx.scratch, 'grey.png')
+    Image.new('L', (8, 8), 100).save(path)
+    async with a_colour_to_fit(ctx, saturation=0.5, light=0.5) as hsl:
+        for name, node, param, says in (
+            (
+                'a parameter of four numbers',
+                ctx.lv,
+                'levelinlow',
+                'levelinlow is of type float4, and fit_to_reference takes',
+            ),
+            ('a driven parameter', hsl, 'luminosity', 'fit the graph input instead'),
+        ):
+            asked: list[Json] = [{'node_id': node, 'param': param, 'min': 0, 'max': 1}]
+            r_ = await c('fit_to_reference', {'parameters': asked, 'reference_path': path, 'view_node': hsl, **G})
+            check('fit_to_reference', name + ' is refused', r_.is_error and says in text(r_), text(r_))
+        searched: list[Json] = [{'node_id': hsl, 'param': 'saturation', 'min': 0, 'max': 1}]
+        r_ = await c(
+            'fit_to_reference',
+            {'parameters': searched, 'reference_path': path, 'view_node': hsl, 'output': 'nope', **G},
+        )
+        t = text(r_)
+        check(
+            'fit_to_reference',
+            'an output the view node lacks is refused before anything is set',
+            r_.is_error
+            and "output 'nope' not on node %s; outputs: ['unique_filter_output']" % hsl in t
+            and FIT_BACK not in t,
+            t,
+        )
 
 
 # _with_node_texture on a node feeding no output, so through a temporary output, aborted at the first of __LINES__ it
@@ -578,3 +1083,13 @@ async def run(ctx: Ctx) -> None:
     await check_a_sweep_stopped_by_an_error_says_its_parameter_is_back(ctx)
     await check_an_abort_putting_a_sweeps_parameter_back_still_puts_it_back(ctx)
     await check_an_abort_removing_a_measures_temporary_output_still_removes_it(ctx)
+    await check_a_sweep_names_the_value_closest_to_a_reference(ctx)
+    await check_a_sweep_of_a_parameter_the_score_cant_see_names_no_value(ctx)
+    await check_nan_pixels_get_no_score_and_no_verdict(ctx)
+    await check_a_fit_finds_values_that_give_the_reference(ctx)
+    await check_a_cancel_during_a_fit_gives_the_best_so_far(ctx)
+    await check_a_search_the_client_cancels_sends_no_other_job(ctx)
+    await check_an_hsl_nodes_hue_goes_round_once_every_half(ctx)
+    await check_a_search_over_a_hue_ends_on_the_references_colour(ctx)
+    await check_a_region_scores_one_part_of_the_output(ctx)
+    await check_a_fit_refuses_what_it_cant_search(ctx)

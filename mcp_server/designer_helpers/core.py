@@ -37,7 +37,11 @@ from sd.api.sdgraphobject import SDGraphObject as SDGraphObject
 from sd.api.sdnode import SDNode as SDNode
 from sd.api.sdpackage import SDPackage as SDPackage
 from sd.api.sdpackagemgr import SDPackageMgr
-from sd.api.sdproperty import SDProperty as SDProperty, SDPropertyCategory as SDPropertyCategory
+from sd.api.sdproperty import (
+    SDProperty as SDProperty,
+    SDPropertyCategory as SDPropertyCategory,
+    SDPropertyInheritanceMethod as SDPropertyInheritanceMethod,
+)
 from sd.api.sdresource import SDResource as SDResource
 from sd.api.sdresourcefolder import SDResourceFolder as SDResourceFolder
 from sd.api.sdtexture import SDTexture as SDTexture

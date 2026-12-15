@@ -1,13 +1,8 @@
-import json
-import os
-
 import numpy as np
 import numpy.typing as npt
 import pytest
-from image_files import drawn_labels
 
-from conftest import fake_bridge, server
-from project_constants import Json
+from conftest import server
 from server_tools import measure
 from server_tools.measure import Pixels, PixelType
 
@@ -226,83 +221,6 @@ def test_region_is_clamped_not_wrapped() -> None:
     data = np.arange(100).reshape(10, 10, 1)
     assert server._crop(data, [-5, -5, 2, 2], 'region').shape == (2, 2, 1)  # not data[-5:2] (empty)
     assert server._crop(data, [8, 8, 50, 50], 'region').shape == (2, 2, 1)
-
-
-def test_sweep_reports_a_value_that_failed(monkeypatch: pytest.MonkeyPatch, temp_folders: list[str]) -> None:
-    # REVIEW.md SRV-2: tiles for the first values, then "restored" from the put-back, then the error (HLP-179)
-    def bridge(code: str) -> str:
-        with open(os.path.join(temp_folders[-1], '0.raw'), 'wb') as f:  # the folder the server made
-            f.write(bytes([128]))
-        return (
-            'SWEEP={"index": 0, "value": 0.1, "width": 1, "height": 1, "pitch": 1, "bpp": 1, "format": "LUM8"}\n'
-            'restored n.p to 0.5\n--- ERROR ---\nTraceback ...\nRuntimeError: bad value for p'
-        )
-
-    fake_bridge(monkeypatch, bridge)
-    text = server.sweep_param('n', 'p', [0.1, 'bogus', 0.9])[0]
-    assert 'RuntimeError: bad value for p' in text and 'stopped' in text
-
-
-def _swept_labels(
-    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], param: str, values: list[Json], tile_size: int
-) -> list[str]:
-    """The labels sweep_param draws on its tiles, one value of `values` read back per tile, each a row of `tile_size`
-    px, so its tile is that wide."""
-
-    def bridge(code: str) -> str:
-        lines = []
-        for i, value in enumerate(values):
-            with open(os.path.join(temp_folders[-1], '%d.raw' % i), 'wb') as f:  # the folder the server made
-                f.write(bytes([128] * tile_size))
-            meta = {
-                'index': i,
-                'value': value,
-                'width': tile_size,
-                'height': 1,
-                'pitch': tile_size,
-                'bpp': 1,
-                'format': 'LUM8',
-            }
-            lines.append('SWEEP=' + json.dumps(meta))
-        return '\n'.join([*lines, 'restored n.%s to ()' % param])
-
-    fake_bridge(monkeypatch, bridge)
-    drawn = drawn_labels(monkeypatch)
-    server.sweep_param('n', param, values, tile_size=tile_size)
-    return drawn
-
-
-KEYS: list[Json] = [
-    [[0.0, [1.0, 0.0, 0.0, 1.0]], [1.0, [0.0, 0.0, 1.0, 1.0]]],
-    [[0.0, [1.0, 0.0, 0.0, 1.0]], [1.0, [0.0, 1.0, 0.0, 1.0]]],
-]
-VECTORS: list[Json] = [[0.4, 0.4, 0.4, 0.4], [0.4, 0.4, 0.4, 0.5]]
-
-
-@pytest.mark.parametrize(
-    'param, values, tile_size, labels',
-    [
-        # REVIEW.md SRV-222: keys were cut to the first key, so every tile read the same
-        ('gradientrgba', KEYS, 256, ['#1 gradientrgba', '#2 gradientrgba']),
-        # REVIEW.md SRV-223: wide enough for its 75 characters, the label was still cut to 48
-        ('gradientrgba', KEYS, 512, ['#1 gradientrgba', '#2 gradientrgba']),
-        ('levelouthigh', VECTORS, 256, ['levelouthigh = [0.4, 0.4, 0.4, 0.4]', 'levelouthigh = [0.4, 0.4, 0.4, 0.5]']),
-        # the place first, so a narrow tile that clips the label keeps it (REVIEW.md SRV-223)
-        ('levelouthigh', VECTORS, 64, ['#1 levelouthigh', '#2 levelouthigh']),
-        # Pillow refuses to measure a newline (REVIEW.md SRV-223): one is drawn as a space
-        ('name', ['a\nb', 'c'], 256, ['name = a b', 'name = c']),
-    ],
-    ids=['keys', 'keys on a wide tile', 'vectors', 'vectors on a narrow tile', 'a newline'],
-)
-def test_a_value_too_long_for_its_tile_is_labelled_by_its_place(
-    monkeypatch: pytest.MonkeyPatch,
-    temp_folders: list[str],
-    param: str,
-    values: list[Json],
-    tile_size: int,
-    labels: list[str],
-) -> None:
-    assert _swept_labels(monkeypatch, temp_folders, param, values, tile_size) == labels
 
 
 def _diff(

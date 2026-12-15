@@ -21,6 +21,15 @@ REFUSED = [
     ('set_link_display', {'longer_than': INF}, 'longer_than'),
     ('sweep_param', {'node_id': 'n', 'param': 'p', 'values': [0.5, NAN]}, 'values[1]'),
     (
+        'fit_to_reference',
+        {
+            'parameters': [{'node_id': 'n', 'param': 'p', 'min': 0, 'max': INF}],
+            'reference_path': 'r.png',
+            'view_node': 'v',
+        },
+        "parameters[0]['max']",
+    ),
+    (
         'apply_edits',
         {'ops': [{'op': 'move', 'node': 'n', 'position': [INF, 0]}]},
         "ops[0]['position'][0]",

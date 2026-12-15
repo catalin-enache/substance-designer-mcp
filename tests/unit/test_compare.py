@@ -4,10 +4,10 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import pytest
-from image_files import png, tiff_32, tiff_float
+from image_files import DARK, LIGHT, drawn_labels, png, swatch_strip, tiff_32, tiff_float
 from PIL import Image
 
-from conftest import server
+from conftest import patch_server, server
 from server_tools.compare import _compare_report
 from server_tools.measure import PixelLayout, Pixels, Values
 
@@ -72,17 +72,26 @@ def test_a_reference_holding_non_finite_pixels_is_refused(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize(
     ('name', 'region', 'refusal'),
-    [('missing.tif', None, 'cannot read'), ('ref.tif', (30, 30, 40, 40), 'is empty'), ('ref.tif', None, 'non-finite')],
-    ids=['missing', 'empty region', 'non-finite'],
+    [
+        ('missing.tif', None, 'cannot read'),
+        ('ref.tif', (30, 30, 40, 40), 'is empty'),
+        ('ref.tif', None, 'non-finite'),
+        ('clear.png', None, 'the reference is fully transparent'),
+        ('half.png', (10, 0, 20, 10), 'the reference is fully transparent'),
+    ],
+    ids=['missing', 'empty region', 'non-finite', 'transparent', 'transparent region'],
 )
 def test_a_refused_reference_sends_nothing_to_designer(
     tmp_path: Path, sent: list[str], name: str, region: tuple[int, int, int, int] | None, refusal: str
 ) -> None:
     """REVIEW.md SRV-236: the node was computed in Designer, through a temporary output, before the reference was read
-    and refused. The reference file holds a NaN: an empty region is refused before it."""
+    and refused. So was a reference with no opaque pixel, or none in its region (REVIEW.md SRV-365). The float file
+    holds a NaN: an empty region is refused before it."""
     values = np.full((4, 8), 0.5, np.float32)
     values[0, 0] = np.nan
     tiff_float(tmp_path / 'ref.tif', values)
+    png(tmp_path / 'clear.png', swatch_strip((*LIGHT, 0)))
+    png(tmp_path / 'half.png', swatch_strip((*DARK, 255), (*LIGHT, 0)))  # transparent from x 10 on
     with pytest.raises(server.ToolError, match=refusal):
         server.compare_to_reference('n', str(tmp_path / name), reference_region=region)
     assert sent == []
@@ -93,7 +102,7 @@ def test_identical_images() -> None:
     a = rng.random((16, 16, 4))
     a[:, :, 3] = 1
     text, diff = _report(a, 'RGBA', a.copy(), 'RGBA', aligned=True)
-    assert 'luma distributions: close (EMD 0.000' in text
+    assert 'luma distributions: close (EMD 0.000; rough guide: < 0.02 close, < 0.05 similar)' in text
     assert diff is not None
     assert 'mean abs diff 0.0000' in text and np.max(diff) == 0
     assert 'x*1.000 +0.000' in text
@@ -133,6 +142,40 @@ def test_transparent_reference_pixels_ignored() -> None:
         _report(_rgba([0.5] * 4), 'RGBA', _rgba([1, 1, 1, 0]), 'RGBA')
 
 
+@pytest.mark.parametrize('aligned', [False, True], ids=['tones', 'aligned'])
+@pytest.mark.parametrize('bad', [np.nan, np.inf], ids=['NaN', 'infinite'])
+def test_a_node_holding_non_finite_pixels_is_shown_but_not_compared(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad: float, aligned: bool
+) -> None:
+    """REVIEW.md SRV-366: its other pixels are the reference's, and it read "different (EMD nan ...)". A region without
+    the bad pixels is compared as any other."""
+    node = np.full((8, 16, 1), 0.4)
+    node[0, 0, 0] = node[3, 1, 0] = bad
+    meta = {'node': '1 x.out', 'note': None, 'format': 'LUM32F'}
+    patch_server(monkeypatch, '_node_pixels', lambda node_id, graph, output, tool: (node, 'L', meta))
+    path = png(tmp_path / 'ref.png', np.full((8, 16), 102, np.uint8))
+    drawn = drawn_labels(monkeypatch)
+    text, strip = server.compare_to_reference('1', path, aligned=aligned)
+    assert text.splitlines() == [
+        '1 x.out (16x8 LUM32F) vs ref.png (16x8)',
+        "no comparison: the node's output holds 2 non-finite pixels (NaN or infinite), which the histogram leaves out. "
+        'Give a region without them',
+    ]
+    # the two tiles, then the histogram's own legend and its label; no difference
+    assert drawn == ['node', 'reference', 'node', 'reference', 'luma histograms'] and strip.data
+    text, _ = server.compare_to_reference('1', path, aligned=aligned, region=(2, 0, 16, 8))
+    assert 'luma distributions: close (EMD 0.000' in text and 'nan' not in text
+    assert ('pixel by pixel' in text) is aligned
+
+
+def test_the_histogram_leaves_non_finite_values_out() -> None:
+    values = np.random.default_rng(0).random(500)
+    holed = np.concatenate([values, [np.nan, np.inf, -np.inf]])
+    ref = np.full(500, 0.5)
+    tile, expected = server._histogram_tile(holed, ref, 200, 120), server._histogram_tile(values, ref, 200, 120)
+    assert tile.tobytes() == expected.tobytes()
+
+
 def test_aligned_resizes_reference_and_warns_on_aspect() -> None:
     node = np.zeros((8, 8, 1))
     node[:, 4:] = 1
@@ -148,6 +191,48 @@ def test_aligned_resizes_reference_and_warns_on_aspect() -> None:
 def test_emd_is_in_value_units() -> None:
     x = np.linspace(0, 1, 1000)
     assert server._emd(x, x + 0.1) == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize(
+    ('node', 'ref', 'difference'),
+    [
+        # R, G and B 0.1, 0.0 and 0.2 apart, and R-G, G-B and B-R 0.1, 0.2 and 0.3; their luma only 0.0068
+        ((_rgba([0.2, 0.4, 0.6, 1]), 'RGBA'), (_rgba([0.3, 0.4, 0.4, 1]), 'RGBA'), 0.15),
+        ((_rgba([1, 0, 0, 1]), 'RGBA'), (np.full((8, 8, 1), 0.3126), 'L'), 0.1),  # red's luma is 0.2126
+        ((np.full((8, 8, 1), 0.3126), 'L'), (_rgba([1, 0, 0, 1]), 'RGBA'), 0.1),
+    ],
+    ids=['both colour: R, G, B and their differences', 'a grey reference: luma', 'a grey node: luma'],
+)
+def test_the_tone_difference_is_the_mean_over_the_channels_and_their_differences_or_the_lumas(
+    node: tuple[Pixels, PixelLayout], ref: tuple[Pixels, PixelLayout], difference: float
+) -> None:
+    assert server._tone_difference(*node, server._tones(*ref)) == pytest.approx(difference)
+
+
+def test_a_large_image_is_scored_by_fewer_pixels_spread_over_it() -> None:
+    """One column of `width` coloured: a step that shares a factor with the width keeps to some columns, and sees too much
+    of that colour, or none of it."""
+    for size, width in ((1024, 2), (1500, 3), (2000, 5)):
+        columns = np.zeros((size, size, 4))
+        columns[:, ::width] = (0.9, 0.3, 0.2, 1)
+        thinned = server._thinned(columns)
+        assert len(thinned) <= size * size / 4
+        assert np.abs(thinned.mean(axis=(0, 1)) - columns.mean(axis=(0, 1))).max() < 0.001, size
+        tile = server._tones(np.tile(columns[:width, :width], (40, 40, 1)), 'RGBA')
+        assert server._tone_difference(columns, 'RGBA', tile) < 0.001, size
+
+
+def test_colourfulness_is_the_mean_spread_of_r_g_and_b() -> None:
+    colours = np.random.default_rng(0).random((64, 64, 4))
+    reference = server._tones(colours, 'RGBA')
+    ours, theirs = server._compared_tones(colours * 0.5, 'RGBA', reference)
+    spread = np.ptp(colours[:, :, :3], axis=2).mean()
+    assert server._colourfulness(theirs) == pytest.approx(spread, abs=0.002)
+    assert server._colourfulness(ours) == pytest.approx(spread / 2, abs=0.002)
+    grey, _ = server._compared_tones(np.full((2, 2, 4), 0.5), 'RGBA', reference)
+    assert server._colourfulness(grey) == 0
+    one_channel, _ = server._compared_tones(np.full((2, 2, 1), 0.5), 'L', reference)
+    assert server._colourfulness(one_channel) is None
 
 
 def test_histogram_tile_size() -> None:

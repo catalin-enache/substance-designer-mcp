@@ -470,13 +470,13 @@ async def check_a_graph_whose_save_fails_leaves_no_package(ctx: Ctx) -> None:
 
 async def check_a_sweep_failing_on_its_output_is_rolled_back(ctx: Ctx) -> None:
     """sweep_param failing on an output its node doesn't have, after it set the first value, is rolled back, and its
-    error says its step was taken back (the sweep puts its value back too, so only the error tells)."""
+    error says its step was taken back (the sweep puts its value back too, and says so: REVIEW.md SRV-385)."""
     sweep: ToolArgs = {'node_id': ctx.lv, 'param': 'levelinlow', 'values': [[0.2] * 4], 'output': 'nope', **ctx.G}
     await rolled_back(
         ctx,
         'sweep_param',
         'a sweep failing on a bad output is rolled back',
-        [ERROR],
+        [ERROR, 'restored %s.levelinlow to ' % ctx.lv],
         lambda: call_text(ctx, 'sweep_param', sweep),
     )
 

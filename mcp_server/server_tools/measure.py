@@ -1,5 +1,5 @@
-"""Measuring pixels: node_stats, sweep_param, check_tiling, and the pixel decoding they share. Reading image files is
-image_reading.py's."""
+"""Measuring pixels: node_stats, check_tiling, and the pixel decoding and tiles the tools that measure or compare share.
+sweep_param is sweep.py's, and reading image files image_reading.py's."""
 
 import io
 import json
@@ -16,10 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from pydantic import Field
 
-from project_constants import Json
-
 from .core import (
-    AnyJson,
     Box,
     Graph,
     NoneIfEmpty,
@@ -63,7 +60,7 @@ _PIXEL_LAYOUTS: list[tuple[str, int, list[int]]] = [
 
 class _Layout(TypedDict):
     """A raw pixel buffer's layout, as the helpers print it in JSON (describe.py's dump_node_pixels, sweep.py's
-    sweep_param): its size in pixels, bytes per row and per pixel, and Designer's pixel format (e.g. RGBA16)."""
+    _try_values): its size in pixels, bytes per row and per pixel, and Designer's pixel format (e.g. RGBA16)."""
 
     width: int
     height: int
@@ -78,15 +75,6 @@ class _NodePixels(_Layout):
 
     node: str
     note: str | None
-
-
-class _SweepTile(_Layout):
-    """sweep_param's SWEEP= line, one per value tried: the layout, the value's index (its file is <index>.raw) and the
-    value as the parameter holds it, only printed here: the helpers' fmt() form, a vector's or colour's components read
-    back as a list, and a Gradient Map's keys or a Curve's points as nested lists."""
-
-    index: int
-    value: Json
 
 
 def _decode_pixels(raw: bytes, meta: _Layout) -> tuple[Pixels, PixelLayout]:
@@ -105,7 +93,7 @@ def _decode_pixels(raw: bytes, meta: _Layout) -> tuple[Pixels, PixelLayout]:
     return data / scale, ('RGBA' if channels >= 3 else 'L')
 
 
-def _channel_names(data: Pixels, layout: str) -> str:
+def _channel_names(data: Pixels, layout: PixelLayout) -> str:
     """Channel letters of decoded pixels: 'RGBA', 'RGB', 'LA' or 'L'."""
     return ('RGBA', 'RGB')[data.shape[2] == 3] if layout == 'RGBA' else 'LA'[: data.shape[2]]
 
@@ -302,6 +290,12 @@ def _labelled(im: PILImage.Image, label: str, short: str | None = None) -> PILIm
     return tile
 
 
+def _tile(im: PILImage.Image, tile_size: int, label: str, short: str | None = None) -> PILImage.Image:
+    """The image as a labelled tile (_labelled), scaled down in place when its longest side is over `tile_size` px."""
+    im.thumbnail((tile_size, tile_size))
+    return _labelled(im, label, short)
+
+
 def _fitted(im: PILImage.Image, tile_size: int, resample: PILImage.Resampling | None = None) -> PILImage.Image:
     """The image scaled, up or down, so that its longest side is `tile_size` pixels, as preview_maps shows a map;
     `resample` as Pillow's resize takes it, its own filter if None."""
@@ -321,110 +315,6 @@ def _sheet(tiles: list[PILImage.Image], gap: int = 6) -> Image:
     buf = io.BytesIO()
     sheet.save(buf, format='PNG')
     return Image(data=buf.getvalue(), format='png')
-
-
-def _channel_summary(data: Pixels, layout: str) -> str:
-    names = _channel_names(data, layout)
-    return '  '.join(
-        '%s %.3f..%.3f (mean %.3f)'
-        % (
-            n,
-            data[:, :, i].min(),
-            data[:, :, i].max(),
-            data[:, :, i].mean(),
-        )
-        for i, n in enumerate(names)
-    )
-
-
-@_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
-def sweep_param(
-    node_id: Annotated[str, Field(description='The node whose parameter is swept.')],
-    param: Annotated[str, Field(description="The parameter's id.")],
-    values: Annotated[list[AnyJson], Field(description='The values to try.')],
-    graph: Graph = None,
-    view_node: Annotated[
-        str | None,
-        Field(
-            description='The node to look at (default: the swept node), e.g. the final output while sweeping an early '
-            'node.'
-        ),
-    ] = None,
-    output: Annotated[
-        str | None,
-        Field(
-            description="Which of view_node's outputs (default: the one tagged base colour, else the first; the result "
-            'says which).'
-        ),
-    ] = None,
-    tile_size: Annotated[
-        int, Field(description="Each tile's longest side in pixels, at most (a larger image is scaled down).")
-    ] = 256,
-) -> list[str | Image]:
-    """Try several values of one parameter and see them side by side: returns a labelled image
-    strip plus per-value channel ranges, then restores the original value. A value too long for its
-    tile's label, such as keys, is labelled by its place in values (#1, #2...). node_id='graph' with
-    param=<input id> sweeps an exposed graph input (then view_node is required). Values are converted as in apply_edits' set op, but a $ parameter is made Absolute for the sweep
-    even where a set op refuses it or leaves it inherited (an overridable graph's $outputsize, the
-    graph's $randomseed), so its values are absolute ones. The parameter ends where it started,
-    inheritance included, but the sweep is an undo step and marks the package as modified. If the sweep fails after it
-    set a value, Designer's Undo takes that step back while it is the newest, and the error says so."""
-    if not values:
-        raise ToolError('values: give at least one value to try')  # REVIEW.md SRV-30
-    tmp_dir = tempfile.mkdtemp(prefix='sd_sweep_')
-    try:
-        text = _bridge(
-            _with_undo(
-                _helpers_call(
-                    'sweep_param(%r, %r, %r, %r, %r, %r, %r)'
-                    % (graph, node_id, param, values, tmp_dir, view_node, output)
-                ),
-                'Claude: sweep ' + param,
-                edit=False,  # its step, the values set and the first put back, changes nothing (core.py, SessionStep)
-            ),
-            '<sweep_param>',
-            600,
-        )
-        metas: list[_SweepTile] = [json.loads(m) for m in re.findall(r'SWEEP=(\{.*\})', text)]
-        if not metas:
-            raise ToolError(text.strip().splitlines()[-1] if text.strip() else 'sweep produced nothing')
-        tiles: list[PILImage.Image] = []
-        # the helper prints 'restored <node>.<param> to ...' once the value is back; a line of its own: an output's
-        # name in the note can hold the word too (REVIEW.md SRV-61)
-        restored = re.search(r'^restored .*$', text, re.M)
-        lines = [
-            '%s.%s sweep (%s):'
-            % (
-                node_id,
-                param,
-                restored.group(0) if restored else 'original NOT restored!',
-            )
-        ]
-        note = _output_note_in(text)
-        if note:
-            lines.append(note)
-        for meta in metas:
-            with open(os.path.join(tmp_dir, '%d.raw' % meta['index']), 'rb') as f:
-                data, layout = _decode_pixels(f.read(), meta)
-            lines.append(
-                '%s = %r (%dx%d): %s'
-                % (param, meta['value'], meta['width'], meta['height'], _channel_summary(data, layout))
-            )
-            im = _to_display(data, layout)
-            im.thumbnail((tile_size, tile_size))
-            # a value too long for its label, such as keys, is labelled by its place in values, first so that a narrow
-            # tile keeps it: cut, every tile would show its first key (REVIEW.md SRV-222, SRV-223)
-            tiles.append(_labelled(im, '%s = %s' % (param, meta['value']), '#%d %s' % (meta['index'] + 1, param)))
-        if '--- ERROR ---' in text:
-            error = text.split('--- ERROR ---', 1)[1].strip().splitlines()
-            lines.append(
-                'Sweep stopped after %d of %d value(s): %s' % (len(metas), len(values), error[-1] if error else 'error')
-            )
-        if not restored:
-            lines.append('WARNING: the original value may not have been restored:\n' + text[-1500:])
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-    return ['\n'.join(lines), _sheet(tiles)]
 
 
 FLAT = 1e-9  # a mean step this small is zero: check_tiling's steps beside the seam, or over its whole image

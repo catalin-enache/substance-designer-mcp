@@ -14,6 +14,7 @@ import numpy.typing as npt
 import pytest
 from PIL import ExifTags, Image, ImageDraw
 
+LA8 = tuple[int, int]  # a grey and its alpha as 8-bit values
 RGB8 = tuple[int, int, int]  # a colour as 8-bit values
 RGBA8 = tuple[int, int, int, int]
 # three flat colours of distinct luminance, darkest first. The luminance is Designer's grey, the mean of R, G and B, as
@@ -23,7 +24,7 @@ MID: RGB8 = (200, 80, 40)
 LIGHT: RGB8 = (240, 230, 180)
 
 
-def swatch_strip(*colours: RGB8 | RGBA8, width: int = 10, height: int = 10) -> npt.NDArray[np.uint8]:
+def swatch_strip(*colours: LA8 | RGB8 | RGBA8, width: int = 10, height: int = 10) -> npt.NDArray[np.uint8]:
     """A strip of flat swatches, one per colour, side by side."""
     return np.concatenate([np.full((height, width, len(c)), c, np.uint8) for c in colours], axis=1)
 
@@ -43,7 +44,7 @@ def halves_png(tmp_path: Path) -> str:
 
 
 def png(path: Path, pixels: npt.NDArray[np.uint8]) -> str:
-    """The 8-bit pixels (H, W), (H, W, 3) or (H, W, 4) as a PNG."""
+    """The 8-bit pixels (H, W), (H, W, 2), (H, W, 3) or (H, W, 4) as a PNG."""
     Image.fromarray(pixels).save(path)
     return str(path)
 

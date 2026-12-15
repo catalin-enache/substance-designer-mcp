@@ -14,6 +14,7 @@ import pytest
 from aborts import Abort, Tracer, at_each_event
 
 import designer_helpers
+from conftest import server
 
 if TYPE_CHECKING:  # for the checker only: the types the faked helpers take; sd and PySide6 are faked at run time
     from PySide6 import QtCore, QtWidgets
@@ -22,6 +23,9 @@ if TYPE_CHECKING:  # for the checker only: the types the faked helpers take; sd 
     from sd.api.sdpackage import SDPackage
     from sd.api.sdproperty import SDProperty, SDPropertyCategory, SDPropertyInheritanceMethod
     from sd.api.sdtexture import SDTexture
+
+type Held = list[int] | int | str  # a swept parameter's value, and its inheritance: a string stands for the user's own
+type Inheritance = SDPropertyInheritanceMethod | str
 
 FILES = ('designer_helpers', __file__)  # the helpers as conftest's faked_helpers compiles them, and the fakes here
 
@@ -36,9 +40,9 @@ class Target:
     (GUIDE.md; REVIEW.md HLP-26)."""
 
     def __init__(self) -> None:
-        # strings stand for the user's inheritance and value; the swept values come as given (_make_value is faked)
-        self.inherit: SDPropertyInheritanceMethod | str = 'relative to parent'
-        self.value: list[int] | str = 'original'
+        # the swept values come as given (_make_value is faked)
+        self.inherit: Inheritance = 'relative to parent'
+        self.value: Held = 'original'
         self.changed = False  # set by either change, put back or not
 
     def reset(self) -> None:
@@ -47,29 +51,36 @@ class Target:
     def getPropertyFromId(self, param: str, category: 'SDPropertyCategory') -> SimpleNamespace:
         return SimpleNamespace(isConnectable=lambda: False)
 
-    def getPropertyValue(self, prop: 'SDProperty') -> list[int] | str:
+    def getPropertyValue(self, prop: 'SDProperty') -> Held:
         return self.value
 
-    def setPropertyValue(self, prop: 'SDProperty', value: list[int] | str) -> None:
+    def setPropertyValue(self, prop: 'SDProperty', value: Held) -> None:
         self.value, self.changed = value, True
 
-    def getPropertyInheritanceMethod(self, prop: 'SDProperty') -> 'SDPropertyInheritanceMethod | str':
+    def getPropertyInheritanceMethod(self, prop: 'SDProperty') -> Inheritance:
         return self.inherit
 
-    def setPropertyInheritanceMethod(self, prop: 'SDProperty', method: 'SDPropertyInheritanceMethod | str') -> None:
+    def setPropertyInheritanceMethod(self, prop: 'SDProperty', method: Inheritance) -> None:
         # one line, as Designer's change is one call: an abort lands before it or after it, never inside
         self.value, self.inherit, self.changed = ('default' if method != self.inherit else self.value), method, True
 
 
-def _faked_sweep(
+# The parameters a fit tries, by node: a seed that follows its parent, and a $ parameter that a value needs Absolute,
+# among them. _fake_tries makes each a float
+FITTED = {'a': 'x', 'b': '$randomseed', 'c': '$pixelsize', 'graph': 'moss'}
+
+
+def _fake_tries(
     helpers: types.ModuleType,
-    target: Target,
+    targets: 'dict[str, Target]',
     texture: 'Callable[[SDSBSCompGraph, SDNode, str | None, Callable[[SDTexture, SDProperty], None]], None]',
-) -> Callable[[], None]:
-    """sweep_param of `target`'s $outputsize over two values, `texture` standing for _with_node_texture."""
+) -> None:
+    """Fakes what the tries of values call: `targets` by node id, each parameter a float, and `texture` standing for
+    _with_node_texture."""
     for name, value in {
         '_graph_to_edit': lambda identifier: 'the graph',
-        '_target': lambda g, node_id: target,
+        '_target': lambda g, node_id: targets[node_id],
+        '_type': lambda prop: SimpleNamespace(getId=lambda: 'float'),
         '_driving_graph': lambda node, prop: None,
         '_refuse_bad_size_on_input': lambda node, prop, values: None,
         '_node': lambda g, ident: 'the node looked at',
@@ -79,8 +90,31 @@ def _faked_sweep(
     }.items():
         vars(helpers)[name] = value
 
+
+def _faked_sweep(
+    helpers: types.ModuleType,
+    target: Target,
+    texture: 'Callable[[SDSBSCompGraph, SDNode, str | None, Callable[[SDTexture, SDProperty], None]], None]',
+) -> Callable[[], None]:
+    """sweep_param of `target`'s $outputsize over two values, `texture` standing for _with_node_texture."""
+    _fake_tries(helpers, {'n': target}, texture)
+
     def run() -> None:
         helpers.sweep_param('G', 'n', '$outputsize', [[7, 7], [8, 8]], 'out')
+
+    return run
+
+
+def _faked_fit(
+    helpers: types.ModuleType,
+    targets: dict[str, Target],
+    texture: 'Callable[[SDSBSCompGraph, SDNode, str | None, Callable[[SDTexture, SDProperty], None]], None]',
+) -> Callable[[], None]:
+    """try_values of fit_to_reference: two tries of FITTED's parameters."""
+    _fake_tries(helpers, targets, texture)
+
+    def run() -> None:
+        helpers.try_values('G', [*FITTED.items()], [[1, 2, 3, 4], [5, 6, 7, 8]], 'out', 'the node looked at')
 
     return run
 
@@ -122,6 +156,86 @@ def test_a_sweep_stopped_by_an_error_says_its_parameter_is_back(
         _faked_sweep(helpers, target, texture)()
     said = capsys.readouterr().out
     assert (target.inherit, target.value) == ('relative to parent', 'original') and 'restored n.$outputsize' in said
+
+
+def _not_back(said: str) -> set[str]:
+    """The nodes of FITTED whose parameter fit_to_reference takes as maybe not back, from what the helper printed."""
+    fitted = [server._Parameter('%s.%s' % (node, param), 0, 1, 'float', 0.5) for node, param in FITTED.items()]
+    return {line.split('.')[0] for line in server._not_back(fitted, said)}
+
+
+def test_an_abort_anywhere_in_a_fits_tries_leaves_every_parameter_and_its_inheritance_as_they_were(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # several parameters are set and put back in turn: an abort between two of them, or in the put-back of one, left
+    # the others at the values tried. One of them, not the first, is made Absolute meanwhile (REVIEW.md TST-1374)
+    targets = {node: Target() for node in FITTED}
+
+    def fresh() -> None:
+        for target in targets.values():
+            target.reset()
+        capsys.readouterr()
+
+    for where in at_each_event(_faked_fit(helpers, targets, lambda g, node, output, use: None), FILES, fresh):
+        said = capsys.readouterr().out
+        changed = {node for node, target in targets.items() if target.changed}
+        for node, target in targets.items():
+            assert (target.inherit, target.value) == ('relative to parent', 'original'), (where, node)
+        # REVIEW.md TST-1371: without its TRYING line before the first change, the server takes a job for one that set
+        # nothing, and doesn't look for the lines of the parameters put back
+        assert 'TRYING' in said.splitlines() or not changed, where
+        assert not _not_back(said) & changed, where
+
+
+@pytest.mark.parametrize('stuck', ['a', 'b', 'c', 'graph'])
+def test_a_parameter_that_cant_be_put_back_leaves_the_others_put_back(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], stuck: str
+) -> None:
+    """Its error is the call's, and it alone has no `restored` line, which is how the server knows. The error is
+    Designer's, which no `except Exception` catches (REVIEW.md TST-1380)."""
+
+    class Stuck(Target):
+        def setPropertyValue(self, prop: 'SDProperty', value: Held) -> None:
+            if value == 'original':
+                raise helpers.APIException('the value stays')
+            super().setPropertyValue(prop, value)
+
+    targets = {node: Stuck() if node == stuck else Target() for node in FITTED}
+    with pytest.raises(helpers.APIException, match='the value stays'):
+        _faked_fit(helpers, targets, lambda g, node, output, use: None)()
+    assert _not_back(capsys.readouterr().out) == {stuck}
+    assert {node for node, target in targets.items() if target.value != 'original'} == {stuck}
+
+
+def test_a_fits_job_refused_before_its_first_change_says_it_set_nothing(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    targets = {node: Target() for node in FITTED}
+    run = _faked_fit(helpers, targets, lambda g, node, output, use: None)
+
+    def refuse(prop: 'SDProperty', value: int) -> None:
+        raise RuntimeError('a bad value')
+
+    vars(helpers)['_make_value'] = refuse
+    with pytest.raises(RuntimeError, match='a bad value'):
+        run()
+    assert 'TRYING' not in capsys.readouterr().out and not any(target.changed for target in targets.values())
+
+
+def test_a_fits_tries_set_every_parameter_and_leave_a_seeds_inheritance_alone(helpers: types.ModuleType) -> None:
+    """A seed that follows its parent is tried so, as apply_edits' set op leaves it: made Absolute, the same number gives
+    another output, the current one too. Any other $ parameter is made Absolute, as that op makes it."""
+    targets = {node: Target() for node in FITTED}
+    seen: list[tuple[list[Held], Inheritance, Inheritance]] = []
+
+    def texture(
+        g: 'SDSBSCompGraph', node: 'SDNode', output: str | None, use: 'Callable[[SDTexture, SDProperty], None]'
+    ) -> None:
+        seen.append(([target.value for target in targets.values()], targets['b'].inherit, targets['c'].inherit))
+
+    _faked_fit(helpers, targets, texture)()
+    absolute = helpers.SDPropertyInheritanceMethod.Absolute
+    assert seen == [([1, 2, 3, 4], 'relative to parent', absolute), ([5, 6, 7, 8], 'relative to parent', absolute)]
 
 
 class Node:

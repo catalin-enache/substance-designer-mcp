@@ -52,7 +52,9 @@ Parameters are described in each tool's schema; this is when to reach for which.
   `bitmap` op if wanted). `preview_node(tiled=True, crop=...)` shows a seam `check_tiling` reports.
   `node_stats(against=...)` compares two outputs pixel by pixel, of two nodes or of one.
   `analyze_reference` reads a photo's palette as Gradient Map keys; its result says how to read its errors.
-- **Tune a value:** `sweep_param`, not edit-rebuild-look loops.
+- **Tune a value:** `sweep_param`, not edit-rebuild-look loops. To match a picture, give it a reference
+  (one parameter), or use `fit_to_reference` (up to four at once). Both match colours and how much of the image each
+  covers, not shapes, sizes or layout: look at the image too, not only at the number.
 - **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
   `set_graph_size`.
 - **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
@@ -132,6 +134,8 @@ For an agent that starts others. The rules above hold for each of them.
 - `bevel`: `distance` ~0.02–0.08 for small chamfers.
 - Ready-made materials (`materials/pbr/...`): outputs start with `diffuse`, which is black on a metal (`metal_003`).
 - `noise_anisotropic_noise`: default streaks run horizontally (`X_Amount`, `Y_Amount`).
+- Atomic `hsl`: its `hue` goes round once every 0.5: 0, 0.5 and 1 give the same image, and 0.3 gives
+  that of 0.8.
 - Atomic `warp` intensity is strong: ~0.05–0.1 gives a gentle wave; 1.5 destroys the pattern.
 - Atomic `normal`: `inversedy=True` gives **OpenGL** normals (Blender): where height rises towards the top of the image,
   green is below 0.5 (a raised band's top chamfer is above 0.5).

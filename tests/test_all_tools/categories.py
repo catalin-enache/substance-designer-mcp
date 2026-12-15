@@ -39,6 +39,10 @@ CATEGORIES: list[Step] = [
     # before the 3D view was put back after each shot): every panel's screenshot, the clipboard, fitting the whole
     # graph, the 3D view set up
     editor_panels_and_fit.run,
+    # 243 s, over half of it fit_to_reference's (2026-12-15, a scratch run alone, without its server's start and its
+    # Designer's launch): node_stats, sweep_param, fit_to_reference, check_tiling, preview_node's tiled and crop,
+    # read_designer_log
+    measure.run,
     # 196 s (2026-11-26, a scratch run alone, with its server's start and its Designer's launch): Designer facts GUIDE.md
     # relies on, the 3D view's state file, Designer's Frame and the Scene menu's mesh switch at two aspects, what a 3D
     # shot puts back
@@ -46,9 +50,6 @@ CATEGORIES: list[Step] = [
     # 136 s (2026-11-22, two scratch runs, with their server's start: 150.0 s, 122.7 s): function graphs' Designer facts,
     # set_function, function graphs of the package, sampling images, the tools reading functions
     functions.run,
-    # 88 s (2026-11-24, two scratch runs, with their server's start: 88.2 s, 87.6 s): node_stats, sweep_param,
-    # check_tiling, preview_node's tiled and crop, read_designer_log
-    measure.run,
     # 46 s (2026-11-22, two scratch runs, with their server's start: 45.3 s, 46.3 s): set ops, inheritance and seed
     # facts, a Gradient Map's keys and a Curve's points
     params.run,

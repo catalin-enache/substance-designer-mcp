@@ -88,8 +88,8 @@ def undo_edits(
     you need. A step of another agent of this session isn't yours either: only the main session takes it back, with
     `include_others`. A subagent stops and reports it to the agent that started it.
     Each step is undone only while it is the newest of Designer's Undo list, and seen landing before the next. A read's
-    step on the way (preview_node, node_stats, check_tiling, compare_to_reference, sweep_param, describe_node,
-    search_nodes), which changed nothing, is undone too and not counted, whichever agent made it. set_link_display's
+    step on the way (preview_node, node_stats, check_tiling, compare_to_reference, sweep_param, fit_to_reference,
+    describe_node, search_nodes), which changed nothing, is undone too and not counted, whichever agent made it. set_link_display's
     reload leaves steps of Designer's own on top of the calls before it: they count as not this session's, and a refusal
     names them so. The reply names every step undone, newest first, and marks the reads' and those that aren't yours.
     Nothing is undone when the calls asked for aren't all among the newest 25 steps the Undo list shows.

@@ -379,7 +379,7 @@ def test_a_failed_restore_is_reported_with_an_output_named_like_restored(
     def bridge(code: str) -> str:
         with open(os.path.join(temp_folders[-1], '0.raw'), 'wb') as f:
             f.write(bytes(16 * 4))
-        meta = '{"index": 0, "value": 1, "width": 4, "height": 4, "pitch": 16, "bpp": 4, "format": "RGBA8"}'
+        meta = '{"index": 0, "values": [1], "width": 4, "height": 4, "pitch": 16, "bpp": 4, "format": "RGBA8"}'
         return (
             "no output given: 'restored_mask', the first of 2 (restored_mask, b); pass output to pick another\nSWEEP=%s\n"
             % meta

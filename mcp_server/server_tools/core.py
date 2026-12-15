@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable
 from textwrap import dedent
 from typing import Annotated, Literal, NamedTuple, ParamSpec, TypeVar
@@ -23,7 +24,7 @@ from typing import Annotated, Literal, NamedTuple, ParamSpec, TypeVar
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
-from pydantic import BeforeValidator, Field, JsonValue, WithJsonSchema
+from pydantic import AfterValidator, BeforeValidator, Field, JsonValue, WithJsonSchema
 
 from .guide_reading import _AGENT, GUIDE_CODE, _several_agents, _spend
 
@@ -40,6 +41,7 @@ from project_constants import (  # noqa: E402  (the plugin's name and the bridge
     TAG_LENGTH,
     TAG_PREFIX,
     TOKEN_FILE,
+    Control,
     Json,
     JsonSent,
     Reply,
@@ -211,10 +213,23 @@ def _array(items: Literal['integer', 'number', 'string'], count: int) -> WithJso
     return WithJsonSchema({'type': 'array', 'items': {'type': items}, 'minItems': count, 'maxItems': count})
 
 
+def _holding_a_pixel(box: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """Refuses a box that is empty in an image of any size, before anything is sent to Designer (REVIEW.md SRV-379)."""
+    x0, y0, x1, y1 = box
+    if x1 <= max(x0, 0) or y1 <= max(y0, 0):
+        raise ValueError(
+            '%s holds no pixel: give two corners, not a width and a height: x1 greater than x0 and than 0, '
+            'y1 greater than y0 and than 0' % list(box)
+        )
+    return box
+
+
 # The parameters of a fixed number of values (REVIEW.md SRV-177)
 XY = Annotated[tuple[float, float], _array('number', 2)]  # [x, y], [dx, dy], [right, up]
 Four = Annotated[tuple[float, float, float, float], _array('number', 4)]  # a rect, a crop's fractions
-Box = Annotated[tuple[int, int, int, int], _array('integer', 4)]  # [x0, y0, x1, y1] in pixels
+Box = Annotated[  # [x0, y0, x1, y1] in pixels
+    tuple[int, int, int, int], AfterValidator(_holding_a_pixel), _array('integer', 4)
+]
 Pixel = Annotated[tuple[int, int], _array('integer', 2)]  # [x, y] in pixels
 Link = Annotated[tuple[str, str], _array('string', 2)]  # [to_node, input]
 T = TypeVar('T')
@@ -252,6 +267,16 @@ Output = Annotated[
         description="Which of the node's outputs (default: the one tagged base colour, else the first; the result says "
         'which).'
     ),
+]
+ViewOutput = Annotated[
+    str | None,
+    Field(
+        description="Which of view_node's outputs (default: the one tagged base colour, else the first; the result says "
+        'which).'
+    ),
+]
+TileSize = Annotated[
+    int, Field(description="Each tile's longest side in pixels, at most (a larger image is scaled down).")
 ]
 Port = Annotated[
     int | None,
@@ -636,9 +661,16 @@ def _send(request: Request, wait: float, port: int | None = None) -> Reply:
         raise ToolError('Designer closed the connection without a reply (it may be starting or quitting).') from e
 
 
-def _control(cmd: Literal['cancel', 'status'], wait: float, port: int | None = None) -> str:
+# How many control requests of each kind this server has sent. A tool that runs several jobs looks at its 'cancel' before
+# each one: the plugin cancels what runs or waits, so one that comes between two jobs finds nothing to cancel, and the
+# next job would run (measured, 2026-12-15). One that another server sends then goes unseen
+CONTROLS: Counter[Control] = Counter()
+
+
+def _control(cmd: Control, wait: float, port: int | None = None) -> str:
     """A control request ('status', 'cancel') and its output; a refusal raises _Refused with the
     plugin's error instead of reading as an answer (REVIEW.md SRV-33)."""
+    CONTROLS[cmd] += 1
     reply = _send({'cmd': cmd}, wait=wait, port=port)
     if not reply.get('ok'):
         raise _Refused('Designer refused the %r request: %s' % (cmd, reply.get('error') or 'no reason given'))
