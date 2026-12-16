@@ -50,7 +50,14 @@ from test_all_tools.facts.blend_cases import (
     image,
     listed,
 )
-from test_all_tools.facts.preparations import METAL_GRAPH, ONE_GRAPH, PATTERN_GRAPH, STATE_GRAPH, TWO_GRAPH
+from test_all_tools.facts.preparations import (
+    METAL_GRAPH,
+    ONE_GRAPH,
+    PATTERN_GRAPH,
+    RELIEF_GRAPH,
+    STATE_GRAPH,
+    TWO_GRAPH,
+)
 from test_all_tools.facts.state_file import imported, in_designer
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
@@ -425,6 +432,41 @@ def skipped_in_users(ctx: Ctx, *names: str, shots: Sequence[str] = ()) -> bool:
         for name in shots:
             skip('screenshot_designer', name, STATE_FILE_USERS)
     return users
+
+
+async def check_plane_hi_res_shows_the_height_output_as_relief_and_plane_stays_flat(ctx: Ctx) -> None:
+    """What `mesh`'s description says of the two planes, with one graph, whose height is eight ridges (RELIEF_GRAPH).
+    Both are seen from 12 degrees above, close to the right edge, which the ridges reach. That edge rises and falls on
+    Plane (hi-res), and is straight there under UsdPreviewSurface, and on Plane. The Material albedo AOV gives the mesh
+    one colour, so that no shading passes for its edge. Measured 2026-12-16, in views of 306 x 357 and 353 x 357 px:
+    - Plane (hi-res): 9 to 11 rows with the view's own shader model, AdobeStandardMaterial or OpenPBR Surface, and 0
+      under UsdPreviewSurface, or with the height output deleted;
+    - Plane: 0 rows, under UsdPreviewSurface too."""
+    names = {
+        'hi_res': "screenshot_designer('3d', mesh='Plane (hi-res)') shows the graph's height output as relief",
+        'usd': "screenshot_designer('3d', mesh='Plane (hi-res)', shader_model='UsdPreviewSurface') stays flat",
+        'plane': "screenshot_designer('3d', mesh='Plane') stays flat with a graph that has a height output",
+    }
+    if skipped_in_users(ctx, shots=list(names.values())):
+        return
+    options: dict[str, ToolArgs] = {
+        'hi_res': {'mesh': 'Plane (hi-res)'},
+        'usd': {'mesh': 'Plane (hi-res)', 'shader_model': 'UsdPreviewSurface'},
+        'plane': {'mesh': 'Plane'},
+    }
+    low: ToolArgs = {'view': 'Right', 'orbit': [0, 12], 'pan': [0, -0.05], 'zoom': 6, 'aov': 'Material albedo'}
+    for case, name in names.items():
+        r = await ctx.c('screenshot_designer', {'panel': '3d', 'graph': RELIEF_GRAPH, **options[case], **low})
+        render = pathlib.Path(ctx.scratch, 'relief_%s.png' % case)
+        if is_image(r):
+            render.write_bytes(base64.b64decode(common.picture(r)))
+        rise = mesh_renders.edge_rise(str(render))  # NaN without a render, or without the edge in it
+        check(
+            'screenshot_designer',
+            name,
+            rise >= 5 if case == 'hi_res' else rise <= 1,
+            'the edge rises and falls by %g rows | %s' % (rise, ' '.join(text(r).split())[-200:]),
+        )
 
 
 async def check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx: Ctx) -> None:
@@ -2794,6 +2836,7 @@ async def run(ctx: Ctx) -> None:
     )
     await check_what_a_pass_over_a_graphs_nodes_reads(ctx)
     await check_a_packages_uid_survives_saving_and_a_restamped_one_loads(ctx)
+    await check_plane_hi_res_shows_the_height_output_as_relief_and_plane_stays_flat(ctx)
     # the 3D view's own state file (ROADMAP item 131), its view put back after each; last, as one raising on a format
     # it doesn't know ends the category's run (REVIEW.md TST-898)
     await check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx)

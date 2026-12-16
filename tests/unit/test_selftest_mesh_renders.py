@@ -12,6 +12,7 @@ from selftest_fakes import fresh
 
 BACKGROUND = (33, 33, 33)  # the 3D view's dark background
 RED, BLUE = (204, 51, 51), (51, 51, 204)  # the project's OBJ's two materials, as its .mtl gives them
+LIGHT = (200, 200, 200)  # a mesh of one colour
 
 
 @pytest.fixture
@@ -60,3 +61,26 @@ def test_a_render_missing_is_apart_by_nothing(renders: ModuleType, tmp_path: Pat
     one = saved(tmp_path, 'one', (10, 10), [])
     gone = str(tmp_path / 'gone.png')
     assert math.isnan(renders.apart(one, gone)) and math.isnan(renders.apart(gone, one))
+
+
+def test_an_edges_rise_is_the_rows_the_meshs_lower_edge_spans_in_the_middle_columns(
+    renders: ModuleType, tmp_path: Path
+) -> None:
+    straight = saved(tmp_path, 'straight', (20, 20), [(0, 5, 20, 12, LIGHT)])
+    # the edge 4 rows lower in two of the middle columns; 7 rows lower in an outer column, outside the middle half
+    wavy = saved(tmp_path, 'wavy', (20, 20), [(0, 5, 20, 12, LIGHT), (8, 5, 10, 16, LIGHT), (0, 5, 1, 19, LIGHT)])
+    # a straight edge with a shade of the background's own level inside the mesh, above it
+    shaded = saved(tmp_path, 'shaded', (20, 20), [(0, 5, 20, 12, LIGHT), (8, 7, 12, 9, BACKGROUND)])
+    assert (renders.edge_rise(straight), renders.edge_rise(wavy), renders.edge_rise(shaded)) == (0.0, 4.0, 0.0)
+
+
+def test_an_edge_out_of_the_render_has_no_rise(renders: ModuleType, tmp_path: Path) -> None:
+    # neither straight nor bumpy: no comparison holds
+    boxes: dict[str, list[tuple[int, int, int, int, RGB8]]] = {
+        'empty': [],  # no mesh
+        'narrow': [(8, 5, 12, 12, LIGHT)],  # no mesh in some of the middle columns
+        'below': [(0, 5, 20, 20, LIGHT)],  # the mesh down to the last row: its edge is below the render
+    }
+    for name, drawn in boxes.items():
+        assert math.isnan(renders.edge_rise(saved(tmp_path, name, (20, 20), drawn))), name
+    assert math.isnan(renders.edge_rise(str(tmp_path / 'gone.png')))

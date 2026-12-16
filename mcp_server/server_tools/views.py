@@ -209,7 +209,9 @@ def screenshot_designer(
         str | None,
         Field(
             description="One of the 3D view's Scene menu (Plane, Sphere, Rounded cube...) or the path of a mesh file "
-            "(%s), framed as Designer's Frame frames it, unless the view shows it already." % ', '.join(MESH_FORMATS)
+            "(%s), framed as Designer's Frame frames it, unless the view shows it already. Plane (hi-res) shows the "
+            "graph's height output as relief (not under UsdPreviewSurface), and Plane stays flat."
+            % ', '.join(MESH_FORMATS)
         ),
     ] = None,
     view: Annotated[

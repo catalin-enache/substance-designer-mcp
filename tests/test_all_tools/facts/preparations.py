@@ -7,7 +7,8 @@ none, which setDefaultParentSize refuses), overridable at 512 px. The graph is o
 shows it. In a Designer the self-test started, the state file checks' graph, left closed: two outputs of one colour,
 base colour and roughness (STATE_GRAPH); one of a gradient's two outputs, a pattern a tiling shows on the mesh
 (PATTERN_GRAPH); that gradient in one output, base colour (ONE_GRAPH), and as base colour beside a white opacity
-(TWO_GRAPH); and grey beside a white metallic (METAL_GRAPH)."""
+(TWO_GRAPH); and grey beside a white metallic (METAL_GRAPH). Left closed too, for the check of the two planes: that grey
+beside a height of eight ridges (RELIEF_GRAPH)."""
 
 import os
 
@@ -78,6 +79,15 @@ METAL_OPS: Ops = [
     },
     {'op': 'connect', 'from': 'w', 'to': 'm', 'input': 'inputNodeOutput'},
 ]
+# the same grey as base colour, and as height eight ridges one under the other, each as wide as the image: shown as
+# relief, they make the mesh's left and right edges bumpy
+RELIEF_GRAPH = 'mcp_selftest_relief'
+RELIEF_OPS: Ops = [
+    *METAL_OPS[:3],
+    {'op': 'add', 'definition': 'gradient_linear_2', 'ref': 'h', 'position': [-300, 150], 'params': {'Tiling': 8}},
+    {'op': 'add', 'definition': 'output', 'ref': 'p', 'usage': 'height', 'identifier': 'height', 'position': [0, 150]},
+    {'op': 'connect', 'from': 'h', 'to': 'p', 'input': 'inputNodeOutput'},
+]
 
 
 async def prepare(ctx: Ctx) -> None:
@@ -126,6 +136,11 @@ async def prepare(ctx: Ctx) -> None:
         await prepared_call(c, 'apply_edits', {'graph': STATE_GRAPH, 'ops': STATE_OPS})
         await prepared_call(c, 'create_graph', {'name': PATTERN_GRAPH, 'size_log2': 8})
         await prepared_call(c, 'apply_edits', {'graph': PATTERN_GRAPH, 'ops': PATTERN_OPS})
-        for name, ops in ((ONE_GRAPH, ONE_OPS), (TWO_GRAPH, TWO_OPS), (METAL_GRAPH, METAL_OPS)):
+        for name, ops in (
+            (ONE_GRAPH, ONE_OPS),
+            (TWO_GRAPH, TWO_OPS),
+            (METAL_GRAPH, METAL_OPS),
+            (RELIEF_GRAPH, RELIEF_OPS),
+        ):
             await prepared_call(c, 'create_graph', {'name': name, 'size_log2': 8})
             await prepared_call(c, 'apply_edits', {'graph': name, 'ops': ops})

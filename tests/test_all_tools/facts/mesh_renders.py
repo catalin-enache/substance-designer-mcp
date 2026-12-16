@@ -1,5 +1,5 @@
-"""What a 3D render shows of a mesh file of the user's own, for facts' checks of mesh files (ROADMAP item 84): its
-pixels against the background, its two materials' colours, and its difference from another render."""
+"""What a 3D render shows of a mesh, for facts' checks: its pixels against the background, how far its lower edge rises
+and falls, its difference from another render, and the two materials' colours of a mesh file (ROADMAP item 84)."""
 
 import os
 
@@ -16,11 +16,30 @@ def _rgb(path: str) -> 'np.ndarray[tuple[int, int, int], np.dtype[np.float64]]':
         return np.asarray(im.convert('RGB'), dtype=float)
 
 
-def shown(path: str) -> float:
-    """The share of the render's pixels a mesh covers: those whose grey differs from the top-left pixel's, the
-    background's, by BACKGROUND levels or more."""
+def _covered(path: str) -> 'np.ndarray[tuple[int, int], np.dtype[np.bool_]]':
+    """Which of the render's pixels a mesh covers, rows by columns: those whose grey differs from the top-left pixel's,
+    the background's, by BACKGROUND levels or more."""
     grey = _rgb(path).mean(axis=2)
-    return float((np.abs(grey - grey[0, 0]) >= BACKGROUND).mean())
+    covered: np.ndarray[tuple[int, int], np.dtype[np.bool_]] = np.abs(grey - grey[0, 0]) >= BACKGROUND
+    return covered
+
+
+def shown(path: str) -> float:
+    """The share of the render's pixels a mesh covers (_covered)."""
+    return float(_covered(path).mean())
+
+
+def edge_rise(path: str) -> float:
+    """How many rows the mesh's lower edge rises and falls by, over the middle half of the render's columns: 0 for a
+    level, straight edge. NaN, so that no comparison holds, for a render missing, or when one of those columns shows no
+    mesh, or shows it down to the last row."""
+    if not os.path.isfile(path):
+        return float('nan')
+    covered = _covered(path)
+    quarter = covered.shape[1] // 4
+    # the rows below the edge in each column: 0 both for a column with no mesh and for one with mesh in the last row
+    below = covered[::-1, quarter:-quarter].argmax(axis=0)
+    return float(np.ptp(below)) if below.all() else float('nan')
 
 
 def coloured(path: str) -> tuple[float, float]:
