@@ -42,6 +42,7 @@ from test_all_tools.common import (
     own_step,
     positions,
     read_guide,
+    refs,
     script_path,
     sd_run,
     skip,
@@ -152,6 +153,7 @@ async def run(ctx: Ctx) -> None:
     batch_blend = re.search(r"'b': '(\d+)'", t).group(1)  # type: ignore[union-attr]
     await check_a_batch_failing_after_adds_and_connects_is_rolled_back(ctx)
     await check_nothing_is_undone_when_nothing_changed(ctx)
+    await check_a_ref_used_after_its_call_is_said_to_be_one(ctx)
     # positions as numeric strings work, as main's float() conversion allowed (REVIEW.md HLP-50)
     t = text(
         await c(
@@ -344,6 +346,50 @@ async def check_nothing_is_undone_when_nothing_changed(ctx: Ctx) -> None:
             )
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': sentinel}], **G})
+
+
+async def check_a_ref_used_after_its_call_is_said_to_be_one(ctx: Ctx) -> None:
+    """A ref used in a later call is refused with what a ref is, and an unknown id isn't (ROADMAP item 86). The message
+    tells them apart by a fact: Designer's node ids are digits alone. The node added is deleted after."""
+    c, G = ctx.c, ctx.G
+    added = refs(text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'blur', 'ref': 'late'}], **G})))
+    try:
+        t = text(await c('describe_graph', G))
+        ids = re.findall(r'^(\S+) \S+ @\(', t, re.M)
+        check(
+            'designer facts',
+            "a node's id is digits alone (core.py, _ref_hint)",
+            added['late'] in ids and all(i.isdigit() for i in ids),
+            ', '.join(ids),
+        )
+        late, unknown = [
+            await c('apply_edits', {'ops': [{'op': 'move', 'node': node, 'position': [0, 0]}], **G})
+            for node in ('late', '1')
+        ]
+        check(
+            'apply_edits',
+            'a ref used in a later call is refused, saying where a ref names a node',
+            late.is_error
+            and "node 'late' not found in graph %s (a ref names a node only in the later ops of" % TEST_GRAPH
+            in text(late)
+            and text(late).endswith('; nothing was applied'),
+            text(late),
+        )
+        check(
+            'apply_edits',
+            'an id no node has is refused with no word on refs',
+            unknown.is_error and "node '1' not found in graph %s; nothing was applied" % TEST_GRAPH in text(unknown),
+            text(unknown),
+        )
+        t = text(await c('describe_graph', {'node_ids': ['late'], **G}))
+        check(
+            'describe_graph',
+            'node_ids: a ref used in a later call is not found, saying where a ref names a node',
+            'not found: late (a ref names a node only in the later ops of' in t,
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': added['late']}], **G})
 
 
 async def check_a_step_after_a_calls_own_is_left_alone(ctx: Ctx) -> None:

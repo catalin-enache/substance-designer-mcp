@@ -11,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage, ImageChops
 from pydantic import Field
 
+from .compare import _reference_part
 from .core import (
     XY,
     Box,
@@ -27,6 +28,8 @@ from .core import (
     _with_undo,
 )
 from .functions import NO_PARAMETER
+from .image_reading import REFERENCE_ORIENTATION, _open_image
+from .measure import _crop_box, _labelled, _sheet, _to_display
 from .output import _load_8bit
 
 # screenshot_designer('3d', zoom=...): steps either way (their size: designer_helpers/state3d.py)
@@ -43,6 +46,9 @@ MESH_FORMATS = ('usd', 'usda', 'usdz', 'fbx', 'obj', '3ds', 'dae', 'dxf', 'stl',
 WINDOW = "Designer's window: "
 SET_UP = '3D view: '
 NOTES = (WINDOW, SET_UP, '3D render: ', 'Shot: ')
+# the last line of a 3D shot with a reference picture: the part of the picture shown and the file's size, both as
+# reference_region counts them, so that an agent can pick the next region (REVIEW.md SRV-387)
+SIDES = 'Left: the 3D shot. Right: the reference, %s of %dx%d px.'
 
 
 @_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
@@ -150,6 +156,24 @@ def _fraction_box(crop: Four, size: tuple[int, int], what: str) -> Box:
     return box
 
 
+def _picture(path: str, region: Box | None) -> tuple[PILImage.Image, str]:
+    """The part of the reference picture to show beside a 3D shot, `region` as _crop_box clamps it or all of it, and the
+    line for it (SIDES). Refuses what compare_to_reference refuses of a reference."""
+    im = _open_image(path)
+    box = _crop_box(region or (0, 0, *im.size), *im.size, 'reference_region')
+    return _to_display(*_reference_part(im, box)), SIDES % (list(box), *im.size)
+
+
+def _beside(shot: PILImage.Image, picture: PILImage.Image, max_size: int) -> Image:
+    """The 3D shot and the reference picture side by side, labelled, at one height, neither stretched. The height is
+    that of the taller one, so the other is enlarged, but for what keeps each side's longest side within max_size. It
+    is 1 px at least, so a side over max_size times wider than high comes out wider than max_size."""
+    both = (shot, picture)
+    height = max(1, min(max(im.height for im in both), max_size, *(max_size * im.height // im.width for im in both)))
+    shown = [im.resize((max(1, round(im.width * height / im.height)), height)) for im in both]
+    return _sheet([_labelled(im, label) for im, label in zip(shown, ('3D shot', 'reference'), strict=True)])
+
+
 # a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83's case of about 20 s, not targeted
 @_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
 def screenshot_designer(
@@ -162,7 +186,11 @@ def screenshot_designer(
         ),
     ] = 'window',
     max_size: Annotated[
-        int, Field(description="The image's longest side in pixels, at most (a larger image is scaled down).")
+        int,
+        Field(
+            description="The image's longest side in pixels, at most (a larger image is scaled down). With "
+            "reference_path, each side's, so the image is up to twice as wide."
+        ),
     ] = 1000,
     crop: Annotated[
         NoneIfEmpty[Four],
@@ -267,9 +295,23 @@ def screenshot_designer(
             "state file, which shader_model refuses. A field that can't be read says why. Also the camera, the "
             'renderer and the Override Material of each material the mesh uses, by name (`Override Material: Body on, '
             'Joints off`). The aov, renderer and Override Material lines are left out where Designer gives none. Takes '
-            'no set-up option and no crop.'
+            'no set-up option, no crop and no reference.'
         ),
     ] = False,
+    reference_path: Annotated[
+        str | None,
+        Field(
+            description="With panel='3d': the image file of a picture to match. The result is then one image, the shot "
+            'on the left and the picture on the right, at one height, each side at most max_size.'
+        ),
+    ] = None,
+    reference_region: Annotated[
+        NoneIfEmpty[Box],
+        Field(
+            description='[x0, y0, x1, y1] in pixels: the part of the picture to show, e.g. the area that crop shows of '
+            'the shot, for a close-up of both. ' + REFERENCE_ORIENTATION
+        ),
+    ] = None,
 ) -> list[str | Image]:
     """Capture Designer's own UI (never other apps). Shows what the user sees (node layout, 2D view, properties).
     open_graph(frame=... / node_ids=...) zooms the graph panel to a section first. A 'window', 'graph', '2d' or
@@ -291,8 +333,9 @@ def screenshot_designer(
     render is done, and says so: at most 30 s (60 s with a set-up), then it says Designer was still computing, and the
     next shot waits for it again. Once the render is done, a '2d', 'graph' or 'window' shot waits 2 s more, for the
     panels' changes after it.
-    A 3D shot that doesn't show what the call set (the mesh, the view, the material) may be the view's last frame
-    too. Shoot again with the same set-up before judging it.
+    With graph=, a 3D shot says when it shows the graph's outputs as they are now: until an edit, the same shot looks the
+    same. Without graph=, it shows the 3D view's material, which an edit may not have reached: pass graph=. A 3D shot
+    lacking the mesh or view the call set may be an old frame: shoot again with the same set-up.
     '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, the light, shader_model and aov,
     and says what it set (stopped partway, the steps it began). After the render it puts the user's 3D view back and says
     so, so each call starts from the view the user left. A view that showed a graph's outputs gets the editor's graph's
@@ -327,8 +370,14 @@ def screenshot_designer(
     given = [name for name, value in options.items() if value not in (None, '')]
     if given and panel != '3d':
         raise ToolError("%s: these set up the 3D view, so they go with panel='3d'" % ', '.join(given))
+    reference = {'reference_path': reference_path, 'reference_region': reference_region}
+    beside = [name for name, value in reference.items() if value]
+    if beside and panel != '3d':
+        raise ToolError("%s: the picture comes beside a 3D shot, so it goes with panel='3d'" % ', '.join(beside))
     if as_text:
-        return _3d_as_text(panel, given + (['crop'] if crop is not None else []))
+        return _3d_as_text(panel, given + beside + (['crop'] if crop is not None else []))
+    if reference_region and not reference_path:
+        raise ToolError('reference_region needs reference_path, the image it is a part of')
     if not -ZOOM_STEPS <= zoom <= ZOOM_STEPS:
         raise ToolError('zoom is -%d to %d steps (positive: closer), not %r' % (ZOOM_STEPS, ZOOM_STEPS, zoom))
     if tiling is not None and not tiling > 0:
@@ -352,6 +401,7 @@ def screenshot_designer(
             % (ENVIRONMENT_EXPOSURE, ENVIRONMENT_EXPOSURE, environment_exposure)
         )
     mesh = _mesh_file(mesh) if mesh else None
+    picture = _picture(reference_path, reference_region) if reference_path else None
     tmp_dir = tempfile.mkdtemp(prefix='sd_shot_')
     out_path = os.path.join(tmp_dir, 'shot.png')
     call = 'save_screenshot(%r, %r)' % (panel, out_path)
@@ -376,10 +426,14 @@ def screenshot_designer(
         im = PILImage.open(out_path).convert('RGB')
         if crop is not None:
             im = im.crop(_fraction_box(crop, im.size, 'panel' + said))
+        notes = [line for line in lines if line.startswith(NOTES)]
+        if picture is not None:
+            shown, sides = picture
+            return [_beside(im, shown, max_size), *notes, sides]
         im.thumbnail((max_size, max_size))
         buf = io.BytesIO()
         im.save(buf, format='PNG')
-        return [Image(data=buf.getvalue(), format='png'), *[line for line in lines if line.startswith(NOTES)]]
+        return [Image(data=buf.getvalue(), format='png'), *notes]
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

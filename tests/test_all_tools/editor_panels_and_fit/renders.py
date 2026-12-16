@@ -1,7 +1,8 @@
 """What the 3D view checks measure in a render of a checker on a plane seen from the top: the plane's width, height and
 middle (a square from straight above), how far it moved between two renders, and how often a row near its middle (the
-most of three) turns from dark to light (twice per square: tiling 2 doubles it). And a shot that waits for the checker
-on the mesh (with_checker), and the user's own view set to show it (users_checker)."""
+most of three) turns from dark to light (twice per square: tiling 2 doubles it). And the two sides of a shot with a
+reference picture (sides), a shot that waits for the checker on the mesh (with_checker), and the user's own view set to
+show it (users_checker)."""
 
 import base64
 import io
@@ -13,7 +14,7 @@ import numpy as np
 from mcp.types import CallToolResult
 from PIL import Image as PILImage
 
-from test_all_tools.common import Call, ToolArgs, is_image, text
+from test_all_tools.common import Call, ToolArgs, is_image, picture, text
 from test_all_tools.editor_panels_and_fit.preparations import VIEW3D_GRAPH
 
 # dark-light changes that show the checker on the mesh: with it 11 to 30, with the default material 1 at most, in each
@@ -59,11 +60,24 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _image(r: CallToolResult) -> PILImage.Image:
+    """The result's image."""
+    return PILImage.open(io.BytesIO(base64.b64decode(picture(r))))
+
+
 def grey(r: CallToolResult) -> 'np.ndarray[tuple[int, int], np.dtype[np.float64]]':
     """The result's image as grey levels 0-255, rows by columns."""
-    data = next(c.data for c in r.content if c.type == 'image')
-    with PILImage.open(io.BytesIO(base64.b64decode(data))) as im:
+    with _image(r) as im:
         return np.asarray(im.convert('L'), dtype=float)
+
+
+def sides(r: CallToolResult, picture: tuple[int, int]) -> tuple[PILImage.Image, PILImage.Image]:
+    """The two images in the result of a 3D shot with a reference picture, the bar of 18 px with their labels left out:
+    the shot, and the picture with, on its left, the last column of the 6 px gap between them. `picture` is the width
+    and height of the part shown: its width at the image's height tells where it begins (REVIEW.md TST-1383)."""
+    with _image(r) as im:
+        start = im.width - round(picture[0] * (im.height - 18) / picture[1])
+        return im.crop((0, 18, start - 6, im.height)), im.crop((start - 1, 18, im.width, im.height))
 
 
 def grey_file(path: str) -> 'np.ndarray[tuple[int, int], np.dtype[np.float64]]':

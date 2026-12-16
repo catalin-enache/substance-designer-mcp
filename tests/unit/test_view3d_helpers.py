@@ -15,7 +15,7 @@ import types
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, Unpack, cast
 from unittest import mock
 
 import pytest
@@ -1013,6 +1013,8 @@ class Frames:
         self.events_ran: Callable[[], None] = lambda: None  # Designer's event loop, run in each wait
         self.abort_at = 0
         self.settle_error = ''  # settled() raising a RuntimeError of this text, when not empty
+        self.draws = True  # what drew() says: whether the view was seen drawing on screen since a mark
+        self.drew_since: list[list[Event]] = []  # what was recorded since the mark of each drew()
         self.below = ''  # what below_rest() says
         self._waits = 0
 
@@ -1044,6 +1046,10 @@ class Frames:
 
     def below_rest(self) -> str:
         return self.below
+
+    def drew(self, since: int) -> bool:
+        self.drew_since.append(self.events[since:])
+        return self.draws
 
 
 # Designer's environment maps, faked, each by the URL the state file names it by: the fixture's map among them
@@ -1324,17 +1330,17 @@ def set_up(
     *args: object,
     between: Callable[[], None] | None = None,
     render: Callable[[], None] | None = None,
-    **options: object,
+    **options: Unpack[View3dOptions],
 ) -> bool:
     """The 3D view's set-up run as a 3D shot runs it (shot3d.py), on the Designer the test faked: on its watch of the
     frames, `between` before each step, around a render, recorded in its events as ('render', ()), then `render` if
     given. Returns whether it changed what the view shows."""
     frames = helpers._Frames(None, None)
-    with helpers._3d_set_up(*args, **options).applied(between, frames) as changed:
+    with helpers._3d_set_up(*args, **options).applied(between, frames) as applied:
         frames.events.append(('render', ()))
         if render is not None:
             render()
-    return cast(bool, changed)
+    return cast(bool, applied.changed)
 
 
 @pytest.mark.parametrize(
@@ -1657,7 +1663,7 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
     with pytest.raises(RuntimeError, match='2 materials'):
         helpers._3d_set_up(**options)
     assert designer.triggered() == []
-    set_up(helpers, mesh='Plane', **options)
+    set_up(helpers, **(options | {'mesh': 'Plane'}))
     assert RESET in designer.triggered()
 
 
@@ -1952,6 +1958,60 @@ def test_a_step_whose_view_never_settled_says_so(
     assert next(line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')) == (
         '3D view: ' + said
     )
+
+
+def _current(helpers: types.ModuleType, **options: Unpack[View3dOptions]) -> bool:
+    """What the set-up says as the render comes of `graph`'s outputs: whether the view was seen drawing them."""
+    with helpers._3d_set_up(**options).applied(None, helpers._Frames(None, None)) as applied:
+        return cast(bool, applied.current)
+
+
+@pytest.mark.parametrize(
+    'options', [{'graph': 'g'}, {'graph': 'g', 'mesh': 'Sphere', 'aov': 'Shading normal'}], ids=['alone', 'with more']
+)
+def test_a_set_up_says_the_graphs_outputs_are_shown_once_the_view_drew_them(
+    helpers: types.ModuleType, options: View3dOptions
+) -> None:
+    # the 3D shot then says its render shows them as they are now (shot3d.CURRENT)
+    designer = Designer(helpers)
+    assert _current(helpers, **options)
+    # drawn since the outputs were put on the mesh, not since a load before them, which restarts the view too
+    (since,) = designer.frames.drew_since
+    assert ('trigger', ('outputs', 'g')) in since and ('trigger', RESET) not in since
+
+
+@pytest.mark.parametrize(
+    'options, settles, draws',
+    [
+        ({'view': 'Top'}, [], True),
+        ({'graph': 'g', 'view': 'Top'}, [False], True),
+        ({'graph': 'g'}, [False], True),
+        ({'graph': 'g'}, [True, False], True),
+        ({'graph': 'g', 'aov': 'Shading normal'}, [True, True, False], True),
+        ({'graph': 'g'}, [], False),
+    ],
+    ids=[
+        "no graph=, the editor's relinked",
+        "the set-up's load not settled",
+        'the load clearing the channels not settled',
+        "the graph's step not settled",
+        "the AOV's step not settled",
+        'the view not seen drawing',
+    ],
+)
+def test_a_set_up_doesnt_say_the_graphs_outputs_are_shown_when_it_cant_know(
+    helpers: types.ModuleType, options: View3dOptions, settles: list[bool], draws: bool
+) -> None:
+    designer = Designer(helpers)
+    designer.frames.settles, designer.frames.draws = settles, draws
+    assert not _current(helpers, **options)
+
+
+def test_a_set_up_whose_mesh_file_didnt_import_doesnt_say_the_graphs_outputs_are_shown(
+    helpers: types.ModuleType, mine: str
+) -> None:
+    Designer(helpers).unimportable = True
+    assert not _current(helpers, graph='g', mesh=mine)
 
 
 HELD = (
@@ -2890,7 +2950,7 @@ def test_the_camera_options_on_a_mesh_file_start_from_designers_frame_in_a_secon
     # Frame's point and distance, the view's direction or else the user's camera's, then the moves (the user,
     # 2026-11-27)
     designer = Designer(helpers, linked=False)
-    set_up(helpers, mesh=mine, **options)
+    set_up(helpers, **(options | {'mesh': mine}))
     user = camera(SAVED, helpers)
     start = helpers.Pose(FRAMED[0], *helpers.VIEW_DIRECTIONS.get(options.get('view'), user[1:3]), FRAMED[1])
     turn, move = options.get('orbit') or (0.0, 0.0), options.get('pan') or (0.0, 0.0)
@@ -2972,7 +3032,7 @@ def test_a_material_setting_on_a_new_mesh_file_of_several_materials_is_refused_o
     designer = Designer(helpers, linked=False)
     designer.imported = two_materials
     with pytest.raises(RuntimeError) as raised:
-        set_up(helpers, mesh=mine, environment_exposure=1.0, **options)
+        set_up(helpers, **(options | {'mesh': mine, 'environment_exposure': 1.0}))
     assert str(raised.value) == '%s; the 3D view was already set: %s, environment exposure 1' % (
         helpers.MATERIALS_USED % (2, ' (first, second)'),
         mine,
@@ -3051,7 +3111,7 @@ def test_a_scene_menus_mesh_asked_over_a_mesh_file_takes_the_material_settings_i
     designer = Designer(helpers, linked=False)
     base = designer.state = mapped(with_materials(showing(mine), *materials), *materials)
     designer.mesh = None
-    set_up(helpers, mesh='Plane', **options)
+    set_up(helpers, **(options | {'mesh': 'Plane'}))
     assert helpers._state_fields(designer.loads[0], ['mesh']) == {'mesh': 'plane'}
     assert held_by(designer.loads[-2], 'default') == held
     assert [held_by(designer.loads[-2], m) for m in materials] == [('*float(1)', OPENPBR)] * len(materials)
@@ -3169,7 +3229,7 @@ def test_a_material_setting_on_a_new_mesh_files_own_material_is_written_overridd
     # model asked, nothing differed from the Save after Frame, and no second load came. HLP-321: a tiling as a model
     designer = Designer(helpers, linked=False)
     designer.imported = lambda content: overridden_as(mapped(with_materials(content, 'only'), 'only'), 'only', False)
-    set_up(helpers, mesh=mine, **option)
+    set_up(helpers, **(option | {'mesh': mine}))
     assert len(designer.loads) == 3 and helpers._state_fields(designer.loads[1], list(field)) == field
     assert held_overridden(designer.loads[1], 'only')
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')]
@@ -3203,7 +3263,7 @@ def test_a_mesh_file_that_doesnt_import_is_said_so_and_neither_framed_nor_loaded
     # on, and the step said a view that hadn't settled within 3 s, though the wait was IMPORT_LIMIT's
     designer = Designer(helpers, linked=False)
     designer.unimportable = True
-    set_up(helpers, mesh=mine, **options)
+    set_up(helpers, **(options | {'mesh': mine}))
     assert FRAME not in designer.triggered() and len(designer.loads) == 2 and designer.loads[-1] == SAVED
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')]
     # what was set: the mesh alone, the zoom or tiling never written (REVIEW.md TST-988)

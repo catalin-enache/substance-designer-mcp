@@ -136,7 +136,6 @@ For an agent that starts others. The rules above hold for each of them.
 - `noise_anisotropic_noise`: default streaks run horizontally (`X_Amount`, `Y_Amount`).
 - Atomic `hsl`: its `hue` goes round once every 0.5: 0, 0.5 and 1 give the same image, and 0.3 gives
   that of 0.8.
-- Atomic `warp` intensity is strong: ~0.05–0.1 gives a gentle wave; 1.5 destroys the pattern.
 - Atomic `normal`: `inversedy=True` gives **OpenGL** normals (Blender): where height rises towards the top of the image,
   green is below 0.5 (a raised band's top chamfer is above 0.5).
 - `curvature_smooth`'s `normal_format` (DirectX 0, OpenGL 1) must match the normals fed: 1 after atomic `normal` with

@@ -71,6 +71,13 @@ notifications coming once the state each wait looks at has changed. The rest was
   front again only once the wait's limit has passed, not after a time measured here.
 - Two renders of an unchanged view are identical, pixel for pixel. A pan, an orbit or a zoom changes the render, and
   so does another mesh: Plane and Plane (hi-res), from the top, differ by 0.005 grey levels on average.
+- What a shot knows of the material (2026-12-16). Two shots in a row with the same graph= and set-up gave the same image,
+  0 grey levels apart, in 8 pairs of 8: a graph never computed, one at rest after an edit, one right after an edit, and
+  one with the GPU path tracer among them. In each, the view was seen drawing since the outputs were put on the mesh
+  (_Frames.drew), and the engine was idle at the render. An idle engine alone says nothing of the material: an edit of a
+  graph that neither the editor nor the view shows starts no run. A shot with no graph= after such an edit, of a graph
+  the view had stopped following (scene3d._relinked), showed the material from before it, where graph= showed the edit.
+  The self-test's editor_panels_and_fit re-measures a pair after an edit and the shot with no graph=.
 
 Only the main window is looked at: a 3D View panel floating in a window of its own wasn't measured. Elsewhere than
 macOS nothing was measured: the window is left as it is, and the shot taken as before.
@@ -80,7 +87,7 @@ from .core import Callable, Iterator, QtCore, QtGui, QtWidgets, Sequence, _main_
 from .engine import ENGINE_LIMIT, ENGINE_LIMIT_SET_UP, _Engine
 from .frames3d import SETTLE_LIMIT, _Frames, _frames_of, _viewport
 from .mac_window import _mac_window, _MacWindow, _wait_unhidden, _wait_unlisted
-from .scene3d import _3d_set_up, _unsettled
+from .scene3d import _3d_set_up, _Applied, _unsettled
 from .screenshots import _3d_dock, _3d_render
 from .waits import _event_signal, _until, _unwatch
 
@@ -149,6 +156,13 @@ STILL_COMPUTING = (
 # and the view hadn't drawn what changed by the render (_Frames.undrawn; REVIEW.md HLP-214): the render may be of a view
 # still drawing. Such a step waits for the view itself and says how that ended (REVIEW.md HLP-222)
 UNDRAWN = "3D render: the 3D view hadn't settled within %g s after Designer's window came back on screen" % SETTLE_LIMIT
+
+
+# said after the render of a shot with graph=, whose outputs the call computed and the view was seen drawing
+# (scene3d._Applied), when no other line says the render may be late or show nothing of the set-up: agents took one shot
+# twice with no edit in between, and took the same image for a view stuck on an old state (the user's choice,
+# 2026-12-16). A shot without graph= says nothing of it, as it can't know (the module docstring)
+CURRENT = "3D render: the graph's outputs as they are now. With no edit in between, the same shot looks the same"
 
 
 def _wait_on_screen(
@@ -447,6 +461,8 @@ def shoot_3d(
       off screen, at once).
     A graph may already be what is shown, so it is no sign; nor is a value the view shows already, which the set-up
     says changed nothing.
+    With `graph`, a render that shows its outputs as they are now is said too (CURRENT). The comment of CURRENT and
+    scene3d._Applied say when.
     Each wait is on the view's frames, watched from before the window is put on screen until the view is put back
     (frames3d.py; REVIEW.md HLP-148)."""
     light = (environment, environment_rotation, environment_exposure)
@@ -473,10 +489,14 @@ def shoot_3d(
             since = frames.mark()
             # before each step, the window put on screen again if it went off, as before a render: a load's glide is
             # watched on screen (REVIEW.md HLP-158, the user's choice). The view is put back after the render
-            applied = set_up.applied(screen.again, frames) if set_up is not None else contextlib.nullcontext(False)
-            with applied as changed:
+            applied = (
+                set_up.applied(screen.again, frames)
+                if set_up is not None
+                else contextlib.nullcontext(_Applied(changed=False, current=False))
+            )
+            with applied as steps:
                 image = render()
-                compared = before is not None and changed
+                compared = before is not None and steps.changed
                 # read before the put-back, whose load or AOV pick restarts the view again
                 drew = compared and frames.drew(since)
                 for _ in range(RETAKES if compared and not drew else 0):
@@ -495,3 +515,5 @@ def shoot_3d(
         print(undrawn)
     if compared and image == before:
         print(REDRAWN if drew else STALE)
+    elif steps.current and computed in ('', COMPUTED) and not undrawn:
+        print(CURRENT)

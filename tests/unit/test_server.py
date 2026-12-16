@@ -617,6 +617,7 @@ _FIXED: dict[tuple[str, str], tuple[int, int, str]] = {  # (least, most, the val
     ('screenshot_designer', 'crop'): (4, 4, 'number'),
     ('screenshot_designer', 'orbit'): (2, 2, 'number'),
     ('screenshot_designer', 'pan'): (2, 2, 'number'),
+    ('screenshot_designer', 'reference_region'): (4, 4, 'integer'),
     ('sweep_param', 'region'): (4, 4, 'integer'),
     ('sweep_param', 'reference_region'): (4, 4, 'integer'),
 }

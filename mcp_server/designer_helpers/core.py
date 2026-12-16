@@ -436,7 +436,8 @@ def _focused(nodes: list[SDNode], node_ids: list[str] | None) -> list[SDNode]:
     found = {n.getIdentifier() for n in nodes}
     unknown = [str(i) for i in node_ids if str(i) not in found]
     if unknown:
-        print('not found: %s' % ', '.join(unknown))
+        hint = next(filter(None, map(_ref_hint, unknown)), '')  # said once, when one of them may be a ref
+        print('not found: %s%s' % (', '.join(unknown), hint))
     return [n for n in nodes if n.getIdentifier() in wanted]
 
 
@@ -486,6 +487,23 @@ def _find_node(g: SDGraph, node_id: str) -> SDNode | None:
     """The node of `g` with this identifier, or None. edits.py's _node refuses a missing one instead."""
     node: SDNode | None = g.getNodeFromId(node_id)
     return node
+
+
+def _ref_hint(node_id: Json) -> str:
+    """Where a ref, or a name given to set_fx_map, names a node, to end a message on `node_id`, which names none, or ''
+    when it can't be either: a field left out, an empty id, 'graph', or digits alone, as Designer's node ids are.
+    Agents used a ref in a later apply_edits call (ROADMAP item 86)."""
+    if not isinstance(node_id, str) or node_id in ('', 'graph') or node_id.isdigit():
+        return ''
+    return (
+        ' (a ref names a node only in the later ops of the apply_edits call that adds it, and a name given to '
+        "set_fx_map only in that call: anywhere else, give the node id the call's result prints)"
+    )
+
+
+def _no_such_node(g: SDGraph, node_id: Json) -> str:
+    """What a tool says of `node_id` when no node of `g` has it."""
+    return 'node %r not found in graph %s%s' % (node_id, g.getIdentifier(), _ref_hint(node_id))
 
 
 def _new_node(g: SDGraph, definition: str) -> SDNode:

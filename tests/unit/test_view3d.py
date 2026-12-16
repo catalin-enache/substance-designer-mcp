@@ -1,18 +1,22 @@
-"""screenshot_designer's 3D view options (ROADMAP items 7, 73 and 74; the shader model, item 88; a mesh file, item 84)
-and the 3D view as text (as_text, item 85): what the server refuses before reaching Designer, and how it calls the
-helpers. Driving the 3D view itself is checked live (editor_panels_and_fit, facts)."""
+"""screenshot_designer's 3D view options (ROADMAP items 7, 73 and 74; the shader model, item 88; a mesh file, item 84),
+the 3D view as text (as_text, item 85) and a reference picture beside the shot (item 86): what the server refuses before
+reaching Designer, how it calls the helpers, and the image it returns. Driving the 3D view itself is checked live (editor_panels_and_fit, facts)."""
 
 import ast
 import asyncio
+import base64
+import io
 import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
+from image_files import DARK, LIGHT, drawn_labels, halves_png, swatch_strip, turned
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, InputRequiredResult, TextContent
+from mcp.types import CallToolResult, ImageContent, InputRequiredResult, TextContent
 from PIL import Image as PILImage
 from selftest_fakes import fresh
 
@@ -31,11 +35,15 @@ NOTE = "3D view: Plane, view Top, framed, +2 zoom steps, tiling 2, graph g's out
 
 
 def _bridge(
-    monkeypatch: pytest.MonkeyPatch, folders: list[str], printed: str = '3d render 4x4\n', shot: bool = True
+    monkeypatch: pytest.MonkeyPatch,
+    folders: list[str],
+    printed: str = '3d render 4x4\n',
+    shot: bool = True,
+    image: PILImage.Image | None = None,
 ) -> list[str]:
-    """The calls sent to Designer; each answers with `printed` and, if `shot`, leaves a 4x4 image where the shot
-    goes, in the folder the server made (folders: the temp_folders fixture, its name with a backslash, as a Windows
-    path has: REVIEW.md TST-325)."""
+    """The calls sent to Designer; each answers with `printed` and, if `shot`, leaves `image`, a 4x4 one if None, where
+    the shot goes, in the folder the server made (folders: the temp_folders fixture, its name with a backslash, as a
+    Windows path has: REVIEW.md TST-325)."""
     sent: list[str] = []
 
     def bridge(code: str) -> str:
@@ -43,7 +51,7 @@ def _bridge(
         shot_path = os.path.join(folders[-1], 'shot.png')
         assert repr(shot_path) in code  # where the helper is told to save it
         if shot:
-            PILImage.new('RGB', (4, 4)).save(shot_path)
+            (image or PILImage.new('RGB', (4, 4))).save(shot_path)
         return printed
 
     fake_bridge(monkeypatch, bridge)
@@ -78,7 +86,9 @@ def _shoot(arguments: dict[str, Json]) -> CallToolResult | InputRequiredResult:
     return call_tool('screenshot_designer', arguments)
 
 
-GATED: dict[str, Json] = {**OPTIONS, 'as_text': True}  # what goes with panel='3d' alone
+# the picture beside the shot, refused before its file is read: it names none
+REFERENCE: dict[str, Json] = {'reference_path': 'photo.png', 'reference_region': [0, 0, 5, 5]}
+GATED: dict[str, Json] = {**OPTIONS, **REFERENCE, 'as_text': True}  # what goes with panel='3d' alone
 
 
 @pytest.mark.parametrize('option', sorted(GATED))
@@ -313,8 +323,13 @@ def test_a_shot_that_failed_says_what_was_done_to_designers_window(
         ('environment', ''),
         ('shader_model', ''),
         ('aov', ''),
+        ('reference_path', ''),
+        ('reference_region', []),
     ],
-    ids=['orbit', 'pan', 'zoom', 'graph', 'mesh', 'view', 'environment', 'shader_model', 'aov'],
+    ids=[
+        *('orbit', 'pan', 'zoom', 'graph', 'mesh', 'view', 'environment', 'shader_model', 'aov'),
+        *('reference_path', 'reference_region'),
+    ],
 )
 def test_a_turn_pan_or_zoom_of_zero_or_an_empty_name_sets_nothing_up(
     monkeypatch: pytest.MonkeyPatch,
@@ -389,7 +404,7 @@ def test_the_3d_view_as_text_is_read_with_no_render(monkeypatch: pytest.MonkeyPa
     ]
 
 
-UNTAKEN: dict[str, Json] = {**OPTIONS, 'crop': [0.0, 0.0, 0.5, 0.5]}  # what as_text takes none of
+UNTAKEN: dict[str, Json] = {**OPTIONS, **REFERENCE, 'crop': [0.0, 0.0, 0.5, 0.5]}  # what as_text takes none of
 
 
 @pytest.mark.parametrize('option', sorted(UNTAKEN))
@@ -439,3 +454,158 @@ def test_the_aov_description_names_each_entry_designer_lists() -> None:
     tool = next(t for t in asyncio.run(server.server.list_tools()) if t.name == 'screenshot_designer')
     described = tool.input_schema['properties']['aov']['description']
     assert [name for name in fresh('facts.aov_menu').AOVS if name not in described] == []
+
+
+# A reference picture beside the 3D shot (ROADMAP item 86)
+SIDES = 'Left: the 3D shot. Right: the reference, %s px.'
+GAP, BAR = 6, 18  # measure.py's: between two tiles, and the bar of a tile's label
+
+
+def _sheet(result: CallToolResult | InputRequiredResult) -> PILImage.Image:
+    """The image of a shot's result."""
+    assert isinstance(result, CallToolResult) and isinstance(result.content[0], ImageContent)
+    return PILImage.open(io.BytesIO(base64.b64decode(result.content[0].data)))
+
+
+def _colours(side: PILImage.Image) -> set[tuple[int, ...]]:
+    """The colours in a part of the sheet."""
+    return {tuple(pixel) for pixel in np.asarray(side).reshape(-1, 3).tolist()}
+
+
+@pytest.mark.parametrize(
+    ('shot', 'picture', 'left', 'right'),
+    [
+        ((50, 50), (80, 80), (80, 80), (80, 80)),
+        ((50, 50), (300, 300), (100, 100), (100, 100)),
+        ((300, 300), (50, 50), (100, 100), (100, 100)),
+        ((40, 30), (300, 300), (100, 75), (75, 75)),
+        ((60, 60), (400, 200), (50, 50), (100, 50)),
+        ((80, 60), (50, 200), (100, 75), (19, 75)),
+        ((30, 60), (100, 400), (50, 100), (25, 100)),
+        ((20, 10), (30, 40), (80, 40), (30, 40)),
+        ((50, 50), (1, 300), (100, 100), (1, 100)),
+        ((50, 50), (300, 1), (1, 1), (300, 1)),  # REVIEW.md SRV-386: a height of 0, refused by Pillow
+    ],
+    ids=[
+        'a smaller shot enlarged to the picture',
+        'a smaller shot enlarged to max_size, a larger picture scaled down',
+        'a smaller picture enlarged to max_size, a larger shot scaled down',
+        'a shot wider than the picture, enlarged until its width is max_size',
+        "a picture wider than the shot: its width sets both sides' height",
+        "a picture taller than the shot: the shot's width sets both sides' height",
+        'both higher than wide, the picture over max_size: max_size high',
+        'both under max_size: the taller one keeps its size',
+        'a picture one pixel wide',
+        'a picture over max_size times wider than high: one pixel high',
+    ],
+)
+def test_a_reference_comes_beside_the_shot_at_one_height_neither_side_stretched(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_folders: list[str],
+    tmp_path: Path,
+    shot: tuple[int, int],
+    picture: tuple[int, int],
+    left: tuple[int, int],
+    right: tuple[int, int],
+) -> None:
+    # max_size 100 is each side's, so the sheet may be about twice as wide
+    _bridge(monkeypatch, temp_folders, image=PILImage.new('RGB', shot, DARK))
+    PILImage.new('RGB', picture, LIGHT).save(tmp_path / 'photo.png')
+    sheet = _sheet(_shoot({'panel': '3d', 'max_size': 100, 'reference_path': str(tmp_path / 'photo.png')}))
+    assert left[1] == right[1]
+    assert sheet.size == (left[0] + GAP + right[0], BAR + left[1])
+    assert _colours(sheet.crop((0, BAR, left[0], sheet.height))) == {DARK}
+    assert _colours(sheet.crop((left[0], BAR, left[0] + GAP, sheet.height))) == {(255, 255, 255)}
+    assert _colours(sheet.crop((left[0] + GAP, BAR, sheet.width, sheet.height))) == {LIGHT}
+
+
+def test_crop_cuts_the_shot_and_reference_region_the_picture(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], tmp_path: Path
+) -> None:
+    # the two parts a close-up compares: the LIGHT half of the shot, as fractions, and the DARK half of the picture, in
+    # its own pixels. Cut before they are scaled: a scaled edge between the halves would leave other colours
+    halves = halves_png(tmp_path)
+    _bridge(monkeypatch, temp_folders, image=PILImage.open(halves).resize((80, 20), PILImage.Resampling.NEAREST))
+    arguments: dict[str, Json] = {'crop': [0.5, 0.0, 1.0, 1.0], 'reference_path': halves}
+    sheet = _sheet(_shoot({'panel': '3d', **arguments, 'reference_region': [0, 0, 10, 10]}))
+    assert sheet.size == (40 + GAP + 20, BAR + 20)  # the picture's 10x10 enlarged to the shot's height
+    assert _colours(sheet.crop((0, BAR, 40, sheet.height))) == {LIGHT}
+    assert _colours(sheet.crop((40 + GAP, BAR, sheet.width, sheet.height))) == {DARK}
+
+
+def test_a_shot_beside_a_reference_names_its_sides(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], tmp_path: Path
+) -> None:
+    # on the image and in the text, which asks for nothing: the picture beside the shot is an option (the user,
+    # 2026-12-16: "Keep the side-by-side view as a pure option")
+    labels = drawn_labels(monkeypatch)
+    _bridge(monkeypatch, temp_folders, FRONT + '\n' + NOTE + '\n3d render 4x4\n' + BACK + '\n')
+    result = views.screenshot_designer('3d', mesh='Plane', reference_path=halves_png(tmp_path))
+    assert labels == ['3D shot', 'reference']
+    assert isinstance(result[0], Image) and result[1:] == [FRONT, NOTE, BACK, SIDES % '[0, 0, 20, 10] of 20x10']
+
+
+@pytest.mark.parametrize(
+    ('turn', 'region', 'shown'),
+    [
+        (None, [5, 0, 15, 10], '[5, 0, 15, 10] of 20x10'),
+        (None, [10, 5, 40, 40], '[10, 5, 20, 10] of 20x10'),
+        (6, None, '[0, 0, 10, 20] of 10x20'),
+        (6, [0, 5, 40, 40], '[0, 5, 10, 20] of 10x20'),
+    ],
+    ids=['a region', 'a region past the edge, as it was cut', 'a photo turned by its EXIF', 'a region of it'],
+)
+def test_the_text_says_which_part_of_the_picture_is_shown_and_the_files_size(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_folders: list[str],
+    tmp_path: Path,
+    turn: int | None,
+    region: list[Json] | None,
+    shown: str,
+) -> None:
+    # REVIEW.md SRV-387: the next close-up's region is in these pixels, the picture often seen scaled down
+    _bridge(monkeypatch, temp_folders)
+    path = turned(tmp_path / 'photo.jpg', swatch_strip(DARK, LIGHT), 'JPEG', turn) if turn else halves_png(tmp_path)
+    result = _shoot({'panel': '3d', 'reference_path': path, 'reference_region': region})
+    assert isinstance(result, CallToolResult) and isinstance(result.content[-1], TextContent)
+    assert result.content[-1].text == SIDES % shown
+
+
+def test_max_size_says_it_is_each_sides_with_a_reference() -> None:
+    # REVIEW.md SRV-388: it said the image's longest side, and the image with a picture is up to twice as wide
+    tool = next(t for t in asyncio.run(server.server.list_tools()) if t.name == 'screenshot_designer')
+    assert "With reference_path, each side's" in tool.input_schema['properties']['max_size']['description']
+
+
+def test_a_reference_changes_nothing_in_the_call_sent_to_designer(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], tmp_path: Path
+) -> None:
+    sent = _bridge(monkeypatch, temp_folders)
+    _shoot({'panel': '3d', 'reference_path': halves_png(tmp_path)})
+    assert [_call(code) for code in sent] == [_plain('3d', temp_folders)]
+
+
+@pytest.mark.parametrize(
+    ('name', 'region', 'refusal'),
+    [
+        (None, [0, 0, 5, 5], 'reference_region needs reference_path, the image it is a part of'),
+        ('gone.png', None, 'cannot read .*gone\\.png'),
+        ('halves.png', [30, 30, 40, 40], 'reference_region .*is empty'),
+    ],
+    ids=['a region alone', 'missing', 'an empty region'],
+)
+def test_a_reference_that_cant_be_shown_is_refused_before_designer(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_folders: list[str],
+    tmp_path: Path,
+    name: str | None,
+    region: list[Json] | None,
+    refusal: str,
+) -> None:
+    # a file is refused as compare_to_reference refuses it (test_compare.py has all its cases)
+    halves_png(tmp_path)
+    sent = _bridge(monkeypatch, temp_folders)
+    path = None if name is None else str(tmp_path / name)
+    with pytest.raises(ToolError, match=refusal):
+        _shoot({'panel': '3d', 'reference_path': path, 'reference_region': region})
+    assert sent == [] and temp_folders == []

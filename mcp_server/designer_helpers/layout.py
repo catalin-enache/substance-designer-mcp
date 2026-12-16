@@ -89,11 +89,8 @@ def arrange_graph(
     g = _graph_to_edit(identifier)
     nodes = _nodes(g)
     if node_ids:
-        present = {n.getIdentifier() for n in nodes}
-        for i in node_ids:  # all found before anything moves, as apply_edits does (REVIEW.md HLP-47)
-            if str(i) not in present:
-                raise RuntimeError('node %r not found in graph %s' % (i, g.getIdentifier()))
-        wanted = {str(i) for i in node_ids}
+        # all found before anything moves, as apply_edits does (REVIEW.md HLP-47)
+        wanted = {_node(g, i).getIdentifier() for i in node_ids}
         nodes = [n for n in nodes if n.getIdentifier() in wanted]
     if not nodes:
         raise RuntimeError('no nodes to arrange')

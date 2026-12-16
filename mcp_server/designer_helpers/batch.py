@@ -9,6 +9,7 @@ from .core import (
     TypedDict,
     _find_node,
     _graph_to_edit,
+    _no_such_node,
     _position,
     cast,
     re,
@@ -313,10 +314,7 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
                 elif value not in (None, '') and _find_node(g, str(value)) is not None:
                     key = str(value)
                 else:
-                    raise RuntimeError(
-                        'op %d (%s): node %r not found in graph %s; nothing was applied'
-                        % (i, kind, value, g.getIdentifier())
-                    )
+                    raise RuntimeError('op %d (%s): %s; nothing was applied' % (i, kind, _no_such_node(g, value)))
                 if key in deleted:
                     raise RuntimeError(
                         'op %d (%s): node %r was deleted by op %d; nothing was applied' % (i, kind, value, deleted[key])

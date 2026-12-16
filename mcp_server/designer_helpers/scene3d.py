@@ -584,13 +584,25 @@ def _same_pose(a: Pose, b: Pose) -> bool:
     )
 
 
+class _Applied(NamedTuple):
+    """What a set-up's steps did, as the render comes (_SetUp.applied)."""
+
+    # whether they changed what the view shows: a field written that the base held otherwise, the camera moved or the
+    # mesh switched included. A graph may be what is shown already, so it doesn't count (shoot_3d's retakes)
+    changed: bool
+    # whether the view was seen drawing the outputs of the graph given, which the call computed (_Frames.drew, since they
+    # were put on the mesh), and no step's wait ended at its limit: a 3D shot then says so (shot3d.CURRENT). Not known
+    # where the view shows no count
+    current: bool
+
+
 class _SetUp(NamedTuple):
     """A set-up _3d_set_up checked: `applied(between, watched)` sets it up around the render, then puts it back
     (_3d_set_up). `may_change`: whether it may change what the view shows, known before it runs (the camera, the mesh
     switched, the tiling, the light, the shader model or the AOV given), so a 3D shot takes a render before it to compare
     with (shot3d.py). A mesh file given counts, whether the view shows it or not: only the base's Save tells."""
 
-    applied: Callable[[Callable[[], None] | None, _Frames], contextlib.AbstractContextManager[bool]]
+    applied: Callable[[Callable[[], None] | None, _Frames], contextlib.AbstractContextManager[_Applied]]
     may_change: bool
 
 
@@ -692,11 +704,9 @@ def _3d_set_up(
     first = [mesh, *light] if mesh is not None else light  # what a mesh file's first load sets (REVIEW.md TST-988)
 
     @contextlib.contextmanager
-    def applied(between: Callable[[], None] | None, watched: _Frames) -> Iterator[bool]:
+    def applied(between: Callable[[], None] | None, watched: _Frames) -> Iterator[_Applied]:
         """The set-up's steps, then the render (the `with` block), then the view put back: the module docstring.
-        Yields whether the steps changed what the view shows: a field written that the base held otherwise, the camera
-        moved or the mesh switched included. A graph may be what is shown already, so it doesn't count (shoot_3d's
-        retakes)."""
+        Yields what the steps did (_Applied)."""
         done: list[str] = []
         touched = False  # the session's view changed by a step but the AOV's: the base loaded back after
         picked = False  # the AOV picked: the user's picked back after, unless the base is loaded back (step 6)
@@ -706,6 +716,8 @@ def _3d_set_up(
         current = ''  # the state the view shows: the base, then each loaded
         overridden: dict[str, bool] = {}  # each material's Override Material, as the user had it, by its name
         turned_on: list[str] = []  # the materials whose Override Material the set-up turned on (SHOWN_ON)
+        late = False  # a step's wait ended at its limit (waited)
+        put: tuple[int, int] | None = None  # the watch's mark as `graph`'s outputs were put on the mesh
 
         def rendered() -> dict[str, bool]:
             """Each material's Override Material as the set-up's loads and relinks leave it: the user's, but on in those
@@ -722,6 +734,14 @@ def _3d_set_up(
             print(SETTING + step)
             touched = touched or changing
             return step
+
+        def waited(settled: bool, imported: bool = True) -> None:
+            """Adds to the last step done what its wait says when it ended at its limit (_unsettled), recorded in
+            `late`."""
+            nonlocal late
+            said_late = _unsettled(settled, watched, imported)
+            late = late or bool(said_late)
+            done[-1] += said_late
 
         def loading(content: str) -> Callable[[], bool]:
             """`content` written as the state file, then loaded (_state_load). Returns the load's wait, which then
@@ -890,7 +910,7 @@ def _3d_set_up(
                     if framing and ok:
                         load_settled = framed(size) and load_settled
                         done[-1] = step
-                    done[-1] += _unsettled(load_settled, watched, ok)
+                    waited(load_settled, ok)
                 if g is not None and ok:  # with no mesh, its outputs aren't said to be on it (REVIEW.md HLP-307)
                     # the channels an earlier graph fed, which the outputs leave as they are, cleared by a load, unless
                     # the set-up's own load cleared them (above; REVIEW.md HLP-332)
@@ -899,14 +919,15 @@ def _3d_set_up(
                         step = begin(CLEARED)
                         cleared = loading(clean)
                         done.append(step)  # before its wait (REVIEW.md HLP-200)
-                        done[-1] += _unsettled(cleared(), watched)
+                        waited(cleared())
                     named = "graph %s's output" % g.getIdentifier()
                     step = begin(named + ('' if _single_usages(g) is not None else 's') + ' on the mesh')
                     with _Waiting(watched) as waiting:
                         g.compute()  # its outputs ready for the mesh
                         channel = _apply_outputs(cast(QtWidgets.QTreeView, tree), g, keep)  # found above, as g was
                         done.append(step if channel is None else '%s as %s' % (named, channel))  # before its wait
-                    done[-1] += _unsettled(waiting.settled, watched)
+                    waited(waiting.settled)
+                    put = waiting.since
                 # after the load: the shot shows the outputs, not their textures' copies
                 elif changed and linked and ok:
                     with _Waiting(watched) as waiting:
@@ -914,7 +935,7 @@ def _3d_set_up(
                         waiting.needed = not unlinked  # not relinked: nothing changed, so no restart to wait for
                     done[-1] += unlinked
                     if load_settled:  # said once: a load that hadn't settled said so
-                        done[-1] += _unsettled(waiting.settled, watched)
+                        waited(waiting.settled)
                 if aov is not None:  # last: each load before shows the user's AOV again, and the relink keeps it
                     if between is not None:  # the window on screen, where the menu lists its entries (step 6)
                         between()
@@ -930,14 +951,14 @@ def _3d_set_up(
                             picked = changed = True  # the user's AOV shown again after, by the base's load or a pick
                             entry.trigger()
                         done.append(step)  # before its wait (REVIEW.md HLP-200)
-                    done[-1] += _unsettled(waiting.settled, watched)
+                    waited(waiting.settled)
                 done += [SHOWN_ON % (name, shown_own) for name in turned_on]
                 print(SAID + ', '.join(done))
             except (Exception, APIException) as e:  # the sd API's error is a BaseException too
                 if not done:
                     raise
                 raise RuntimeError('%s; the 3D view was already set: %s' % (e, ', '.join(done))) from e
-            yield changed
+            yield _Applied(changed, put is not None and not late and watched.drew(put))
         except (Exception, APIException) as e:
             try:
                 put_back()

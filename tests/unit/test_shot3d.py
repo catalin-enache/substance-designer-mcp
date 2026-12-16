@@ -962,8 +962,8 @@ class Shot:
     """shoot_3d's Designer, faked: the renders it gives in turn (the last one again once they run out), the mesh shown,
     and what happened, in order, the frames' waits included. The set-up's checks are the real argument checks
     (_set_up_checked); `refused` is raised by the rest of them. `drawing`: whether the view draws a next frame.
-    `changed`: what the set-up's run says, whether it changed what the view shows. `redrew`: whether the view drew the
-    set-up's change on screen (Frames). `busy`: whether Designer's engine computes as the shot begins, and `ends`,
+    `changed` and `current`: what the set-up's run says, whether it changed what the view shows, and whether the view was
+    seen drawing the graph's outputs as they are. `redrew`: whether the view drew the set-up's change on screen (Frames). `busy`: whether Designer's engine computes as the shot begins, and `ends`,
     whether its run ends within the wait's limit (Engine). The view's wait after the run, off screen too, is
     _Frames.rested's (test_frames3d.py)."""
 
@@ -975,6 +975,7 @@ class Shot:
         refused: str | None = None,
         drawing: bool = True,
         changed: bool = True,
+        current: bool = False,
         redrew: bool = False,
         busy: bool = False,
         ends: bool = True,
@@ -1024,10 +1025,10 @@ class Shot:
                 raise RuntimeError(refused)
 
             @contextlib.contextmanager
-            def applied(between: Callable[[], None] | None, frames: Frames) -> Iterator[bool]:
+            def applied(between: Callable[[], None] | None, frames: Frames) -> Iterator[tuple[bool, bool]]:
                 self.given = (between, frames)
                 self.events.append('set up %r' % (args,))
-                yield changed
+                yield helpers._Applied(changed, current)
                 self.events.append('view put back')  # after the render, the window still on screen
 
             # whether it may change what the view shows, as _3d_set_up says: a camera option, the mesh switched, the
@@ -1318,6 +1319,77 @@ def test_a_view_not_settled_after_designers_render_is_said(
     shot.frames.settles = False
     helpers.shoot_3d('out.png')
     assert COMPUTED + " (the 3D view hadn't settled within 3 s after it)" in capsys.readouterr().out.splitlines()
+
+
+CURRENT = "3D render: the graph's outputs as they are now. With no edit in between, the same shot looks the same"
+
+
+@pytest.mark.parametrize('busy, said', [(False, [CURRENT]), (True, [COMPUTED, CURRENT])], ids=['idle', 'computing'])
+def test_a_shot_seen_showing_the_graphs_outputs_as_they_are_says_so(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], busy: bool, said: list[str]
+) -> None:
+    # the user's choice (2026-12-16): four of seven agents took one shot twice with no edit in between, got the same
+    # image, and took the 3D view for stuck on an old state. Said whether Designer was idle as the shot began or its run
+    # was waited for, on the set-up's word that the view drew the outputs (scene3d._Applied)
+    Shot(helpers, 'A', 'B', current=True, busy=busy)
+    helpers.shoot_3d('out.png', graph='g', view='Top')
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D render: ')] == said
+
+
+def _still_computing(shot: Shot) -> None:
+    shot.engine.is_busy, shot.engine.ends = True, False
+
+
+def _unsettled_after_the_run(shot: Shot) -> None:
+    shot.engine.is_busy, shot.frames.settles = True, False
+
+
+def _undrawn(shot: Shot) -> None:
+    def again() -> None:  # the render's look, whose wait ended at its limit
+        shot.frames.undrawn = True
+
+    shot.screen.again = again
+
+
+@pytest.mark.parametrize(
+    'doubt, said',
+    [
+        (_still_computing, 'Designer was still computing'),
+        (_unsettled_after_the_run, "the 3D view hadn't settled within 3 s after it"),
+        (_undrawn, "the 3D view hadn't settled within 3 s after Designer's window"),
+    ],
+    ids=['still computing at the limit', 'not settled after the run', 'not drawn since the latest look'],
+)
+def test_a_shot_that_says_its_render_may_be_late_doesnt_say_it_shows_the_outputs_as_they_are(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], doubt: Callable[[Shot], None], said: str
+) -> None:
+    shot = Shot(helpers, 'A', 'B', current=True)
+    doubt(shot)
+    helpers.shoot_3d('out.png', graph='g', view='Top')
+    out = capsys.readouterr().out
+    assert said in out and CURRENT not in out
+
+
+@pytest.mark.parametrize('redrew, said', [(True, REDRAWN), (False, STALE)], ids=['redrawn', 'stale'])
+def test_a_render_identical_after_a_set_up_doesnt_say_it_shows_the_outputs_as_they_are(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], redrew: bool, said: str
+) -> None:
+    # both lines say when to shoot again, which this one would contradict
+    Shot(helpers, 'A', current=True, redrew=redrew)
+    helpers.shoot_3d('out.png', graph='g', view='Top')
+    out = capsys.readouterr().out
+    assert said in out and CURRENT not in out
+
+
+@pytest.mark.parametrize('options', [{}, {'view': 'Top'}], ids=['nothing set up', 'a set-up that saw none'])
+def test_a_shot_not_seen_showing_a_graphs_outputs_says_nothing_of_them(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions
+) -> None:
+    # with no graph=, the view may have stopped following its graph: an edit then starts no run and doesn't show
+    # (shot3d.py, measured)
+    Shot(helpers, 'A', 'B')
+    helpers.shoot_3d('out.png', **options)
+    assert '3D render: ' not in capsys.readouterr().out
 
 
 def test_a_set_up_refused_waits_for_no_render_of_designers(helpers: types.ModuleType) -> None:

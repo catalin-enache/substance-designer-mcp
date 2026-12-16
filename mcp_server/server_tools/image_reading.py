@@ -1,8 +1,7 @@
 """Reading image files, for the tools that take one: the reference tools (reference.py, and compare.py, which reads
-sweep.py's and fit.py's too) and preview_maps (output.py, and map_comparison.py for its compare_to). _open_image loads a
-file at its own pixel size, in the orientation its docstring gives, and _integer_scale gives an integer grey image's
-range. For the reference tools and
-compare_to, _reference_pixels turns the image into pixels 0..1. For the reference tools, _opaque and _finite pick the
+sweep.py's, fit.py's and screenshot_designer's too) and preview_maps (output.py, and map_comparison.py for its
+compare_to). _open_image loads a file at its own pixel size, in the orientation its docstring gives, and _integer_scale
+gives an integer grey image's range. For the reference tools and compare_to, _reference_pixels turns the image into pixels 0..1. For the reference tools, _opaque and _finite pick the
 pixels they read, and _non_finite says how many are left out."""
 
 import os

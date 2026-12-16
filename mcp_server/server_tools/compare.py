@@ -67,7 +67,11 @@ def _load_reference(path: str, region: Box | None = None) -> tuple[Pixels, Pixel
     the image: _crop_box). The cut comes after the conversion, so a plain 32-bit image's range is the whole image's.
     What can't be compared is refused here, so before anything is sent to Designer (REVIEW.md SRV-236, SRV-365): an
     unreadable file, an empty region, and a part read with no opaque pixel, or with NaN or infinite ones."""
-    im = _open_image(path)
+    return _reference_part(_open_image(path), region)
+
+
+def _reference_part(im: PILImage.Image, region: Box | None) -> tuple[Pixels, PixelLayout]:
+    """_load_reference of an image _open_image has read."""
     data, layout = _reference_pixels(im, _integer_scale(im))
     if region:
         data = _crop(data, region, 'reference_region')

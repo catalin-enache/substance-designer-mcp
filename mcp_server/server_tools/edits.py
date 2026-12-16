@@ -166,8 +166,8 @@ delete_frame, delete_comment: the one named."""
 def apply_edits(ops: Annotated[list[JsonObject], Field(description=OPS)], graph: Graph = None) -> str:
     """Edit a graph: one or more ops in one call and one undo step.
     Refs let later ops use nodes added earlier in the batch ("ref" is optional, a string other than "graph";
-    the result prints each new node's id). Every field's name, every node, frame and comment an op names, and every
-    position, is checked before any op runs. These refuse the whole batch, nothing changed:
+    the result prints each new node's id, which later calls take). Every field's name, every node, frame and comment
+    an op names, and every position, is checked before any op runs. These refuse the whole batch, nothing changed:
     - a field the op doesn't take, an unknown id, a ref not added by an earlier op, a node an earlier delete op removes,
       "graph" anywhere but a set op, a position that isn't [x, y], or a wrong identifier, label or usage;
     - a frame or comment op's missing field, a title, text or name that isn't text, nodes that isn't a non-empty list,

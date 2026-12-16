@@ -1,17 +1,22 @@
-"""What the 3D view checks measure in a render (editor_panels_and_fit/renders.py), on made-up images."""
+"""What the 3D view checks measure in a render (editor_panels_and_fit/renders.py), on made-up images, and the check of a
+reference picture beside the shot in 3D panels of several sizes."""
 
 import asyncio
 import base64
 import io
 import math
+import os
+import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
+from mcp.types import CallToolResult, InputRequiredResult
 from PIL import Image as PILImage
 from selftest_fakes import FakeCall, fresh, tool_result
 
+from conftest import call_tool, fake_bridge
 from project_constants import Json, ToolArgs
 
 BACKGROUND = 33.0
@@ -227,3 +232,29 @@ def test_a_render_not_saved_is_said_so(renders: ModuleType, capsys: pytest.Captu
     # the category's later checks didn't run
     renders.say_renders(('a shot after', str(tmp_path / 'after.png')))
     assert capsys.readouterr().out.splitlines() == ['      a shot after: not saved: %s' % (tmp_path / 'after.png')]
+
+
+@pytest.mark.parametrize('panel', [(305, 356), (1222, 715), (715, 1240)], ids=lambda size: '%dx%d' % size)
+def test_the_check_of_a_reference_beside_the_shot_passes_in_a_panel_of_any_size(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], tmp_path: Path, panel: tuple[int, int]
+) -> None:
+    """The live check on the tool's own images, the render made up: a checker in a panel of the size (REVIEW.md
+    TST-1383). It failed where the shot is as high as the picture's region or higher, and, in the wide panel, where the
+    shot's width with the picture is 1 px off its width without it."""
+    checks = fresh('editor_panels_and_fit.checks')
+    render = PILImage.new('L', panel, int(BACKGROUND))
+    side = round(0.6 * min(panel))  # the plane, in the middle as framed from the Top
+    plane = PILImage.fromarray(_checker(8)[10:58, 10:58].astype(np.uint8)).resize((side, side), 0)
+    render.paste(plane, ((panel[0] - side) // 2, (panel[1] - side) // 2))
+
+    def bridge(code: str) -> str:
+        render.save(os.path.join(temp_folders[-1], 'shot.png'))
+        return '3d render'
+
+    async def c(name: str, args: dict[str, Json]) -> CallToolResult | InputRequiredResult:
+        return await asyncio.to_thread(call_tool, name, args)
+
+    fake_bridge(monkeypatch, bridge)
+    ctx = SimpleNamespace(c=c, was_running=False, scratch=str(tmp_path))
+    asyncio.run(checks.check_a_reference_picture_comes_beside_a_3d_shot(ctx))
+    assert sys.modules['test_all_tools.common'].results == {'screenshot_designer': [True, True, True]}

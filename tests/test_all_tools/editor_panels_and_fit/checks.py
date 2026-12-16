@@ -9,7 +9,9 @@ import sys
 from collections.abc import Callable
 from textwrap import dedent
 
+import numpy as np
 from mcp.types import CallToolResult
+from PIL import Image as PILImage
 
 from test_all_tools import common, window_server
 from test_all_tools.common import (
@@ -67,6 +69,7 @@ from test_all_tools.editor_panels_and_fit.renders import (
     plane_width,
     say_failed,
     say_renders,
+    sides,
     transitions,
     users_checker,
     with_checker,
@@ -157,6 +160,57 @@ async def check_a_view_turns_the_camera(ctx: Ctx) -> None:
         'view= turns the camera: Default slanted, Top straight down',
         shapes[0] < 0.85 and 0.9 <= shapes[1] <= 1.1,
         'the plane %.2f as high as wide from Default, %.2f from the Top' % tuple(shapes),
+    )
+
+
+async def check_a_reference_picture_comes_beside_a_3d_shot(ctx: Ctx) -> None:
+    """reference_path gives one image: on its left the shot, cut by crop, as a shot without it shows it, and on its right
+    the part of the picture that reference_region names, both at one height (ROADMAP item 86)."""
+    c = ctx.c
+    if ctx.was_running:
+        skip('screenshot_designer', 'reference_path puts the picture beside the shot', USERS_3D_VIEW)
+        return
+    picture = os.path.join(ctx.scratch, 'reference.png')  # green, but for its right half, red over blue
+    red, blue = (200, 30, 40), (20, 60, 190)
+    drawn = PILImage.new('RGB', (800, 600), (10, 160, 60))
+    drawn.paste(red, (400, 0, 800, 300))
+    drawn.paste(blue, (400, 300, 800, 600))
+    drawn.save(picture)
+    cropped: ToolArgs = {**THREE_D, **TOP, 'crop': [0.1, 0.1, 0.9, 0.9]}
+    alone = await with_checker(c, cropped)
+    beside = await c(
+        'screenshot_designer', {**cropped, 'reference_path': picture, 'reference_region': [400, 0, 800, 600]}
+    )
+    if not (is_image(alone) and is_image(beside)):
+        check('screenshot_designer', 'reference_path puts the picture beside the shot', False, 'a shot failed (below)')
+        say_failed('reference_path puts the picture beside the shot', alone, beside)
+        return
+    by_itself = grey(alone)
+    left, right = sides(beside, (400, 600))
+    back = np.asarray(left.convert('L').resize(by_itself.shape[::-1]), dtype=float)  # at the size of the shot alone
+    squares, off = transitions(back), difference(by_itself, back)
+    check(
+        'screenshot_designer',
+        'reference_path: the shot is on the left, as the shot without it',
+        squares >= 6 and off < 8,
+        '%d dark-light changes across the plane, %d without it; mean difference %.1f grey levels; %s px, %s without it'
+        % (squares, transitions(by_itself), off, left.size, by_itself.shape[::-1]),
+    )
+    # the gap's last column, then the picture's corners: where they are for a picture not stretched
+    corners = [right.getpixel(xy) for xy in ((0, 0), (1, 0), (right.width - 1, 0), (1, right.height - 1))]
+    check(
+        'screenshot_designer',
+        'reference_path: the part reference_region names is on the right, not stretched, at the same height',
+        corners == [(255, 255, 255), red, red, blue],
+        'its corners %s; %s px beside %s' % (corners, right.size, left.size),
+    )
+    said = text(beside).splitlines()[-1]
+    check(
+        'screenshot_designer',
+        "reference_path: the text names the sides, the part shown and the file's size",
+        said == 'Left: the 3D shot. Right: the reference, [400, 0, 800, 600] of 800x600 px.'
+        and said not in text(alone),
+        said,
     )
 
 
@@ -1479,6 +1533,52 @@ async def check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> No
         name,
         read == [False] and COMPUTED_SAID not in t,
         'reads %r | %s' % (read, t.strip()[-100:]),
+    )
+
+
+# what a 3D shot with graph= says of a render that shows the outputs as they are (designer_helpers/shot3d.py, CURRENT)
+CURRENT_SAID = "3D render: the graph's outputs as they are now"
+
+
+async def check_a_3d_shot_with_graph_says_its_outputs_are_as_they_are_now(ctx: Ctx) -> None:
+    """VIEW3D_SLOW edited, Designer at rest after: a shot with graph= shows the edited material, and the same shot again
+    gives the same image and says the graph's outputs are as they are now. Then VIEW3D_SLOW edited again, the view no
+    longer following it, as each shot's put-back puts the editor's graph on the mesh, or none: a shot with no graph=
+    right after finds no run of Designer's to wait for, which would take seconds, shows nothing of the edit, and doesn't
+    say its material is as it is now (designer_helpers/shot3d.py). The colour is left red, as the checks after expect it.
+    In a Designer the self-test started."""
+    c = ctx.c
+    name = "3d, graph=, the same shot twice after an edit: one image, said to show the graph's outputs as they are now"
+    fact = (
+        "an edit of a graph the 3D view doesn't follow starts no run, and a 3D shot with no graph= shows nothing of it "
+        "and doesn't say its material is as it is now"
+    )
+    if ctx.was_running:
+        skip('screenshot_designer', name, USERS_3D_VIEW)
+        skip('designer facts', fact, USERS_3D_VIEW)
+        return
+    with_graph: ToolArgs = {**THREE_D, **PLANE_TOP, 'graph': VIEW3D_SLOW}
+    await c('execute_designer_code', {'code': ctx.helper_source + USERS_PLANE_TOP % VIEW3D_SLOW})
+    await c('apply_edits', slow_colour(ctx, SLOW_RED))
+    before = await c('screenshot_designer', with_graph)
+    await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
+    await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
+    shot, again = [await c('screenshot_designer', with_graph) for _ in range(2)]
+    _check_edited(name, before, again, shot, CURRENT_SAID)
+    plain = await c('screenshot_designer', THREE_D)
+    edit = text(await c('apply_edits', slow_colour(ctx, SLOW_RED)))
+    plain_after = await c('screenshot_designer', THREE_D)  # right after the edit's reply
+    if not (is_image(plain) and is_image(plain_after)):
+        check('designer facts', fact, False, 'a shot failed (below)')
+        say_failed(fact, plain, plain_after)
+        return
+    unseen = difference(grey(plain), grey(plain_after))
+    claims = [said for said in (COMPUTED_SAID, CURRENT_SAID) if said in text(plain_after)]
+    check(
+        'designer facts',
+        fact,
+        ' -> ' in edit and unseen == 0 and not claims,
+        'the shots before and after the edit %.2f grey levels apart; said %r | %s' % (unseen, claims, edit[:80]),
     )
 
 
@@ -3630,6 +3730,7 @@ async def run(ctx: Ctx) -> None:
         # last: they open a graph of their own in the editor, where the checks above need the self-test graph
         await check_outputs_added_to_the_open_graph_reach_the_3d_view_once_applied(ctx)
         await check_a_view_turns_the_camera(ctx)
+        await check_a_reference_picture_comes_beside_a_3d_shot(ctx)
         await check_the_3d_view_zooms_and_tiles(ctx)
         await check_orbit_turns_the_camera_around_what_it_looks_at(ctx)
         await check_pan_moves_the_view_and_zoom_comes_closer_to_the_middle(ctx)
@@ -3649,6 +3750,7 @@ async def run(ctx: Ctx) -> None:
         await check_designers_engine_says_when_an_edits_render_is_done(ctx)
         await check_a_3d_shot_right_after_an_edit_shows_the_edited_material(ctx)
         await check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx)
+        await check_a_3d_shot_with_graph_says_its_outputs_are_as_they_are_now(ctx)
         await check_designers_2d_view_shows_an_edits_image_once_the_2d_shots_wait_ended(ctx)
         await check_a_2d_shot_right_after_an_edit_shows_the_edited_image(ctx)
         await check_a_window_shot_right_after_an_edit_shows_the_edited_window(ctx)

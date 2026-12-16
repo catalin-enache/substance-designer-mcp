@@ -78,8 +78,8 @@ def test_a_walk_from_a_node_the_graph_lacks_is_refused_before_any_line(
 ) -> None:
     chain(helpers)
     with pytest.raises(RuntimeError) as raised:
-        helpers.describe_upstream('G', 'z', None, False, 400)
-    assert str(raised.value) == "node 'z' not found in graph G"
+        helpers.describe_upstream('G', '9', None, False, 400)
+    assert str(raised.value) == "node '9' not found in graph G"
     assert capsys.readouterr().out == ''
 
 

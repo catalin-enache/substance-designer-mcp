@@ -1,5 +1,6 @@
 """apply_edits' pre-check on an op's fields (designer_helpers/batch.py), with sd and PySide6 faked (REVIEW.md HLP-62):
-an unknown field was ignored, and the result said the op was applied."""
+an unknown field was ignored, and the result said the op was applied. And what every tool says of a node the graph
+lacks."""
 
 import sys
 import types
@@ -83,6 +84,54 @@ def test_a_field_the_op_doesnt_take_refuses_the_batch(
 )
 def test_every_documented_field_passes(helpers: types.ModuleType, op: dict[str, Json]) -> None:
     helpers._check_batch(graph(), [op])
+
+
+REF = (
+    ' (a ref names a node only in the later ops of the apply_edits call that adds it, and a name given to set_fx_map '
+    "only in that call: anywhere else, give the node id the call's result prints)"
+)
+
+
+@pytest.mark.parametrize(
+    ('named', 'hint'),
+    [('lv', REF), ('blur_2', REF), ('1407325236', ''), ('graph', ''), ('', ''), (None, '')],
+    ids=['a ref', 'a ref with a number', 'an id', 'the graph', 'an empty id', 'a field left out'],
+)
+def test_a_node_the_graph_lacks_that_may_be_a_ref_is_said_to_be_one_out_of_its_call(
+    helpers: types.ModuleType, named: str | None, hint: str
+) -> None:
+    """A ref used in a later call was the most frequent error of two trial builds (3 and 4 times, 2026-12-16), and the
+    message said only that the node wasn't found. A node's id is digits alone, and its message stays as it was, as do
+    those of what is no ref (REVIEW.md HLP-396). The three places that refuse an unknown node: the batch's pre-check,
+    every tool taking one node, and arrange_graph's nodes."""
+    g = graph()
+    vars(helpers)['_graph_to_edit'] = lambda identifier: g
+    said = 'node %r not found in graph G%s' % (named, hint)
+    with pytest.raises(RuntimeError) as raised:
+        helpers._check_batch(g, [{'op': 'delete', 'node': named}])
+    assert str(raised.value) == 'op 0 (delete): %s; nothing was applied' % said
+    with pytest.raises(RuntimeError) as raised:
+        helpers._node(g, named)
+    assert str(raised.value) == said
+    with pytest.raises(RuntimeError) as raised:
+        helpers.arrange_graph('G', [named])
+    assert str(raised.value) == said
+
+
+@pytest.mark.parametrize(
+    ('asked', 'said'),
+    [
+        (['lv'], 'not found: lv' + REF),
+        (['7', 'lv', 'blur_2'], 'not found: 7, lv, blur_2' + REF),
+        (['7', 'graph'], 'not found: 7, graph'),
+    ],
+    ids=['a ref', 'refs and an id: said once', 'no ref'],
+)
+def test_describe_graphs_line_of_the_ids_not_found_says_it_of_a_ref_too(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], asked: list[str], said: str
+) -> None:
+    assert helpers._focused([], asked) == []  # REVIEW.md HLP-396
+    assert capsys.readouterr().out == said + '\n'
 
 
 # --- naming and tagging an output node (ROADMAP item 47)

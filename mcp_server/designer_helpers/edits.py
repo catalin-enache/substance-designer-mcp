@@ -30,6 +30,7 @@ from .core import (
     _graph_to_edit,
     _new_instance,
     _new_node,
+    _no_such_node,
     _nodes,
     _output_nodes,
     _output_note,
@@ -75,7 +76,7 @@ def _graph_node(g: SDGraph, node_id: str | None) -> SDNode:
     """_node of any graph, a function graph's too: a node of g, never the graph itself."""
     node = _find_node(g, str(node_id)) if node_id not in (None, '') else None
     if node is None:
-        raise RuntimeError('node %r not found in graph %s' % (node_id, g.getIdentifier()))
+        raise RuntimeError(_no_such_node(g, node_id))
     return node
 
 
