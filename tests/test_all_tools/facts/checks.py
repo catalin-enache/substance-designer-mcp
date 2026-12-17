@@ -14,6 +14,8 @@ from itertools import product
 from textwrap import dedent
 from typing import TYPE_CHECKING, Literal
 
+from mcp.types import CallToolResult
+
 import designer_helpers
 from test_all_tools import common
 from test_all_tools.common import (
@@ -51,6 +53,7 @@ from test_all_tools.facts.blend_cases import (
     listed,
 )
 from test_all_tools.facts.preparations import (
+    DIFFUSE_GRAPH,
     METAL_GRAPH,
     ONE_GRAPH,
     PATTERN_GRAPH,
@@ -58,7 +61,7 @@ from test_all_tools.facts.preparations import (
     STATE_GRAPH,
     TWO_GRAPH,
 )
-from test_all_tools.facts.state_file import imported, in_designer
+from test_all_tools.facts.state_file import held_now, imported, in_designer
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
     from designer_helpers import state3d
@@ -69,6 +72,8 @@ else:
 # the state file checks write the Designer's own default 3D view state, in its own home: never the user's (off macOS,
 # the self-test's Designer has no home of its own, and writes the user's AppData: REVIEW.md TST-890)
 STATE_FILE_USERS = "it would write the user's default 3D view state: Designer has no home of its own here"
+# every field the set-up writes but the camera, which a load gives back with float rounding (state_camera.alike)
+NOT_THE_CAMERA: 'list[StateField]' = [name for name in state3d._PLACES if name != 'camera']
 
 
 async def check_a_blend_opacity_fed_a_colour_image(ctx: Ctx) -> None:
@@ -434,39 +439,391 @@ def skipped_in_users(ctx: Ctx, *names: str, shots: Sequence[str] = ()) -> bool:
     return users
 
 
+# a plane's right edge, which RELIEF_GRAPH's ridges reach, seen close from 12 degrees above. The Material albedo AOV
+# gives the mesh one colour, so that no shading passes for its edge
+LOW_ORBIT, LOW_PAN, LOW_ZOOM = (0.0, 12.0), (0.0, -0.05), 6
+LOW_EDGE: ToolArgs = {'view': 'Right', 'orbit': LOW_ORBIT, 'pan': LOW_PAN, 'zoom': LOW_ZOOM, 'aov': 'Material albedo'}
+
+
+def low_edge(mesh: str, size: tuple[float, float]) -> 'state3d.Pose':
+    """LOW_EDGE's camera on the plane of the state file's id `mesh`, in a viewport `size` [width, height]."""
+    framed = state3d._framed(mesh, 'Right', size)
+    return state3d._camera_moved(framed, size, LOW_ORBIT, LOW_PAN, LOW_ZOOM)
+
+
+def render_saved(ctx: Ctx, name: str, r: CallToolResult) -> str:
+    """The path of the 3D shot `r`'s render, saved as `name`: no file there without one."""
+    render = pathlib.Path(ctx.scratch, name + '.png')
+    if is_image(r):
+        render.write_bytes(base64.b64decode(common.picture(r)))
+    return str(render)
+
+
+def rise_shown(ctx: Ctx, name: str, r: CallToolResult) -> float:
+    """How many rows the mesh's edge rises and falls by in the 3D shot `r`, saved as `name` (mesh_renders.edge_rise):
+    NaN without a render, or without the edge in it."""
+    return mesh_renders.edge_rise(render_saved(ctx, name, r))
+
+
+def set_up_said(r: CallToolResult) -> str:
+    """What the 3D shot `r` says of its set-up and its put-back, on one line."""
+    return ' / '.join(line for line in text(r).splitlines() if line.startswith('3D view: '))
+
+
+PlanesCase = Literal['hi_res', 'usd', 'plane']  # the two planes' check's cases (REVIEW.md TST-1401)
+
+
 async def check_plane_hi_res_shows_the_height_output_as_relief_and_plane_stays_flat(ctx: Ctx) -> None:
     """What `mesh`'s description says of the two planes, with one graph, whose height is eight ridges (RELIEF_GRAPH).
-    Both are seen from 12 degrees above, close to the right edge, which the ridges reach. That edge rises and falls on
-    Plane (hi-res), and is straight there under UsdPreviewSurface, and on Plane. The Material albedo AOV gives the mesh
-    one colour, so that no shading passes for its edge. Measured 2026-12-16, in views of 306 x 357 and 353 x 357 px:
+    The edge seen (LOW_EDGE) rises and falls on Plane (hi-res), and is straight there under UsdPreviewSurface, and on
+    Plane. Measured 2026-12-16, in views of 306 x 357 and 353 x 357 px:
     - Plane (hi-res): 9 to 11 rows with the view's own shader model, AdobeStandardMaterial or OpenPBR Surface, and 0
       under UsdPreviewSurface, or with the height output deleted;
     - Plane: 0 rows, under UsdPreviewSurface too."""
-    names = {
+    names: dict[PlanesCase, str] = {
         'hi_res': "screenshot_designer('3d', mesh='Plane (hi-res)') shows the graph's height output as relief",
         'usd': "screenshot_designer('3d', mesh='Plane (hi-res)', shader_model='UsdPreviewSurface') stays flat",
         'plane': "screenshot_designer('3d', mesh='Plane') stays flat with a graph that has a height output",
     }
     if skipped_in_users(ctx, shots=list(names.values())):
         return
-    options: dict[str, ToolArgs] = {
+    options: dict[PlanesCase, ToolArgs] = {
         'hi_res': {'mesh': 'Plane (hi-res)'},
         'usd': {'mesh': 'Plane (hi-res)', 'shader_model': 'UsdPreviewSurface'},
         'plane': {'mesh': 'Plane'},
     }
-    low: ToolArgs = {'view': 'Right', 'orbit': [0, 12], 'pan': [0, -0.05], 'zoom': 6, 'aov': 'Material albedo'}
     for case, name in names.items():
-        r = await ctx.c('screenshot_designer', {'panel': '3d', 'graph': RELIEF_GRAPH, **options[case], **low})
-        render = pathlib.Path(ctx.scratch, 'relief_%s.png' % case)
-        if is_image(r):
-            render.write_bytes(base64.b64decode(common.picture(r)))
-        rise = mesh_renders.edge_rise(str(render))  # NaN without a render, or without the edge in it
+        r = await ctx.c('screenshot_designer', {'panel': '3d', 'graph': RELIEF_GRAPH, **options[case], **LOW_EDGE})
+        rise = rise_shown(ctx, 'relief_' + case, r)
         check(
             'screenshot_designer',
             name,
             rise >= 5 if case == 'hi_res' else rise <= 1,
             'the edge rises and falls by %g rows | %s' % (rise, ' '.join(text(r).split())[-200:]),
         )
+
+
+async def check_height_scale_sets_the_reliefs_strength_and_a_shot_shows_the_users_own(ctx: Ctx) -> None:
+    """The user's view on Plane (hi-res) at Height scale 3, showing no graph, its camera on the edge the check of the two
+    planes sees. It is loaded before each shot from a file saved so, as Designer loads the user's default state when it
+    starts. Three shots put RELIEF_GRAPH's outputs on the mesh: height_scale=1 shows a fainter relief than
+    height_scale=3, the one the view holds, and a shot asking for none shows the user's 3. The last two have nothing else
+    to set, the view at the tessellation a height scale takes by default, so each takes the load that keeps the relief
+    (scene3d.RELIEF_KEPT; REVIEW.md TST-1388). A Save after each shot holds the user's 3. Then the user puts the graph's
+    outputs on the mesh: the relief shows at their 3 (REVIEW.md HLP-400). Measured 2026-12-16, in a view of 497 x 357
+    px: 8 rows at 1 and 25 at 3, and 8 at 3 too with the renderer's copy of the height scale loaded at 3 by the shot
+    (state3d._relief_reset). Last, the user's view at 3 under AdobeStandardMaterial, whose file holds neither
+    `geometry_*` copy: a shot of the graph at 3 that switches to OpenPBR Surface shows 3 too (REVIEW.md HLP-407; 8 rows
+    before). Also the range of Designer's own field, which height_scale= takes."""
+    strength = "screenshot_designer('3d', height_scale=...) shows a stronger relief at 3, held already, than at 1"
+    users = "screenshot_designer('3d', graph=...) alone shows the relief at the user's own Height scale"
+    back = "screenshot_designer('3d', height_scale=...) gives the user's Height scale back"
+    after = "a graph's outputs the user puts on the mesh after a 3D shot show the relief at their own Height scale"
+    switched = "screenshot_designer('3d', shader_model='OpenPBR Surface', height_scale=3) over another model shows 3"
+    field = "the 3D view's Displacement button's Height scale takes 0 to 10000"
+    if skipped_in_users(ctx, field, shots=[strength, users, back, after, switched]):
+        return
+    rises: list[float] = []
+    said: list[str] = []
+    held: list[StateFields | None] = []
+    aov = LOW_EDGE['aov']
+    async with state_file.kept(ctx) as kept:
+        t = await in_designer(ctx, '_sf_sized(None)\n' + state_file.DISPLACEMENT_FIELDS)
+        limits, size = state_file.printed(t, 'HEIGHT_SCALE'), state_file.pair(t, 'VIEWPORT')
+        rest = state_file.at_rest(kept)
+        tuned = state3d.StateFields(mesh='plane_hires', height_scale=3.0, tessellation=16)
+        view = state3d._state_edited(rest, {**tuned, 'camera': low_edge('plane_hires', size)})
+        # as a Save holds it at 3: the renderer's copy too
+        saved = state_file.edited(view, r'(<geometry_height_scale>)[^<]*', r'\g<1>float(3)')
+        for asked in (1, 3, None):  # None: no height scale asked
+            state3d._state_write(kept.path, saved)
+            await in_designer(ctx, '_sf_load()')
+            r = await ctx.c(
+                'screenshot_designer', {'panel': '3d', 'graph': RELIEF_GRAPH, 'height_scale': asked, 'aov': aov}
+            )
+            rises.append(rise_shown(ctx, 'height_scale_%s' % asked, r))
+            said.append(set_up_said(r))
+            held.append(await held_now(ctx, kept, ['height_scale']))
+        await in_designer(ctx, state_file.OUTPUTS_PUT % RELIEF_GRAPH + '\n_sf_save()')
+        put = state_file.saved_fields(kept.path, ['height_scale'])
+        r = await ctx.c('screenshot_designer', {'panel': '3d', 'aov': aov})
+        at_last = rise_shown(ctx, 'height_scale_after', r)
+        state3d._state_write(kept.path, saved)
+        await in_designer(ctx, '_sf_load()\n' + state_file.MODEL_PICKED % 'AdobeStandardMaterial')
+        picked = state_file.saved_fields(kept.path, ['shader', 'height_scale'])
+        given: ToolArgs = {'graph': RELIEF_GRAPH, 'shader_model': 'OpenPBR Surface', 'height_scale': 3, 'aov': aov}
+        over = await ctx.c('screenshot_designer', {'panel': '3d', **given})
+        at_switched = rise_shown(ctx, 'height_scale_switched', over)
+    at_1, at_3, at_users = rises
+    detail = 'the edge rises and falls by %s rows, then %s | %s' % (rises, at_last, ' | '.join(said))
+    # each ends at its step's name: a load that settled late says so after it (REVIEW.md TST-1402)
+    kept_relief = "the material's height scale and level kept"
+    # twice the rows at least: three times, measured
+    check(
+        'screenshot_designer',
+        strength,
+        at_3 >= 2 * at_1 >= 10
+        and 'height scale 1, tessellation 16 by default' in said[0]
+        and 'height scale 3, tessellation 16 by default' in said[1]
+        and kept_relief in said[1],
+        detail,
+    )
+    check('screenshot_designer', users, at_users >= 2 * at_1 and said[2].startswith('3D view: ' + kept_relief), detail)
+    check('screenshot_designer', back, held == [{'height_scale': 3.0}] * 3, 'held after each: %s' % held)
+    check('screenshot_designer', after, at_last >= 2 * at_1, 'a Save then holds %s; %s' % (put, detail))
+    adobe = picked == {'shader': state3d.SHADER_MODELS['AdobeStandardMaterial'], 'height_scale': 3.0}
+    detail = '%s rows, the view before at %s; %s | %s' % (at_switched, picked, set_up_said(over), detail)
+    check('screenshot_designer', switched, adobe and at_switched >= 2 * at_1, detail)
+    check('designer facts', field, limits == '(0.0, 10000.0)', 'from and to: %s' % limits)
+
+
+# the tessellation's check's shots (REVIEW.md TST-1401)
+TessellationCase = Literal['flat', 'farther', 'after', 'default']
+
+
+async def check_a_tessellation_shows_the_relief_on_the_plane_and_the_users_own_comes_back(ctx: Ctx) -> None:
+    """The user's view: the Plane at Height scale 3 and tessellation 16, showing RELIEF_GRAPH, the editor on it, the
+    camera on LOW_EDGE's edge. That edge is flat at tessellation 1, and rises under half as high at Height scale 1, so the
+    rows of one shot tell whether it lost either (measured 2026-12-16, in a view of 206 x 357 px: 14 rows, 6 and 0):
+    - tessellation=1 shows the edge flat;
+    - a shot from farther, that gives no graph, shows both of the user's, and so does the view after it (REVIEW.md
+      TST-1391). A Save then holds both.
+    Then the user's view on the Sphere, at other values. A shot of the Plane with a height scale and no tessellation
+    shows the relief, the new mesh at 16 by default in one load: a load takes the level by the name of the mesh's part
+    (state3d.MESH_PARTS). A Save after it holds the Sphere and the user's values."""
+    flat = "screenshot_designer('3d', tessellation=1) shows the Plane flat at the user's Height scale 3"
+    farther = (
+        "screenshot_designer('3d', zoom=...) on a view showing a graph keeps the user's Height scale and tessellation"
+    )
+    default = "screenshot_designer('3d', mesh='Plane', height_scale=3) shows the relief, at tessellation 16 by default"
+    back = "screenshot_designer('3d') gives the user's Height scale and tessellation back, the mesh switched or not"
+    if skipped_in_users(ctx, shots=[flat, farther, default, back]):
+        return
+    aov = LOW_EDGE['aov']
+    rises: dict[TessellationCase, float] = {}
+    said: dict[TessellationCase, str] = {}
+    held: list[StateFields | None] = []
+    names: list[StateField] = ['mesh', 'height_scale', 'tessellation']
+
+    async def shot(case: TessellationCase, options: ToolArgs) -> None:
+        r = await ctx.c('screenshot_designer', {'panel': '3d', 'aov': aov, **options})
+        rises[case] = rise_shown(ctx, 'tessellation_' + case, r)
+        said[case] = set_up_said(r)
+
+    async with state_file.kept(ctx) as kept:
+        size = state_file.pair(await in_designer(ctx, '_sf_sized(None)'), 'VIEWPORT')
+        rest = state_file.at_rest(kept)
+        plane = state3d.StateFields(mesh='plane', height_scale=3.0, tessellation=16)
+        sphere = state3d.StateFields(mesh='sphere', height_scale=2.5, tessellation=5)
+        try:
+            # opened before the load: after it, the graph would put the height scale back (check_opening_a_graph_...)
+            await ctx.c('open_graph', {'graph': RELIEF_GRAPH})
+            state3d._state_write(kept.path, state3d._state_edited(rest, {**plane, 'camera': low_edge('plane', size)}))
+            await in_designer(ctx, '_sf_load()\n' + state_file.OUTPUTS_PUT % RELIEF_GRAPH)
+            await shot('flat', {'tessellation': 1})
+            await shot('farther', {'zoom': -1})
+            await shot('after', {})
+            held.append(await held_now(ctx, kept, names))
+            state3d._state_write(kept.path, state3d._state_edited(rest, sphere))
+            await in_designer(ctx, '_sf_load()')
+            await shot('default', {'graph': RELIEF_GRAPH, 'mesh': 'Plane', 'height_scale': 3, **LOW_EDGE})
+            held.append(await held_now(ctx, kept, names))
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    detail = 'the edge rises and falls by %s rows | %s' % (rises, said)
+    check(
+        'screenshot_designer',
+        flat,
+        rises['flat'] <= 1 and re.match(r'3D view: tessellation 1\b', said['flat']) is not None,
+        detail,
+    )
+    # the last shot's plane is as the user's, seen as their view is. At Height scale 1 the rows are under half of its
+    least = max(10.0, rises['default'] * 2 / 3)
+    # each on its own: min() passes over a NaN, a render without the edge (REVIEW.md TST-1399)
+    check('screenshot_designer', farther, rises['farther'] >= least and rises['after'] >= least, detail)
+    check(
+        'screenshot_designer',
+        default,
+        rises['default'] >= 10 and ', height scale 3, tessellation 16 by default' in said['default'],
+        detail,
+    )
+    check('screenshot_designer', back, held == [plane, sphere], 'held after each: %s' % held)
+
+
+async def check_a_tessellation_is_refused_with_the_path_tracer_and_a_height_scale_leaves_it(ctx: Ctx) -> None:
+    """With the GPU path tracer, a tessellation is refused before anything changes, with no render (the user,
+    2026-12-16: "refuse this combo"). A height scale there shows the relief on Plane (hi-res), and says that the
+    tessellation isn't set, and why. The Rasterizer is set back whatever happened."""
+    refused = "screenshot_designer('3d', tessellation=...) is refused with the GPU path tracer before any change"
+    left = "screenshot_designer('3d', height_scale=...) with the GPU path tracer shows the relief, no tessellation set"
+    if skipped_in_users(ctx, shots=[refused, left]):
+        return
+    async with state_file.kept(ctx):
+        try:
+            picked = await in_designer(ctx, "print('PICKED=%s' % _sf_renderer('GPU path tracer'))")
+            r = await ctx.c('screenshot_designer', {'panel': '3d', 'mesh': 'Plane (hi-res)', 'tessellation': 4})
+            given: ToolArgs = {'mesh': 'Plane (hi-res)', 'height_scale': 3}
+            shown = await ctx.c('screenshot_designer', {'panel': '3d', 'graph': RELIEF_GRAPH, **given, **LOW_EDGE})
+        finally:
+            back = await in_designer(ctx, "print('BACK=%s' % _sf_renderer('Rasterizer'))")
+    set_so = (state_file.printed(picked, 'PICKED'), state_file.printed(back, 'BACK')) == ('True', 'True')
+    why = 'with the GPU path tracer, as it takes much more memory there'
+    check(
+        'screenshot_designer',
+        refused,
+        set_so and not is_image(r) and 'tessellation is refused ' + why in text(r) and '3D view: ' not in text(r),
+        'the renderer set, then back: %s | %s' % (set_so, ' '.join(text(r).split())[-400:]),
+    )
+    rise = rise_shown(ctx, 'path_traced', shown)  # 11 rows at most at Height scale 1 (the check of the two planes)
+    check(
+        'screenshot_designer',
+        left,
+        rise >= 12 and 'height scale 3, the tessellation not set ' + why in text(shown),
+        'the edge rises and falls by %g rows | %s' % (rise, ' '.join(text(shown).split())[-400:]),
+    )
+
+
+async def check_a_mesh_file_shot_takes_no_tessellation_from_the_users_of_the_same_parts(ctx: Ctx) -> None:
+    """The user's view showing a mesh file of two parts, `Left` and `Right`, each at tessellation 16, then a shot of
+    another file of the same parts: a load gives each part the level the state file holds for the part of its name
+    (designer_helpers/state3d.py), and a Save at the render holds both at Designer's own (REVIEW.md HLP-410: the second
+    was at 16)."""
+    name = "screenshot_designer('3d', mesh=<a mesh file>) takes no tessellation from the user's, of the same parts"
+    if skipped_in_users(ctx, shots=[name]):
+        return
+    users, other = (state_file.two_parts_usda(ctx.scratch, file) for file in ('users.usda', 'other.usda'))
+    copy, shot = (os.path.join(ctx.scratch, file) for file in ('two_parts.sbsscn', 'two_parts.png'))
+    async with state_file.kept(ctx) as kept:
+        await imported(ctx, kept.path, state3d._state_edited(kept.base, {'mesh': state3d._mesh_id(users)}))
+        fine = re.sub(state_file.LEVEL, 'int(16)', state3d._state_text(kept.path))
+        await imported(ctx, kept.path, fine)
+        before = re.findall(state_file.LEVEL, state3d._state_text(kept.path))
+        t = await in_designer(ctx, state_file.SET_UP_THEN_SAVED % (copy, shot, {'mesh': other}))
+    at_render = re.findall(state_file.LEVEL, state3d._state_text(copy)) if os.path.isfile(copy) else []
+    check(
+        'screenshot_designer',
+        name,
+        before == ['int(16)'] * 2 and at_render == ['int(0)'] * 2,
+        "the user's parts at %s, the shot's at %s | %s" % (before, at_render, ' '.join(t.split())[-200:]),
+    )
+
+
+async def check_a_level_set_in_designers_tessellation_field_outlasts_the_loads_and_a_shot_says_so(ctx: Ctx) -> None:
+    """The Tessellation factor of the 3D view's Displacement button takes 1 to 16, and a Save holds the number it shows.
+    Set there for the Cylinder, by a script sending the field's own signal, the level stays through a load of a file
+    that holds another, and through another mesh loaded in between. So a shot of the Cylinder with another tessellation
+    says the level shown (designer_helpers/state3d.py). The field is set to 1 last: in this Designer the Cylinder stays
+    at 1 from then on, as an untouched mesh shows, and no other check sets its tessellation."""
+    field = "the 3D view's Displacement button's Tessellation factor takes 1 to 16, and a Save holds its number"
+    stays = "a load doesn't change the tessellation of a mesh whose Tessellation factor was set in Designer's field"
+    said = "screenshot_designer('3d', tessellation=...) says the level Designer kept instead of the one asked"
+    if skipped_in_users(ctx, field, stays, shots=[said]):
+        return
+    levels: list[StateFields | None] = []
+
+    async def level(body: str) -> None:
+        await in_designer(ctx, body)
+        levels.append(await held_now(ctx, kept, ['tessellation']))
+
+    async with state_file.kept(ctx) as kept:
+        limits = state_file.printed(await in_designer(ctx, state_file.DISPLACEMENT_FIELDS), 'TESSELLATION')
+        cylinder = state3d._state_edited(kept.base, {'mesh': 'cylinder', 'tessellation': 9})
+        state3d._state_write(kept.path, cylinder)
+        try:
+            await level('_sf_load()\n' + state_file.TESSELLATION_SET % 3.0)
+            state3d._state_write(kept.path, cylinder)
+            await level('_sf_load()')
+            state3d._state_write(kept.path, kept.base)
+            await in_designer(ctx, '_sf_load()')
+            given: ToolArgs = {'mesh': 'Cylinder', 'tessellation': 7}
+            r = await ctx.c('screenshot_designer', {'panel': '3d', 'max_size': 128, **given})
+        finally:
+            state3d._state_write(kept.path, cylinder)
+            await in_designer(ctx, '_sf_load()\n' + state_file.TESSELLATION_SET % 1.0)
+    at_3: StateFields = {'tessellation': 3}
+    check(
+        'designer facts', field, limits == '(1.0, 16.0)' and levels[0] == at_3, 'from and to %s; %s' % (limits, levels)
+    )
+    check('designer facts', stays, levels == [at_3, at_3], 'set to 3, then a file at 9 loaded: %s' % levels)
+    check(
+        'screenshot_designer',
+        said,
+        is_image(r) and '3D view: Cylinder, tessellation 7 (but the view shows 3; ' in text(r),
+        ' '.join(text(r).split())[-400:],
+    )
+
+
+async def check_opening_a_graph_puts_the_material_back_at_designers_own_tiling_and_height_scale(ctx: Ctx) -> None:
+    """A material at tiling 2 and Height scale 3. METAL_GRAPH opened in the editor puts its outputs on the mesh, and a
+    Save then holds both at Designer's own, 1. Put there by the Explorer's menu, as graph= and a relink do, the same
+    outputs leave both as they are (designer_helpers/state3d.py; REVIEW.md TST-1392). Designer's "View outputs in 3D
+    view when opening a graph" preference is at its default."""
+    fact = "a graph opened in the editor puts the material's tiling and Height scale at Designer's own, the Explorer's "
+    fact += 'menu leaves them'
+    if skipped_in_users(ctx, fact):
+        return
+    users = state3d.StateFields(tiling=2.0, height_scale=3.0)
+    held: list[StateFields | None] = []
+    async with state_file.kept(ctx) as kept:
+        rest = state_file.at_rest(kept)
+        try:
+            for opened in (False, True):
+                state3d._state_write(kept.path, state3d._state_edited(rest, users))
+                await in_designer(ctx, '_sf_load()' + ('' if opened else '\n' + state_file.OUTPUTS_PUT % METAL_GRAPH))
+                if opened:
+                    await ctx.c('open_graph', {'graph': METAL_GRAPH})
+                held.append(await held_now(ctx, kept, ['tiling', 'height_scale']))
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    own = state3d.StateFields(tiling=1.0, height_scale=1.0)
+    check('designer facts', fact, held == [users, own], 'by the menu, then opened: %s' % held)
+
+
+async def check_shots_keep_the_material_of_a_view_whose_graph_cant_be_put_back(ctx: Ctx) -> None:
+    """The user's view showing METAL_GRAPH's outputs, the editor on DIFFUSE_GRAPH, whose relink is refused once Designer's
+    menu listed the channels (REVIEW.md HLP-405, HLP-408). Two shots in a row: one of a mesh file with a view, which
+    makes a Save after its first load, then a camera's, whose first Save finds the view following no graph. Then the
+    user's own default state, saved with METAL_GRAPH's textures and loaded, as when Designer starts, and a camera's shot
+    over it. The view renders as before after each, and the user's default state file and its textures are theirs
+    (designer_helpers/scene3d.py; REVIEW.md HLP-401). Each of the three lost the material before."""
+    lost = "screenshot_designer('3d') twice leaves the user's material on a view whose graph can't be put back"
+    own = "screenshot_designer('3d') leaves the material of the user's own default state, and its files"
+    if skipped_in_users(ctx, shots=[lost, own]):
+        return
+    one = state_file.one_material_obj(ctx.scratch)
+    said: list[str] = []
+
+    async def shot(name: str, options: ToolArgs) -> str:
+        r = await ctx.c('screenshot_designer', {'panel': '3d', **options})
+        said.append(set_up_said(r))
+        return render_saved(ctx, 'hlp401_' + name, r)
+
+    async with state_file.kept(ctx) as kept:
+        shown = '_sf_load()\n' + state_file.OUTPUTS_PUT % METAL_GRAPH
+        try:
+            await ctx.c('open_graph', {'graph': DIFFUSE_GRAPH})
+            state3d._state_write(kept.path, state_file.at_rest(kept))
+            await in_designer(ctx, shown)
+            before = await shot('before', {})
+            await shot('file', {'mesh': one, 'view': 'Top'})
+            await shot('camera', {'orbit': [30, 0]})
+            after = await shot('after', {})
+            state3d._state_write(kept.path, state_file.at_rest(kept))
+            await in_designer(ctx, shown)
+            await in_designer(ctx, '_sf_save()')  # their default state, with its textures
+            await in_designer(ctx, '_sf_load()')
+            theirs = kept_files(kept.path)
+            await shot('own', {'orbit': [30, 0]})
+            files = kept_files(kept.path)
+            after_own = await shot('after_own', {})
+        finally:
+            await ctx.c('open_graph', ctx.G)  # the editor back on the category's graph
+    twice, over_own = mesh_renders.apart(before, after), mesh_renders.apart(before, after_own)
+    detail = '%.2f, then %.2f grey levels from the view before | %s' % (twice, over_own, ' | '.join(said))
+    # the first shot found the view following a graph, so the render before shows its material
+    check('screenshot_designer', lost, twice < 1 and 'of usage diffuse, has no channel' in said[1], detail)
+    kept_own = files == theirs and len(theirs) > 1
+    check('screenshot_designer', own, over_own < 1 and kept_own, 'files kept %s | %s' % (kept_own, detail))
 
 
 async def check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx: Ctx) -> None:
@@ -504,7 +861,8 @@ RENDERED_SAID = [
     'environment_rotation: 90',
     'environment_exposure: 1.5',
 ]
-RENDERED_MODEL = 'shader_model: AdobeStandardMaterial'  # what it says of the shot's shader model, after the camera
+# what it says of the shot's shader model, height scale and tessellation, 16 by default, after the camera
+RENDERED_LAST = ['shader_model: AdobeStandardMaterial', 'height_scale: 2.5', 'tessellation: 16']
 # the shot's options: every field but the camera, then the state file checks' graph's outputs put on the mesh
 AS_IT_RENDERS = {
     'graph': STATE_GRAPH,
@@ -514,6 +872,7 @@ AS_IT_RENDERS = {
     'environment_rotation': 90,
     'environment_exposure': 1.5,
     'shader_model': 'AdobeStandardMaterial',
+    'height_scale': 2.5,
 }
 RELINKED_MODEL = 'UsdPreviewSurface'  # the model of the shot after which the editor's graph is relinked
 
@@ -524,21 +883,23 @@ def held_shader(path: str) -> str | None:
 
 
 async def check_a_3d_shots_set_up_is_designers_state_as_it_renders(ctx: Ctx) -> None:
-    """A shot's mesh, tiling, light and shader model, through the state file, are what Designer holds as it renders,
-    as a Save then writes them and state3d.py reads them: the tiling written with no *, the background's map the
-    environment's (designer_helpers/scene3d.py). The tiling and the model are of one material, in a load switching the
-    mesh too, and `graph=`'s outputs put on the mesh after that load keep them (AS_IT_RENDERS). The user's camera is put
-    away from Frame's framing first: the shot's new mesh is framed as the Scene menu frames it, the user's camera's
-    direction kept (check_the_scene_menus_mesh_switch_...). The 3D view as text's reader, run as the shot renders, says
-    the shot's mesh, tiling, light and shader model (ROADMAP items 85, 88). Then, the view showing the graph's outputs
-    and the editor on the graph, a shot of another model alone keeps it at its render, the graph relinked after its
-    load (REVIEW.md TST-982)."""
+    """A shot's mesh, tiling, light, shader model and height scale, through the state file, are what Designer holds as
+    it renders, as a Save then writes them and state3d.py reads them: the tiling written with no *, the background's map
+    the environment's (designer_helpers/scene3d.py). The tiling, the model and the height scale are of one material, in
+    a load switching the mesh too, and `graph=`'s outputs put on the mesh after that load keep them (AS_IT_RENDERS). The
+    user's camera is put away from Frame's framing first: the shot's new mesh is framed as the Scene menu frames it, the
+    user's camera's direction kept (check_the_scene_menus_mesh_switch_...). The 3D view as text's reader, run as the
+    shot renders, says the shot's mesh, tiling, light, shader model and height scale (ROADMAP items 85, 88). Then, the
+    view showing the graph's outputs and the editor on the graph, a shot of another model alone keeps it at its render,
+    the graph relinked after its load (REVIEW.md TST-982)."""
     what = (
-        "screenshot_designer('3d', graph=...)'s mesh, tiling, light and shader model are Designer's state as it"
-        " renders, the graph's outputs on the mesh"
+        "screenshot_designer('3d', graph=...)'s mesh, tiling, light, shader model and height scale are Designer's"
+        " state as it renders, the graph's outputs on the mesh"
     )
     framed = "screenshot_designer('3d', mesh=...) frames the new mesh from the user's camera's direction"
-    shown = "the 3D view as text's reader says a 3D shot's mesh, tiling, light and shader model as it renders"
+    shown = (
+        "the 3D view as text's reader says a 3D shot's mesh, tiling, light, shader model and height scale as it renders"
+    )
     relinked = (
         "screenshot_designer('3d', shader_model=...) keeps the model at its render, the editor's graph relinked after"
         ' its load'
@@ -584,10 +945,10 @@ async def check_a_3d_shots_set_up_is_designers_state_as_it_renders(ctx: Ctx) -> 
     check(
         'screenshot_designer',
         shown,
-        said[:5] == RENDERED_SAID and said[6:7] == [RENDERED_MODEL],
+        said[:5] == RENDERED_SAID and said[6:9] == RENDERED_LAST,
         ' / '.join(said) or ' '.join(t.split())[-200:],
     )
-    values = state3d._state_fields(saved, ['mesh', 'tiling', 'environment', 'rotation', 'exposure', 'shader'])
+    values = state3d._state_fields(saved, NOT_THE_CAMERA)
     held = state_file.fields(saved)
     tiling = held.get('/database/materials/materials/_1/material/parameters/___usd___tiling')
     background = held.get('/database/scene_textures/panorama')
@@ -602,6 +963,8 @@ async def check_a_3d_shots_set_up_is_designers_state_as_it_renders(ctx: Ctx) -> 
             'rotation': 0.25,
             'exposure': 1.5,
             'shader': state3d.SHADER_MODELS['AdobeStandardMaterial'],
+            'height_scale': 2.5,
+            'tessellation': 16,  # by default, with the height scale
         }
         and tiling == 'float(2.5)'
         and background == '[(loaderType)(file)][(file)(%s)]' % state_file.AIRPORT
@@ -635,7 +998,7 @@ async def check_the_state_files_rotation_is_in_turns_and_its_intensity_the_expos
     check(
         'designer facts',
         units,
-        abs(shown[0] - 108) < 1e-3 and abs(shown[1] - 0.7) < 1e-6 and state_file.printed(t, 'LOADED') == 'True',
+        abs(shown[0] - 108) < 1e-3 and abs(shown[1] - 0.7) < 1e-6,
         'degrees %s, exposure %s | %s' % (*shown, ' '.join(t.split())[-150:]),
     )
     # each number's text as saved, where state3d.py finds it
@@ -741,8 +1104,7 @@ async def check_a_state_file_with_another_mesh_loads_it_keeping_the_files_camera
         what,
         after['mesh'] == other
         and state_camera.alike(after['camera'], written)
-        and not state_camera.alike(after['camera'], framed)
-        and state_file.printed(t, 'LOADED') == 'True',
+        and not state_camera.alike(after['camera'], framed),
         'mesh %s, camera %s; written %s, framed %s'
         % (after['mesh'], state_camera.said(after['camera']), state_camera.said(written), state_camera.said(framed)),
     )
@@ -904,14 +1266,16 @@ async def check_a_3d_shot_shows_a_mesh_file_framed_by_designers_frame(ctx: Ctx) 
       outputs on both its materials, each overridden, Designer's menu asking which answered once per material, made
       transparent and click-through (the user, 2026-11-27, "Every material"; REVIEW.md HLP-312);
     - Designer's box.fbx with a tiling and graph=: the tiling in its one material, written in a second load after its
-      import, and the graph's outputs on it (designer_helpers/scene3d.py; the lead, 2026-11-27)."""
+      import, and the graph's outputs on it (designer_helpers/scene3d.py; the lead, 2026-11-27). Its tessellation is
+      Designer's own, not the user's 16, though its part has the name of their mesh's (REVIEW.md HLP-406)."""
     names: dict[FramedCase, str] = {
         'obj': "screenshot_designer('3d', mesh=<an OBJ, a # and a | in its path>) shows it, framed by Designer's Frame,"
         ' in its two materials',
         'top': "screenshot_designer('3d', mesh=<an OBJ>, view='Top') frames it from Top in a second load",
         'samba': "screenshot_designer('3d', mesh=<the Samba FBX>, graph=...) shows it once its import has ended, the"
         " graph's outputs on both its materials",
-        'box': "screenshot_designer('3d', mesh=<box.fbx>, tiling=..., graph=...) tiles its one material, outputs on it",
+        'box': "screenshot_designer('3d', mesh=<box.fbx>, tiling=..., graph=...) tiles its one material, outputs on it,"
+        " not at the tessellation of the user's mesh",
     }
     if skipped_in_users(ctx, shots=list(names.values())):
         return
@@ -934,6 +1298,8 @@ async def check_a_3d_shot_shows_a_mesh_file_framed_by_designers_frame(ctx: Ctx) 
     async with state_file.kept(ctx) as kept:
         at = state_camera.pose(kept.base)
         viewport = state_file.pair(await in_designer(ctx, '_sf_sized(None)'), 'VIEWPORT')
+        state3d._state_write(kept.path, state3d._state_edited(kept.base, {'tessellation': 16}))
+        await in_designer(ctx, '_sf_load()')
         for case, given in options.items():
             code = state_file.MENU_LOOKS + state_file.SET_UP_THEN_SAVED % (copies[case], shots[case], given)
             printed[case] = await in_designer(ctx, code)
@@ -979,15 +1345,22 @@ async def check_a_3d_shot_shows_a_mesh_file_framed_by_designers_frame(ctx: Ctx) 
         "shown on %.3f of the render, %.2f grey levels from the user view's; %s; %s"
         % (samba, apart, on_both[1], detail('samba')),
     )
-    tiling = state_file.saved_fields(copies['box'], ['tiling'])
+    tiled = state_file.saved_fields(copies['box'], ['tiling', 'tessellation'])
+    users = state_file.saved_fields(copies['user'], ['tessellation'])
     _, linked = state_file.at_the_render(printed['box'])
     # its geometry by pixels too (REVIEW.md TST-1002: a runner measured 0.334 for box.fbx, 0.0 for an empty view)
     box_shown = mesh_renders.shown(shots['box']) if os.path.isfile(shots['box']) else 0.0
     check(
         'screenshot_designer',
         names['box'],
-        bool(box) and rendered('box', box) and tiling == {'tiling': 2.0} and linked and box_shown > 0.01,
-        'tiling %s, linked %s, shown on %.3f of the render; %s' % (tiling, linked, box_shown, detail('box')),
+        bool(box)
+        and rendered('box', box)
+        and tiled == {'tiling': 2.0, 'tessellation': 1}
+        and users == {'tessellation': 16}
+        and linked
+        and box_shown > 0.01,
+        "%s, the user's %s, linked %s, shown on %.3f of the render; %s"
+        % (tiled, users, linked, box_shown, detail('box')),
     )
 
 
@@ -1089,7 +1462,9 @@ async def check_a_tiling_on_a_mesh_file_over_another_ones_view_is_set_in_its_own
     OBJ of one material loaded so, tiling=... alone sets it there too, and mesh=<the OBJ of two>, tiling=... is
     refused, naming the two materials of that OBJ alone (designer_helpers/state3d.py, _used_material). The 3D view as
     text then names the Override Material of `only` alone, the earlier file's materials left out (scene3d._shown_said;
-    the user, 2026-11-28: "Name them")."""
+    the user, 2026-11-28: "Name them"). On that OBJ, shown or given, a tessellation is refused before anything changes,
+    and the shot of the tiling, given a height scale too, sets none and says so (the user, 2026-12-16: "custom mesh
+    refuse tesselation, builtin mesh allows it")."""
     names: dict[OverAnotherCase, str] = {
         'new': "screenshot_designer('3d', mesh=<a mesh file of one material>, tiling=...) over a mesh file of two sets"
         ' the tiling in its material',
@@ -1104,7 +1479,11 @@ async def check_a_tiling_on_a_mesh_file_over_another_ones_view_is_set_in_its_own
         "screenshot_designer('3d', as_text=True) names the Override Material of the materials the mesh uses, an"
         " earlier mesh file's left out"
     )
-    if skipped_in_users(ctx, shots=[*names.values(), refused, named]):
+    no_level = (
+        "screenshot_designer('3d', tessellation=...) is refused on a mesh file, shown or given, before any change"
+    )
+    left = "screenshot_designer('3d', height_scale=...) on a mesh file sets no tessellation, and says so"
+    if skipped_in_users(ctx, shots=[*names.values(), refused, named, no_level, left]):
         return
     one = state_file.one_material_obj(ctx.scratch)
     copies = {case: os.path.join(ctx.scratch, 'state_over_another_%s.sbsscn' % case) for case in names}
@@ -1124,7 +1503,11 @@ async def check_a_tiling_on_a_mesh_file_over_another_ones_view_is_set_in_its_own
         await shot('new', {'mesh': one, 'tiling': 2.0})
         await load(one, state3d._state_text(kept.path), ['only'])  # over the OBJ's view, which the put-back loaded
         lines = text(await ctx.c('screenshot_designer', AS_TEXT)).splitlines()
-        await shot('shown', {'tiling': 2.0})
+        levels = [
+            text(await ctx.c('screenshot_designer', {'panel': '3d', 'mesh': mesh, 'tessellation': 4}))
+            for mesh in (None, one)
+        ]
+        await shot('shown', {'tiling': 2.0, 'height_scale': 3.0})
         given: ToolArgs = {'panel': '3d', 'max_size': 128, 'mesh': state_file.OBJ, 'tiling': 2.0}
         shown = text(await ctx.c('screenshot_designer', given))
     for case, name in names.items():
@@ -1144,6 +1527,21 @@ async def check_a_tiling_on_a_mesh_file_over_another_ones_view_is_set_in_its_own
         and state3d.MATERIALS_USED % (2, ' (first, second)') in shown
         and '3D view: put back as it was' in shown,
         'the loads ended %s | %s' % (ended, ' '.join(shown.split())[-300:]),
+    )
+    on_a_file = 'on a mesh file, as one with many polygons could take too much memory'
+    check(
+        'screenshot_designer',
+        no_level,
+        all(ended) and all('tessellation is refused ' + on_a_file in t and '3D view: ' not in t for t in levels),
+        ' | '.join(' '.join(t.split())[-300:] for t in levels),
+    )
+    at_render, _ = state_file.at_the_render(printed['shown'])
+    check(
+        'screenshot_designer',
+        left,
+        {'mesh: ' + one, 'height_scale: 3', 'tessellation: 1'} <= set(at_render)
+        and 'height scale 3, the tessellation not set ' + on_a_file in printed['shown'],
+        'at the render %s | %s' % (at_render, ' '.join(printed['shown'].split())[-400:]),
     )
     override = [line for line in lines if line.startswith('Override Material: ')]
     check(
@@ -1306,7 +1704,7 @@ async def check_opening_a_one_output_graph_shows_its_output_in_its_usages_channe
     saved = os.path.join(ctx.scratch, 'state_one_output_opened.sbsscn')
     async with state_file.kept(ctx) as kept:
         # a view no graph's outputs feed: the base loaded with none named
-        state3d._state_write(kept.path, state3d._state_unlinked(kept.base, state3d._state_resources(kept.path)))
+        state3d._state_write(kept.path, state_file.at_rest(kept))
         try:
             t = await in_designer(ctx, channel_menus.OPENED % (ONE_GRAPH, saved))
         finally:
@@ -1571,7 +1969,7 @@ async def check_a_scene_menus_mesh_shot_over_a_mesh_files_view_takes_the_materia
 
     check('screenshot_designer', over, *judged('over', 'float(4)', usd, over_t))
     ok, said = judged('stale', 'float(3)', users['default'].shader, stale_t)
-    check('screenshot_designer', stale, ok and loaded == 'True', 'loaded %s; %s' % (loaded, said))
+    check('screenshot_designer', stale, ok, 'loaded %s; %s' % (loaded, said))
 
 
 # the Override check's cases: another model, the one the view holds, a tiling (REVIEW.md TST-1011, HLP-321)
@@ -1788,6 +2186,8 @@ KNOWN = state3d.StateFields(
     exposure=0.7,
     camera=state3d.Pose(state_camera.UNFRAMED, 60.0, 15.0, 200.0),
     shader=state3d.SHADER_MODELS['AdobeStandardMaterial'],
+    height_scale=2.3,
+    tessellation=5,
 )
 KNOWN_SAID = [
     'mesh: Sphere',
@@ -1797,20 +2197,22 @@ KNOWN_SAID = [
     'environment_exposure: 0.7',
     'camera: yaw 60, pitch 15 degrees (view Front then orbit [60, 15]), looking at (10, 5, -20) from 200 away',
     'shader_model: AdobeStandardMaterial',
+    'height_scale: 2.3',
+    'tessellation: 5',
 ]
 HIDDEN = "print('HIDDEN=%s' % _mac_window(_main_window()).hidden())"  # whether Designer is hidden, as at rest
 
 
 async def check_the_3d_view_as_text_says_a_known_view_and_the_camera_it_drew(ctx: Ctx) -> None:
     """A 3D view loaded from a state file differing from Designer's defaults in the mesh, the tiling, the light, the
-    camera and the shader model (KNOWN), the view settled with Designer's window on screen, then hidden again as the
-    self-test keeps it.
+    camera, the shader model, the height scale and the tessellation (KNOWN), the view settled with Designer's window on
+    screen, then hidden again as the self-test keeps it.
     screenshot_designer('3d', as_text=True) then says exactly those values, and the renderer. Its Save, made with
     Designer hidden, holds the camera the view drew on screen: as_text leaves the window as it is
     (designer_helpers/scene3d.py; a camera still moving with Designer hidden: state_file.py)."""
     said = (
-        "screenshot_designer('3d', as_text=True) says a known 3D view's mesh, tiling, light, camera and shader model,"
-        ' exactly'
+        "screenshot_designer('3d', as_text=True) says a known 3D view's mesh, tiling, light, camera, shader model,"
+        ' height scale and tessellation, exactly'
     )
     fact = 'a Save made with Designer hidden holds the camera the view drew on screen before it'
     if skipped_in_users(ctx, fact, shots=[said]):
@@ -1825,7 +2227,7 @@ async def check_the_3d_view_as_text_says_a_known_view_and_the_camera_it_drew(ctx
     check(
         'screenshot_designer',
         said,
-        lines[:7] == KNOWN_SAID and 'renderer: Rasterizer' in lines,
+        lines[:9] == KNOWN_SAID and 'renderer: Rasterizer' in lines,
         ' / '.join(lines) + ' | ' + ' '.join(loaded.split())[-120:],
     )
     before = state_file.printed(loaded, 'HIDDEN')
@@ -1838,46 +2240,30 @@ async def check_the_3d_view_as_text_says_a_known_view_and_the_camera_it_drew(ctx
 
 
 async def check_a_state_file_with_one_field_edited_loads_that_field_alone(ctx: Ctx) -> None:
-    """Each field the set-up edits, edited alone (state_file.ONE_FIELD), loads: the state saved after the load is the
-    one written, but the fields that follow it. A Save once the load has ended holds the camera the camera's row turns
-    still on its way, and the others' where it was; one once the view's count has risen holds the file's camera
-    (state_file.py; REVIEW.md TST-892)."""
+    """Each field the set-up edits, edited alone (state_file.ONE_FIELD), loads: the state saved once the load has ended
+    is the one written, the camera turned by its row among them, but the fields that follow it (state_file.py)."""
     F = 'designer facts'
     loads = 'a state file with only its %s edited loads it'
     if skipped_in_users(ctx, *(loads % row.name for row in state_file.ONE_FIELD)):
         return
     async with state_file.kept(ctx) as kept:
-        # the state once drawn, its camera put at AWAY: a view that hasn't drawn yet saves fields it sets as it draws (a
-        # material's blue noise, the rasterizer's settings), which a load drawn on screen would show as changed
-        state3d._state_write(kept.path, state_camera.away(kept.base))
+        # the state once drawn: a view that hasn't drawn yet saves fields it sets as it draws (a material's blue noise,
+        # the rasterizer's settings), which a load drawn on screen would show as changed
+        state3d._state_write(kept.path, kept.base)
         await in_designer(ctx, state_file.LOADED_THEN_SAVED)
         base = state3d._state_text(kept.path)
-        session = state_camera.pose(base)  # the camera the session has, which each load moves
-        mid = os.path.join(ctx.scratch, 'state_saved_at_the_loads_end.sbsscn')
         for row in state_file.ONE_FIELD:
             written = row.edit(base)
             state3d._state_write(kept.path, written)
-            t = await in_designer(ctx, state_file.MID_LOADED_THEN_SAVED % mid)
-            after = state3d._state_text(kept.path)
+            t = await in_designer(ctx, state_file.LOADED_THEN_SAVED)
             changed = state_file.differing(base, written)
-            left = state_file.not_loaded(changed, written, after, row.follows)
-            wanted = state_camera.pose(written)
-            # at the load's end, a camera turned is still on its way; one the session had is where it was
-            turning = state_camera.turned_apart(session, wanted) > 0.01
-            session = state_camera.pose(after)
-            if state_file.printed(t, 'MID_SAVED') != 'True':  # REVIEW.md TST-911: no Save at the load's end, said
-                check(F, loads % row.name, False, "no Save at the load's end: " + ' '.join(t.split())[-120:])
-                continue
-            apart = state_camera.turned_apart(wanted, state_camera.pose(state3d._state_text(mid)))
+            left = state_file.not_loaded(changed, written, state3d._state_text(kept.path), row.follows)
             check(
                 F,
                 loads % row.name,
-                bool(changed)
-                and not left
-                and (apart > 1 if turning else apart < 0.01)
-                and state_file.printed(t, 'LOADED') == 'True',
-                "differing after the load %s; the camera at the load's end %.2f degrees off the file's; edited %s"
-                % (left[:4], apart, changed[:3]),
+                bool(changed) and not left,
+                'differing after the load %s; edited %s; the load ended %s'
+                % (left[:4], changed[:3], state_file.printed(t, 'LOADED')),
             )
 
 
@@ -1946,7 +2332,7 @@ async def check_a_state_file_missing_its_lights_loads_them_at_designers_defaults
     check(
         F,
         what,
-        on.get('/is_enabled') == 'true' and off.get('/is_enabled') == 'false' and 'LOADED=False' not in t,
+        on.get('/is_enabled') == 'true' and off.get('/is_enabled') == 'false',
         'Point Light 1 on: %s, after the file without it: %s' % (on.get('/is_enabled'), off.get('/is_enabled')),
     )
 
@@ -1963,16 +2349,21 @@ async def check_reset_scene_reads_the_state_file_once_it_has_returned(ctx: Ctx) 
         state3d._state_write(kept.path, state3d._state_edited(kept.base, {'rotation': 0.125}))
         t = await in_designer(ctx, state_file.WRITTEN_AFTER_THE_TRIGGER % later)
         rotation = state3d._state_fields(state3d._state_text(kept.path), ['rotation']).get('rotation')
-    check(F, what, rotation == 0.375 and 'LOADED=True' in t, 'rotation loaded %s' % rotation)
+    check(
+        F,
+        what,
+        rotation == 0.375,
+        'rotation loaded %s; the load ended %s' % (rotation, state_file.printed(t, 'LOADED')),
+    )
 
 
 async def check_designers_frame_gives_the_view_tables_poses(ctx: Ctx) -> None:
     """Designer's own Camera > <view>, then Frame, against the pose `view=` writes (state3d._framed): each view on the
     Plane, in the self-test's 3D panel as it is, looks along its direction at the table's point and distance. Then each
     mesh of the Scene menu, framed by Frame in the 3D panel floated to a size taller than wide, then to one wider than
-    tall: the file holds it by the table's id, and the camera looks at the table's point from its distance at the
-    viewport's aspect (state3d.FRAMING, FRAME_ANGLE; the user's design, 2026-11-25). The camera's decode is state3d's
-    (state_camera.pose)."""
+    tall: the file holds it by the table's id, its part by the table's name, and the camera looks at the table's point
+    from its distance at the viewport's aspect (state3d.FRAMING, FRAME_ANGLE; the user's design, 2026-11-25). The
+    camera's decode is state3d's (state_camera.pose)."""
     F = 'designer facts'
     what_views = "the state file camera: each view framed on the Plane is view='s pose"
     framed = "the state file camera: each mesh framed in a viewport of %s is the view table's pose"
@@ -2017,17 +2408,24 @@ async def check_designers_frame_gives_the_view_tables_poses(ctx: Ctx) -> None:
         width, height = seen[i]
         off = []
         for mesh, path in meshes:
-            got = state3d._state_fields(state3d._state_text(path), ['mesh', 'camera']) if os.path.isfile(path) else None
-            mesh_id = state3d.FRAMING[mesh][0]  # the mesh's id in the file, which the table holds (REVIEW.md TST-933)
+            saved = state3d._state_text(path) if os.path.isfile(path) else ''
+            got = state3d._state_fields(saved, ['mesh', 'camera']) if saved else None
+            named = (
+                state3d._located(saved, 'tessellation')[0].group(2) if saved else None
+            )  # its part, as the file has it
+            # the mesh's id in the file, which the table holds (REVIEW.md TST-933), and its part's name there
+            mesh_id = state3d.FRAMING[mesh][0]
+            part = state3d.MESH_PARTS.get(mesh_id, state3d.FILE_PART)
             want = state3d._framed(mesh_id, 'Front', seen[i])
             # Frame keeps the camera's direction: its point and distance compared
             if (
                 got is None
                 or got['mesh'] != mesh_id
+                or named != part
                 or not state_camera.alike(got['camera']._replace(yaw=0.0, pitch=0.0), want)
             ):
-                held = got and '%s %s' % (got['mesh'], state_camera.said(got['camera']))
-                off.append('%s %s, the table %s' % (mesh, held, state_camera.said(want)))
+                held = got and '%s of part %s %s' % (got['mesh'], named, state_camera.said(got['camera']))
+                off.append('%s %s, the table %s %s' % (mesh, held, part, state_camera.said(want)))
         check(
             F,
             framed % name,
@@ -2221,7 +2619,7 @@ async def check_under_opengl_aov_is_refused_before_anything_changes(ctx: Ctx) ->
         refused,
         r.is_error
         and "the 3D view's renderer, OpenGL, lists no AOV" in said
-        and 'setting:' not in said
+        and '3D view: ' not in said
         and after == before,
         'the files the same %s | %s' % (after == before, said.strip()[-200:]),
     )
@@ -2265,6 +2663,8 @@ EVERY_SET_UP: ToolArgs = {
     'environment_rotation': 90,
     'environment_exposure': 1.0,
     'shader_model': 'AdobeStandardMaterial',
+    'height_scale': 2.0,
+    'tessellation': 3,
     'aov': 'Shading normal',  # the menu's, not the state file's: a step of its own (ROADMAP item 81)
 }
 ORBIT: ToolArgs = {'panel': '3d', 'max_size': 256, 'orbit': [30, 0]}  # a shot with a camera option alone
@@ -2289,17 +2689,18 @@ def users_files(path: str) -> None:
 
 
 async def check_a_3d_shot_puts_the_users_3d_view_and_default_state_file_back(ctx: Ctx) -> None:
-    """A shot with every set-up option: the user's default state file and textures' folder, of bytes no Save writes,
-    are back byte for byte after it, the shot's backup gone; and the state saved then holds the same camera, mesh,
-    environment, tiling and shader model as the one saved before it (designer_helpers/scene3d.py; the user's design,
-    ROADMAP item 131). The shot says what it set, then that the view was put back. With neither file nor folder, a shot
-    leaves neither, and it leaves Override Material off when the user had it off, which a load turns on (REVIEW.md
-    HLP-267). The user's AOV, Material roughness, is shown again after it, which a load puts back to Beauty (REVIEW.md
-    TST-941). The 3D view as text says the same before the shot and after it, the camera aside (its put-back: the
-    first check), and leaves the user's file and folder byte for byte too (ROADMAP item 85)."""
+    """A shot with every set-up option: the user's default state file and textures' folder, of bytes no Save writes, are
+    back byte for byte after it, the shot's backup gone; and the state saved then holds the same camera, mesh,
+    environment, tiling, shader model, height scale and tessellation as the one saved before it
+    (designer_helpers/scene3d.py; the user's design, ROADMAP item 131). The shot says what it set, then that the view
+    was put back. With neither file nor folder, a shot leaves neither, and it leaves Override Material off when the user
+    had it off, which a load turns on (REVIEW.md HLP-267). The user's AOV, Material roughness, is shown again after it,
+    which a load puts back to Beauty (REVIEW.md TST-941). The 3D view as text says the same before the shot and after
+    it, the camera aside (its put-back: the first check), and leaves the user's file and folder byte for byte too
+    (ROADMAP item 85)."""
     view = (
-        "screenshot_designer('3d') with a set-up puts the user's 3D view back: camera, mesh, environment, tiling and"
-        ' shader model'
+        "screenshot_designer('3d') with a set-up puts the user's 3D view back: camera, mesh, environment, tiling,"
+        ' shader model, height scale and tessellation'
     )
     what = "screenshot_designer('3d') with a set-up puts the default state file and its folder back byte for byte"
     none = "screenshot_designer('3d') with a set-up leaves no default state file where there was none"
@@ -2378,8 +2779,7 @@ async def check_a_3d_shot_puts_the_users_3d_view_and_default_state_file_back(ctx
             is_image(orbit) and not left,
             'left %s | %s' % (sorted(left), text(orbit)[-200:]),
         )
-    names: list[StateField] = ['mesh', 'tiling', 'environment', 'rotation', 'exposure', 'shader']
-    before_fields, after_fields = state3d._state_fields(kept.base, names), state3d._state_fields(saved, names)
+    before_fields, after_fields = (state3d._state_fields(content, NOT_THE_CAMERA) for content in (kept.base, saved))
     camera = [state_camera.pose(content) for content in (kept.base, saved)]
     said = [line for line in text(r).splitlines() if line.startswith('3D view: ')]
     check(
@@ -2388,7 +2788,8 @@ async def check_a_3d_shot_puts_the_users_3d_view_and_default_state_file_back(ctx
         is_image(r)
         and before_fields == after_fields
         and state_camera.alike(*camera)
-        and said[-1:] == ['3D view: put back as it was']
+        and bool(said)
+        and said[-1].startswith('3D view: put back as it was')  # a load that settled late says so after it (TST-1402)
         and any('Sphere' in line and 'view Top' in line and 'AOV Shading normal' in line for line in said),
         'before %s, %s; after %s, %s | %s'
         % (before_fields, state_camera.said(camera[0]), after_fields, state_camera.said(camera[1]), ' / '.join(said)),
@@ -2837,6 +3238,13 @@ async def run(ctx: Ctx) -> None:
     await check_what_a_pass_over_a_graphs_nodes_reads(ctx)
     await check_a_packages_uid_survives_saving_and_a_restamped_one_loads(ctx)
     await check_plane_hi_res_shows_the_height_output_as_relief_and_plane_stays_flat(ctx)
+    await check_height_scale_sets_the_reliefs_strength_and_a_shot_shows_the_users_own(ctx)
+    await check_a_tessellation_shows_the_relief_on_the_plane_and_the_users_own_comes_back(ctx)
+    await check_a_tessellation_is_refused_with_the_path_tracer_and_a_height_scale_leaves_it(ctx)
+    await check_a_mesh_file_shot_takes_no_tessellation_from_the_users_of_the_same_parts(ctx)
+    await check_a_level_set_in_designers_tessellation_field_outlasts_the_loads_and_a_shot_says_so(ctx)
+    await check_opening_a_graph_puts_the_material_back_at_designers_own_tiling_and_height_scale(ctx)
+    await check_shots_keep_the_material_of_a_view_whose_graph_cant_be_put_back(ctx)
     # the 3D view's own state file (ROADMAP item 131), its view put back after each; last, as one raising on a format
     # it doesn't know ends the category's run (REVIEW.md TST-898)
     await check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx)

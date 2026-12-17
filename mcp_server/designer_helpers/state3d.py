@@ -44,11 +44,52 @@ checks, but for the moves (below):
     of the renderer plugin's materials list (`HdEclairRendererPlugin`), found by the material's id (_used_material).
     Each of the Materials menu's models picked was saved so (SHADER_MODELS, 2026-11-27). A load with the name alone
     edited set the model of the session's Default, held overridden (facts' check of one field edited); scene3d.py says
-    when a load didn't.
-- A value set is written with no `*` in front, so an edit drops the `*` that marks a value at Designer's default.
-- Designer holds the tiling, the rotation and the exposure as 32-bit floats, and saves each to 9 significant digits:
-  a tiling of 2.3 written is saved 2.29999995 (_float32). The 3D view as text says each with the fewest decimals
-  that give that float back (_said_float): 2.3.
+    when a load didn't;
+  - `height_scale`: the `heightScale` of the material the mesh uses, how strong the relief of its height output is. It
+    is the Height scale of the 3D view's Displacement button, whose field takes 0 to 10000 (facts' check of the height
+    scale), and of the material's Edit properties, whose field takes any number (a probe, 2026-12-16). At 3, each mesh
+    of FRAMING showed the ridges of a height output but the Cube and the Plane, at tessellation 1 (a probe, 2026-12-16);
+  - `tessellation`: the `refine_level` of the mesh's part, how finely its polygons are split, which cleans the edges of
+    the relief. It is the number of the Displacement button's Tessellation factor, 1 to 16 (facts' check of a level set
+    in that field). An untouched mesh holds 0, which the field shows as 1, and 0 and 1 rendered alike on five meshes
+    (probes, 2026-12-16). A load takes the level by the part's `<name>` alone (MESH_PARTS): in a probe, the Cube loaded
+    with the Torus's part name came at 0 (facts' check of a tessellation, on the Plane). So a load of another mesh's id
+    alone gave it the level of the mesh before, where their parts have one name: the Plane's 16 to Plane (hi-res), and
+    the Rounded cube's 16 to the Torus (probes, 2026-12-17) and to box.fbx (facts' check of a mesh file's shot). A mesh
+    file may have several parts, each with a level in the state file, found by the part's name (facts' check of a mesh
+    file of the same parts). Only the first part's is read.
+- Under OpenPBR Surface, the file holds the material's height scale and height level twice: in its parameters, and in
+  the renderer plugin's copy of them (RELIEF_COPIES). A load of a file naming no texture whose copy held the material's
+  height scale of 3, then a graph's outputs put on the mesh, rendered the relief at Designer's own, 1, though a Save
+  held 3. With the copy at Designer's own in that file (_relief_reset), the render was at 3 (facts' check of the height
+  scale). In probes (2026-12-16), the height level was lost the same way, and so was the height scale with its copy left
+  out of the file, as a state saved under another shader model leaves it (facts' check of the height scale). Three cases
+  lost nothing: a height scale under AdobeStandardMaterial, a tiling, and a file naming the textures, as the load before
+  a relink does. AdobeStandardMaterial's entry holds copies too, `heightscale` and `heightlevel`. A file with that
+  `heightscale` at 3 showed the relief at 3, with graph= and once the outputs were put on the mesh after the shot (a
+  probe, 2026-12-17). With the copies at Designer's own, a file naming the textures lost nothing either, and a Save then
+  held the material's own in both places.
+- Once the Tessellation factor field had set a mesh's level, no load changed it again until Designer started anew: not
+  a load of the same mesh at another level, nor one after another mesh or another graph's outputs. Other meshes took
+  theirs, Plane (hi-res) too, whose part has the Plane's name: with the field at 1 on the Plane, it took 16. The Height
+  scale field left no such mark. The field was set by a script that sent its own signal, not by hand (probes,
+  2026-12-16; the first two, facts' check of a level set in that field).
+- What a tessellation showed and took, on a cobblestone material at Height scale 3 (probes, 2026-12-16):
+  - with the Rasterizer, the Plane and the Cube flat at 1, and at 16 a coarse relief that bent the stones; Plane
+    (hi-res), the Cloth and the Rounded cube with jagged edges at 1 and clean ones at 16; the other six a little cleaner
+    or alike. 16 took no more time or memory than 1;
+  - with the GPU path tracer, Designer's memory peaked higher by 12.9 GB at 16 on Plane (hi-res), 6.4 on the Rounded
+    cube and 2.9 on the Cloth, and by 0.3 or less at 1;
+  - 1 and 16 rendered alike with the OpenGL renderer, under UsdPreviewSurface, and with no height output.
+- With Designer's preference to view a graph's outputs on opening it at its default, a graph opened in the editor puts
+  its outputs on the mesh, and the material's tiling and height scale at Designer's own. Outputs put there by the
+  Explorer's menu leave both (facts' check of opening a graph), and so did a graph with no outputs opened (a probe,
+  2026-12-16). So open_graph changes a tuned view, and a relink doesn't. With the preference off, nothing was measured.
+- A value set is written with no `*` in front, so an edit drops the `*` that marks a value at Designer's default. With
+  the `*` left there, a height scale of 3 loaded as Designer's own, 1 (a probe, 2026-12-16).
+- Designer holds the tiling, the rotation, the exposure and the height scale as 32-bit floats, and saves each to 9
+  significant digits: a tiling of 2.3 written is saved 2.29999995 (_float32). The 3D view as text says each with the
+  fewest decimals that give that float back (_said_float): 2.3.
 - The camera's matrix holds its rows X, Y and Z, then its position. The camera looks along -Z, at the point its
   distance away. Its X stays level: its yaw is X's angle, and its pitch is Z's against Y's, at any pitch, over the
   pole too, where Y points down (over the pole: cameras Designer saved, the unit tests' fixtures).
@@ -119,11 +160,25 @@ import shutil
 import struct
 import urllib.request
 
-from .core import ElementTree, Literal, NamedTuple, Sequence, TypedDict, assert_never, html, math, os, re
+from .core import (
+    ElementTree,
+    Literal,
+    NamedTuple,
+    Sequence,
+    TypedDict,
+    assert_never,
+    html,
+    math,
+    os,
+    re,
+)
 
 STATE_VERSION = '10'  # the format's version, its settingsInfo
 STATE_NAME = 'user_view3d_settings.sbsscn'  # the default state file, in Designer's version folder
 STATE_BACKUP = 'sd_mcp_3d_view_backup'  # the 3D shot's backup of it, a folder in Designer's version folder
+# the textures the user's view showed as a 3D shot began, in the system's temp folder, where its loads read them
+# (scene3d.py, step 3)
+STATE_TEXTURES = 'sd_mcp_3d_view_textures'
 PAN_RATE = 1.021  # x the distance: how far a pan of a view's width moves the point looked at
 ZOOM_STEP = 0.9  # x the distance, a step closer
 ZOOM_AWAY = 1.1  # x the distance, a step away: not 1 / ZOOM_STEP
@@ -156,6 +211,11 @@ FRAMING: dict[str, tuple[str, tuple[float, float, float], float]] = {
     'Sphere 2 tiles': ('sd-3dview-shapes://Sphere 2 Tiles.FBX', (0.0, 50.0, 0.0), 180.992477),
     'Torus': ('sd-3dview-shapes://Torus.FBX', (-0.0128097534, 15.4115238, 0.054932), 151.068176),
 }
+# the name of the one part of a mesh of Designer's in the state file, by the mesh's id there, by which a load takes the
+# part's tessellation (the module docstring). Each mesh that isn't here has FILE_PART: those Designer reads from a file,
+# a fresh Designer's own Rounded Cube among them
+MESH_PARTS = {'cube': 'box', 'cylinder': 'cylinder', 'plane': 'plane', 'plane_hires': 'plane', 'sphere': 'sphere'}
+FILE_PART = 'Mesh'
 # radians: Frame's distance is FRAMING's x sin(FRAME_ANGLE) / sin(FRAME_ANGLE x the viewport's height over its width),
 # never less than FRAMING's. It is the default 35 mm lens's angle across a 36 mm frame (the module docstring)
 FRAME_ANGLE = 2 * math.atan(18 / 35)
@@ -173,16 +233,21 @@ SHADER_MODELS: dict[str, str] = {
     'OpenPBR Surface': 'usd::ND_open_pbr_surface_surfaceshader',
     'UsdPreviewSurface': 'usd::UsdPreviewSurface',
 }
-# the mesh using other than one material, then their names in brackets: tiling= or shader_model= would set one of them
+# the renderer's copy of a material's height scale and height level, under OpenPBR Surface, each at Designer's own, as a
+# Save writes it: what _relief_reset holds them at (the module docstring)
+RELIEF_COPIES = {'geometry_height_scale': '*float(1)', 'geometry_height_level': '*float(0.5)'}
+# the mesh using other than one material, then their names in brackets: an option of the material would set one of them
 # (REVIEW.md TST-315). The Materials menu (view3d._material_checked) and the state file (_used_material) tell them
-MATERIALS_USED = "the 3D view's mesh uses %d materials%s: tiling= and shader_model= set the material of a mesh with one"
+MATERIALS_USED = "the 3D view's mesh uses %d materials%s: tiling=, shader_model= and height_scale= set the material of a mesh with one"
 LEFTOVER_PUT_BACK = "a backup of the 3D view's default state, left by an earlier call, was put back first: %s"
 LEFTOVER_REMOVED = (
     "a backup of the 3D view's default state, left by an earlier call, couldn't be put back (%s), and was removed"
 )
 
-StateField = Literal['mesh', 'tiling', 'environment', 'rotation', 'exposure', 'camera', 'shader']  # of StateFields
-_ValueKind = Literal['float', 'text', 'map', 'matrix']  # each one of _KINDS
+StateField = Literal[  # of StateFields
+    'mesh', 'tiling', 'environment', 'rotation', 'exposure', 'camera', 'shader', 'height_scale', 'tessellation'
+]
+_ValueKind = Literal['float', 'int', 'text', 'map', 'matrix']  # each one of _KINDS
 
 
 class Pose(NamedTuple):
@@ -204,6 +269,8 @@ class StateFields(TypedDict, total=False):
     exposure: float
     camera: Pose
     shader: str  # the shader model of the material the mesh uses, the name of its definition (SHADER_MODELS)
+    height_scale: float  # the strength of the relief the material's height output shows
+    tessellation: int  # the mesh's, as Designer's field shows it: from 1
 
 
 # What comes before a value's element, inside the element named: `.` takes newlines too, and `(?:(?!</x>).)*?` stays
@@ -221,6 +288,7 @@ _IN_DEFINITION = r'<HdEclairRendererPlugin>(?:(?!</HdEclairRendererPlugin>).)*?<
 # value's text is unescaped once read and escaped to be written, as XML holds text
 _KINDS: dict[_ValueKind, tuple[str, str]] = {
     'float': (r'float\(([^)]*)\)', 'float(%s)'),
+    'int': (r'int\(([^)]*)\)', 'int(%s)'),
     'text': (r'([^<]*)', '%s'),
     'map': (r'\[\(loaderType\)\(file\)\]\[\(file\)\((.*?)\)\]', '[(loaderType)(file)][(file)(%s)]'),
     'matrix': (r'list&lt;float&gt;\[16\]\(([^)]*)\)', 'list&lt;float&gt;[16](%s)'),
@@ -240,9 +308,11 @@ _PLACES: dict[StateField, tuple[tuple[_ValueKind, str, str], ...]] = {
     'exposure': (('float', _IN_ENVIRONMENT, 'intensity'),),
     'camera': (('matrix', _IN_CAMERA, 'local_transform'), ('float', _IN_CAMERA, 'dist_to_target')),
     'shader': (('text', _IN_DEFINITION, 'name'),),
+    'height_scale': (('float', _IN_MATERIAL, 'heightScale'),),
+    'tessellation': (('text', _IN_MESH, 'name'), ('int', _IN_MESH, 'refine_level')),  # of the mesh's first part
 }
 # the fields of the material the mesh uses: one per material, Materials > Add's unused one too (REVIEW.md HLP-280)
-PER_MATERIAL: tuple[StateField, ...] = ('tiling', 'shader')
+PER_MATERIAL: tuple[StateField, ...] = ('tiling', 'shader', 'height_scale')
 DEFAULT_MATERIAL = 'default'  # the id of Default, the material a mesh of the Scene menu's uses (_used_material)
 
 
@@ -260,8 +330,8 @@ def _state_version_checked(content: str) -> None:
 def _located(content: str, field: StateField, in_use: Sequence[str] = ()) -> list[re.Match[str]]:
     """Each place of `field` in the state file `content`, its match's groups the text before the value, the value and
     the text after (a `*` before the value outside them). Raises unless the file holds each place once, as found from
-    its anchor: the mesh's id is the first in `external_scenes`, and the tiling and the shader model those of the
-    material the mesh uses (PER_MATERIAL, _used_material, which takes `in_use`)."""
+    its anchor: the mesh's id is the first in `external_scenes`, and each field of PER_MATERIAL that of the material the
+    mesh uses (_used_material, which takes `in_use`)."""
     found = []
     for kind, before, tag in _PLACES[field]:
         if field in PER_MATERIAL:
@@ -315,6 +385,22 @@ def _state_unlinked(content: str, folder: str) -> str:
     rest byte for byte: a material's parameters naming a graph's output (_materials_linked). Loaded, each material
     holds those channels as a material at rest does (the module docstring; REVIEW.md HLP-332)."""
     return re.sub(r'\s*<(\w+)>[^<]*%s[^<]*</\1>' % _naming(folder), '', content)
+
+
+def _relief_reset(content: str) -> str:
+    """The state file `content` with the renderer's copies of each material's height scale and height level at Designer's
+    own (RELIEF_COPIES), the rest byte for byte. An entry of OpenPBR Surface's that lacks them, as one switched from
+    another shader model does, gets them (REVIEW.md HLP-407). Loaded, the material's own show, also once a
+    graph's outputs are put on the mesh (the module docstring)."""
+    for tag, at_rest in RELIEF_COPIES.items():
+        content = re.sub(r'(?<=<%s>)[^<]*' % tag, at_rest, content)
+        # the parameters, up to their end, of an entry of OpenPBR Surface's that lacks the copy
+        lacking = (
+            r'<parameters>(?:(?!</parameters>|<%s>).)*'
+            r'(?=</parameters>\s*</instance>\s*<id>[^<]*</id>\s*<definition>\s*<name>%s</name>)'
+        ) % (tag, re.escape(SHADER_MODELS['OpenPBR Surface']))
+        content = re.sub(lacking, r'\g<0><%s>%s</%s>' % (tag, at_rest, tag), content, flags=re.S)
+    return content
 
 
 def _naming(folder: str) -> str:
@@ -381,6 +467,10 @@ def _state_fields(
         fields['camera'] = _camera_pose([float(v) for v in matrix.split(',')], float(distance))
     if 'shader' in values:
         fields['shader'] = values['shader'][0]
+    if 'height_scale' in values:
+        fields['height_scale'] = float(values['height_scale'][0])
+    if 'tessellation' in values:
+        fields['tessellation'] = max(1, int(values['tessellation'][1]))  # 0 on a mesh untouched, which reads 1
     return fields
 
 
@@ -390,10 +480,11 @@ def _float_text(value: float) -> str:
 
 
 def _state_edited(content: str, fields: StateFields, in_use: Sequence[str] = ()) -> str:
-    """The state file `content` with `fields` written, the rest of it as it was. The tiling and the shader model are
-    written in the material the mesh written uses (_used_material, which takes `in_use`; REVIEW.md HLP-311). Raises,
-    writing none of them, when the file is of another format version than STATE_VERSION, or holds one of them other than
-    once."""
+    """The state file `content` with `fields` written, the rest of it as it was. The fields of PER_MATERIAL are
+    written in the material the mesh written uses (_used_material, which takes `in_use`; REVIEW.md HLP-311), and the
+    tessellation with the name of that mesh's part (MESH_PARTS). With a mesh and no tessellation, each level the file
+    holds is written at Designer's own (the module docstring; REVIEW.md HLP-406, HLP-410). Raises, writing none of them,
+    when the file is of another format version than STATE_VERSION, or holds one of them other than once."""
     _state_version_checked(content)
     texts: dict[StateField, list[str]] = {}  # each field's text, in each of its places, the mesh's first
     if 'mesh' in fields:
@@ -411,6 +502,13 @@ def _state_edited(content: str, fields: StateFields, in_use: Sequence[str] = ())
         texts['camera'] = [','.join(_float_text(v) for v in _camera_matrix(at)), _float_text(at.distance)]
     if 'shader' in fields:
         texts['shader'] = [fields['shader']]
+    if 'height_scale' in fields:
+        texts['height_scale'] = [_float_text(fields['height_scale'])]
+    if 'tessellation' in fields:
+        mesh = fields['mesh'] if 'mesh' in fields else _state_fields(content, ['mesh'])['mesh']
+        texts['tessellation'] = [MESH_PARTS.get(mesh, FILE_PART), '%d' % fields['tessellation']]
+    elif 'mesh' in fields:
+        content = re.sub(r'(?<=<refine_level>)[^<]*', 'int(0)', content)  # each at 0, as a mesh untouched holds it
     for field, written in texts.items():  # each field found in the file as the ones before left it
         places = zip(_PLACES[field], _located(content, field, in_use), written, strict=True)
         # (start, end, text): each value's text from after the element's start to its end, its * dropped
@@ -443,6 +541,11 @@ def _state_changes(held: StateFields, asked: StateFields) -> StateFields:
         changes['exposure'] = asked['exposure']
     if 'shader' in asked and asked['shader'] != held['shader']:
         changes['shader'] = asked['shader']
+    if 'height_scale' in asked and _float32(asked['height_scale']) != _float32(held['height_scale']):
+        changes['height_scale'] = asked['height_scale']
+    # held by the mesh before: written again with another mesh
+    if 'tessellation' in asked and ('mesh' in changes or asked['tessellation'] != held['tessellation']):
+        changes['tessellation'] = asked['tessellation']
     return changes
 
 
@@ -534,19 +637,26 @@ def _field_said(fields: StateFields, name: StateField, mesh: str | None) -> str:
         return _said_float(fields['exposure'])
     if name == 'shader':
         return _shader_said(fields['shader'])
+    if name == 'height_scale':
+        return _said_float(fields['height_scale'])
+    if name == 'tessellation':
+        return '%d' % fields['tessellation']
     assert_never(name)  # a field with no branch here: the checker names it
 
 
 def _state_said(content: str, mesh: str | None, in_use: Sequence[str] = ()) -> list[str]:
     """What the state file `content` holds of the 3D view, a line each in _PLACES' order. Each line is `<option>:
     <value>`, under the name of the screenshot_designer option that sets the field (SAID_AS) and in its units: a value
-    that option takes, given back to it, reads as shown already, but a tiling or a shader model on a material whose
-    Override Material is off, which the set-up turns on (scene3d.py, step 4). A map not of Designer's own is said by its
-    URL instead (_map_said), a shader model the Materials menu lacks by its name in the file, which shader_model=
-    refuses (_shader_said), and the camera by _pose_said. `mesh` is the Scene menu's entry the view checks, which names
-    the mesh; None when it checks none, and the file's mesh is said. `in_use`: as _used_material takes it. A field the
-    file holds other than once is said not read, with why, and so are the tiling and the shader model of a mesh using
-    several materials. Raises for a file of another format version than STATE_VERSION."""
+    that option takes, given back to it, reads as shown already, but for three cases (scene3d.py, step 4):
+    - a field of PER_MATERIAL on a material whose Override Material is off, which the set-up turns on;
+    - a tessellation on a mesh file or with the GPU path tracer, which the set-up refuses;
+    - a height scale given back without the tessellation, which the set-up then gives its default, unless it
+      refuses one (above).
+    A map not of Designer's own is said by its URL instead (_map_said), a shader model the Materials menu lacks by its
+    name in the file, which shader_model= refuses (_shader_said), and the camera by _pose_said. `mesh` is the Scene
+    menu's entry the view checks, which names the mesh; None when it checks none, and the file's mesh is said. `in_use`:
+    as _used_material takes it. A field the file holds other than once is said not read, with why, and so are the fields
+    of PER_MATERIAL of a mesh using several materials. Raises for a file of another format version than STATE_VERSION."""
     _state_version_checked(content)
     said = []
     for name in _PLACES:
@@ -678,6 +788,28 @@ def _state_default_path(folder: str) -> str:
 def _state_resources(path: str) -> str:
     """The folder of the textures beside the state file `path`: its name, `_resources` in place of its extension."""
     return os.path.splitext(path)[0] + '_resources'
+
+
+def _textures_kept(content: str, path: str, aside: str, folder: str) -> str:
+    """The state file `content`, as a Save just wrote it at `path`, the textures it names beside that file copied into
+    `folder`, in place of an earlier call's, and named there. They are the ones the Save wrote, or, the view following
+    no graph, the user's own default state's, which the Save deleted and the backup `aside` holds. As it is when it
+    names none there. They go in a folder of a new name each time, so a state the user saved after an earlier call never
+    shows this one's."""
+    beside = _state_resources(path)
+    source = beside
+    if not os.path.isdir(beside):
+        source = os.path.join(aside, 'folder')
+        named = html.escape(beside, quote=False).replace('\\', '/') in content.replace('\\', '/')  # not an earlier copy
+        if not (named and os.path.isdir(source)):
+            return content
+    # the last folder's name is the one beside the file, by which a material is known to show a graph's outputs
+    # (_naming)
+    kept = os.path.join(folder, os.urandom(4).hex(), os.path.basename(beside))
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(source, kept)
+    there = '(file)(%s/' % html.escape(kept, quote=False)
+    return re.sub(_naming(beside), lambda _: there, content)
 
 
 def _state_recorded(aside: str) -> str | None:

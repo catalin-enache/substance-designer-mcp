@@ -8,6 +8,7 @@ import base64
 import io
 import os
 import re
+import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -77,6 +78,8 @@ OPTIONS: dict[str, Json] = {
     'environment_exposure': 1.0,
     'shader_model': 'AdobeStandardMaterial',
     'aov': 'Shading normal',
+    'height_scale': 3.0,
+    'tessellation': 16,
 }
 
 
@@ -124,6 +127,20 @@ def test_3d_options_need_the_3d_panel(monkeypatch: pytest.MonkeyPatch, temp_fold
         ),
         ('environment_exposure', -11.0, 'environment_exposure is'),
         ('environment_exposure', float('nan'), 'environment_exposure'),
+        (
+            'height_scale',
+            -0.01,
+            r"height_scale is the material's Height scale, 0 to 10000 \(Designer starts at 1\), not -0\.01",
+        ),
+        ('height_scale', 10000.5, 'height_scale is'),
+        ('height_scale', float('nan'), 'height_scale'),
+        (
+            'tessellation',
+            0,
+            r"tessellation is the mesh's Tessellation factor, a whole number, 1 to 16 \(Designer starts at 1\), not 0$",
+        ),
+        ('tessellation', 17, 'tessellation is'),
+        ('tessellation', 2.5, r'(?s)tessellation.*valid integer'),  # the schema's refusal
     ],
 )
 def test_options_out_of_range_are_refused(
@@ -208,7 +225,7 @@ def test_the_3d_view_is_set_up_and_shot_in_one_helper_call(
     shot = os.path.join(temp_folders[-1], 'shot.png')
     assert _call(sent[0]) == (
         "shoot_3d(%r, 'g', 'Plane', 'Top', 2, 2.0, (90.0, -30.0), (0.25, 0.5), 'studio', 90.0, 1.0, "
-        "'AdobeStandardMaterial', 'Shading normal')" % shot
+        "'AdobeStandardMaterial', 'Shading normal', 3.0, 16)" % shot
     )
 
 
@@ -233,7 +250,9 @@ def test_an_environment_value_is_sent_as_given(
     _shoot({'panel': '3d', option: value})
     rotation, exposure = (value, None) if option == 'environment_rotation' else (None, value)
     shot = os.path.join(temp_folders[-1], 'shot.png')
-    assert _call(sent[0]) == 'shoot_3d(%r, None, None, None, 0, None, None, None, None, %r, %r, None, None)' % (
+    assert _call(
+        sent[0]
+    ) == 'shoot_3d(%r, None, None, None, 0, None, None, None, None, %r, %r, None, None, None, None)' % (
         shot,
         rotation,
         exposure,
@@ -242,12 +261,39 @@ def test_an_environment_value_is_sent_as_given(
         _shoot({'panel': 'graph', option: value})
 
 
+@pytest.mark.parametrize('value', [0.0, 10000.0])
+def test_a_height_scale_at_designers_own_limits_is_sent_as_given(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], value: float
+) -> None:
+    # the toolbar's Displacement field takes 0 to 10000 (measured 2026-12-16): 0 is a value, not one left out
+    sent = _bridge(monkeypatch, temp_folders)
+    _shoot({'panel': '3d', 'height_scale': value})
+    assert _call(sent[0]).endswith(', None, None, %r, None)' % value)
+
+
+@pytest.mark.parametrize('value', [1, 16])
+def test_a_tessellation_at_designers_own_limits_is_sent_as_given(
+    monkeypatch: pytest.MonkeyPatch, temp_folders: list[str], value: int
+) -> None:
+    sent = _bridge(monkeypatch, temp_folders)
+    _shoot({'panel': '3d', 'tessellation': value})
+    assert _call(sent[0]).endswith(', None, None, None, %d)' % value)
+
+
+def test_the_tessellation_said_to_be_taken_by_default_is_the_one_the_set_up_takes(
+    faked_helpers: types.ModuleType,
+) -> None:
+    [tool] = [tool for tool in asyncio.run(server.server.list_tools()) if tool.name == 'screenshot_designer']
+    said = tool.input_schema['properties']['tessellation']['description']
+    assert 'A shot with height_scale alone takes %d.' % faked_helpers.TESSELLATION_BY_DEFAULT in said
+
+
 def _plain(panel: str, folders: list[str]) -> str:
     """The helper call of a shot with nothing set up: the 3D view's shoot_3d with no set-up, another panel's
     save_screenshot."""
     shot = os.path.join(folders[-1], 'shot.png')
     if panel == '3d':
-        return 'shoot_3d(%r, None, None, None, 0, None, None, None, None, None, None, None, None)' % shot
+        return 'shoot_3d(%r, None, None, None, 0, None, None, None, None, None, None, None, None, None, None)' % shot
     return 'save_screenshot(%r, %r)' % (panel, shot)
 
 
@@ -282,7 +328,7 @@ FRONT = (
 BACK = "Designer's window: put back behind the window that was in front of it"
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
-    'changed the tiling, the light, the shader model or the AOV.'
+    'changed the tiling, the height scale, the tessellation, the light, the shader model or the AOV.'
 )
 
 

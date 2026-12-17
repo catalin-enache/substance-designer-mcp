@@ -40,6 +40,7 @@ REFUSED = [
     ('screenshot_designer', {'panel': '3d', 'pan': [0, NAN]}, 'pan[1]'),
     ('screenshot_designer', {'panel': '3d', 'environment_rotation': INF}, 'environment_rotation'),
     ('screenshot_designer', {'panel': '3d', 'environment_exposure': NAN}, 'environment_exposure'),
+    ('screenshot_designer', {'panel': '3d', 'height_scale': INF}, 'height_scale'),
 ]
 
 

@@ -1004,7 +1004,7 @@ class Shot:
             self.events.append('put back')
 
         def set_up(  # shoot_3d passes every argument, in order: graph, mesh, view, zoom, tiling, orbit, pan, environment,
-            # environment_rotation, environment_exposure, shader_model, aov
+            # environment_rotation, environment_exposure, shader_model, aov, height_scale, tessellation
             *args: *tuple[
                 str | None,
                 str | None,
@@ -1018,6 +1018,8 @@ class Shot:
                 float | None,
                 str | None,
                 str | None,
+                float | None,
+                int | None,
             ],
         ) -> object:
             checked(*args[:3], args[7], args[10])
@@ -1032,7 +1034,7 @@ class Shot:
                 self.events.append('view put back')  # after the render, the window still on screen
 
             # whether it may change what the view shows, as _3d_set_up says: a camera option, the mesh switched, the
-            # tiling, the light, the shader model or the AOV given
+            # tiling, the light, the shader model, the AOV, the height scale or the tessellation given
             _, shown, _, zoom, tiling, orbit, pan, *light = args
             may_change = bool(args[2] or zoom or orbit or pan) or (shown is not None and shown != mesh)
             return helpers._SetUp(applied, may_change or any(v is not None for v in (tiling, *light)))
@@ -1051,18 +1053,23 @@ class Shot:
         )
 
 
+# why the change may show nothing, in both lines. The causes of a height scale beside no height output: REVIEW.md
+# HLP-399
+CAUSES = (
+    'With no mesh in view, a pan or zoom changes nothing, and a tiling changes nothing on a material with no pattern. A '
+    'height scale or a tessellation changes nothing with no height output or under UsdPreviewSurface, and neither does '
+    'a tessellation under the OpenGL renderer. A height scale may change nothing on a mesh with too few polygons, and '
+    'a tessellation on one with many. UsdPreviewSurface may render a material as OpenPBR Surface does'
+)
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
-    'changed the tiling, the light, the shader model or the AOV. '
+    'changed the tiling, the height scale, the tessellation, the light, the shader model or the AOV. '
     'The 3D view may not have been drawn. Shoot again with the same set-up before judging it: each call starts from '
-    'the view the user left. With no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a '
-    'material with no pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does'
+    'the view the user left. ' + CAUSES
 )
-REDRAWN = (  # STALE's three cases, a pan or zoom with no mesh in view among them (REVIEW.md HLP-326)
+REDRAWN = (  # STALE's causes, a pan or zoom with no mesh in view among them (REVIEW.md HLP-326)
     '3D render: identical to the render before the set-up, though the 3D view redrew after it. The change may show '
-    'nothing: with no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a material with no '
-    'pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does. Shoot again if a difference was '
-    'expected'
+    'nothing. ' + CAUSES + '. Shoot again if a difference was expected'
 )
 
 
@@ -1087,7 +1094,7 @@ def test_a_render_identical_after_a_pan_is_taken_again_until_it_differs(
         'again',
         'render A',  # before the set-up
         'mark',  # the view's frames from here on
-        'set up (None, None, None, 0, None, None, [0.25, 0.0], None, None, None, None, None)',
+        'set up (None, None, None, 0, None, None, [0.25, 0.0], None, None, None, None, None, None, None)',
         'again',
         'render A',
         'drew since 1',
@@ -1136,8 +1143,15 @@ def test_a_render_identical_while_the_view_draws_no_frame_isnt_taken_again(
 
 @pytest.mark.parametrize(
     'options',
-    [{'tiling': 2.0}, {'shader_model': 'UsdPreviewSurface'}, {'pan': [0.25, 0.0]}, {'aov': 'Shading normal'}],
-    ids=['tiling', 'shader model', 'pan', 'aov'],
+    [
+        {'tiling': 2.0},
+        {'shader_model': 'UsdPreviewSurface'},
+        {'pan': [0.25, 0.0]},
+        {'aov': 'Shading normal'},
+        {'height_scale': 3.0},
+        {'tessellation': 16},
+    ],
+    ids=['tiling', 'shader model', 'pan', 'aov', 'height scale', 'tessellation'],
 )
 def test_a_render_identical_after_a_set_up_the_view_redrew_isnt_taken_again_and_says_so(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions
@@ -1209,8 +1223,19 @@ LIGHT_OR_TILING = [
     {'environment_exposure': 0.0},
     {'shader_model': 'AdobeStandardMaterial'},
     {'aov': 'Shading normal'},  # ROADMAP item 81: a step of its own, not the state file's
+    {'height_scale': 0.0},
+    {'tessellation': 1},
 ]
-LIGHT_OR_TILING_IDS = ['tiling', 'environment', 'rotation 0', 'exposure 0', 'shader model', 'aov']
+LIGHT_OR_TILING_IDS = [
+    'tiling',
+    'environment',
+    'rotation 0',
+    'exposure 0',
+    'shader model',
+    'aov',
+    'height scale 0',
+    'tessellation 1',
+]
 
 
 @pytest.mark.parametrize('options', LIGHT_OR_TILING, ids=LIGHT_OR_TILING_IDS)
@@ -1247,10 +1272,13 @@ def test_the_environment_is_given_to_the_set_up_in_its_order(helpers: types.Modu
         'environment_exposure': 1.0,
         'shader_model': 'UsdPreviewSurface',
         'aov': 'Shading normal',
+        'height_scale': 3.0,
+        'tessellation': 16,
     }
     helpers.shoot_3d('out.png', **options)
     assert [e for e in shot.events if e.startswith('set up')] == [
-        "set up (None, None, None, 0, None, None, None, 'studio', 90.0, 1.0, 'UsdPreviewSurface', 'Shading normal')"
+        "set up (None, None, None, 0, None, None, None, 'studio', 90.0, 1.0, 'UsdPreviewSurface', 'Shading normal', 3.0, "
+        '16)'
     ]
 
 

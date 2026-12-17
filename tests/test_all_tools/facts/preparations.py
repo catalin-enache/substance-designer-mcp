@@ -7,8 +7,9 @@ none, which setDefaultParentSize refuses), overridable at 512 px. The graph is o
 shows it. In a Designer the self-test started, the state file checks' graph, left closed: two outputs of one colour,
 base colour and roughness (STATE_GRAPH); one of a gradient's two outputs, a pattern a tiling shows on the mesh
 (PATTERN_GRAPH); that gradient in one output, base colour (ONE_GRAPH), and as base colour beside a white opacity
-(TWO_GRAPH); and grey beside a white metallic (METAL_GRAPH). Left closed too, for the check of the two planes: that grey
-beside a height of eight ridges (RELIEF_GRAPH)."""
+(TWO_GRAPH); grey beside a white metallic (METAL_GRAPH); and the gradient in one output that no channel takes
+(DIFFUSE_GRAPH). Left closed too, for the checks of the relief: that grey beside a height of eight ridges
+(RELIEF_GRAPH)."""
 
 import os
 
@@ -79,6 +80,10 @@ METAL_OPS: Ops = [
     },
     {'op': 'connect', 'from': 'w', 'to': 'm', 'input': 'inputNodeOutput'},
 ]
+# a gradient in one output of a usage that no shader model's channels take: a relink of it is refused once Designer's menu
+# listed them (designer_helpers/view3d.py, NO_CHANNEL)
+DIFFUSE_GRAPH = 'mcp_selftest_diffuse'
+DIFFUSE_OPS: Ops = [ONE_OPS[0], {**ONE_OPS[1], 'usage': 'diffuse'}, ONE_OPS[2]]
 # the same grey as base colour, and as height eight ridges one under the other, each as wide as the image: shown as
 # relief, they make the mesh's left and right edges bumpy
 RELIEF_GRAPH = 'mcp_selftest_relief'
@@ -141,6 +146,7 @@ async def prepare(ctx: Ctx) -> None:
             (TWO_GRAPH, TWO_OPS),
             (METAL_GRAPH, METAL_OPS),
             (RELIEF_GRAPH, RELIEF_OPS),
+            (DIFFUSE_GRAPH, DIFFUSE_OPS),
         ):
             await prepared_call(c, 'create_graph', {'name': name, 'size_log2': 8})
             await prepared_call(c, 'apply_edits', {'graph': name, 'ops': ops})

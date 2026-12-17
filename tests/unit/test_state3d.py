@@ -57,6 +57,13 @@ OPENPBR, ADOBE, USD = (
     'usd::UsdPreviewSurface',
 )
 MODEL = '<name>%s</name>'  # a shader model, as the file holds it in its material's definition
+LEVEL = '<refine_level>int(%d)</refine_level>'  # the mesh's tessellation: 0 on a mesh untouched
+HEIGHT_SCALE = '<heightScale>%s</heightScale>'  # the relief's strength, in the material's parameters
+# the renderer's copy of the relief's strength and level, as the fixture holds it: Designer's own
+AT_REST = (
+    '<geometry_height_scale>*float(1)</geometry_height_scale>',
+    '<geometry_height_level>*float(0.5)</geometry_height_level>',
+)
 
 
 def replaced(content: str, *changes: tuple[str, str]) -> str:
@@ -96,6 +103,8 @@ def test_the_fields_the_tools_set_are_read_as_a_saved_file_holds_them() -> None:
         'rotation': 0,
         'exposure': 0,
         'shader': OPENPBR,
+        'height_scale': 1,
+        'tessellation': 1,  # held as 0, which Designer's own field shows as 1 (measured 2026-12-16)
     }
     assert [round(v, 4) for v in camera.target] == [0, 50, 0]
     assert (round(camera.yaw, 4), round(camera.pitch, 4), camera.distance) == (45, 30, 180.992477)
@@ -133,13 +142,50 @@ def test_the_fields_the_tools_set_are_read_as_a_saved_file_holds_them() -> None:
         ),
         # the renderer plugin's entry of the material the mesh uses: its definition's name
         ({'shader': USD}, [(MODEL % OPENPBR, MODEL % USD)]),
+        # the material's, not the renderer's copy of it (geometry_height_scale), which a load sets from it
+        ({'height_scale': 3.0}, [(HEIGHT_SCALE % '*float(1)', HEIGHT_SCALE % 'float(3)')]),
+        ({'tessellation': 16}, [(LEVEL % 0, LEVEL % 16)]),
+        # with another mesh, the name of that mesh's part too: a load takes the level only by it (measured 2026-12-16)
+        (
+            {'mesh': 'plane_hires', 'tessellation': 4},
+            [
+                ('<id>Rounded Cube</id>', '<id>plane_hires</id>'),
+                ('<name>Mesh</name>', '<name>plane</name>'),
+                (LEVEL % 0, LEVEL % 4),
+            ],
+        ),
     ],
-    ids=['mesh', 'tiling', 'rotation', 'exposure', 'environment', 'two at once', 'shader'],
+    ids=[
+        'mesh',
+        'tiling',
+        'rotation',
+        'exposure',
+        'environment',
+        'two at once',
+        'shader',
+        'height scale',
+        'tessellation',
+        'tessellation of another mesh',
+    ],
 )
 def test_an_edit_writes_its_fields_alone_the_rest_kept_byte_for_byte(
     fields: 'StateFields', changes: list[tuple[str, str]]
 ) -> None:
     assert state3d._state_edited(SAVED, fields) == replaced(SAVED, *changes)
+
+
+@pytest.mark.parametrize('mesh', ['plane_hires', 'file:///Users/u/box.fbx'])
+def test_a_mesh_written_alone_takes_designers_own_tessellation_whatever_its_parts_names(mesh: str) -> None:
+    # REVIEW.md HLP-406, HLP-410, measured: a load gives a new mesh's part the level the file holds for a part of the
+    # same name. A mesh file may have several parts, each with a level
+    found = re.search(r'<name>Mesh</name>.*' + re.escape(LEVEL % 0), SAVED, re.S)
+    assert found is not None
+    part = found.group().replace(LEVEL % 0, LEVEL % 16)
+    users = replaced(SAVED, (found.group(), part + part.replace('<name>Mesh</name>', '<name>Lid</name>')))
+    switched = ('<id>Rounded Cube</id>', '<id>%s</id>' % mesh)
+    assert state3d._state_edited(users, {'mesh': mesh}) == replaced(users, switched, *[(LEVEL % 16, LEVEL % 0)] * 2)
+    without = replaced(SAVED, (LEVEL % 0, ''))  # a file that holds none isn't refused
+    assert state3d._state_edited(without, {'mesh': mesh}) == replaced(without, switched)
 
 
 def test_a_camera_edit_writes_its_matrix_and_distance_alone() -> None:
@@ -270,28 +316,50 @@ def test_a_mesh_switched_to_is_framed_as_frame_frames_it_from_the_cameras_direct
         ({'mesh': 'sphere', 'tiling': 1.0}, {'mesh': 'sphere'}),
         ({'shader': OPENPBR}, {}),
         ({'shader': ADOBE, 'exposure': 0.0}, {'shader': ADOBE}),
+        ({'height_scale': 1.0}, {}),
+        ({'height_scale': 3.0, 'tiling': 1.0}, {'height_scale': 3.0}),
+        ({'tessellation': 1}, {}),
+        ({'tessellation': 16, 'exposure': 0.0}, {'tessellation': 16}),
+        # the level held is the mesh's before, so another mesh's is written all the same
+        ({'mesh': 'sphere', 'tessellation': 1}, {'mesh': 'sphere', 'tessellation': 1}),
     ],
-    ids=['the fixtures numbers', 'its map and mesh', 'as held', 'each changed', 'one of two', 'its model', 'a model'],
+    ids=[
+        'the fixtures numbers',
+        'its map and mesh',
+        'as held',
+        'each changed',
+        'one of two',
+        'its model',
+        'a model',
+        'its height scale',
+        'a height scale',
+        'its tessellation',
+        'a tessellation',
+        'its tessellation on another mesh',
+    ],
 )
 def test_the_fields_asked_that_the_file_holds_otherwise_are_its_changes(
     asked: 'StateFields', changes: 'StateFields'
 ) -> None:
     # a value the view shows already changes nothing (REVIEW.md HLP-195)
-    held = state3d._state_fields(SAVED, ['mesh', 'tiling', 'environment', 'rotation', 'exposure', 'shader'])
+    held = state3d._state_fields(SAVED)
     assert state3d._state_changes(held, asked) == changes
 
 
 def test_a_value_designer_holds_as_a_32_bit_float_is_no_change() -> None:
-    # Designer holds the tiling, the rotation and the exposure as 32-bit floats, and saves them so: 2.3 written comes
-    # back 2.29999995 (measured 2026-11-26; the self-test's facts check of the units). Asked again, each changes nothing
+    # Designer holds the tiling, the rotation, the exposure and the height scale as 32-bit floats, and saves them so:
+    # 2.3 written comes back 2.29999995 (measured 2026-11-26; the self-test's facts check of the units). Asked again,
+    # each changes nothing
     saved = replaced(
         SAVED,
         ('<___usd___tiling>*float(1)</___usd___tiling>', '<___usd___tiling>float(2.29999995)</___usd___tiling>'),
         ('<rotation_angle>float(0)</rotation_angle>', '<rotation_angle>float(0.300000012)</rotation_angle>'),
         ('<intensity>float(0)</intensity>', '<intensity>float(0.699999988)</intensity>'),
+        (HEIGHT_SCALE % '*float(1)', HEIGHT_SCALE % 'float(2.29999995)'),
     )
-    held = state3d._state_fields(saved, ['tiling', 'rotation', 'exposure'])
-    assert state3d._state_changes(held, {'tiling': 2.3, 'rotation': 0.3, 'exposure': 0.7}) == {}
+    held = state3d._state_fields(saved, ['tiling', 'rotation', 'exposure', 'height_scale'])
+    again: StateFields = {'tiling': 2.3, 'rotation': 0.3, 'exposure': 0.7, 'height_scale': 2.3}
+    assert state3d._state_changes(held, again) == {}
     assert state3d._state_changes(held, {'tiling': 2.31}) == {'tiling': 2.31}
 
 
@@ -417,8 +485,21 @@ def test_a_file_of_another_format_version_is_refused_by_reads_and_edits(version:
         ('camera', {'camera': state3d.Pose((0.0, 0.0, 0.0), 0.0, 0.0, 1.0)}, DISTANCE, True),
         # the definition's <name> removed from the material's entry (`stray`: moved out of the section)
         ('shader', {'shader': USD}, MODEL % OPENPBR, True),
+        ('height_scale', {'height_scale': 3.0}, HEIGHT_SCALE % '*float(1)', False),  # as the tiling
+        ('tessellation', {'tessellation': 4}, LEVEL % 0, True),
     ],
-    ids=['mesh', 'tiling', 'rotation', 'exposure', "the scene's map", "the entity's map", 'camera', 'shader'],
+    ids=[
+        'mesh',
+        'tiling',
+        'rotation',
+        'exposure',
+        "the scene's map",
+        "the entity's map",
+        'camera',
+        'shader',
+        'height scale',
+        'tessellation',
+    ],
 )
 def test_a_file_lacking_a_field_an_edit_sets_is_refused_and_so_is_its_read(
     name: 'StateField', fields: 'StateFields', lacking: str, stray: bool
@@ -474,14 +555,17 @@ def test_the_shader_model_is_the_material_the_mesh_uses_an_unused_ones_left_as_i
     )
 
 
-@pytest.mark.parametrize('name, fields', [('tiling', {'tiling': 2.5}), ('shader', {'shader': USD})])
-def test_a_mesh_file_using_several_materials_is_refused_its_tiling_and_its_model_but_the_others_are_read_and_edited(
+@pytest.mark.parametrize(
+    'name, fields',
+    [('tiling', {'tiling': 2.5}), ('shader', {'shader': USD}), ('height_scale', {'height_scale': 3.0})],
+)
+def test_a_mesh_file_using_several_materials_is_refused_its_materials_fields_but_the_others_are_read_and_edited(
     name: 'StateField', fields: 'StateFields'
 ) -> None:
-    # tiling= and shader_model= would set one of them (REVIEW.md TST-315): the project's OBJ maps two (measured)
+    # each option of the material would set one of them (REVIEW.md TST-315): the project's OBJ maps two (measured)
     refused = (
-        r"^the 3D view's mesh uses 2 materials \(first, second\): tiling= and shader_model= set the material of a "
-        r'mesh with one$'
+        r"^the 3D view's mesh uses 2 materials \(first, second\): tiling=, shader_model= and height_scale= set the "
+        r'material of a mesh with one$'
     )
     with pytest.raises(RuntimeError, match=refused):
         state3d._state_edited(TWO_MATERIALS, fields)
@@ -549,7 +633,7 @@ def test_a_mesh_file_loaded_over_another_uses_the_materials_the_menu_lists_in_us
     written, name = state3d._state_overridden(overridden_as(OVER_TWO, 'only', False), ['only'])
     assert (written, name) == (overridden_as(OVER_TWO, 'only', True), 'only')
     assert state3d._state_said(OVER_TWO, None, ['only'])[1] == 'tiling: 1'
-    refused = r"^the 3D view's mesh uses 2 materials \(first, second\): tiling= and shader_model= set the material"
+    refused = r"^the 3D view's mesh uses 2 materials \(first, second\): tiling=, shader_model= and height_scale= set"
     with pytest.raises(RuntimeError, match=refused):  # the two-material OBJ loaded over the other: its own counted
         state3d._state_edited(OVER_TWO, {'tiling': 4.0}, ['first', 'second'])
     with pytest.raises(RuntimeError, match=r'uses 3 materials \(first, only, second\)'):  # none given: every one
@@ -607,6 +691,35 @@ def test_a_state_unlinked_names_no_texture_of_its_folder_and_keeps_the_rest_byte
         'C:\\Users\\u\\AppData\\Roaming\\Adobe\\Adobe Substance 3D Designer\\16.0\\user_view3d_settings_resources\\',
     )
     assert on_windows != SAVED and not named.search(state3d._state_unlinked(on_windows, folder))
+
+
+def test_a_relief_reset_holds_the_renderers_copies_of_it_at_designers_own() -> None:
+    # measured 2026-12-16: a load of a file with no texture named whose renderer's copy held the material's own height
+    # scale, 3 (or height level, 0.1), then a graph's outputs put on the mesh, rendered Designer's own, 1 (0.5). With
+    # the copy at Designer's own, it rendered the material's. Each material's copies, as the renderer's list holds an
+    # entry per material (REVIEW.md TST-1389)
+    users = replaced(SAVED, (HEIGHT_SCALE % '*float(1)', HEIGHT_SCALE % 'float(3)'))
+    held = [tag.replace('*float(1)', 'float(3)').replace('*float(0.5)', 'float(0.1)') for tag in AT_REST]
+    saved = replaced(users, *zip(AT_REST, held, strict=True))
+    assert state3d._relief_reset(saved) == users
+    several = with_materials(saved, 'first', 'second')
+    assert [several.count(tag) for tag in held] == [3, 3]  # Default's, then each of the two's
+    assert state3d._relief_reset(several) == with_materials(users, 'first', 'second')
+
+
+def test_a_relief_reset_writes_the_renderers_copies_an_openpbr_entry_lacks_and_no_others() -> None:
+    # REVIEW.md HLP-407, measured: a state saved under another shader model holds neither `geometry_*` copy. With the
+    # model alone switched to OpenPBR Surface, a graph's outputs put on the mesh rendered Designer's own height scale, 1,
+    # for the 3 the file held. With both copies written at Designer's own, the material's 3
+    under_usd = replaced(SAVED, (MODEL % OPENPBR, MODEL % USD), *[(tag, '') for tag in AT_REST])
+    assert state3d._relief_reset(under_usd) == under_usd
+    switched = state3d._state_edited(with_materials(under_usd, 'first'), {'shader': OPENPBR})
+    reset = state3d._relief_reset(switched)
+    assert [reset.count(tag) for tag in AT_REST] == [1, 1]  # Default's, not those of the one still under another model
+    assert replaced(reset, *[(tag, '') for tag in AT_REST]) == switched
+    entry = reset[reset.index('<HdEclairRendererPlugin>') : reset.index('<id>default</id>')]
+    assert all(tag in entry[: entry.rindex('</parameters>')] for tag in AT_REST)  # among its parameters
+    assert state3d._relief_reset(reset) == reset
 
 
 def test_the_file_is_written_and_read_byte_for_byte_also_as_windows_writes_text(
@@ -785,6 +898,8 @@ SAID = [
     'environment_exposure: 0',
     'camera: yaw 45, pitch 30 degrees (view Front then orbit [45, 30]), looking at (0, 50, 0) from 180.99 away',
     'shader_model: OpenPBR Surface',
+    'height_scale: 1',
+    'tessellation: 1',
 ]
 
 
@@ -853,10 +968,11 @@ def test_a_map_not_of_designers_own_is_said_by_its_url() -> None:
         ('tiling', '1000', '1000'),
         ('exposure', '0.699999988', '0.7'),
         ('exposure', '1.23456788', '1.2345679'),  # the digits a 32-bit float needs
+        ('height_scale', '2.29999995', '2.3'),
     ],
 )
 def test_a_number_is_said_with_the_fewest_digits_that_give_designers_value_back(
-    field: Literal['tiling', 'rotation', 'exposure'], written: str, said: str
+    field: Literal['tiling', 'rotation', 'exposure', 'height_scale'], written: str, said: str
 ) -> None:
     # given back to the tool, it is the value shown already: the set-up's own comparison (_state_changes), the rotation
     # once in turns, as the set-up asks it (REVIEW.md TST-970)
@@ -892,10 +1008,11 @@ def test_a_field_that_cant_be_read_is_said_with_why_and_the_others_are_read(urls
     # a mesh file using several materials has no one tiling (REVIEW.md TST-315): the project's OBJ maps two. Its mesh
     # is said by the file's path (REVIEW.md TST-1009)
     said = state3d._state_said(TWO_MATERIALS, None)
-    why = "not read: the 3D view's mesh uses 2 materials (first, second): tiling= and shader_model= set the material of"
-    assert (said[1], said[6]) == ('tiling: %s a mesh with one' % why, 'shader_model: %s a mesh with one' % why)
+    why = "not read: the 3D view's mesh uses 2 materials (first, second): tiling=, shader_model= and height_scale= set "
+    own = [name + ': ' + why + 'the material of a mesh with one' for name in ('tiling', 'shader_model', 'height_scale')]
+    assert [said[1], *said[6:8]] == own
     assert said[0] == 'mesh: /Users/u/box.obj'
-    assert said[2:6] == SAID[2:6]
+    assert said[2:6] == SAID[2:6] and said[8:] == SAID[8:]
 
 
 @pytest.mark.parametrize(
@@ -905,14 +1022,14 @@ def test_the_shader_model_is_said_by_its_name_in_the_materials_menu(held: str, s
     # as shader_model= takes it: given back to the set-up, the model shown already (_state_changes), but on a material
     # whose Override Material is off, which the set-up turns on (scene3d.py, step 4)
     content = replaced(SAVED, (MODEL % OPENPBR, MODEL % held))
-    assert state3d._state_said(content, 'Sphere')[-1] == 'shader_model: ' + said
+    assert state3d._state_said(content, 'Sphere')[6] == 'shader_model: ' + said
     asked = state3d.StateFields(shader=state3d.SHADER_MODELS[said])
     assert state3d._state_changes(state3d._state_fields(content, ['shader']), asked) == {}
 
 
 def test_a_shader_model_the_menu_lacks_is_said_as_the_file_holds_it() -> None:
     content = replaced(SAVED, (MODEL % OPENPBR, MODEL % 'usd::MaterialX_Other'))
-    assert state3d._state_said(content, 'Sphere')[-1] == 'shader_model: usd::MaterialX_Other'
+    assert state3d._state_said(content, 'Sphere')[6] == 'shader_model: usd::MaterialX_Other'
 
 
 def test_a_file_of_another_format_version_isnt_said() -> None:

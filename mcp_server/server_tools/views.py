@@ -38,6 +38,10 @@ ZOOM_STEPS = 30
 # tool's own limits (their units in the state file: designer_helpers/state3d.py)
 ENVIRONMENT_ROTATION = 180
 ENVIRONMENT_EXPOSURE = 10
+# screenshot_designer('3d', height_scale=...): the most, as Designer's own field takes 0 to it (state3d.py)
+HEIGHT_SCALE = 10000
+# screenshot_designer('3d', tessellation=...): the most, as Designer's own field takes 1 to it (state3d.py)
+TESSELLATION = 16
 # screenshot_designer('3d', mesh=...): the extensions of the mesh files Designer imports (ROADMAP.md item 84)
 MESH_FORMATS = ('usd', 'usda', 'usdz', 'fbx', 'obj', '3ds', 'dae', 'dxf', 'stl', 'ply', 'gltf', 'glb')
 # the lines of a 3D shot that come beside its image, in the order printed: what was done to Designer's window, what was
@@ -210,7 +214,7 @@ def screenshot_designer(
         Field(
             description="One of the 3D view's Scene menu (Plane, Sphere, Rounded cube...) or the path of a mesh file "
             "(%s), framed as Designer's Frame frames it, unless the view shows it already. Plane (hi-res) shows the "
-            "graph's height output as relief (not under UsdPreviewSurface), and Plane stays flat."
+            "graph's height output as relief (not under UsdPreviewSurface), and Plane stays flat at tessellation 1."
             % ', '.join(MESH_FORMATS)
         ),
     ] = None,
@@ -233,6 +237,25 @@ def screenshot_designer(
             description='How often the material repeats on the mesh (refused for a mesh using more than one '
             "material). It shows only with the material's Override Material on: one off is turned on for the render, "
             "which says so, and the user's view comes back after."
+        ),
+    ] = None,
+    height_scale: Annotated[
+        float | None,
+        Field(
+            description="How strong the relief of the graph's height output is: the 3D view's Height scale, 0 to 10000 "
+            '(Designer starts at 1). Cube and Plane, of few polygons, stay flat at tessellation 1 and show it coarsely '
+            'at 16; UsdPreviewSurface shows none. As with tiling, a mesh using more than one material is refused, '
+            "Override Material is turned on for the render, and the user's view comes back after."
+        ),
+    ] = None,
+    tessellation: Annotated[
+        int | None,
+        Field(
+            description="How finely the mesh's polygons are split, which cleans the edges of the relief: the 3D view's "
+            'Tessellation factor, a whole number, 1 to 16 (Designer starts at 1). A shot with height_scale alone takes '
+            '16. Refused on a mesh file, and with the GPU path tracer for the memory it takes there: height_scale alone '
+            "then sets none, which the result says. It changes nothing with the OpenGL renderer. The user's "
+            'comes back after. The result says when Designer showed another level than the one set.'
         ),
     ] = None,
     orbit: Annotated[
@@ -290,11 +313,13 @@ def screenshot_designer(
         bool,
         Field(
             description="With panel='3d': what the 3D view shows, as text, with no render, a line each. The lines "
-            'mesh, tiling, environment, environment_rotation, environment_exposure, shader_model and aov give each '
-            'value as that option takes it: given back to it, the value reads as shown already, but a tiling or a '
-            'shader model on a material whose Override Material is off, which the shot turns on. A map not of '
-            "Designer's own is said by its URL instead, and a shader model the Materials menu lacks by its name in the "
-            "state file, which shader_model refuses. A field that can't be read says why. Also the camera, the "
+            'mesh, tiling, environment, environment_rotation, environment_exposure, shader_model, height_scale, '
+            'tessellation and aov give each value as that option takes it: given back to it, the value reads as shown '
+            'already, but a tiling, a shader model or a height scale on a material whose Override Material is off, '
+            "which the shot turns on, and a tessellation where it is refused. Where it isn't refused, give height_scale "
+            "back with tessellation, or the tessellation becomes 16. A map not of Designer's own is said by its URL "
+            'instead, and a shader model the Materials menu lacks by its name in the state file, which shader_model '
+            "refuses. A field that can't be read says why. Also the camera, the "
             'renderer and the Override Material of each material the mesh uses, by name (`Override Material: Body on, '
             'Joints off`). The aov, renderer and Override Material lines are left out where Designer gives none. Takes '
             'no set-up option, no crop and no reference.'
@@ -326,11 +351,11 @@ def screenshot_designer(
     view no longer follows a graph. Tell them too when an aborted call (a cancel, or the time limit) names 3D view steps
     it began: their 3D view stays as the call left it, and Scene > Reset Scene then loads the default 3D state, not the
     view they had. After a set-up that moved the camera, switched the
-    mesh, or changed the tiling, the light, the shader model or the AOV, a render identical to the one before is said. If the 3D
-    view redrew after the set-up, the change may show nothing: shoot again only if a difference was expected.
-    Otherwise the view may not have been drawn: shoot again with the same set-up, as when the result says the 3D view
-    hadn't settled within 3 s. A mesh file that didn't import within
-    30 s is said so: shooting again won't help, and read_designer_log says if Designer failed to import it.
+    mesh, or changed the tiling, the height scale, the tessellation, the light, the shader model or the AOV, a render
+    identical to the one before is said. If the 3D view redrew after the set-up, the change may show nothing: shoot
+    again only if a difference was expected. Otherwise the view may not have been drawn: shoot again with the same
+    set-up, as when the result says the 3D view hadn't settled within 3 s. A mesh file that didn't import within 30 s is
+    said so: shooting again won't help, and read_designer_log says if Designer failed to import it.
     A '2d', '3d', 'graph' or 'window' shot that finds Designer computing, as after an edit, waits until Designer's
     render is done, and says so: at most 30 s (60 s with a set-up), then it says Designer was still computing, and the
     next shot waits for it again. Once the render is done, a '2d', 'graph' or 'window' shot waits 2 s more, for the
@@ -338,12 +363,13 @@ def screenshot_designer(
     With graph=, a 3D shot says when it shows the graph's outputs as they are now: until an edit, the same shot looks the
     same. Without graph=, it shows the 3D view's material, which an edit may not have reached: pass graph=. A 3D shot
     lacking the mesh or view the call set may be an old frame: shoot again with the same set-up.
-    '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, the light, shader_model and aov,
-    and says what it set (stopped partway, the steps it began). After the render it puts the user's 3D view back and says
-    so, so each call starts from the view the user left. A view that showed a graph's outputs gets the editor's graph's
-    back after each load, on the materials that showed them, through the Explorer: this selects that graph there,
-    expanding its package, and turns the Parameters panel to it. The camera, the mesh, the tiling, the light and the
-    shader model go through Designer's default 3D state file, which the call writes and puts back. When the view hadn't settled within 3 s after a step,
+    '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, height_scale, tessellation,
+    the light, shader_model and aov, and says what it set (stopped partway, the steps it began). After the render it
+    puts the user's 3D view back and says so, so each call starts from the view the user left. A view that showed a
+    graph's outputs gets the editor's graph's back after each load, on the materials that showed them, through the
+    Explorer: this selects that graph there, expanding its package, and turns the Parameters panel to it. The camera,
+    the mesh, the tiling, the height scale, the tessellation, the light and the shader model go through Designer's
+    default 3D state file, which the call writes and puts back. When the view hadn't settled within 3 s after a step,
     or hadn't by the render since the window came back with no step restarting it, the result also gives the view's
     count if below 8 (off screen, as last drawn) and what may hold it there: still refining, or the Rasterizer's
     Samples below 8 or its accumulation antialiasing off (Renderer > Edit settings). A shot where nothing of this happens says nothing of the count.
@@ -368,6 +394,8 @@ def screenshot_designer(
         'environment_exposure': environment_exposure,
         'shader_model': shader_model,
         'aov': aov,
+        'height_scale': height_scale,  # 0 included, as the environment's values
+        'tessellation': tessellation,
     }
     given = [name for name, value in options.items() if value not in (None, '')]
     if given and panel != '3d':
@@ -402,6 +430,16 @@ def screenshot_designer(
             "environment_exposure is the environment's Exposure, -%d to %d (Designer starts at 0), not %r"
             % (ENVIRONMENT_EXPOSURE, ENVIRONMENT_EXPOSURE, environment_exposure)
         )
+    if height_scale is not None and not 0 <= height_scale <= HEIGHT_SCALE:
+        raise ToolError(
+            "height_scale is the material's Height scale, 0 to %d (Designer starts at 1), not %r"
+            % (HEIGHT_SCALE, height_scale)
+        )
+    if tessellation is not None and not 1 <= tessellation <= TESSELLATION:
+        raise ToolError(
+            "tessellation is the mesh's Tessellation factor, a whole number, 1 to %d (Designer starts at 1), not %r"
+            % (TESSELLATION, tessellation)
+        )
     mesh = _mesh_file(mesh) if mesh else None
     picture = _picture(reference_path, reference_region) if reference_path else None
     tmp_dir = tempfile.mkdtemp(prefix='sd_shot_')
@@ -411,6 +449,7 @@ def screenshot_designer(
         setup = (  # '': none
             *(out_path, graph or None, mesh or None, view or None, zoom, tiling, options['orbit'], options['pan']),
             *(environment or None, environment_rotation, environment_exposure, shader_model or None, aov or None),
+            *(height_scale, tessellation),
         )
         call = 'shoot_3d(%s)' % ', '.join(map(repr, setup))
     try:
@@ -499,7 +538,8 @@ def open_graph(
     ] = None,
 ) -> str:
     """Open a graph in Designer's graph editor (so the user and screenshot_designer see it;
-    closes Designer's Home screen if it is showing). By default the whole graph is fitted in
+    closes Designer's Home screen if it is showing). A graph with outputs also shows in the 3D view, whose tiling and
+    height scale go back to 1 (Designer's preference for this at its default). By default the whole graph is fitted in
     view. To look at one section, fit the view to a frame, to node_ids or to rect, with a little padding and
     at most 100 % zoom; it zooms in Designer's own wheel steps (1.2x), so the view may show up
     to one step more than the area. Or centre it on node_id. Prints the zoom and the visible area in graph units; "could not fit" instead of "fitted" when the

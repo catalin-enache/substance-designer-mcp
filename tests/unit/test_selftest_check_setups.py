@@ -234,6 +234,8 @@ SHOWN_TEXT = [
     'environment_exposure: 0.7',
     'camera: yaw 45, pitch 30 degrees (view Front then orbit [45, 30]), looking at (0, 50, 0) from 180.99 away',
     'shader_model: UsdPreviewSurface',
+    'height_scale: 2.5',
+    'tessellation: 5',
     'renderer: Rasterizer',
     'aov: Material roughness',
 ]
@@ -288,6 +290,8 @@ def test_the_shown_already_check_gives_the_shot_what_the_3d_view_as_text_says() 
         'environment_rotation': 108.0,
         'environment_exposure': 0.7,
         'shader_model': 'UsdPreviewSurface',
+        'height_scale': 2.5,
+        'tessellation': 5,
         'aov': 'Material roughness',
     }
     assert shots == [('plain.png', {}), ('again.png', given)]

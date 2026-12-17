@@ -97,25 +97,33 @@ ON_SCREEN_WAIT = 3.0  # s at most for Designer's window to be on screen once sho
 RETAKES = 3
 BRINGS = 3  # times one look puts the window on screen, when it goes off screen again as the view draws (HLP-163)
 WINDOW = "Designer's window: "
+# when a change of the set-up shows nothing, in STALE and REDRAWN. Height scales 1 and 3 rendered identically in probes
+# (2026-12-16) on Plane (hi-res) with no height output and under UsdPreviewSurface, and on Plane and Cube, at
+# tessellation 1, with a bump away from their edges. A height that changes at their corners moves those (REVIEW.md
+# HLP-399). Tessellations 1 and 16 rendered identically on Plane (hi-res) with the eight ridges of the self-test's
+# RELIEF_GRAPH (a probe, 2026-12-16); where they differ, and where they never do: state3d.py
+SHOWS_NOTHING = (
+    'With no mesh in view, a pan or zoom changes nothing, and a tiling changes nothing on a material with no pattern. A '
+    'height scale or a tessellation changes nothing with no height output or under UsdPreviewSurface, and neither does '
+    'a tessellation under the OpenGL renderer. A height scale may change nothing on a mesh with too few polygons, and '
+    'a tessellation on one with many. UsdPreviewSurface may render a material as OpenPBR Surface does'
+)
 # a render after the set-up identical to the one before it, once retaken, the view not seen drawing the change
 # (_Frames.drew). The Rasterizer rendered a red, rough material under UsdPreviewSurface within a grey level of OpenPBR
 # Surface, and a black, glossy one identically, where AdobeStandardMaterial differed by up to 92 and 16 levels
 # (2026-11-27, once each)
 STALE = (
     '3D render: identical to the render before the set-up, though the set-up moved the camera, switched the mesh, or '
-    'changed the tiling, the light, the shader model or the AOV. '
+    'changed the tiling, the height scale, the tessellation, the light, the shader model or the AOV. '
     'The 3D view may not have been drawn. Shoot again with the same set-up before judging it: each call starts from '
-    'the view the user left. With no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a '
-    'material with no pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does'
+    'the view the user left. ' + SHOWS_NOTHING
 )
 # a render after the set-up identical to the one before it, the view seen drawing the change on screen (_Frames.drew):
 # not retaken, as a retake would show the same (the user's choice, 2026-11-28: "New line, no retake"). It gives
 # STALE's cases: a pan or zoom is a load too, which restarts the count (REVIEW.md HLP-326)
 REDRAWN = (
     '3D render: identical to the render before the set-up, though the 3D view redrew after it. The change may show '
-    'nothing: with no mesh in view, a pan or zoom changes nothing, a tiling changes nothing on a material with no '
-    'pattern, and UsdPreviewSurface may render a material as OpenPBR Surface does. Shoot again if a difference was '
-    'expected'
+    'nothing. ' + SHOWS_NOTHING + '. Shoot again if a difference was expected'
 )
 TRANSPARENT = (0.0, True)  # a window's opacity, and whether the mouse goes through it (_MacWindow.appearance)
 OPAQUE = (1.0, False)
@@ -441,6 +449,8 @@ def shoot_3d(
     environment_exposure: float | None = None,
     shader_model: str | None = None,
     aov: str | None = None,
+    height_scale: float | None = None,
+    tessellation: int | None = None,
 ) -> None:
     """screenshot_designer('3d'): the 3D view set up when anything is given (scene3d._3d_set_up), then rendered, then
     put back, with Designer's window on screen throughout (_on_screen, looked at again before each set-up step, the
@@ -453,7 +463,8 @@ def shoot_3d(
     - with graph=, its row in the Explorer;
     - with aov=, its name, when the AOV menu listed no entry at the check (scene3d.py, step 6).
     After a set-up that changed what the view shows (the camera moved, the mesh switched, the tiling, the light, the
-    shader model or the AOV changed: the set-up says), a render identical to the one before it is said:
+    shader model, the AOV, the height scale or the tessellation changed: the set-up says), a render identical to the one
+    before it is said:
     - when the view drew the change on screen since that render (_Frames.drew), at once (REDRAWN): the change may show
       nothing, and a retake would show the same;
     - otherwise once taken again, at most RETAKES times, each once the view drew another frame (STALE): the view may
@@ -467,9 +478,10 @@ def shoot_3d(
     (frames3d.py; REVIEW.md HLP-148)."""
     light = (environment, environment_rotation, environment_exposure)
     given = bool(graph or mesh or view or zoom or orbit or pan or shader_model or aov) or any(
-        v is not None for v in (tiling, *light)
+        v is not None for v in (tiling, *light, height_scale, tessellation)
     )
-    set_up = _3d_set_up(graph, mesh, view, zoom, tiling, orbit, pan, *light, shader_model, aov) if given else None
+    options = (graph, mesh, view, zoom, tiling, orbit, pan, *light, shader_model, aov, height_scale, tessellation)
+    set_up = _3d_set_up(*options) if given else None
     mw = _main_window()
     dock = _3d_dock(mw)  # held: without, the viewport's wrapper went stale
     frames = _frames_of(mw, _viewport(dock))

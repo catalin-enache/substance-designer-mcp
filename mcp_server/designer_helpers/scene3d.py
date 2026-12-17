@@ -1,47 +1,57 @@
 """The 3D view set up for screenshot_designer('3d') (ROADMAP items 73, 74, 81, 84, 88 and 131): checked first
 (_3d_set_up), then set up around the render and put back after it, through Designer's own state file (state3d.py reads
-and edits it). The camera, the mesh, the tiling, the environment and the shader model go through the file, in one load
-or two (step 4). A graph's outputs go through the Explorer's menu (view3d.py), and the AOV through the 3D view's AOV
-menu (step 6). Measured on macOS in Designers an agent started (Designer
-16.0.7, 2026-11-25 and 2026-11-26); the self-test's facts category checks what this relies on (lifecycle the Default
-State File), and editor_panels_and_fit what a call does.
+and edits it). The camera, the mesh, the tiling, the environment, the shader model, the height scale and the
+tessellation go through the file, in one load or two (step 4). A graph's outputs go through the Explorer's menu
+(view3d.py), and the AOV through the 3D view's AOV menu (step 6). Measured on macOS in Designers an agent started
+(Designer 16.0.7, 2026-11-25 and 2026-11-26); the self-test's facts category checks what this relies on (lifecycle the
+Default State File), and editor_panels_and_fit what a call does.
 
 A call with set-up options (_SetUp.applied):
 1. Puts back a backup an earlier call left, or removes one it can't put back, and says so (state3d._state_back_up).
 2. Backs up the default state file and its textures' folder (state3d.STATE_BACKUP, in Designer's version folder).
 3. Saves the session's state as the default (Scene > Save Current State As Default): the base, the user's view.
    Refused when the Save didn't write the file, which a Default State File changed in Project settings since Designer
-   started gives (state3d._state_default_path).
-4. Writes in the file each field the call sets that the base holds otherwise, then loads it once (Scene > Reset
-   Scene): the mesh by its id, a mesh file of the user's own by its URL (state3d.USERS_MESH), the camera, the tiling
-   and the shader model of the material the mesh uses, and the environment's map by its URL, its rotation in turns and
-   its exposure. A mesh of the Scene menu's uses its own material, Default, also new over a mesh file's base
-   (state3d._used_material). A mesh file uses one of those the Materials menu lists in use (_in_use), as a load keeps an
-   earlier mesh file's entries in the file's table (REVIEW.md HLP-322). A tiling or a shader model is written with the
-   material the mesh uses held overridden: a load set Default's model only so, and the render shows a tiling or a model
-   only with Override on (below). When the file held that material's Override Material off, they are written so even if
-   the material holds them already, the render has Override on, the result says so (SHOWN_ON), and the put-back gives
-   the user's view back (the user, 2026-11-27: "Render with Override on", then "Same as shader_model" for the tiling;
-   REVIEW.md HLP-318, HLP-321). A new mesh of the Scene menu's is framed as the menu frames it, from the camera's
-   direction, then the camera options move the camera from there. A file lacking a field the call reads is refused
-   before anything changes. With nothing to write, nothing is loaded.
+   started gives (state3d._state_default_path). The textures the base names are copied into the system's temp folder,
+   and the base names them there (state3d._textures_kept; below).
+4. Writes in the file each field the call sets that the base holds otherwise, then loads it once (Scene > Reset Scene):
+   the mesh by its id, a mesh file of the user's own by its URL (state3d.USERS_MESH), the camera, the tiling, the shader
+   model and the height scale of the material the mesh uses, the mesh's tessellation, and the environment's map by its
+   URL, its rotation in turns and its exposure. A mesh of the Scene menu's uses its own material, Default, also new over
+   a mesh file's base (state3d._used_material). A mesh file uses one of those the Materials menu lists in use (_in_use),
+   as a load keeps an earlier mesh file's entries in the file's table (REVIEW.md HLP-322). The tiling, the shader
+   model and the height scale are written with the material the mesh uses held overridden: a load set Default's model
+   only so, and the render shows each of the three only with Override on (below). When the file held that material's
+   Override Material off, they are written so even if the material holds them already, the render has Override on, the
+   result says so (SHOWN_ON), and the put-back gives the user's view back (the user, 2026-11-27: "Render with Override
+   on", then "Same as shader_model" for the tiling, which the height scale follows; REVIEW.md HLP-318, HLP-321). A new
+   mesh of the Scene menu's is framed as the menu frames it, from the camera's direction, then the camera options move
+   the camera from there. A file lacking a field the call reads is refused before anything changes. With nothing to
+   write, nothing is loaded. Each file the call loads, the put-back's too, holds the renderer's copies of the relief at
+   Designer's own, so that the height scale and level show (state3d._relief_reset).
    A mesh file the base doesn't hold is loaded with the other fields, the camera and the material's fields aside. Then
    Designer's own Camera > Frame frames it, from the camera's direction. When camera options or the material's fields
    are given, a Save then gives Frame's pose and the material the file's import mapped. The camera options move the
-   camera from that pose, `view` turning it first. They and the material's fields that differ from the Save, and a
-   tiling or a shader model asked of a material held not overridden, are written and loaded in a second load, none when
+   camera from that pose, `view` turning it first. They and the material's fields that differ from the Save, and each
+   asked of a material held not overridden, are written and loaded in a second load, none when
    there is nothing. A file mapping several materials is refused only then, its materials not known before (the lead,
    2026-11-27). A `view` on a mesh file the base holds takes Frame and the second load, with a first load only for the
    light.
+   A tessellation is for Designer's own meshes drawn by another renderer than the GPU path tracer, and a height scale
+   given without one takes TESSELLATION_BY_DEFAULT there. Elsewhere a tessellation asked is refused, and a height scale
+   says why none is set (_tessellation_left; the user, 2026-12-16). Where none is written, the mesh shown keeps
+   the user's, and a new one takes Designer's own (state3d._state_edited; REVIEW.md HLP-406). Once a load that
+   wrote a tessellation has settled, a Save tells the one the view shows, said when it is another, as a level Designer's
+   own field set is kept (TESSELLATION_KEPT; state3d.py).
 5. Puts a graph's outputs on the mesh: `graph`'s, on every material of a mesh of several (the user, 2026-11-27); or
    after a load the editor's graph's, when the view showed a graph's, on the materials that showed them in the base
-   (state3d._materials_linked; on another mesh, every one: view3d._materials_wanted). `graph`'s leave Override
-   Material on, as the Explorer's menu turns it: the call asked for those outputs. Before `graph`'s, the state loaded
-   names no texture of a graph (state3d._state_unlinked): the set-up's own loads leave them out, and with none, a load
-   of the base with them left out comes first (CLEARED). So the channels `graph`'s outputs don't feed show as a
-   material at rest holds them, not as an earlier graph fed them (below; REVIEW.md HLP-332). A relink clears none:
-   the loads before it name the textures of the user's state. A graph of one output goes in the channel its usage
-   names (view3d.py), which is said.
+   (state3d._materials_linked; on another mesh, every one: view3d._materials_wanted). `graph`'s leave Override Material
+   on, as the Explorer's menu turns it: the call asked for those outputs. Before `graph`'s, the state loaded names no
+   texture of a graph (state3d._state_unlinked): the set-up's own loads leave them out, and with none, a load of the
+   base with them left out comes first (CLEARED). So the channels `graph`'s outputs don't feed show as a material at
+   rest holds them, not as an earlier graph fed them (below; REVIEW.md HLP-332). A view that showed no graph, its height
+   scale or level not Designer's own, takes that load too (RELIEF_KEPT): the user's view may come from a file Designer
+   loaded itself, after which the outputs lose them (state3d.py). A relink clears none: the loads before it name the
+   textures of the user's state. A graph of one output goes in the channel its usage names (view3d.py), which is said.
 6. Picks the AOV `aov` in the AOV menu, last, after the loads, which each show the user's AOV again, and the relink,
    which keeps it. The entry checked already isn't picked. The name is checked before anything changes, against the
    menu's own entries, and refused under OpenGL (NO_AOV) and with no AOV button (NO_BUTTON); while the menu lists
@@ -96,6 +106,18 @@ What it relies on:
   (state3d.py; facts' check of graph= on mesh files, its relink). A graph of one output is relinked through Designer's
   menu of the channels (view3d.py). One whose output has no usage, or a usage no channel takes, isn't, and the result
   says so.
+- A material a load shows reads its textures from the folder the state names, at times after the load's wait ended.
+  Where Designer writes them, beside the file, three things deleted them too early, and the user's view then showed a
+  bare material where no graph's outputs were put back (REVIEW.md HLP-401, probes, 2026-12-16 and 2026-12-17):
+  - a Save after a load, as framed makes, the view following no graph by then: 8 of 8 shots of a mesh file;
+  - the next shot's first Save, for the same reason: 2 of 2; so did the first shot over the user's own default state,
+    saved with a graph's textures: 2 of 2;
+  - _state_put_back, 0.01 s after the load's wait: 7 of 7 shots of a cobblestone material at 2048 and 4096 px, whose
+    five textures held 55 and 195 MB, and none of 8 of a small one.
+  Read from the temp folder, none was lost in those steps (facts' check of a view whose graph can't be put back).
+  Where the editor's graph, relinked, isn't the one the view showed, the channels it doesn't feed still read that
+  folder. They went bare once the next shot replaced the folder, 3.7 to 23.8 grey levels from the view before that shot
+  (a probe of three graphs, 2026-12-17).
 - The Explorer's View Outputs In 3D View feeds the channels a graph's outputs map to, and leaves every other channel
   of the material as an earlier graph fed it: after a graph of grey and a white metallic, a graph of base colour and
   roughness left `metalness` and `metallic` on the first graph's texture, its render 3.1 grey levels from the same
@@ -117,7 +139,9 @@ What it relies on:
     where AdobeStandardMaterial and OpenPBR Surface came 0.05 apart, and 25 on the one-material OBJ, where they came
     65.6 apart;
   - a tiling, with Default's Override off: tiling 4 was held, the render a plain shot's; with it on, 5.8 grey levels
-    from it on average, on the Plane with a gradient's outputs (a runner's probe, REVIEW.md HLP-321).
+    from it on average, on the Plane with a gradient's outputs (a runner's probe, REVIEW.md HLP-321);
+  - a height scale of 3 on Plane (hi-res), with Default's Override off: held, the mesh's edge straight; with it on, the
+    edge rose by 25 rows (a probe, 2026-12-16).
   Facts' checks of a Scene menu's mesh shot over a mesh file's view and of a model or a tiling on a material with
   Override off pin that a model or a tiling written held overridden was held at the render, and that the render was
   over 1 grey level from a plain shot; the rest was measured by probes, not checked.
@@ -194,6 +218,7 @@ from .state3d import (
     PER_MATERIAL,
     SHADER_MODELS,
     STATE_BACKUP,
+    STATE_TEXTURES,
     USERS_MESH,
     VIEW_DIRECTIONS,
     Pose,
@@ -205,6 +230,7 @@ from .state3d import (
     _mesh_id,
     _mesh_listed,
     _reframed,
+    _relief_reset,
     _state_back_up,
     _state_changes,
     _state_default_path,
@@ -217,6 +243,7 @@ from .state3d import (
     _state_text,
     _state_unlinked,
     _state_write,
+    _textures_kept,
 )
 from .view3d import (
     MESHES,
@@ -258,13 +285,34 @@ IMPORT_LIMIT = 30.0
 # what a step loading a mesh file whose import didn't end within IMPORT_LIMIT says (REVIEW.md HLP-299)
 UNIMPORTED = " (the mesh file didn't import within %g s: Designer's log says if it failed, read_designer_log)"
 OVERRIDE = 'Override Material'  # each material's entry of the Materials menu, once a graph's outputs are on the mesh
-# what a set-up says of a material whose Override Material it turned on, to show the tiling or the shader model it set
+# what a set-up says of a material whose Override Material it turned on, to show the fields it set of that material
 # (OWN_SAID; REVIEW.md HLP-316, HLP-321; the user, 2026-11-27: "Render with Override on", "Same as shader_model")
 SHOWN_ON = 'Override Material on in %s, to show its %s'
-OWN_SAID: dict[StateField, str] = {'tiling': 'tiling', 'shader': 'shader model'}  # each field of the material, said
+# each field of the material, said
+OWN_SAID: dict[StateField, str] = {'tiling': 'tiling', 'shader': 'shader model', 'height_scale': 'height scale'}
 MARKS = re.compile(r'( \((overridden|unused)\))+$')  # what the Materials menu adds after a material's name
+# what a height scale given without a tessellation takes: the most Designer's field does (the user, 2026-12-16)
+TESSELLATION_BY_DEFAULT = 16
+# why a shot sets no tessellation (_tessellation_left), said by the two lines after
+ON_A_FILE = 'on a mesh file, as one with many polygons could take too much memory'
+PATH_TRACED = (
+    'with the GPU path tracer, as it takes much more memory there (13 GB more at 16 on Plane (hi-res), measured)'
+)
+TESSELLATION_REFUSED = (
+    "tessellation is refused %s. Leave it out, or shoot one of the 3D view's own meshes with the Rasterizer, which the "
+    'user picks in its Renderer menu'
+)
+TESSELLATION_LEFT = 'the tessellation not set %s'  # of the mesh shown, or of one switched to (REVIEW.md HLP-409)
+# what a tessellation's step says when the view shows another after its load (state3d.py)
+TESSELLATION_KEPT = (
+    ' (but the view shows %d; Designer keeps a level set in its own Tessellation factor field until it starts again, '
+    'which may be why)'
+)
+TESSELLATION_UNREAD = ' (the tessellation it then shows was not read%s)'  # or that it isn't known, then why
 SAID = '3D view: '
 CLEARED = 'the channels of the graph shown before cleared'  # graph='s step before its outputs (REVIEW.md HLP-332)
+# that step on a view that showed no graph: its load only keeps the relief (state3d._relief_reset)
+RELIEF_KEPT = "the material's height scale and level kept"
 
 
 def _version_folder() -> str:
@@ -444,6 +492,16 @@ def _renderer_shown(dock: QtWidgets.QDockWidget) -> str | None:
     return title.rsplit(' - ', 1)[1] if ' - ' in title else None
 
 
+def _tessellation_left(mesh: str | None, renderer: str | None) -> str | None:
+    """Why a shot sets no tessellation of the 3D view's mesh, or None when it may: `mesh`, the Scene menu's name of it,
+    isn't one of Designer's own (ON_A_FILE), or `renderer` is the GPU path tracer (PATH_TRACED), which Designer
+    16.0.7 named GPU Pathtracer (the module docstring). The user, 2026-12-16: "custom mesh refuse tesselation, builtin
+    mesh allows it", and "refuse this combo" of the path tracer."""
+    if mesh not in MESHES:
+        return ON_A_FILE
+    return PATH_TRACED if 'path' in (renderer or '').lower() else None
+
+
 def _in_use(bar: QtWidgets.QMenuBar, keep: list[Kept]) -> list[str]:
     """The names of the materials the mesh uses, as the Materials menu lists them in use (view3d._materials_used), their
     marks left out (MARKS): those state3d._used_material takes for a mesh file (REVIEW.md HLP-322)."""
@@ -599,8 +657,9 @@ class _Applied(NamedTuple):
 class _SetUp(NamedTuple):
     """A set-up _3d_set_up checked: `applied(between, watched)` sets it up around the render, then puts it back
     (_3d_set_up). `may_change`: whether it may change what the view shows, known before it runs (the camera, the mesh
-    switched, the tiling, the light, the shader model or the AOV given), so a 3D shot takes a render before it to compare
-    with (shot3d.py). A mesh file given counts, whether the view shows it or not: only the base's Save tells."""
+    switched, the tiling, the light, the shader model, the height scale, the tessellation or the AOV given), so a 3D
+    shot takes a render before it to compare with (shot3d.py). A mesh file given counts, whether the view shows it or
+    not: only the base's Save tells."""
 
     applied: Callable[[Callable[[], None] | None, _Frames], contextlib.AbstractContextManager[_Applied]]
     may_change: bool
@@ -619,22 +678,25 @@ def _3d_set_up(
     environment_exposure: float | None = None,
     shader_model: str | None = None,
     aov: str | None = None,
+    height_scale: float | None = None,
+    tessellation: int | None = None,
 ) -> _SetUp:
     """The 3D view's set-up checked, changing nothing: what the arguments rule out, the graph, the panel and the menu
-    entries it needs, a mesh using several materials with `tiling` or `shader_model` (view3d._material_checked), and the
+    entries it needs, a mesh using several materials with a field of the material (view3d._material_checked), and the
     state file's path; refused here (shoot_3d calls it before it puts Designer's window on screen: REVIEW.md HLP-127).
     A mesh file the call loads has its several materials refused once loaded (the module docstring, step 4).
     Returns it, to run around the render (_SetUp.applied, the module docstring's steps).
     Through the state file's loads (the module docstring, step 4): the mesh (view3d.MESHES), framed as the Scene menu
     frames it, or a mesh file's absolute path, framed by Frame, with a second load of the camera options and the
-    material's fields that differ from a Save after it, and of a tiling or a shader model on a material whose Override
-    Material is off, which the set-up turns on (the module docstring, step 4); the camera at `view`
-    (state3d.VIEW_DIRECTIONS, framed), then turned `orbit` [right, up] degrees around the point it looks at, moved `pan`
-    [right, up] fractions of the view sideways and `zoom` steps closer (negative: away), from the user's view or the
-    framing; the material's tiling; the environment: one of Designer's maps (view3d._environment_maps), its rotation in
-    degrees and its exposure; the material's shader model (state3d.SHADER_MODELS). Then `graph`'s outputs on every
-    material of the mesh, unless a mesh file the call loads didn't import. Last, the AOV `aov`, picked in the 3D view's
-    AOV menu (the module docstring, step 6).
+    material's fields that differ from a Save after it, and of each asked of a material whose Override Material is off,
+    which the set-up turns on (the module docstring, step 4); the camera at `view` (state3d.VIEW_DIRECTIONS, framed),
+    then turned `orbit` [right, up] degrees around the point it looks at, moved `pan` [right, up] fractions of the view
+    sideways and `zoom` steps closer (negative: away), from the user's view or the framing; the material's tiling; the
+    environment: one of Designer's maps (view3d._environment_maps), its rotation in degrees and its exposure; the
+    material's shader model (state3d.SHADER_MODELS) and height scale; the mesh's tessellation, refused where
+    _tessellation_left says why. Then `graph`'s outputs on every material of the
+    mesh, unless a mesh file the call loads didn't import. Last, the AOV `aov`, picked in the 3D view's AOV menu (the
+    module docstring, step 6).
 
     It prints '3D view, setting: <step>' before each change, so an abort leaves the steps it began said, and an error
     after a change says what was set. Then it prints '3D view: ...' lines: a backup put back or removed first, what it
@@ -681,11 +743,20 @@ def _3d_set_up(
         asked['rotation'] = environment_rotation / DEGREES_PER_TURN
     if environment_exposure is not None:
         asked['exposure'] = environment_exposure
+    left: str | None = None  # why a height scale sets no tessellation
+    if tessellation is not None or height_scale is not None:
+        left = _tessellation_left(mesh or _mesh_shown(bar, keep), _renderer_shown(dock))
+        if left is None:
+            asked['tessellation'] = TESSELLATION_BY_DEFAULT if tessellation is None else tessellation
+        elif tessellation is not None:
+            raise RuntimeError(TESSELLATION_REFUSED % left)
     own = StateFields()  # the fields asked of the material the mesh uses: a mesh file's import maps its own
     if tiling is not None:
         own['tiling'] = tiling
     if shader_model is not None:
         own['shader'] = SHADER_MODELS[shader_model]
+    if height_scale is not None:
+        own['height_scale'] = height_scale
     owns: list[StateField] = [n for n in PER_MATERIAL if n in own]
     shown_own = ' and '.join(OWN_SAID[name] for name in owns)  # what a material turned on shows (SHOWN_ON)
     # refused for a mesh using several materials; with a new mesh, the new one's: a preset has one, a mesh file is
@@ -701,6 +772,10 @@ def _3d_set_up(
     said += ['tiling %g' % tiling] if tiling is not None else []
     said += light
     said += ['shader model ' + shader_model] if shader_model is not None else []
+    said += ['height scale %g' % height_scale] if height_scale is not None else []
+    if 'tessellation' in asked:
+        said += ['tessellation %d%s' % (asked['tessellation'], ' by default' if tessellation is None else '')]
+    said += [TESSELLATION_LEFT % left] if left is not None else []
     first = [mesh, *light] if mesh is not None else light  # what a mesh file's first load sets (REVIEW.md TST-988)
 
     @contextlib.contextmanager
@@ -744,11 +819,14 @@ def _3d_set_up(
             done[-1] += said_late
 
         def loading(content: str) -> Callable[[], bool]:
-            """`content` written as the state file, then loaded (_state_load). Returns the load's wait, which then
-            shows the user's AOV again and sets each material's Override Material back as rendered() gives it: a load
-            puts the AOV back to Beauty, and turns Override Material on. The wait returns whether the view settled after the
-            load and after each of these."""
+            """`content` written as the state file, then loaded (_state_load), the renderer's copies of the relief at
+            Designer's own, so that a graph's outputs put on the mesh after it show the material's own height scale, the
+            user's after the put-back too (state3d._relief_reset; REVIEW.md HLP-400). Returns the load's wait, which
+            then shows the user's AOV again and sets each material's Override Material back as rendered() gives it: a
+            load puts the AOV back to Beauty, and turns Override Material on. The wait returns whether the view settled
+            after the load and after each of these."""
             nonlocal current
+            content = _relief_reset(content)
             listed = _mesh_listed(content)  # REVIEW.md HLP-283, HLP-287
             _state_write(path, content)
             loaded = _state_load(bar, keep, watched, listed)
@@ -768,8 +846,13 @@ def _3d_set_up(
             each load, so a mesh file the call loaded gives its own."""
             return _in_use(bar, keep) if own else []
 
+        def bare(content: str) -> str:
+            """`content` as each load before `graph`'s outputs takes it: the channels an earlier graph fed left out, so
+            that those outputs alone show (state3d._state_unlinked; REVIEW.md HLP-332). As it is with no `graph`."""
+            return _state_unlinked(content, textures) if g is not None else content
+
         def written(content: str, fields: StateFields) -> str:
-            """`content` with `fields` written (state3d._state_edited). With a tiling or a shader model, the material
+            """`content` with `fields` written (state3d._state_edited). With a field of PER_MATERIAL, the material
             the mesh uses held overridden, and left so for the render when it wasn't, its name in turned_on (the module
             docstring, step 4)."""
             used = in_use()
@@ -784,7 +867,7 @@ def _3d_set_up(
             """The fields asked of the material the mesh of `content` uses that differ from `held`, what it holds. All
             of them when it is held not overridden, though it holds them: shown only with Override on, they are shown
             so (written; the user's choice, "Render with Override on", for every shot with a model, then "Same as
-            shader_model" for a tiling; REVIEW.md HLP-318, HLP-321)."""
+            shader_model" for a tiling, which a height scale follows; REVIEW.md HLP-318, HLP-321)."""
             if own and _state_overridden(content, in_use())[1] is not None:
                 return own.copy()
             return _state_changes(held, own)
@@ -793,6 +876,19 @@ def _3d_set_up(
             """Whether the mesh of `content`, just loaded, imported: one the Scene menu lists, or a mesh file whose
             materials the Materials menu lists in use (_state_load; REVIEW.md HLP-299)."""
             return _mesh_listed(content) or bool(_materials_used(bar, keep))
+
+        def tessellation_said(settled: bool, level: int) -> str:
+            """What a load that wrote the tessellation `level` adds to its step, its wait `settled` or not: the level
+            the view shows, read from a Save, when it is another (TESSELLATION_KEPT), or that it wasn't read, and why
+            (TESSELLATION_UNREAD). The shot goes on either way (REVIEW.md HLP-403). No Save before the view settled: one
+            made before a load has ended breaks it (the module docstring)."""
+            if not settled:
+                return TESSELLATION_UNREAD % ''  # why: what the step says next (waited)
+            try:
+                shows = _state_fields(_state_saved(bar, keep, path), ['tessellation'])['tessellation']
+            except (Exception, APIException) as e:
+                return TESSELLATION_UNREAD % (': %s' % e)
+            return '' if shows == level else TESSELLATION_KEPT % shows
 
         def framed(size: tuple[float, float]) -> bool:
             """Designer's own Frame on the mesh shown, a mesh file of the user's own; then, from a Save, the camera
@@ -806,7 +902,7 @@ def _3d_set_up(
                 _menu_action(bar, keep, 'Camera', FRAME).trigger()
             if not (camera or own):
                 return waiting.settled
-            text = _state_saved(bar, keep, path)
+            text = bare(_state_saved(bar, keep, path))
             names: list[StateField] = ['camera', *owns]
             held = _state_fields(text, names, in_use())
             second = own_changes(text, held)
@@ -860,9 +956,11 @@ def _3d_set_up(
             print(SAID + leftover)
         try:
             try:
-                base = current = _state_saved(bar, keep, path)
-                linked = os.path.isdir(_state_resources(path))  # Save writes textures only for a graph on the mesh
-                showed = _materials_linked(base, _state_resources(path))
+                base = _state_saved(bar, keep, path)
+                linked = os.path.isdir(textures)  # Save writes textures only for a graph on the mesh
+                base = _textures_kept(base, path, aside, os.path.join(QtCore.QDir.tempPath(), STATE_TEXTURES))
+                current = base
+                showed = _materials_linked(base, textures)
                 held = _state_fields(base, reads)  # a file lacking a field read is refused before anything changes
                 users_aov = _aov_shown(dock, keep) or AOV_LOADED  # as a load would leave it (step 6)
                 overridden = {name: action.isChecked() for name, action in _overrides(bar, keep).items()}
@@ -896,10 +994,8 @@ def _3d_set_up(
                 ok = True  # the mesh imported; with none, nothing to frame or to put outputs on (REVIEW.md HLP-299)
                 if said:
                     step = begin(', '.join(said), changed)
-                    # one shown already restarts nothing, and the wait would run to its limit (REVIEW.md HLP-195). With
-                    # `graph`, the channels an earlier graph fed left out: its outputs alone show (REVIEW.md HLP-332)
-                    loaded_from = _state_unlinked(base, textures) if g is not None else base
-                    content = written(loaded_from, changes) if changes else ''
+                    # one shown already restarts nothing, and the wait would run to its limit (REVIEW.md HLP-195)
+                    content = written(bare(base), changes) if changes else ''
                     loaded = loading(content) if content else None
                     # before its wait: an error there says the step was set (REVIEW.md HLP-200); for a mesh file's first
                     # load, what it sets, the rest once framed (REVIEW.md TST-988)
@@ -907,16 +1003,18 @@ def _3d_set_up(
                     if loaded is not None:
                         load_settled = loaded()
                         ok = imported(content)
+                    if 'tessellation' in changes:  # said last in the step
+                        done[-1] += tessellation_said(load_settled, changes['tessellation'])
                     if framing and ok:
                         load_settled = framed(size) and load_settled
                         done[-1] = step
                     waited(load_settled, ok)
                 if g is not None and ok:  # with no mesh, its outputs aren't said to be on it (REVIEW.md HLP-307)
-                    # the channels an earlier graph fed, which the outputs leave as they are, cleared by a load, unless
-                    # the set-up's own load cleared them (above; REVIEW.md HLP-332)
-                    clean = _state_unlinked(current, textures)
+                    # the channels an earlier graph fed, which the outputs leave as they are, cleared by a load, and the
+                    # relief kept, unless the set-up's own load did both (above, bare, loading; REVIEW.md HLP-332)
+                    clean = _relief_reset(bare(current))
                     if clean != current:
-                        step = begin(CLEARED)
+                        step = begin(CLEARED if _materials_linked(current, textures) else RELIEF_KEPT)
                         cleared = loading(clean)
                         done.append(step)  # before its wait (REVIEW.md HLP-200)
                         waited(cleared())

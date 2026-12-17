@@ -22,10 +22,7 @@ if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
 else:
     state3d = designer_helpers.standalone('state3d')
 
-# the one-field check's camera: AWAY, (yaw, pitch), where its base is put, then GLIDES_TO, where its camera's row
-# turns it, a load gliding the camera from one to the other (state_file.py; a pose at yaw 180 was jumped to instead)
-AWAY = (90.0, 20.0)
-GLIDES_TO = (135.0, 10.0)
+TURNED_TO = (135.0, 10.0)  # (yaw, pitch): where the one-field check's camera row turns the camera (state_file.py)
 UNFRAMED = (10.0, 5.0, -20.0)  # a point Frame looks at on no mesh (state3d.FRAMING): a camera put there isn't framed
 
 
@@ -34,18 +31,11 @@ def pose(content: str) -> state3d.Pose:
     return state3d._state_fields(content, ['camera'])['camera']
 
 
-def away(content: str) -> str:
-    """The state file `content` with its camera at AWAY, looking at the same point from as far; raises unless it has
-    one camera."""
-    before = pose(content)
-    return state3d._state_edited(content, {'camera': state3d.Pose(before.target, *AWAY, before.distance)})
-
-
 def turned(content: str) -> str:
-    """The state file `content` with its camera at GLIDES_TO and a quarter further away, looking at the same point;
+    """The state file `content` with its camera at TURNED_TO and a quarter further away, looking at the same point;
     raises unless it has one camera."""
     before = pose(content)
-    return state3d._state_edited(content, {'camera': state3d.Pose(before.target, *GLIDES_TO, before.distance * 1.25)})
+    return state3d._state_edited(content, {'camera': state3d.Pose(before.target, *TURNED_TO, before.distance * 1.25)})
 
 
 def angle_off(a: float, b: float) -> float:

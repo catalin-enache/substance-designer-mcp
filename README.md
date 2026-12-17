@@ -100,7 +100,7 @@ saved file (details: [mcp_server/GUIDE.md](mcp_server/GUIDE.md), Portals).
 | Tuning | `sweep_param` (try several values of a parameter side by side, each scored against a reference image if you give one; the original value is restored), `fit_to_reference` (search for the values of up to four parameters whose output comes closest to a reference image in its tones and colours; every value is restored, and Claude applies the best ones as an edit of its own; about a minute for 40 tries). Both can look at one part of the output alone, such as one strip of a trim sheet |
 | Safety | `undo_edits` (takes back Claude's own last calls, newest first; it stops at a step of yours on top of them, and Claude asks you before undoing it; with several agents at work in one session, each takes back its own calls, and it stops at another agent's step too), `snapshot_graph`, `list_snapshots`, `diff_graph` (what changed vs the saved file or a snapshot) |
 | Readability | `arrange_graph` (tidy layout by data flow), `set_link_display` (show wires as portals to hide clutter; saves and reloads the package after a snapshot); frames and comments are `apply_edits` ops |
-| Viewing | `screenshot_designer` (window, graph, 2D view, 3D view, panels; only Designer is captured, never other apps; the 3D view optionally set up first: a graph's outputs on a chosen mesh, one of the 3D view's own or a mesh file of yours (FBX, OBJ, glTF, USD and the other formats Designer imports), viewpoint, the camera turned and panned, zoom and tiling, the light: one of Designer's environment maps, its angle and its exposure, the material's shader model, and one of the 3D view's AOVs, such as Material roughness or Shading normal, shown alone; a picture to match put beside the 3D shot, whole or one part of it; your 3D view put back after the shot; or, with no image, what the 3D view shows as text: its mesh, camera, tiling, light, shader model, renderer, AOV and Override Material), `open_graph` (open a graph or a function graph of its package, fitted whole, zoomed to a frame, nodes or rectangle, or centred on a node; an FX-Map's own graph it can't open, so you open that one in Designer) |
+| Viewing | `screenshot_designer` (window, graph, 2D view, 3D view, panels; only Designer is captured, never other apps; the 3D view optionally set up first: a graph's outputs on a chosen mesh, one of the 3D view's own or a mesh file of yours (FBX, OBJ, glTF, USD and the other formats Designer imports), viewpoint, the camera turned and panned, zoom and tiling, how strong the relief of its height output is (`height_scale`) and how finely the mesh is split to show it (`tessellation`, on the 3D view's own meshes, not with the GPU path tracer), the light: one of Designer's environment maps, its angle and its exposure, the material's shader model, and one of the 3D view's AOVs, such as Material roughness or Shading normal, shown alone; a picture to match put beside the 3D shot, whole or one part of it; your 3D view put back after the shot; or, with no image, what the 3D view shows as text: its mesh, camera, tiling, light, shader model, height scale, tessellation, renderer, AOV and Override Material), `open_graph` (open a graph or a function graph of its package, fitted whole, zoomed to a frame, nodes or rectangle, or centred on a node; an FX-Map's own graph it can't open, so you open that one in Designer) |
 | Editing | `apply_edits` (add nodes and image files, set parameters (a Gradient Map's keys and a Curve's points too), name and tag output nodes, connect (a Value Processor's value into another node's `#name` input value, and a processor's second and later input images, too), disconnect, move, delete, expose parameters as graph inputs, add, edit and delete frames and comments (named by their title or text; with the graph in the editor, a node's comment goes below its node's body and a frame fits around its nodes' bodies, and out of it below and around 96-unit squares): one or many edits per call, one undo step; a typo'd node id, or a frame's or comment's name matching none or several that differ, changes nothing, and a batch failing partway is undone whole while its step is the newest), `set_function` (an expression compiled into a Pixel Processor's, a Value Processor's or a parameter's function, reading graph inputs, the node's `#name` input values and a processor's input images, or into a function graph stored in the package, which any expression of the package calls by name; one undo step), `set_fx_map` (an FX-Map's own graph made to match a node list, changed in place: the nodes it names kept, new names made, the others deleted, only what differs set, its functions as `set_function` expressions; one undo step), `create_graph`, `set_graph_size` |
 | Controls | `remove_graph_input` (exposing a parameter is `apply_edits`' `expose` op) |
 | Scripting | `execute_designer_code`, `run_designer_script` (with timeout and `args`) |
@@ -503,21 +503,29 @@ mcp_server/venv/bin/python client/sd_run.py --cancel              # abort the ru
 - Screenshots only ever capture Designer's own panels. The 3D view uses Designer's own render
   through the clipboard, then puts back its text; anything else on it (an image, formatting, copied files) may
   be lost.
-- A 3D screenshot that sets the view up (a camera, a mesh, a graph's outputs, the tiling, the light, the shader model or
-  the AOV) puts your 3D view back after its render. It goes through Designer's default 3D view state file (Scene > Save
-  Current State As Default), in Designer's settings folder, or your Default State File if your project settings set one:
-  the shot copies that file and its textures' folder aside, writes its own, then puts yours back byte for byte. If
-  Designer crashes between the two, its next start reads the shot's file instead of yours, and the next shot that sets
-  the view up puts yours back first. Asking what the 3D view shows as text (`as_text`) goes through the same file: it
-  saves the session's state there to read it, then puts yours back the same way. Designer reads the Default State File
-  setting as it starts, so after you change it, restart Designer: until then a shot with a set-up, or `as_text`, is
-  refused, once Designer's own Save has written the session's state to the file it started with. Designer doesn't tell
-  which graph's outputs the view showed, so after the shot it shows those of the graph open in the editor, on the
-  materials that showed outputs. Putting them back selects that graph in the Explorer, expanding its package, and turns
-  the Parameters panel to it. A graph whose single output has no usage, or a usage no channel takes, isn't put back on
-  the view, and the shot says so. A mesh file of yours is read where it is. A shot that changes only the AOV picks
-  yours back in the 3D view's AOV menu instead, without reloading the view: it reads no mesh file again and puts no
-  graph's outputs back.
+- A 3D screenshot can set the view up: a camera, a mesh, a graph's outputs, the tiling, the height scale, the
+  tessellation, the light, the shader model or the AOV. It puts your 3D view back after its render. It does so through
+  Designer's default 3D view state file (Scene > Save Current State As Default), in Designer's settings folder, or your
+  Default State File if your project settings set one.
+  - The shot copies that file and its textures' folder aside, writes its own, then puts yours back byte for byte.
+  - If Designer crashes between the two, its next start reads the shot's file instead of yours. The next shot that sets
+    the view up puts yours back first.
+  - Asking what the 3D view shows as text (`as_text`) goes through the same file. It saves the session's state there to
+    read it, then puts yours back the same way.
+  - Designer reads the Default State File setting as it starts, so restart Designer after you change it. Until then, a
+    shot with a set-up, or `as_text`, is refused, but only after Designer's own Save has written the session's state to
+    the file it started with.
+  - A mesh file of yours is read where it is.
+  - A shot that changes only the AOV picks yours back in the 3D view's AOV menu instead, without reloading the view. It
+    reads no mesh file again and puts no graph's outputs back.
+- After such a shot, the 3D view shows the outputs of the graph open in the editor, on the materials that showed
+  outputs, as Designer doesn't tell which graph's outputs the view showed. Putting them back selects that graph in the
+  Explorer, expanding its package, and turns the Parameters panel to it. A graph whose single output has no usage, or a
+  usage no channel takes, isn't put back on the view, and the shot says so.
+- Such a shot leaves a copy of the textures your material shows in the system's temp folder
+  (`sd_mcp_3d_view_textures`), where the view put back reads them. A later shot replaces the copy. A default state you
+  save while the view shows that copy names it too, so your material shows bare from that state once the copy is
+  replaced or cleared.
 - The 3D view draws only while Designer's window is on screen. So on macOS, when Designer's window is minimized,
   covered by other windows or hidden, a 3D screenshot brings it in front for the shot, fully transparent, and puts it
   back where it was afterwards. While it is transparent, your clicks go to the window under it. If you switch to

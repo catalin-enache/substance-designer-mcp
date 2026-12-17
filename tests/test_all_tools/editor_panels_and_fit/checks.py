@@ -1033,7 +1033,7 @@ async def check_aov_renders_one_of_the_3d_views_aovs_and_puts_the_users_back(ctx
         refused.is_error
         and "unknown AOV 'Normal'; the 3D view's AOV menu has Beauty, " in t
         and 'Shading normal' in t
-        and 'setting:' not in t,
+        and '3D view: ' not in t,
         t[-200:],
     )
 
@@ -1052,6 +1052,8 @@ SHOWN_ALREADY = dedent("""
         environment_rotation=float(said['environment_rotation']),
         environment_exposure=float(said['environment_exposure']),
         shader_model=said['shader_model'],
+        height_scale=float(said['height_scale']),
+        tessellation=int(said['tessellation']),
         aov=said['aov'],
     )
     print('SHOWN=%%r' %% (shown,))
@@ -1074,23 +1076,25 @@ SHOWN_ALREADY = dedent("""
 
 
 async def check_values_a_3d_set_up_finds_shown_already_take_no_wait(ctx: Ctx) -> None:
-    """The mesh the 3D view shows, and the tiling, the map, the environment's rotation and exposure and the shader model
-    its state file holds, its Default held overridden, and the AOV its menu checks, as the 3D view as text says them
-    (ROADMAP items 81, 85, 88), given to a shot, are said set, with no load and no wait on the 3D view's frames: set again, they restarted nothing, so their
-    waits ran to their limit (REVIEW.md HLP-195: 1.0 s for the mesh, 1.5 s for the tiling, measured; HLP-192 for the
-    environment; HLP-201: 0.95 s for the map). Having changed nothing, the shot loads nothing back after its render
-    (designer_helpers/scene3d.py), and its render is the plain shot's: taken with no wait, it isn't one the view was
-    still drawing. In a Designer the self-test started."""
+    """The mesh the 3D view shows, and the tiling, the map, the environment's rotation and exposure, the shader model,
+    the height scale and the tessellation its state file holds, its Default held overridden, and the AOV its menu
+    checks, as the 3D view as text says them (ROADMAP items 81, 85, 88), given to a shot, are said set, with no load and
+    no wait on the 3D view's frames: set again, they restarted nothing, so their waits ran to their limit (REVIEW.md
+    HLP-195: 1.0 s for the mesh, 1.5 s for the tiling, measured; HLP-192 for the environment; HLP-201: 0.95 s for the
+    map). Having changed nothing, the shot loads nothing back after its render (designer_helpers/scene3d.py), and its
+    render is the plain shot's: taken with no wait, it isn't one the view was still drawing. In a Designer the self-test
+    started."""
     c = ctx.c
     name = 'values a 3D set-up finds shown already are said set, with no wait'
     if ctx.was_running:
         skip('screenshot_designer', name, USERS_3D_VIEW)
         return
     t = text(await c('execute_designer_code', {'code': ctx.helper_source + SHOWN_ALREADY % ctx.scratch}))
-    # the line of what was set: the mesh, the tiling, the environment, the shader model, then the AOV, nothing after
+    # the line of what was set: the mesh, the tiling, the environment, the shader model, the height scale, the
+    # tessellation, then the AOV, nothing after
     said: list[str] = re.findall(
         r'^3D view: [^,]+, tiling [\d.e-]+, environment [\w ]+, rotation [\d.e-]+ degrees, exposure [\d.e-]+, '
-        r'shader model [\w ]+, AOV [\w ]+$',
+        r'shader model [\w ]+, height scale [\d.e-]+, tessellation \d+, AOV [\w ]+$',
         t,
         re.M,
     )
@@ -3271,7 +3275,7 @@ async def check_the_3d_view_refuses_what_it_cant_show(ctx: Ctx) -> None:
     check(
         'screenshot_designer',
         "a graph whose one output has no usage is refused, naming the usages every shader model's channels take",
-        'one output, with no usage' in t and 'baseColor' in t and 'metallic (metalness)' in t and 'setting:' not in t,
+        'one output, with no usage' in t and 'baseColor' in t and 'metallic (metalness)' in t and '3D view: ' not in t,
         t,
     )
     name = 'a graph whose one output no channel takes is refused once Designer listed them, naming their usages'

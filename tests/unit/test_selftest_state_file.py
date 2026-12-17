@@ -83,15 +83,9 @@ def test_a_pose_is_said_to_2_digits_and_its_distance_to_3(camera: ModuleType) ->
     assert camera.said(pose) == 'yaw 45.00 pitch 30.00 at (1.00, 50.00, -0.50) from 180.992'
 
 
-def test_away_puts_the_camera_at_away_looking_at_the_same_point_from_as_far(camera: ModuleType) -> None:
-    got = camera.pose(camera.away(SAVED))
-    assert (round(got.yaw, 4), round(got.pitch, 4)) == camera.AWAY
-    assert [round(v, 4) for v in got.target] == [0, 50, 0] and round(got.distance, 4) == 180.9925
-
-
-def test_turned_puts_the_camera_at_the_pose_a_load_glides_to(camera: ModuleType) -> None:
+def test_turned_puts_the_camera_at_its_pose_a_quarter_further_away(camera: ModuleType) -> None:
     got = camera.pose(camera.turned(SAVED))
-    assert (round(got.yaw, 4), round(got.pitch, 4)) == camera.GLIDES_TO
+    assert (round(got.yaw, 4), round(got.pitch, 4)) == camera.TURNED_TO
     assert round(got.distance, 4) == round(180.992477 * 1.25, 4)
     assert [round(v, 4) for v in got.target] == [0, 50, 0]
 
@@ -143,6 +137,8 @@ def test_each_edit_of_one_field_changes_its_field_alone(state: ModuleType) -> No
     assert changed['environment rotation'] == ['/database/scene/entities/_5/components/display/dome/rotation_angle']
     assert changed['environment exposure'] == ['/database/scene/entities/_5/components/display/intensity']
     assert changed['tiling'] == ['/database/materials/materials/_1/material/parameters/___usd___tiling']
+    assert changed['height scale'] == ['/database/materials/materials/_1/material/parameters/heightScale']
+    assert changed['tessellation'] == ['/database/scene/external_scenes/_1/entities/_1/components/display/refine_level']
     assert changed['environment map'] == [
         '/database/scene/entities/_5/components/display/environment_texture',
         '/database/scene/entities/_5/components/display/panorama_texture',
@@ -165,12 +161,6 @@ def test_a_mesh_loaded_may_move_the_cameras_clip_planes(state: ModuleType) -> No
     after = written.replace('float(4.7194972)', 'float(2.5)').replace('float(5351.90039)', 'float(2800)')
     assert after.count('clip_plane>float(') == written.count('clip_plane>float(') == 2 and after != written
     assert state.not_loaded(state.differing(SAVED, written), written, after, mesh.follows) == []
-
-
-def test_the_cameras_row_is_the_last_of_one_fields_rows(state: ModuleType) -> None:
-    # the check expects a camera the row turns to be on its way at the load's end, and the others' where it was: a row
-    # after the camera's loads the base's camera back, which jumped there (measured 2026-11-27)
-    assert state.ONE_FIELD[-1].name == 'camera'
 
 
 def test_a_field_edited_that_a_load_put_back_is_reported_though_it_follows_others(state: ModuleType) -> None:

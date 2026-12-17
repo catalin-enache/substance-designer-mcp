@@ -746,11 +746,11 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
 - **The 3D view** has no API. `screenshot_designer('3d', ...)` drives its menus to set it up and render it, then puts
   the user's view back, and its `as_text` says what the view shows, with no render. The shot opens a context menu on the
   Explorer's tree only: the warning above about the graph view stands. An open menu holds the bridge until it closes.
-  The view's camera, mesh, tiling, environment and shader model go through its own state file, which the Scene menu
-  saves (Save Current State As Default) and loads (Reset Scene). Do neither in a script: a Save overwrites the user's
-  default 3D state, and a load replaces the view they have. The shot does both, then puts both back. The AOV goes
-  through the menu of the 3D view's "3D render AOVs" button, which lists none under OpenGL, before the view's first
-  frame, or for a while after a renderer switch. What Designer does in the 3D view, measured:
+  The view's camera, mesh, tiling, height scale, tessellation, environment and shader model go through its own state
+  file, which the Scene menu saves (Save Current State As Default) and loads (Reset Scene). Do neither in a script: a
+  Save overwrites the user's default 3D state, and a load replaces the view they have. The shot does both, then puts
+  both back. The AOV goes through the menu of the 3D view's "3D render AOVs" button, which lists none under OpenGL,
+  before the view's first frame, or for a while after a renderer switch. What Designer does in the 3D view, measured:
   `designer_helpers/view3d.py`, `scene3d.py` and `state3d.py`. How to tell when the view has drawn a change (its paints
   and its overlay's sample count), instead of waiting a fixed time: `designer_helpers/frames3d.py`. How to tell when
   Designer's engine has computed an edit (the status bar's progress label): `designer_helpers/engine.py`.

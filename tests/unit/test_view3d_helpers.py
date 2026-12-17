@@ -78,7 +78,7 @@ class MenuWindow:
 
 
 @pytest.fixture
-def helpers(faked_helpers: types.ModuleType, tmp_path: Path) -> types.ModuleType:
+def helpers(faked_helpers: types.ModuleType, tmp_path: Path, temp: Path) -> types.ModuleType:
     """The helpers faked, Designer's version folder in `tmp_path` (`16.0`), where its state file goes."""
     module = faked_helpers
     vars(module)['_process_events'] = lambda n=10: None
@@ -86,7 +86,16 @@ def helpers(faked_helpers: types.ModuleType, tmp_path: Path) -> types.ModuleType
     vars(module)['_MacWindow'] = MenuWindow
     os.makedirs(tmp_path / '16.0')
     vars(module)['_version_folder'] = lambda: str(tmp_path / '16.0')
+    qt('QtCore').QDir.tempPath.return_value = str(temp)
     return module
+
+
+@pytest.fixture
+def temp(tmp_path: Path) -> Path:
+    """The system's temp folder, as Designer's Qt gives it: the textures a set-up keeps go there."""
+    folder = tmp_path / 'temp'
+    os.makedirs(folder)
+    return folder
 
 
 def qt(name: str) -> mock.MagicMock:
@@ -985,11 +994,12 @@ def test_a_material_the_mesh_doesnt_use_isnt_counted(helpers: types.ModuleType) 
 
 
 def test_a_mesh_with_several_materials_is_refused(helpers: types.ModuleType) -> None:
-    # tiling= and shader_model= would set one of them (REVIEW.md TST-315)
+    # each option of the material would set one of them (REVIEW.md TST-315)
     _materials_menu(helpers, 'Body', 'Glass')
     with pytest.raises(
         RuntimeError,
-        match=r"^the 3D view's mesh uses 2 materials \(Body, Glass\): tiling= and shader_model= set the material of a",
+        match=r"^the 3D view's mesh uses 2 materials \(Body, Glass\): tiling=, shader_model= and height_scale= set the "
+        'material of a mesh with one$',
     ):
         helpers._material_checked(object(), [])
 
@@ -1075,6 +1085,13 @@ OPENPBR, USD_MODEL = 'usd::ND_open_pbr_surface_surfaceshader', 'usd::UsdPreviewS
 FRAMED = ((0.0, 500.0, 0.0), 1809.924)
 FAR = 1e-8 * FRAMED[1]  # how far a camera so far away, as written and read back, is from the one written: alike()
 CLEARED = 'the channels of the graph shown before cleared'  # graph='s step before its outputs (scene3d.CLEARED)
+BY_DEFAULT = 16  # the tessellation a height scale takes on a mesh of the Scene menu's with none asked
+# each option of the material the mesh uses (state3d.PER_MATERIAL)
+OF_THE_MATERIAL = [
+    pytest.param({'tiling': 2.0}, id='a tiling'),
+    pytest.param({'shader_model': 'AdobeStandardMaterial'}, id='a shader model'),
+    pytest.param({'height_scale': 3.0}, id='a height scale'),
+]
 
 
 def on_screen(*args: object, **kwargs: object) -> NoReturn:
@@ -1099,6 +1116,13 @@ class Graph:
         pass
 
 
+# the folder of the textures the fixture names, and the pattern of the one a set-up keeps them in (state3d._textures_kept)
+RESOURCES = (
+    '/tmp/home/Library/Application Support/Adobe/Adobe Substance 3D Designer/16.0/user_view3d_settings_resources'
+)
+KEPT_TEXTURES = r'(?<=\(file\)\()[^)<]*%s[^)<]*_resources(?=/)' % state3d.STATE_TEXTURES
+
+
 class Designer:
     """The set-up's Designer, faked: its panels (`hidden` ones not visible), the 3D view's menus (each path looked up
     and each triggered recorded), its environment maps (MAPS), the graph `graph=` names with `outputs` outputs, each
@@ -1108,7 +1132,7 @@ class Designer:
     Designer started with, set since), with a texture in the folder beside it while the view shows a graph's outputs
     (`linked`). Reset Scene raises `load_error` at the load it names (from 1), as Designer would; else Designer loads
     the file once the trigger has returned, in its event loop (a wait's, Frames.events_ran): it records the file in
-    `loads`, makes it the state as `imported` gives it (a mesh's import maps its own materials), unlinks the view, puts
+    `read`, makes it the state as `imported` gives it (a mesh's import maps its own materials), unlinks the view, puts
     the AOV back to Beauty and turns each material's Override Material on. Till then the Scene menu checks no mesh
     (_scene_checked) and the Materials menu lists no material in use (_materials_used), and after it `mesh` (None:
     none, as for a mesh of the user's own) and `in_use`, each Scene menu's read recorded as a lookup of ('Scene',).
@@ -1139,7 +1163,7 @@ class Designer:
         self.order: list[str] = []
         self.state = SAVED  # what a Save writes: the session's state
         self.linked = linked  # the view shows a graph's outputs: a Save writes their textures
-        self.loads: list[str] = []  # each state file Reset Scene loaded
+        self.read: list[str] = []  # each state file Reset Scene loaded
         self.loading = False  # Reset Scene triggered, the file not read yet
         self.load_error: tuple[int, str] = (0, '')  # (the Reset Scene that raises, from 1; its error)
         self.loaded_materials: list[str] = []  # the materials a load lists instead, when given: another mesh's
@@ -1272,10 +1296,16 @@ class Designer:
         """The load triggered, as Designer makes it in its event loop: the file read then."""
         if self.loading:
             self.loading = False
-            self.loads.append(Path(self.saves_to or self.path).read_text(encoding='utf-8'))
-            self.state = self.imported(self.loads[-1])
+            self.read.append(Path(self.saves_to or self.path).read_text(encoding='utf-8'))
+            self.state = self.imported(self.read[-1])
             self.linked, self.aov = False, 'Beauty'
             self.overridden = dict.fromkeys(self.loaded_materials or self.overridden, True)
+
+    @property
+    def loads(self) -> list[str]:
+        """Each state file Reset Scene loaded, the folder of the textures the set-up kept named as the fixture names
+        it."""
+        return [re.sub(KEPT_TEXTURES, RESOURCES, content) for content in self.read]
 
     def _override(self, name: str) -> SimpleNamespace:
         def trigger() -> None:
@@ -1598,6 +1628,8 @@ def test_every_option_is_written_in_one_load_the_rest_of_the_file_kept(helpers: 
         environment_rotation=90.0,
         environment_exposure=1.5,
         shader_model='UsdPreviewSurface',
+        height_scale=3.0,
+        tessellation=5,
     )
     framed = helpers._framed(TORUS, 'Top', (400.0, 300.0))
     written = {
@@ -1608,9 +1640,12 @@ def test_every_option_is_written_in_one_load_the_rest_of_the_file_kept(helpers: 
         'rotation': 0.25,
         'exposure': 1.5,
         'shader': 'usd::UsdPreviewSurface',
+        'height_scale': 3.0,
+        'tessellation': 5,
     }
     assert designer.loads == [helpers._state_edited(SAVED, written), SAVED]
-    assert designer.triggered().count(RESET) == 2 and designer.triggered().count(SAVE) == 1
+    # a Save for the base, and one after the load for the tessellation the view shows
+    assert designer.triggered().count(RESET) == 2 and designer.triggered().count(SAVE) == 2
 
 
 @pytest.mark.parametrize('viewport', [(400, 300), (300, 400)], ids=['wider than tall', 'taller than wide'])
@@ -1647,9 +1682,244 @@ def test_a_tiling_sets_the_material_the_mesh_uses_and_leaves_an_unused_one(helpe
     assert designer.loads == [tiled, users]
 
 
+def levelled(content: str, level: int) -> str:
+    """The state file `content`, its mesh at the tessellation `level`."""
+    return re.sub(r'(?<=<refine_level>)[^<]*', 'int(%d)' % level, content)
+
+
+def lines_set(capsys: pytest.CaptureFixture[str]) -> list[str]:
+    """The lines a set-up printed of what it set and put back."""
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')]
+
+
+def test_a_tessellation_is_written_alone_at_the_users_height_scale(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    designer = Designer(helpers, linked=False)
+    users = designer.state = levelled(SAVED.replace('<heightScale>*float(1)<', '<heightScale>float(3)<'), 5)
+    set_up(helpers, tessellation=16)
+    assert designer.loads == [levelled(users, 16), users]
+    assert lines_set(capsys) == ['3D view: tessellation 16', '3D view: put back as it was']
+
+
+@pytest.mark.parametrize('mesh', [None, 'Plane'], ids=['the mesh shown', 'another mesh'])
+def test_a_height_scale_alone_takes_a_tessellation_by_default_and_says_so(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], mesh: str | None
+) -> None:
+    # the user, 2026-12-16: "let the agents to also set tesselation or if not make it maximum by default"
+    designer = Designer(helpers, linked=False)
+    set_up(helpers, mesh=mesh, height_scale=3.0)
+    names: list[StateField] = ['height_scale', 'tessellation']
+    assert helpers._state_fields(designer.loads[0], names) == {'height_scale': 3.0, 'tessellation': BY_DEFAULT}
+    assert ('<name>plane</name>' in designer.loads[0]) is (mesh is not None)  # the part's, which the level goes by
+    assert designer.loads[1:] == [SAVED]
+    said = '3D view: %sheight scale 3, tessellation %d by default' % ('Plane, ' if mesh else '', BY_DEFAULT)
+    assert lines_set(capsys)[0] == said
+
+
 @pytest.mark.parametrize(
-    'options', [{'tiling': 2.0}, {'shader_model': 'AdobeStandardMaterial'}], ids=['a tiling', 'a shader model']
+    'options, level', [({'tiling': 2.0}, 5), ({'mesh': 'Plane'}, 1)], ids=['a tiling', 'another mesh']
 )
+def test_with_no_height_scale_nor_tessellation_the_mesh_shown_keeps_the_users_and_another_takes_designers_own(
+    helpers: types.ModuleType, options: View3dOptions, level: int
+) -> None:
+    designer = Designer(helpers, linked=False)
+    users = designer.state = levelled(SAVED, 5)
+    set_up(helpers, **options)
+    assert helpers._state_fields(designer.loads[0], ['tessellation']) == {'tessellation': level}
+    assert designer.loads[1:] == [users] and designer.triggered() == [SAVE, RESET, RESET]
+
+
+# where no shot sets the mesh's tessellation, and why, as the refusal of tessellation= and a height scale say it
+LEFT_ON_A_FILE = 'on a mesh file, as one with many polygons could take too much memory'
+LEFT_PATH_TRACED = (
+    'with the GPU path tracer, as it takes much more memory there (13 GB more at 16 on Plane (hi-res), measured)'
+)
+
+
+def where_left(designer: Designer, mine: str, where: str) -> tuple[str | None, str]:
+    """`designer` set where no shot sets a mesh's tessellation, the user's 5: a mesh file shown or given, or a path
+    tracer, by the name Designer 16.1 or 16.0.7 gives it in the 3D panel's title. Returns the mesh to give, and why."""
+    designer.state = levelled(showing(mine) if where == 'shown' else SAVED, 5)
+    if where == 'shown':
+        designer.mesh = None
+    elif where != 'given':
+        designer.title = 'Rounded cube - ' + where
+    return mine if where == 'given' else None, LEFT_ON_A_FILE if where in ('shown', 'given') else LEFT_PATH_TRACED
+
+
+WHERE_LEFT = ['shown', 'given', 'GPU path tracer', 'GPU Pathtracer']
+
+
+@pytest.mark.parametrize('where', WHERE_LEFT)
+def test_a_tessellation_is_refused_on_a_mesh_file_and_with_the_path_tracer_before_anything_changes(
+    helpers: types.ModuleType, mine: str, where: str
+) -> None:
+    # the user, 2026-12-16: "custom mesh refuse tesselation, builtin mesh allows it", and "path tracer is eating
+    # unexpected amount of memory, if that;s the case refuse this combo"
+    designer = Designer(helpers)
+    mesh, why = where_left(designer, mine, where)
+    with pytest.raises(RuntimeError) as refused:
+        helpers._3d_set_up(mesh=mesh, tessellation=1, height_scale=3.0)
+    assert str(refused.value) == (
+        "tessellation is refused %s. Leave it out, or shoot one of the 3D view's own meshes with the Rasterizer, which "
+        'the user picks in its Renderer menu' % why
+    )
+    assert designer.triggered() == []
+
+
+def test_a_mesh_switched_with_the_path_tracer_takes_designers_own_tessellation(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-406, measured: the user's Plane at 16, a shot of Plane (hi-res) with a height scale rendered at 16,
+    # the memory a tessellation is refused for there
+    designer = Designer(helpers, linked=False)
+    designer.title = 'Plane - GPU path tracer'
+    users = designer.state = state3d._state_edited(SAVED, {'mesh': 'plane', 'tessellation': 16})
+    set_up(helpers, mesh='Plane (hi-res)', height_scale=3.0)
+    assert helpers._state_fields(designer.loads[0], ['tessellation']) == {'tessellation': 1}
+    assert designer.loads[1:] == [users]
+
+
+@pytest.mark.parametrize('where', WHERE_LEFT)
+def test_a_height_scale_on_a_mesh_file_or_with_the_path_tracer_sets_no_tessellation_and_says_so(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], mine: str, where: str
+) -> None:
+    designer = Designer(helpers, linked=False)
+    mesh, why = where_left(designer, mine, where)
+    set_up(helpers, mesh=mesh, height_scale=3.0)
+    levels = [helpers._state_fields(load, ['tessellation'])['tessellation'] for load in designer.loads]
+    assert levels == ([1, 1, 5] if mesh else [5, 5])  # a new mesh at Designer's own (REVIEW.md HLP-406)
+    assert helpers._state_fields(designer.loads[-2], ['height_scale']) == {'height_scale': 3.0}
+    said = '%sheight scale 3, the tessellation not set %s' % (mine + ', ' if mesh else '', why)
+    assert lines_set(capsys)[0] == '3D view: ' + said
+
+
+@pytest.mark.parametrize(
+    'options, said',
+    [
+        ({'mesh': 'Plane', 'tessellation': 16}, 'Plane, tessellation 16'),
+        ({'height_scale': 3.0}, 'height scale 3, tessellation %d by default' % BY_DEFAULT),
+    ],
+    ids=['asked', 'by default'],
+)
+def test_a_tessellation_designer_keeps_over_the_loads_is_said(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], options: View3dOptions, said: str
+) -> None:
+    # measured 2026-12-16 (state3d.py): once Designer's own field was set for a mesh, each load left it at that level
+    designer = Designer(helpers, linked=False)
+    designer.imported = lambda content: levelled(content, 3)
+    set_up(helpers, **options)
+    # the cause as the one known, not as this case's: the code only reads the level (REVIEW.md HLP-402)
+    why = 'Designer keeps a level set in its own Tessellation factor field until it starts again, which may be why'
+    assert lines_set(capsys)[0] == '3D view: %s (but the view shows %d; %s)' % (said, 3, why)
+
+
+UNREAD = ' (the tessellation it then shows was not read%s)'
+
+
+def test_a_tessellation_that_cant_be_read_back_is_said_so_and_the_shot_goes_on(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-403: the reading only adds to what is said, and its error ended the shot with no render
+    designer = Designer(helpers, linked=False)
+    designer.imported = lambda content: content.replace('<refine_level>int(16)</refine_level>', '')
+    rendered: list[bool] = []
+    set_up(helpers, tessellation=16, render=lambda: rendered.append(True))
+    why = "the 3D view's state file holds the tessellation's <refine_level> 0 times, not once: refused"
+    assert lines_set(capsys) == ['3D view: tessellation 16' + UNREAD % (': ' + why), '3D view: put back as it was']
+    assert rendered == [True] and designer.loads[-1] == SAVED
+
+
+def test_a_tessellation_isnt_read_back_from_a_view_that_hadnt_settled(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a Save before a load has ended held a scene without its mesh, and the scene then ended at Designer's defaults
+    # (scene3d.py's docstring): none is made then (REVIEW.md HLP-403)
+    designer = Designer(helpers, linked=False)
+    designer.frames.settles = [False]
+    set_up(helpers, tessellation=16)
+    assert designer.triggered() == [SAVE, RESET, RESET]
+    assert lines_set(capsys)[0] == '3D view: tessellation 16' + UNREAD % '' + UNSETTLED
+
+
+def base_colour(content: str) -> bytes | None:
+    """The texture the state file `content` names as its material's base colour; None when no such file is there."""
+    named = re.search(r'<baseColor>[^<]*\(file\)\(([^)<]*)\)', content)
+    path = Path(named.group(1)) if named else None
+    return path.read_bytes() if path is not None and path.is_file() else None
+
+
+@pytest.mark.parametrize(
+    'options',
+    [{'orbit': [30.0, 0.0]}, {'mesh': 'Plane'}, {'tessellation': 4}, {'view': 'Top'}],
+    ids=['a camera', 'another mesh', 'a tessellation', 'a mesh file framed'],
+)
+def test_the_material_of_a_view_the_editors_graph_cant_be_put_back_on_keeps_its_textures(
+    helpers: types.ModuleType, mine: str, options: View3dOptions
+) -> None:
+    # REVIEW.md HLP-401, measured: a material reads its textures from the folder its state names, at times after the
+    # load's wait ended. With none relinked after it, the user's view showed a bare material: 8 of 8 after a mesh file's
+    # shot, whose Save after a load deletes Designer's folder; 3 of 8 with 2 s before that folder went with the
+    # put-back; and 2 of 2 after a second shot, whose first Save deletes it, the view following no graph since the first
+    designer = Designer(helpers)
+    designer.editor = None
+    read: list[bytes | None] = []
+
+    def imported(content: str) -> str:
+        read.append(base_colour(content))
+        return content
+
+    designer.imported = imported
+    before = designer.users_default()
+    set_up(helpers, **({'mesh': mine} | options if 'view' in options else options))
+    set_up(helpers, orbit=[-30.0, 0.0])
+    assert len(read) >= 4 and set(read) == {b'ours'}
+    assert base_colour(designer.read[-1]) == b'ours'  # still there once the call has ended
+    assert files(designer.path) == before  # the user's own default state and its textures, as they were
+
+
+def test_one_set_of_textures_is_kept_at_most(helpers: types.ModuleType, temp: Path) -> None:
+    # REVIEW.md HLP-408: kept on every shot that finds some, the editor's graph put back or not
+    designer = Designer(helpers)
+    for editor in (Graph('editor'), None):
+        designer.editor, designer.linked = editor, True
+        set_up(helpers, orbit=[30.0, 0.0])
+        assert base_colour(designer.read[-1]) == b'ours'
+        assert len(list(temp.rglob('default_baseColor.png'))) == 1
+    # a folder of another name each time: a state the user saved between names one that is gone, never another graph's
+    named = [re.findall(r'%s/([^)]*)/default_baseColor' % state3d.STATE_TEXTURES, load)[0] for load in designer.read]
+    assert named[0] == named[1] != named[2] == named[3]
+
+
+def test_the_textures_of_the_users_own_default_state_are_kept_for_the_loads(helpers: types.ModuleType) -> None:
+    # measured: a view showing the user's own default state, saved with a graph's textures, follows no graph, so the
+    # shot's first Save deletes their folder, and their material was lost after it, 2 of 2
+    designer = Designer(helpers, linked=False)
+    folder = designer.resources(designer.path)
+    designer.state = re.sub(r'(?<=\(file\)\()[^)<]*_resources(?=/)', folder, SAVED)
+    Path(designer.path).write_text(designer.state, encoding='utf-8')
+    os.makedirs(folder)
+    Path(folder, 'default_baseColor.png').write_bytes(b'theirs')
+    before = files(designer.path)
+    set_up(helpers, orbit=[30.0, 0.0])
+    assert [base_colour(load) for load in designer.read] == [b'theirs'] * 2
+    assert files(designer.path) == before
+
+
+def test_a_shot_goes_on_once_the_temp_folder_was_cleared(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], temp: Path
+) -> None:
+    designer = Designer(helpers)
+    designer.editor = None
+    set_up(helpers, orbit=[30.0, 0.0])
+    for cleared in temp.iterdir():
+        shutil.rmtree(cleared)
+    capsys.readouterr()
+    set_up(helpers, orbit=[30.0, 0.0])
+    assert lines_set(capsys) == ['3D view: orbit 30 degrees right', '3D view: put back as it was']
+    assert base_colour(designer.read[-1]) is None  # the material shows bare
+
+
+@pytest.mark.parametrize('options', OF_THE_MATERIAL)
 def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_several_materials(
     helpers: types.ModuleType, options: View3dOptions
 ) -> None:
@@ -1657,7 +1927,9 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
     designer = Designer(helpers)
 
     def two(bar: 'QtWidgets.QMenuBar', keep: list['Kept']) -> NoReturn:
-        raise RuntimeError("the 3D view's mesh uses 2 materials (A, B): tiling= and shader_model= set the material")
+        raise RuntimeError(
+            "the 3D view's mesh uses 2 materials (A, B): tiling=, shader_model= and height_scale= set one"
+        )
 
     vars(helpers)['_material_checked'] = two
     with pytest.raises(RuntimeError, match='2 materials'):
@@ -1687,6 +1959,11 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
         ({'environment_rotation': 0.0, 'environment_exposure': 0.0}, False),
         ({'shader_model': 'AdobeStandardMaterial'}, True),
         ({'shader_model': 'OpenPBR Surface'}, False),  # the fixture's
+        ({'height_scale': 3.0}, True),
+        ({'height_scale': 1.0, 'tessellation': 1}, False),  # the fixture's
+        ({'height_scale': 1.0}, True),  # its tessellation, by default another than the fixture's
+        ({'tessellation': 16}, True),
+        ({'tessellation': 1}, False),  # the fixture's
         ({'aov': 'Shading normal'}, True),
         ({'aov': 'Beauty'}, False),  # the fixture's Designer's
     ],
@@ -1706,6 +1983,11 @@ def test_a_material_setting_is_refused_before_anything_changes_for_a_mesh_using_
         'the rotation and exposure shown',
         'a shader model',
         'the shader model shown',
+        'a height scale',
+        'the height scale and the tessellation shown',
+        'the height scale shown alone',
+        'a tessellation',
+        'the tessellation shown',
         'an AOV',
         'the AOV shown',
     ],
@@ -1732,6 +2014,8 @@ def test_a_set_up_says_whether_it_changed_what_the_view_shows(
         ({'view': 'Top'}, False, True),
         ({'graph': 'g'}, False, False),
         ({'shader_model': 'AdobeStandardMaterial'}, False, True),
+        ({'height_scale': 3.0}, False, True),
+        ({'tessellation': 16}, False, True),
         ({'aov': 'Shading normal'}, False, True),
     ],
     ids=[
@@ -1745,6 +2029,8 @@ def test_a_set_up_says_whether_it_changed_what_the_view_shows(
         'a view',
         'a graph',
         'a shader model',
+        'a height scale',
+        'a tessellation',
         'an AOV',
     ],
 )
@@ -1803,9 +2089,21 @@ def test_an_aov_shown_already_is_neither_picked_again_nor_waited_for(
         ({'tiling': 2.0}, 'tiling 2'),
         ({'environment': 'studio'}, 'environment studio'),
         ({'shader_model': 'UsdPreviewSurface'}, 'shader model UsdPreviewSurface'),
+        ({'height_scale': 3.0}, 'height scale 3, tessellation %d by default' % BY_DEFAULT),
+        ({'tessellation': 16}, 'tessellation 16'),
         ({'aov': 'Shading normal'}, 'AOV Shading normal'),
     ],
-    ids=['a mesh', 'a graph', 'a view', 'a tiling', 'a map', 'a shader model', 'an AOV'],
+    ids=[
+        'a mesh',
+        'a graph',
+        'a view',
+        'a tiling',
+        'a map',
+        'a shader model',
+        'a height scale',
+        'a tessellation',
+        'an AOV',
+    ],
 )
 def test_a_wait_failing_after_a_steps_change_says_it_was_set(
     helpers: types.ModuleType, options: View3dOptions, said: str
@@ -1884,9 +2182,11 @@ def test_an_abort_in_the_last_wait_says_each_step_begun(
         ({'zoom': 2}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'tiling': 2.0}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
         ({'environment': 'studio'}, [RESET, 'loaded', 'settled', ('outputs', 'editor'), 'settled']),
+        # the Save of the tessellation the view shows, once the load has settled
+        ({'height_scale': 3.0}, [RESET, 'loaded', 'settled', SAVE, ('outputs', 'editor'), 'settled']),
         ({'aov': 'Shading normal'}, [('aov', 'Shading normal'), 'settled']),  # REVIEW.md TST-1095: the pick, waited for
     ],
-    ids=['mesh', 'graph', 'view', 'orbit', 'zoom', 'tiling', 'environment', 'aov'],
+    ids=['mesh', 'graph', 'view', 'orbit', 'zoom', 'tiling', 'environment', 'height scale', 'aov'],
 )
 def test_each_step_waits_for_the_3d_view_to_take_it(
     helpers: types.ModuleType, options: View3dOptions, waits: list[tuple[str, ...] | str]
@@ -2101,11 +2401,14 @@ EVERY_OPTION = (
     1.0,
     'AdobeStandardMaterial',
     'Shading normal',
+    3.0,
+    16,
 )
 # each option the state file holds, in one load, then the graph's outputs
 LOADED = (
     'Plane, view Top, framed, orbit 90 degrees right, 30 up, pan 0.25 of the view right, 0.4 down, +2 zoom steps, '
-    'tiling 2, environment studio, rotation 90 degrees, exposure 1, shader model AdobeStandardMaterial'
+    'tiling 2, environment studio, rotation 90 degrees, exposure 1, shader model AdobeStandardMaterial, height scale 3, '
+    'tessellation 16'
 )
 EVERY_STEP = "3D view: %s, graph g's outputs on the mesh, AOV Shading normal" % LOADED  # the AOV's step last
 
@@ -2129,6 +2432,7 @@ def test_each_step_is_said_before_its_change(helpers: types.ModuleType) -> None:
         ('trigger', SAVE),  # the base, the user's view
         ('print', ('3D view, setting: ' + LOADED,)),
         ('trigger', RESET),  # one load of every field
+        ('trigger', SAVE),  # the tessellation the view shows
         ('print', ("3D view, setting: graph g's outputs on the mesh",)),
         ('trigger', ('outputs', 'g')),
         ('print', ('3D view, setting: AOV Shading normal',)),
@@ -2434,12 +2738,14 @@ def test_a_view_that_showed_a_graphs_outputs_shows_the_editors_graphs_after_each
     ],
     ids=['one output with no usage', 'one output no channel takes', 'no graph', 'no outputs'],
 )
-def test_a_view_whose_graph_cant_be_relinked_is_said_to_follow_it_no_longer(
+def test_a_view_whose_graph_cant_be_relinked_is_said_to_follow_it_no_longer_and_keeps_its_textures(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], editor: Graph | None, said: str
 ) -> None:
     designer = Designer(helpers)
     designer.editor = editor
     set_up(helpers, orbit=[30.0, 0.0])
+    # REVIEW.md HLP-405, HLP-408: also when Designer's menu is the first to tell
+    assert base_colour(designer.read[-1]) == b'ours'
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')]
     assert lines == [
         '3D view: orbit 30 degrees right (it no longer follows %s)' % said,
@@ -2496,6 +2802,19 @@ def test_graph_on_a_view_naming_no_texture_takes_no_load_before_its_outputs(help
     assert designer.loads == [designer.state]  # the put-back's alone
 
 
+def test_graph_on_a_view_naming_no_texture_at_the_users_height_scale_takes_a_load_said_as_it_is(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # measured 2026-12-16: such a view, loaded, then graph='s outputs, showed the relief at Designer's own strength. No
+    # graph was shown before, so the line doesn't say its channels were cleared
+    designer = Designer(helpers, linked=False)
+    users = designer.state = of_the_users_relief(helpers._state_unlinked(SAVED, designer.resources(designer.path)))
+    set_up(helpers, 'g')
+    assert designer.loads == [given(users)] * 2  # then the put-back's
+    said = "3D view: the material's height scale and level kept, graph g's outputs on the mesh"
+    assert said in capsys.readouterr().out.splitlines()
+
+
 def test_graph_clears_the_earlier_graphs_channels_in_the_load_the_set_up_makes_anyway(
     helpers: types.ModuleType,
 ) -> None:
@@ -2506,6 +2825,84 @@ def test_graph_clears_the_earlier_graphs_channels_in_the_load_the_set_up_makes_a
     folder = designer.resources(designer.path)
     assert helpers._materials_linked(designer.loads[0], folder) == []
     assert helpers._state_fields(designer.loads[0], ['camera']) != helpers._state_fields(SAVED, ['camera'])
+
+
+def of_the_users_relief(content: str) -> str:
+    """The state file `content` as a Save holds it once the user set Height scale 3 under OpenPBR Surface: in the
+    material's parameters, and in the renderer's copy of them (measured 2026-12-16)."""
+    for tag in ('heightScale', 'geometry_height_scale'):
+        content = content.replace('<%s>*float(1)<' % tag, '<%s>float(3)<' % tag)
+    return content
+
+
+def given(users: str) -> str:
+    """The user's state file `users` (of_the_users_relief) as each load writes it: the renderer's copy at Designer's
+    own."""
+    return users.replace('<geometry_height_scale>float(3)<', '<geometry_height_scale>*float(1)<')
+
+
+def reliefs(content: str) -> list[str]:
+    """Each height scale the state file `content` holds: the renderer's copies, then the materials' own."""
+    return re.findall(r'<(?:geometry_height_scale|heightScale)>([^<]*)<', content)
+
+
+@pytest.mark.parametrize(
+    'options',
+    [{}, {'orbit': [30.0, 0.0]}, {'mesh': 'Plane'}, {'height_scale': 3.0, 'tessellation': 1}],
+    ids=['graph= alone', 'a camera', 'another mesh', 'the height scale held already'],
+)
+def test_graphs_outputs_come_after_a_load_that_gives_the_renderer_the_users_height_scale(
+    helpers: types.ModuleType, options: View3dOptions
+) -> None:
+    # measured 2026-12-16: with the renderer's copy at the user's 3 in that load, the outputs showed at Designer's own
+    # strength, 1 (state3d.RELIEF_COPIES). One load, then the put-back's
+    designer = Designer(helpers)
+    users = designer.state = of_the_users_relief(SAVED)
+    set_up(helpers, 'g', **options)
+    assert len(designer.loads) == 2 and designer.loads[1] == given(users)
+    assert (reliefs(designer.loads[0]), reliefs(users)) == (['*float(1)', 'float(3)'], ['float(3)'] * 2)
+
+
+def test_a_switch_to_openpbr_gives_the_renderer_the_height_scale_before_graphs_outputs(
+    helpers: types.ModuleType,
+) -> None:
+    # REVIEW.md HLP-407, measured: 8 rows of relief for the 3 asked, or for the user's own, from a view under another
+    # model, whose file holds no copy of it; 25 with the copies written in that load
+    designer = Designer(helpers)
+    users = designer.state = re.sub(r'\s*<(geometry_height_\w+)>[^<]*</\1>', '', SAVED.replace(OPENPBR, USD_MODEL))
+    assert reliefs(users) == ['*float(1)']
+    set_up(helpers, 'g', shader_model='OpenPBR Surface', height_scale=3.0)
+    assert [reliefs(load) for load in designer.loads] == [['*float(1)', 'float(3)'], ['*float(1)']]
+
+
+@pytest.mark.parametrize('linked', [True, False], ids=["a view showing a graph's outputs", 'a view showing none'])
+def test_the_put_back_gives_the_renderer_the_users_height_scale(helpers: types.ModuleType, linked: bool) -> None:
+    # REVIEW.md HLP-400, measured: the user's state loaded back as it was saved, over a view showing no graph, then a
+    # graph's outputs put on the mesh by the user: 8 rows of relief, Designer's own strength, not 25, their 3. With the
+    # renderer's copy at Designer's own in that load, 25. So over a view that showed the graph, its textures named: 25.
+    # A put-back after graph=: the tests above
+    designer = Designer(helpers, linked=linked)
+    view = SAVED if linked else helpers._state_unlinked(SAVED, designer.resources(designer.path))
+    users = designer.state = of_the_users_relief(view)
+    set_up(helpers, height_scale=1.0)
+    assert designer.loads[-1] == given(users) != users
+
+
+@pytest.mark.parametrize('shown', [True, False], ids=['the file shown already', 'the file loaded by the call'])
+def test_graphs_outputs_on_a_mesh_file_framed_come_after_a_load_that_gives_the_renderer_its_height_scale(
+    helpers: types.ModuleType, mine: str, shown: bool
+) -> None:
+    # the last load before the outputs is the one after Frame, written from a Save, whose copy holds the height scale
+    # the renderer was given (`imported`, as Designer saves it). It names no texture either, so no other load clears the
+    # channels
+    designer = Designer(helpers)
+    users = designer.state = of_the_users_relief(showing(mine) if shown else SAVED)
+    designer.mesh = None if shown else 'Rounded cube'
+    designer.imported = of_the_users_relief
+    set_up(helpers, 'g', None if shown else mine, 'Top')
+    assert len(designer.loads) == (2 if shown else 3) and designer.loads[-1] == given(users)
+    assert reliefs(designer.loads[-2]) == ['*float(1)', 'float(3)']
+    assert helpers._materials_linked(designer.loads[-2], designer.resources(designer.path)) == []
 
 
 def test_a_set_up_without_graph_loads_the_users_state_its_textures_named(helpers: types.ModuleType) -> None:
@@ -3007,23 +3404,25 @@ def test_a_mesh_file_may_change_what_the_view_shows_shown_already_or_not(helpers
     assert helpers._3d_set_up(mesh=mine).may_change is True
 
 
-def test_a_tiling_and_a_shader_model_on_a_new_mesh_file_are_written_after_its_import_in_its_material(
+def test_the_materials_options_on_a_new_mesh_file_are_written_after_its_import_in_its_material(
     helpers: types.ModuleType, mine: str
 ) -> None:
     # the lead's choice (2026-11-27): the mesh file's own materials are known once it is imported, so these go in a
     # second load, from a Save after Frame, in the material the new mesh uses
     designer = Designer(helpers, linked=False)
-    set_up(helpers, mesh=mine, tiling=2.0, shader_model='UsdPreviewSurface')
-    names: list[StateField] = ['tiling', 'shader']
+    set_up(helpers, mesh=mine, tiling=2.0, shader_model='UsdPreviewSurface', height_scale=3.0)
+    names: list[StateField] = ['tiling', 'shader', 'height_scale']
     assert helpers._state_fields(designer.loads[0], names) == helpers._state_fields(SAVED, names)
-    assert helpers._state_fields(designer.loads[1], names) == {'tiling': 2.0, 'shader': 'usd::UsdPreviewSurface'}
+    assert helpers._state_fields(designer.loads[1], names) == {
+        'tiling': 2.0,
+        'shader': 'usd::UsdPreviewSurface',
+        'height_scale': 3.0,
+    }
     framed = camera(SAVED, helpers)._replace(target=FRAMED[0], distance=FRAMED[1])
     assert alike(camera(designer.loads[1], helpers), framed, FAR)
 
 
-@pytest.mark.parametrize(
-    'options', [{'tiling': 2.0}, {'shader_model': 'AdobeStandardMaterial'}], ids=['a tiling', 'a shader model']
-)
+@pytest.mark.parametrize('options', OF_THE_MATERIAL)
 def test_a_material_setting_on_a_new_mesh_file_of_several_materials_is_refused_once_loaded_the_view_put_back(
     helpers: types.ModuleType, mine: str, options: View3dOptions
 ) -> None:
@@ -3138,7 +3537,8 @@ def test_a_shader_model_with_a_switch_from_a_mesh_file_to_a_scene_menus_mesh_is_
 # (REVIEW.md HLP-316, HLP-321)
 SHOWN_ON = 'Override Material on in %s, to show its %s'
 # a setting each of the material the mesh uses: its option, the field written, and what the set-up says of it. The
-# fixture's material holds the other model and tiling 1, and a mesh file's import copies them (with_materials)
+# fixture's material holds the other model, tiling 1 and height scale 1, and a mesh file's import copies them
+# (with_materials)
 ANOTHER = [
     pytest.param(
         {'shader_model': 'AdobeStandardMaterial'},
@@ -3147,6 +3547,7 @@ ANOTHER = [
         id='another model',
     ),
     pytest.param({'tiling': 4.0}, {'tiling': 4.0}, 'tiling 4', id='another tiling'),
+    pytest.param({'height_scale': 3.0}, {'height_scale': 3.0}, 'height scale 3', id='another height scale'),
 ]
 HELD_ALREADY = [
     pytest.param(
@@ -3156,9 +3557,21 @@ HELD_ALREADY = [
         id='the model held already',
     ),
     pytest.param({'tiling': 1.0}, {'tiling': 1.0}, 'tiling 1', id='the tiling held already'),
+    pytest.param({'height_scale': 1.0}, {'height_scale': 1.0}, 'height scale 1', id='the height scale held already'),
 ]
+
+
+def on_a_preset(field: 'StateFields', said: str) -> tuple['StateFields', str]:
+    """`field` and `said` of a setting of ANOTHER or HELD_ALREADY on a mesh of the Scene menu's: a height scale takes a
+    tessellation by default there. On a mesh file it sets none: one shown already keeps its own, and one the shot loads
+    is at Designer's own."""
+    if 'height_scale' not in field:
+        return field, said
+    return field | {'tessellation': BY_DEFAULT}, said + ', tessellation %d by default' % BY_DEFAULT
+
+
 # each field of the material, as SHOWN_ON names it
-OWN_SAID: dict['StateField', str] = {'shader': 'shader model', 'tiling': 'tiling'}
+OWN_SAID: dict['StateField', str] = {'shader': 'shader model', 'tiling': 'tiling', 'height_scale': 'height scale'}
 
 
 def said_as(field: 'StateFields') -> str:
@@ -3186,11 +3599,12 @@ def test_a_material_setting_on_a_material_with_override_off_renders_overridden_t
     designer.overridden = {'Default': False}
     rendered: list[dict[str, bool]] = []
     set_up(helpers, **option, render=lambda: rendered.append(dict(designer.overridden)))
-    written = helpers._state_edited(base, field)
+    fields, all_said = on_a_preset(field, said)
+    written = helpers._state_edited(base, fields)
     assert designer.loads == [overridden_as(written, 'default', True), base]
     assert rendered == [{'Default': True}] and designer.overridden == {'Default': False}
-    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith('3D view: ')]
-    assert lines[0].startswith('3D view: %s, %s' % (said, SHOWN_ON % ('Default', said_as(field)))), lines
+    lines = lines_set(capsys)
+    assert lines[0].startswith('3D view: %s, %s' % (all_said, SHOWN_ON % ('Default', said_as(field)))), lines
 
 
 @pytest.mark.parametrize(('option', 'field', 'said'), ANOTHER)
@@ -3203,7 +3617,7 @@ def test_a_material_setting_on_a_material_overridden_already_says_nothing_of_it(
 ) -> None:
     designer = Designer(helpers, linked=False)  # the fixture's Default held overridden, its Override on
     set_up(helpers, **option)
-    assert designer.loads[0] == helpers._state_edited(SAVED, field)
+    assert designer.loads[0] == helpers._state_edited(SAVED, on_a_preset(field, said)[0])
     assert 'Override Material on' not in capsys.readouterr().out
 
 

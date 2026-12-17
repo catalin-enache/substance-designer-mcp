@@ -33,10 +33,6 @@ What the checks re-measure, as measured on macOS in Designers an agent started (
   set another too, the default
   file and folder byte for byte or none where there were none, a backup an earlier call left, put back first or
   removed; and a file missing the camera refused, nothing written (designer_helpers/scene3d.py).
-- A load turning the camera from AWAY to GLIDES_TO (state_camera.py) glides it there: a Save once the load has ended,
-  while the view's sample count holds at its restart, holds another camera than the file's. The count rises once the
-  camera has stopped (frames3d.py, `_Counts.moved`), and a Save then holds the file's camera. A load whose camera is
-  the session's leaves it where it is.
 - After a load, the view no longer follows the graph. The load leaves the folder of the textures a Save wrote before;
   a Save then writes no texture files, though the materials still name them, and deletes the folder (a runner's probe,
   2026-11-28). Opening another graph, then that one, puts its outputs on the mesh again.
@@ -47,6 +43,8 @@ What the checks re-measure, as measured on macOS in Designers an agent started (
 - The 3D panel's title, `<mesh> - <renderer>`, with each renderer the Renderer menu lists picked, on Sphere and on
   box.fbx; and a Save made with Designer hidden holding the camera the view drew on screen before it. The 3D view as
   text relies on both (designer_helpers/scene3d.py).
+- The ranges of the Height scale and the Tessellation factor of the 3D view's Displacement button, 0 to 10000 and 1 to
+  16, and the level that field set, kept through later loads (2026-12-16).
 - The shader models a material's submenu of the Materials menu lists, each picked held by a Save as
   state3d.SHADER_MODELS names it, in the renderer plugin's entry of the material the mesh uses, and kept when the
   Explorer puts a graph's outputs on the mesh again. One edited alone loads it, the base's Default held overridden.
@@ -63,6 +61,10 @@ Measured on 2026-11-25 and not checked here, with the later check that pins each
   from it (lifecycle's check of the Default State File pins Save and Reset Scene using it, a graph's textures beside
   it);
 - a load of a camera at pitch 89, 90, 100, -100 and 180, and at yaw 200, read back as written (once each);
+- a load turning the camera from yaw 90, pitch 20 to yaw 135, pitch 10 glided it there: a Save as the load ended, while
+  the view's sample count held at its restart, held a camera 3.2 to 9.4 degrees off the file's (2026-12-16 and
+  2026-12-17). How far off follows how busy the Mac is, and so did the verdict of the check that read it, which went
+  (REVIEW.md TST-1395). editor_panels_and_fit's frames check re-measures the count held while the camera turns;
 - where a glide starts, and whether a camera turned glides at all, varied. Files built on another Designer's state
   started each glide near Designer's default pose (about 10 loads). A camera this Designer had saved, about 20 units
   from the session's, it jumped to (1 load), and so it did to a pose at yaw 180 (2 loads). On 2026-11-26, 7 of 8
@@ -206,13 +208,18 @@ STATE = dedent("""
         return [m for m in _sf_checked('Scene') if m in MESHES]
 
 
-    def _sf_load(then=None, mid=None):
-        # mid: a Save once the load has ended (the count restarted, the Scene menu checking a mesh again), copied there
+    def _sf_load(then=None):
+        # Reset Scene, Designer's window on screen, until the load has ended: the Scene menu checks a mesh again, and
+        # the view's count, which a load always restarts and which holds while the camera glides, is back at rest, or the
+        # view went off screen, where it draws no more. LOADED says whether both came within IMPORT_LIMIT, a safety net
+        # (REVIEW.md TST-1394, TST-1395, TST-1398)
         mw = _main_window()
         frames = _frames_of(mw, _viewport(_3d_dock(mw)))
 
-        def restarted():  # since the mark below
-            return frames._counts is not None and frames._counts.restart(since[0]) is not None
+        def ended():
+            counts = frames._counts
+            rests = counts is not None and counts.settled(since[0])
+            return (rests or frames.off_screen()) and bool(_sf_meshes())
 
         try:
             with _on_screen(mw, frames):
@@ -220,14 +227,16 @@ STATE = dedent("""
                 _sf_menu('Scene', 'Reset Scene')
                 if then is not None:
                     then()
-                if mid is not None:
-                    ended = frames.until(lambda: restarted() and bool(_sf_meshes()), SETTLE_LIMIT)
-                    if ended:
-                        shutil.copyfile(_sf_save(), mid)
-                    print('MID_SAVED=%s' % ended)
-                print('LOADED=%s' % (frames.moved(since) and restarted()))
+                print('LOADED=%s' % frames.until(ended, IMPORT_LIMIT))
         finally:
             frames.close()
+
+
+    def _sf_relief_fields():
+        # the popup of the 3D view's Displacement button, left closed, and its fields: the Height scale, the Height level
+        # and the Tessellation factor
+        popup = _3d_dock(_main_window()).findChild(QtWidgets.QFrame, 'DisplacementPopup')
+        return popup, popup.findChildren(QtWidgets.QDoubleSpinBox)
 
 
     def _sf_picked(frames, mesh):
@@ -334,18 +343,26 @@ STATE = dedent("""
                 _process_events()
 
 
+    _sf_docked = []  # the 3D panel's width before _sf_sized floated it
+
+
     def _sf_sized(size):
-        # the 3D panel floated and sized (width, height) so its viewport has another aspect; None: docked again. The
-        # viewport's size printed. Only with Designer hidden, as the self-test keeps it at rest: a floating panel would
-        # show on the user's screen otherwise
+        # the 3D panel floated and sized (width, height) so its viewport has another aspect; None: docked again, as wide
+        # as it was. Docked alone, a viewport 497 px wide came back 139 px wide (measured 2026-12-16), where a render
+        # shows little of a mesh. The viewport's size printed. Only with Designer hidden, as the self-test keeps it at
+        # rest: a floating panel would show on the user's screen otherwise
         mw = _main_window()
         mac = _mac_window(mw)
         if size is not None and mac is not None and not mac.hidden():
             raise RuntimeError("Designer isn't hidden: its floating 3D panel would show on the user's screen")
         dock = _3d_dock(mw)
+        if size is not None and not dock.isFloating():
+            _sf_docked.append(dock.width())
         dock.setFloating(size is not None)
         if size is not None:
             dock.resize(*size)
+        elif _sf_docked:
+            mw.resizeDocks([dock], [_sf_docked.pop()], QtCore.Qt.Orientation.Horizontal)
         _process_events()
         viewport = _viewport(dock)
         print('VIEWPORT=%d,%d' % (viewport.width(), viewport.height()))
@@ -357,10 +374,6 @@ LOADED_THEN_SAVED = dedent("""
 DOCKED_THEN_LOADED = dedent("""
     _sf_sized(None)
     _sf_load()""")
-# a load with a Save before its glide ended, copied to %r, then a Save once it has
-MID_LOADED_THEN_SAVED = dedent("""
-    _sf_load(mid=%r)
-    _sf_save()""")
 # Reset Scene, then at once the file at %r copied over the state file, before Designer's event loop runs
 WRITTEN_AFTER_THE_TRIGGER = dedent("""
     _sf_load(then=lambda: shutil.copyfile(%r, _sf_path()))
@@ -421,6 +434,11 @@ AOV_READ_BACK = dedent("""
     with _sf_on_screen():
         print('AOV=%s' % _sf_aov())
         _sf_aov('Beauty')""")
+# the shader model %r picked in the Materials menu for the material the mesh uses, then the state saved
+MODEL_PICKED = dedent("""
+    with _sf_on_screen() as (_frames, _screen):
+        _sf_model(_frames, %r)
+    _sf_save()""")
 # Designer's window on screen: each shader model given picked in the Materials menu for the material the mesh uses,
 # then the state saved and copied to the first path given; then the graph %r's outputs put on the mesh again through
 # the Explorer, as a set-up relinks them after its load (scene3d._relinked), the entries that material's submenu checks
@@ -455,6 +473,25 @@ def one_material_obj(folder: str) -> str:
         f.write(re.sub(r'^usemtl \w+$', 'usemtl only', obj, flags=re.M))
     with open(os.path.join(folder, 'only.mtl'), 'w', encoding='utf-8') as f:
         f.write('newmtl only\nKd 0.2 0.8 0.2\n')
+    return path
+
+
+LEVEL = r'(?<=<refine_level>)[^<]*'  # a state file's tessellation of each part of its mesh, as written
+
+
+def two_parts_usda(folder: str, name: str) -> str:
+    """A mesh file of two squares side by side, its parts `Left` and `Right`, written as `name` in `folder`: its
+    path."""
+    square = dedent("""
+        def Mesh "%s"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(%d, 0, 0), (%d, 0, 0), (%d, 50, 0), (%d, 50, 0)]
+        }""")
+    path = os.path.join(folder, name)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('#usda 1.0' + square % ('Left', -50, -10, -10, -50) + square % ('Right', 10, 50, 50, 10))
     return path
 
 
@@ -614,6 +651,21 @@ VIEW_SETTINGS = dedent("""
         # kept's last load puts back the shadows and the environment as background, which the GPU path tracer changes
         renderer_back = _sf_renderer(renderer[0] if renderer else 'Rasterizer')
         print('PUT_BACK=%s' % (renderer_back and _sf_displacement(displacement) == displacement))""")
+# the least and the most the Height scale and the Tessellation factor of the 3D view's Displacement button take, the
+# first and the third of its popup's fields, read with the popup closed
+DISPLACEMENT_FIELDS = dedent("""
+    _sf_popup, _sf_fields = _sf_relief_fields()
+    _sf_labels = [label.text() for label in _sf_popup.findChildren(QtWidgets.QLabel, 'contentLabel')]
+    if _sf_labels == ['Height scale', 'Height level', 'Tessellation factor (per mesh)']:
+        print('HEIGHT_SCALE=%r' % ((_sf_fields[0].minimum(), _sf_fields[0].maximum()),))
+        print('TESSELLATION=%r' % ((_sf_fields[2].minimum(), _sf_fields[2].maximum()),))""")
+# that Tessellation factor set to %r for the mesh shown, the popup closed: the value alone changes nothing, and the
+# field's own signal, sent by its name as PySide's class of the field lacks it, commits it (measured 2026-12-16)
+TESSELLATION_SET = dedent("""
+    _sf_popup, _sf_fields = _sf_relief_fields()
+    _sf_fields[2].setValue(%r)
+    QtCore.QMetaObject.invokeMethod(_sf_fields[2], 'valueChanged', QtCore.Qt.ConnectionType.DirectConnection)
+    _process_events()""")
 VIEW_SETTINGS_SAID = (
     'AOV_SET',
     'AOV_LOADED',
@@ -683,6 +735,17 @@ def saved_fields(path: str, names: 'Sequence[StateField]') -> 'StateFields | Non
         return state3d._state_fields(state3d._state_text(path), names)
     except (OSError, RuntimeError):
         return None
+
+
+async def held_now(ctx: Ctx, kept: Kept, names: 'Sequence[StateField]') -> 'StateFields | None':
+    """The fields `names` as a Save of the 3D view made now holds them (saved_fields)."""
+    await in_designer(ctx, '_sf_save()')
+    return saved_fields(kept.path, names)
+
+
+def at_rest(kept: Kept) -> str:
+    """The base's text with no texture of a graph's named: a view no graph's outputs feed (state3d._state_unlinked)."""
+    return state3d._state_unlinked(kept.base, state3d._state_resources(kept.path))
 
 
 def printed(t: str, key: str) -> str | None:
@@ -841,14 +904,16 @@ ONE_FIELD = [
     ),
     # the shader model of the material the mesh uses (state3d.py): that material's parameters may change with it, in
     # its entry of the renderer plugin's list and in the file's own materials list (`/database/materials/materials`).
-    # The next row's load gives the base's back, all of them (2026-11-27). Before the camera's: a row after it loads the
-    # base's camera back, which jumped there (2026-11-27)
+    # The next row's load gives the base's back, all of them (2026-11-27)
     Edit(
         'shader model',
         lambda s: state3d._state_edited(s, {'shader': state3d.SHADER_MODELS['AdobeStandardMaterial']}),
         r'^/database/(plugins/HdEclairRendererPlugin/materials/_\d+/instance|materials/materials/_\d+/material)/'
         r'parameters/',
     ),
+    # the renderer's copy of the material's height scale follows it (state3d.RELIEF_COPIES)
+    Edit('height scale', lambda s: state3d._state_edited(s, {'height_scale': 2.5}), r'/geometry_height_scale$'),
+    Edit('tessellation', lambda s: state3d._state_edited(s, {'tessellation': 5})),
     Edit('camera', turned, r'/(near|far)_clip_plane$'),
 ]
 
@@ -919,6 +984,13 @@ MENU_LOOKS = dedent("""
     _MenuPick._answer_channel = _sf_channel
     _MenuPick.pick = _sf_pick
 """)
+# the outputs of the graph %r put on each material of the mesh through the Explorer, Designer's window on screen, as
+# graph= puts them. The graph isn't opened in the editor, which would put the material's tiling and height scale at
+# Designer's own (state3d.py; facts' check of opening a graph)
+OUTPUTS_PUT = dedent("""
+    with _sf_on_screen():
+        _sf_keep = []
+        _apply_outputs(_explorer_tree(_main_window(), _sf_keep), find_graph(%r), _sf_keep)""")
 # the editor on the graph %r, so that a set-up relinks it after its load; then, Designer's window on screen, its
 # outputs put on the materials %r of the mesh through the Explorer, as a relink puts them (view3d._apply_outputs).
 # Opening the graph put them on neither of the project's OBJ's two materials (measured 2026-11-27)

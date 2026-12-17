@@ -241,6 +241,8 @@ class View3dOptions(TypedDict, total=False):
     environment_exposure: float | None
     shader_model: str | None
     aov: str | None
+    height_scale: float | None
+    tessellation: int | None
 
 
 # What builtins.open takes as its file: typeshed's FileDescriptorOrPath, which exists for the checker only.
