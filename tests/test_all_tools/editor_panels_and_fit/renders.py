@@ -8,6 +8,7 @@ import base64
 import io
 import os
 import time
+from collections.abc import Sequence
 from textwrap import dedent
 
 import numpy as np
@@ -25,6 +26,14 @@ CHECKER = 6
 # beside the workers, the 3D shots once didn't follow the camera for about 20 s, the cause unknown (REVIEW.md TST-383,
 # TST-388). A limit: each shot waits for the 3D view itself (designer_helpers/frames3d.py; TST-421)
 RETAKE_S = 30
+# how near a colour a pixel shows it, in levels of 255 on each channel. The 2D view and the thumbnails show the colour
+# itself, and the 3D view's light left the pixels of a plane from the Top within 40 of it. Designer's own icons this
+# near it were under 0.05 % of a shot (measured 2026-12-22; REVIEW.md TST-1421)
+NEAR = 50
+# the least share of a shot that must show a colour for its change to be measured. The window showed VIEW3D_SLOW's on
+# 3.4 to 19.7 %, by the dock layout, and on 2.2 % with the 2D view closed: the thumbnails alone. The graph view did on
+# 3.6 to 5.5 %, and on 0.9 % when 130 px high (measured 2026-12-22; REVIEW.md TST-1421)
+ENOUGH = 0.005
 
 # the user's own view set through the 3D view's menus, as a user sets it, Designer's window on screen as a 3D shot puts
 # it: the outputs of graph %r on the mesh (None: as they are), then a Plane from the Top, framed. A set-up shot leaves no
@@ -145,6 +154,22 @@ def difference(
     it holds, so neither a change nor its absence passes (REVIEW.md TST-540: 255 passed every "the render changed").
     min() and max() may drop a NaN: compare with the difference itself."""
     return float(np.abs(a - b).mean()) if a.shape == b.shape else float('nan')
+
+
+def colour_change(before: CallToolResult, after: CallToolResult, colour: Sequence[float]) -> tuple[float, float]:
+    """How much the pixels of `before` that show `colour` (NEAR) changed in `after`, and their share of the shot, 0 to 1.
+    The change is their mean absolute difference in grey levels. It is NaN, which passes no comparison, for two sizes and
+    for a share under ENOUGH. A mean over the whole shot depends on how large the panels showing the colour are, and
+    takes in any other change (REVIEW.md TST-1421)."""
+    with _image(before) as im:
+        off = np.abs(np.asarray(im.convert('RGB'), dtype=float) - 255 * np.array(colour[:3], dtype=float))
+        one = np.asarray(im.convert('L'), dtype=float)  # as grey() reads it
+    shows = (off <= NEAR).all(axis=2)
+    share = float(shows.mean())
+    two = grey(after)
+    if one.shape != two.shape or share < ENOUGH:
+        return float('nan'), share
+    return difference(one[shows], two[shows]), share
 
 
 def say_failed(what: str, *shots: CallToolResult) -> None:

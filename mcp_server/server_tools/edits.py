@@ -133,9 +133,9 @@ disconnect: removes the connection(s) going into the node's input connector.
 delete: the node and its connections.
 expose: a node parameter as a graph input (same type as the parameter; enums become ints),
   like Designer's own "Expose" action. The input starts at the parameter's current value
-  unless default is given; min/max/step/group set the slider. The input then shows up in
-  sbsar_info and can be set with render_sbs(params=...). Refuses a parameter that already has a
-  function with nodes (replacing it would lose that logic).
+  unless default is given; min/max/step/group set the slider (an int's min, max and step are whole
+  numbers). The input then shows up in sbsar_info and can be set with render_sbs(params=...).
+  Refuses a parameter that already has a function with nodes (replacing it would lose that logic).
 Frames and comments: positions are the graph's, a frame's or comment's top-left corner, as describe_graph lists them.
   An op names a frame by its exact title, a comment by its exact text, each as describe_graph prints it (a JSON string);
   on narrows a comment to that node's, at to the one listed at [x, y], rounded as the listing rounds. Every name is

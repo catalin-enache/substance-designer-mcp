@@ -6,7 +6,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from textwrap import dedent
 
 import numpy as np
@@ -57,8 +57,10 @@ from test_all_tools.editor_panels_and_fit.printed import (
     read_value,
 )
 from test_all_tools.editor_panels_and_fit.renders import (
+    ENOUGH,
     USERS_PLANE_TOP,
     beauty_again,
+    colour_change,
     difference,
     grey,
     grey_file,
@@ -1474,24 +1476,35 @@ COMPUTED_SAID = "3D render: waited for Designer's render: Designer was computing
 
 
 def _check_edited(
-    name: str, before: CallToolResult, shot: CallToolResult, oracle: CallToolResult, said: str, least: float = 2.0
+    name: str,
+    before: CallToolResult,
+    shot: CallToolResult,
+    oracle: CallToolResult,
+    said: str,
+    start: Sequence[float],
 ) -> None:
-    """Checks `shot`, taken right after edits: identical to `oracle`, a shot of Designer at rest after them, different
-    from `before`, a shot from before them, by more than `least` grey levels, and saying `said`, the line of its wait
-    for Designer's render, whose prefix (up to its first ': ') picks its lines."""
+    """Checks `shot`, taken right after edits of VIEW3D_SLOW's colour from `start`:
+    - it is identical to `oracle`, a shot of Designer at rest after them;
+    - where `before`, a shot from before them, shows `start`, `oracle` differs by more than 2 grey levels
+      (renders.colour_change). Too few such pixels for a verdict fail the check, which says so;
+    - it says `said`, the line of its wait for Designer's render, whose prefix (up to its first ': ') picks its lines."""
     if not all(is_image(r) for r in (before, shot, oracle)):
         check('screenshot_designer', name, False, 'a shot failed (below)')
         say_failed(name, before, shot, oracle)
         return
-    edited, changed = difference(grey(shot), grey(oracle)), difference(grey(before), grey(oracle))
+    edited = difference(grey(shot), grey(oracle))
+    changed, share = colour_change(before, oracle, start)
     prefix = said[: said.index(': ') + 2]
     lines = ' / '.join(line for line in text(shot).splitlines() if line.startswith(prefix))
+    if share < ENOUGH:
+        change = 'only %.2f%% of the shot before shows the starting colour, too little for a verdict' % (100 * share)
+    else:
+        change = 'the edits changed its starting colour by %.2f' % changed
     check(
         'screenshot_designer',
         name,
-        edited == 0 and changed > least and said in lines,
-        'differs from a shot at rest after by %.2f grey levels, the edits changed it by %.2f | %s'
-        % (edited, changed, lines[-60:]),
+        edited == 0 and changed > 2 and said in lines,
+        'differs from a shot at rest after by %.2f grey levels, %s | %s' % (edited, change, lines[-60:]),
     )
 
 
@@ -1515,7 +1528,7 @@ async def check_a_3d_shot_right_after_an_edit_shows_the_edited_material(ctx: Ctx
     shot = await c('screenshot_designer', THREE_D)  # right after the edit's reply
     await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
     oracle = await c('screenshot_designer', THREE_D)
-    _check_edited(name, before, shot, oracle, COMPUTED_SAID)
+    _check_edited(name, before, shot, oracle, COMPUTED_SAID, SLOW_GREEN)
 
 
 async def check_a_3d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> None:
@@ -1568,7 +1581,7 @@ async def check_a_3d_shot_with_graph_says_its_outputs_are_as_they_are_now(ctx: C
     await c('apply_edits', slow_colour(ctx, SLOW_GREEN))
     await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
     shot, again = [await c('screenshot_designer', with_graph) for _ in range(2)]
-    _check_edited(name, before, again, shot, CURRENT_SAID)
+    _check_edited(name, before, again, shot, CURRENT_SAID, SLOW_RED)
     plain = await c('screenshot_designer', THREE_D)
     edit = text(await c('apply_edits', slow_colour(ctx, SLOW_RED)))
     plain_after = await c('screenshot_designer', THREE_D)  # right after the edit's reply
@@ -1658,7 +1671,8 @@ async def check_a_2d_shot_right_after_an_edit_shows_the_edited_image(ctx: Ctx) -
         skip('screenshot_designer', name, USERS_2D_VIEW)
         return
     # green already, as the 2D fact leaves it: no run before the edit
-    _check_edited(name, *await shots_around_an_edit(ctx, TWO_D, SLOW_GREEN, SLOW_RED), COMPUTED_SHOT_SAID)
+    shots = await shots_around_an_edit(ctx, TWO_D, SLOW_GREEN, SLOW_RED)
+    _check_edited(name, *shots, COMPUTED_SHOT_SAID, SLOW_GREEN)
 
 
 # a window shot, the status bar left out: its memory figure changes as it likes (designer_helpers/screenshots.py)
@@ -1667,17 +1681,19 @@ GRAPH_SHOT: ToolArgs = {'panel': 'graph', 'max_size': 700}
 
 
 async def check_a_window_shot_right_after_an_edit_shows_the_edited_window(ctx: Ctx) -> None:
-    """A screenshot_designer('window') right after an apply_edits on VIEW3D_SLOW, opened in the editor, shows the window
-    as edited, its 2D view and node thumbnails included: identical to a window shot at rest after, and different from
-    the shot before. It says it waited. Without the wait, it showed the window as it was before the edit
-    (designer_helpers/screenshots.py). In a Designer the self-test started."""
+    """A screenshot_designer('window') right after an apply_edits on VIEW3D_SLOW, opened in the editor, is
+    identical to a window shot at rest after, where the pixels that showed the starting colour before the edit have
+    changed. It says it waited. Without the wait, it showed the window as it was before the edit
+    (designer_helpers/screenshots.py). The node thumbnails alone can be enough such pixels, so this doesn't show that the
+    2D view changed: check_a_2d_shot_right_after_an_edit_shows_the_edited_image does. In a Designer the self-test
+    started."""
     name = "window right after an edit: the window edited, once Designer's engine computed it"
     if ctx.was_running:
         skip('screenshot_designer', name, USERS_2D_VIEW)
         return
     # red already, as the 2D shot's check leaves it: no run before the edit
     shots = await shots_around_an_edit(ctx, WINDOW_SHOT, SLOW_RED, SLOW_GREEN)
-    _check_edited(name, *shots, COMPUTED_SHOT_SAID)
+    _check_edited(name, *shots, COMPUTED_SHOT_SAID, SLOW_RED)
 
 
 async def check_a_graph_shot_right_after_an_edit_shows_the_edited_thumbnails(ctx: Ctx) -> None:
@@ -1691,9 +1707,7 @@ async def check_a_graph_shot_right_after_an_edit_shows_the_edited_thumbnails(ctx
         return
     # green already, as the window shot's check leaves it: no run before the edit
     shots = await shots_around_an_edit(ctx, GRAPH_SHOT, SLOW_GREEN, SLOW_RED)
-    # the thumbnails are a small part of the view, which the panel's size sets: 2.80 to 2.82 grey levels measured, the
-    # shot whole or scaled down to 700 px alike; two shots of one state measured 0.00 (REVIEW.md TST-1059)
-    _check_edited(name, *shots, COMPUTED_SHOT_SAID, least=0.0)
+    _check_edited(name, *shots, COMPUTED_SHOT_SAID, SLOW_GREEN)
 
 
 async def check_a_2d_shot_with_designer_idle_waits_for_no_render(ctx: Ctx) -> None:
@@ -1780,7 +1794,7 @@ async def check_a_3d_shot_right_after_two_edits_shows_the_last_edits_material(ct
     shot = await c('screenshot_designer', THREE_D)  # right after the second edit's reply
     await c('execute_designer_code', {'code': ctx.helper_source + engine_runs.at_rest()})
     oracle = await c('screenshot_designer', THREE_D)
-    _check_edited(name, before, shot, oracle, COMPUTED_SAID)
+    _check_edited(name, before, shot, oracle, COMPUTED_SAID, SLOW_BLUE)
 
 
 async def check_a_2d_shot_right_after_an_edit_ends_its_wait_with_the_run_while_the_gpu_path_tracer_draws(

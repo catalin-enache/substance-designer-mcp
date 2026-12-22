@@ -15,6 +15,7 @@ from test_all_tools.common import (
     check,
     designer_script,
     helpers_source,
+    line_starting,
     text,
 )
 
@@ -625,3 +626,58 @@ async def run(ctx: Ctx) -> None:
     check('sweep_param', 'graph input changes output', len(means) == 2 and means[1] > means[0] + 0.3, text(r_))
     t = text(await c('remove_graph_input', {'input_id': 'Samples', **G}))
     check('remove_graph_input', 'unbinds + keeps value', 'kept value 16' in t and 'removed graph input' in t, t)
+    await check_an_int_input_takes_a_range_of_whole_numbers(ctx)
+
+
+async def check_an_int_input_takes_a_range_of_whole_numbers(ctx: Ctx) -> None:
+    """An int parameter exposed with min, max and step gets that range, and so does an int2 one, a uniform's
+    $outputsize. In item 31's trial each of the three was refused with SDApiError.InvalidValue: they were set as floats,
+    which an int input's annotations refuse. A number that isn't whole is refused, naming it, with no input made."""
+    c, G, slope = ctx.c, ctx.G, ctx.slope
+    sized = added_id(text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'uniform'}], **G})))
+    ranged: dict[str, Json] = {
+        'op': 'expose',
+        'node': slope,
+        'param': 'Samples',
+        'input_id': 'samples_range',
+        'min': 1,
+        'max': 32,
+    }
+    try:
+        r_ = await c('apply_edits', {'ops': [{**ranged, 'step': 0.5}], **G})
+        listed = text(await c('list_graph_inputs', G))
+        check(
+            'apply_edits',
+            "expose: refuses a step that isn't whole for an int input, making no input",
+            r_.is_error and 'step 0.5' in text(r_) and 'samples_range' not in listed,
+            '%s | %s' % (text(r_), listed),
+        )
+        t = text(await c('apply_edits', {'ops': [{**ranged, 'step': 1}], **G}))
+        line = line_starting(text(await c('list_graph_inputs', G)), 'samples_range')
+        check(
+            'apply_edits',
+            'expose: an int parameter with min, max and step',
+            "graph input 'samples_range'" in t and 'min=1 max=32 step=1' in line,
+            '%s | %s' % (t, line),
+        )
+        size_range: dict[str, Json] = {
+            'op': 'expose',
+            'node': sized,
+            'param': '$outputsize',
+            'input_id': 'size_range',
+            'min': 0,
+            'max': 13,
+            'step': 1,
+        }
+        t = text(await c('apply_edits', {'ops': [size_range], **G}))
+        line = line_starting(text(await c('list_graph_inputs', G)), 'size_range')
+        check(
+            'apply_edits',
+            'expose: an int2 parameter with min, max and step',
+            "graph input 'size_range'" in t and 'size_range (int2)' in line and 'min=0 max=13 step=1' in line,
+            '%s | %s' % (t, line),
+        )
+    finally:
+        await c('remove_graph_input', {'input_id': 'samples_range', **G})
+        await c('remove_graph_input', {'input_id': 'size_range', **G})
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': sized}], **G})

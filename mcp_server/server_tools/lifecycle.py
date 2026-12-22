@@ -141,11 +141,21 @@ from .core import (
 def designer_status(port: Port = None) -> str:
     """Report Designer's version, the bridge state (idle/running), the open user packages (an unsaved one by its UID, as
     list_snapshots names it) and the open graph, the one in Designer's editor, with its package. Also whether an agent
-    started it, and this server's Python and library versions. While a job runs or waits, the Designer version, the open
-    graph and the package list are skipped: they would have to wait for the job. The result also lists
-    the Designers an agent started on other ports. The user packages include the library packages the tools loaded,
-    their file in Designer's packages folder."""
+    started it, and the version and path of this server's Python, with the versions of the libraries in it. While a job
+    runs or waits, the Designer version, the open graph and the package list are skipped: they would have to wait for
+    the job. The result also lists the Designers an agent started on other ports. The user packages include the library
+    packages the tools loaded, their file in Designer's packages folder. When Designer can't be reached or refuses the
+    call, the error ends with this server's Python and libraries too."""
     port = _port(port)
+    try:
+        return _status(port)
+    except ToolError as e:
+        # an agent's scripts run on this Python, which it can then learn while Designer is closed (REVIEW.md SRV-394)
+        raise ToolError('%s\n%s' % (e, _server_versions())) from e
+
+
+def _status(port: int) -> str:
+    """designer_status' result for the Designer on `port`."""
     state = _control('status', wait=10, port=port)
     if 'idle, 0 queued' not in state:  # the listing is a job too; it would queue (REVIEW.md SRV-22)
         agents = _agents()  # every record read once, for both lines (ROADMAP item 106)

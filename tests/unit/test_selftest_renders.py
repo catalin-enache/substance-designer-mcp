@@ -1,5 +1,6 @@
-"""What the 3D view checks measure in a render (editor_panels_and_fit/renders.py), on made-up images, and the check of a
-reference picture beside the shot in 3D panels of several sizes."""
+"""What the 3D view checks measure in a render (editor_panels_and_fit/renders.py), on made-up images, the check of a
+reference picture beside the shot in 3D panels of several sizes, and the check of a shot taken right after an edit
+(_check_edited)."""
 
 import asyncio
 import base64
@@ -102,13 +103,14 @@ def test_the_difference_of_two_renders(renders: ModuleType) -> None:
     assert math.isnan(renders.difference(a, a[:-1]))
 
 
-def _shot(a: 'np.ndarray[tuple[int, int], np.dtype[np.float64]]') -> SimpleNamespace:  # a CallToolResult
-    """A screenshot_designer result holding the image `a`."""
+def _shot(
+    a: 'np.ndarray[tuple[int, ...], np.dtype[np.float64 | np.uint8]]', said: str = ''
+) -> SimpleNamespace:  # a CallToolResult
+    """A screenshot_designer result holding the image `a`, grey or colour, then the text `said`."""
     buf = io.BytesIO()
     PILImage.fromarray(a.astype(np.uint8)).save(buf, format='PNG')
-    return SimpleNamespace(
-        content=[SimpleNamespace(type='image', data=base64.b64encode(buf.getvalue()).decode())], is_error=False
-    )
+    image = SimpleNamespace(type='image', data=base64.b64encode(buf.getvalue()).decode())
+    return SimpleNamespace(content=[image, SimpleNamespace(type='text', text=said)], is_error=False)
 
 
 def test_a_failed_shot_is_said_whole_on_a_line_of_its_own(
@@ -258,3 +260,80 @@ def test_the_check_of_a_reference_beside_the_shot_passes_in_a_panel_of_any_size(
     ctx = SimpleNamespace(c=c, was_running=False, scratch=str(tmp_path))
     asyncio.run(checks.check_a_reference_picture_comes_beside_a_3d_shot(ctx))
     assert sys.modules['test_all_tools.common'].results == {'screenshot_designer': [True, True, True]}
+
+
+RED, GREEN = [0.8, 0.1, 0.1, 1.0], [0.1, 0.7, 0.2, 1.0]  # VIEW3D_SLOW's colours, as a check edits one to the other
+RED_TO_GREEN = 39.0  # grey levels between the two, as a shot shows them
+
+
+def _window(
+    colour: list[float], side: int = 20, library: int = 33, shaded: float = 1.0
+) -> 'np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]':
+    """A shot of 100 x 100 px, dark, as edited: a square of `side` px showing `colour`, darker by `shaded`, as the 2D
+    view does, and 40 x 100 px of `library` grey, as the Library's thumbnails."""
+    a = np.full((100, 100, 3), BACKGROUND, dtype=np.uint8)
+    a[:, :40] = library
+    a[10 : 10 + side, 50 : 50 + side] = [round(255 * shaded * level) for level in colour[:3]]
+    return a
+
+
+def test_an_edits_change_is_measured_where_its_starting_colour_showed(renders: ModuleType) -> None:
+    # REVIEW.md TST-1421: over the whole window, the size of the 2D view set the number: 1.56 here
+    before, after = _shot(_window(RED)), _shot(_window(GREEN))
+    assert renders.difference(renders.grey(before), renders.grey(after)) < 2
+    change, share = renders.colour_change(before, after, RED)
+    assert abs(change - RED_TO_GREEN) < 1 and share == 0.04
+
+
+def test_a_change_elsewhere_is_no_change_of_the_colour(renders: ModuleType) -> None:
+    # REVIEW.md TST-1421: the Library's thumbnails, still loading in the shot before, changed the window by 6.29
+    before, after = _shot(_window(RED)), _shot(_window(RED, library=90))
+    assert renders.difference(renders.grey(before), renders.grey(after)) > 20
+    assert renders.colour_change(before, after, RED) == (0.0, 0.04)
+
+
+def test_the_colour_as_the_3d_view_lights_it_is_the_colour(renders: ModuleType) -> None:
+    # 171, 41, 43 measured for red, 204, 26, 26, on a plane from the Top
+    before, after = _shot(_window(RED, shaded=0.84)), _shot(_window(GREEN, shaded=0.84))
+    change, share = renders.colour_change(before, after, RED)
+    assert change > 25 and share == 0.04
+
+
+@pytest.mark.parametrize('side, enough', [(8, True), (7, False), (0, False)])
+def test_too_few_pixels_of_the_colour_give_no_change(renders: ModuleType, side: int, enough: bool) -> None:
+    change, share = renders.colour_change(_shot(_window(RED, side)), _shot(_window(GREEN, side)), RED)
+    assert (change > 30) if enough else math.isnan(change)
+    assert share == side * side / 10000
+
+
+def test_two_sizes_give_no_change_of_the_colour(renders: ModuleType) -> None:
+    change, _ = renders.colour_change(_shot(_window(RED)), _shot(_window(GREEN)[:-1]), RED)
+    assert math.isnan(change)
+
+
+@pytest.mark.parametrize(
+    'before, shot, oracle, passes, says',
+    [
+        (_window(RED), _window(GREEN), _window(GREEN), True, 'the edits changed its starting colour by 39.'),
+        (_window(RED), _window(RED), _window(GREEN), False, 'differs from a shot at rest after by 1.5'),
+        (_window(RED), _window(RED, library=90), _window(RED, library=90), False, 'starting colour by 0.00'),
+        (_window(RED, 7), _window(GREEN, 7), _window(GREEN, 7), False, 'only 0.49% of the shot before shows'),
+        (_window(GREEN), _window(GREEN), _window(GREEN), False, 'only 0.00% of the shot before shows'),
+    ],
+    ids=['edited', 'from before the edit', 'another change alone', 'too few pixels', 'another starting colour'],
+)
+def test_the_check_of_a_shot_after_an_edit_fails_one_that_doesnt_show_it(
+    capsys: pytest.CaptureFixture[str],
+    before: 'np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]',
+    shot: 'np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]',
+    oracle: 'np.ndarray[tuple[int, int, int], np.dtype[np.uint8]]',
+    passes: bool,
+    says: str,
+) -> None:
+    # REVIEW.md TST-1421
+    checks = fresh('editor_panels_and_fit.checks')
+    said = checks.COMPUTED_SHOT_SAID
+    checks._check_edited('an edit', _shot(before), _shot(shot, said), _shot(oracle), said, RED)
+    assert sys.modules['test_all_tools.common'].results == {'screenshot_designer': [passes]}
+    out = capsys.readouterr().out
+    assert says in out, out

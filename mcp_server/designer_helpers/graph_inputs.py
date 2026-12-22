@@ -57,13 +57,22 @@ def _graph_inputs(g: SDGraph) -> list[SDProperty]:
 
 
 def _set_annotation(g: SDSBSCompGraph, prop: SDProperty, key: str, value: bool | float | str) -> None:
+    """Set the annotation `key` of the graph input `prop`. A number goes in as an int on an int input (int to int4, an
+    enum's too) and as a float on any other. Designer refused a float with SDApiError.InvalidValue on an int and an int2
+    input (the inputs' check of an int input's range). Raises on a number that isn't whole for an int input, rather
+    than cut it."""
     from sd.api.sdvaluebool import SDValueBool
     from sd.api.sdvaluefloat import SDValueFloat
+    from sd.api.sdvalueint import SDValueInt
     from sd.api.sdvaluestring import SDValueString
 
     v: SDValue
     if isinstance(value, bool):
         v = SDValueBool.sNew(value)
+    elif isinstance(value, (int, float)) and _function_type_id(prop).startswith('int'):
+        if value != int(value):
+            raise RuntimeError('the int input %s takes whole numbers, not %s %r' % (prop.getId(), key, value))
+        v = SDValueInt.sNew(int(value))
     elif isinstance(value, (int, float)):
         v = SDValueFloat.sNew(float(value))
     else:

@@ -587,3 +587,51 @@ def test_the_aov_check_shows_beauty_again_once_its_shot_raised(monkeypatch: pyte
     with pytest.raises(RuntimeError, match='the bridge closed'):
         aov_check(monkeypatch, RuntimeError('the bridge closed'), sent)
     assert sys.modules['test_all_tools.editor_panels_and_fit.renders'].BEAUTY in sent, sent
+
+
+@pytest.mark.parametrize(
+    'platform, was_running, why',
+    [('darwin', True, "the user's Designer"), ('win32', False, 'no home of its own')],
+    ids=['the users', 'off macOS'],
+)
+def test_the_default_light_check_skips_for_a_reason_true_of_each_designer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], platform: str, was_running: bool, why: str
+) -> None:
+    # REVIEW.md TST-1407: it said "the user's Designer" off macOS too, where the run started it, with no home of its own
+    facts = fresh('facts.checks')
+    monkeypatch.setattr(facts.sys, 'platform', platform)
+
+    async def c(name: str, args: ToolArgs | None = None) -> NoReturn:
+        raise AssertionError('a skipped check calls nothing')
+
+    asyncio.run(
+        facts.check_the_default_light_whitens_a_glossy_plane_seen_low_from_yaw_minus_104(
+            SimpleNamespace(c=c, was_running=was_running)
+        )
+    )
+    skips = [line for line in capsys.readouterr().out.splitlines() if line.startswith('SKIP')]
+    assert len(skips) == 2 and all(why in s for s in skips), skips
+
+
+def test_the_default_light_check_says_what_a_shot_with_no_image_said(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # REVIEW.md TST-1407: a shot that returned no image read only "-104: nan", with no reason (render_saved)
+    facts = fresh('facts.checks')
+    monkeypatch.setattr(facts.sys, 'platform', 'darwin')
+    refused = "the 3D view isn't built yet: Designer builds it once a graph is opened"
+
+    async def c(name: str, args: ToolArgs | None = None) -> SimpleNamespace:
+        if args and args.get('as_text'):
+            return tool_result('mesh: Plane\nenvironment: panorama_map\nenvironment_rotation: 0\n')
+        return tool_result('Error executing tool screenshot_designer: RuntimeError: ' + refused, error=True)
+
+    asyncio.run(
+        facts.check_the_default_light_whitens_a_glossy_plane_seen_low_from_yaw_minus_104(
+            SimpleNamespace(c=c, was_running=False, scratch=str(tmp_path))
+        )
+    )
+    out = capsys.readouterr().out.splitlines()
+    failed = [line for line in out if line.startswith('FAIL')]
+    said = [line for line in out if line.startswith('the 3D shot light_yaw_') and refused in line]
+    assert len(failed) == 1 and len(said) == 3, out

@@ -704,11 +704,14 @@ def _server_versions() -> str:
         except PackageNotFoundError:
             return '?'
 
-    return 'MCP server: Python %s, mcp %s, pillow %s, numpy %s' % (
+    # agents run their scripts with this Python, by this path, and import the libraries listed: the last four are only
+    # for those scripts (requirements.txt; the user, 2026-12-18). The path is the one the server started with, never
+    # resolved: a venv's python is a link to uv's own Python, which lacks the venv's libraries
+    libraries = ('mcp', 'pillow', 'numpy', 'scipy', 'scikit-image', 'opencv-python-headless', 'matplotlib')
+    return 'MCP server: Python %s (%s), %s' % (
         platform.python_version(),
-        of('mcp'),
-        of('pillow'),
-        of('numpy'),
+        sys.executable,
+        ', '.join('%s %s' % (dist, of(dist)) for dist in libraries),
     )
 
 

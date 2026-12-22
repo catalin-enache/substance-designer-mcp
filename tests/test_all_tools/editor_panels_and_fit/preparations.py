@@ -4,7 +4,9 @@ out of view, and fitting the whole graph must show every frame whole. Then the 3
 checker in two outputs (VIEW3D_GRAPH), one colour in two outputs, no pattern (VIEW3D_PLAIN), and one colour that
 Designer's engine takes seconds to compute after an edit (VIEW3D_SLOW, its colour's node ctx.slow_colour)."""
 
-from test_all_tools.common import TEST_GRAPH, Ctx, Json, Ops, prepared_call, refs
+from collections.abc import Sequence
+
+from test_all_tools.common import TEST_GRAPH, Ctx, Ops, prepared_call, refs
 
 
 async def prepare(ctx: Ctx) -> None:
@@ -97,9 +99,9 @@ PLAIN_OPS: Ops = [
 VIEW3D_SLOW = 'mcp_selftest_view3d_slow'
 SLOW_PROCESSORS = 4
 SLOW_SAMPLES = 48
-SLOW_RED: list[Json] = [0.8, 0.1, 0.1, 1.0]  # its colour as built, and the colours the checks edit it to
-SLOW_GREEN: list[Json] = [0.1, 0.7, 0.2, 1.0]
-SLOW_BLUE: list[Json] = [0.1, 0.2, 0.8, 1.0]  # a third, for two edits back to back that end on a colour of their own
+SLOW_RED: Sequence[float] = [0.8, 0.1, 0.1, 1.0]  # its colour as built, and the colours the checks edit it to
+SLOW_GREEN: Sequence[float] = [0.1, 0.7, 0.2, 1.0]
+SLOW_BLUE: Sequence[float] = [0.1, 0.2, 0.8, 1.0]  # for two edits back to back that end on a colour of their own
 
 
 def _spread_mean(samples: int) -> str:
@@ -124,7 +126,13 @@ def _slow_ops() -> Ops:
     """VIEW3D_SLOW's ops: its Uniform Color ('u'), red, into its Pixel Processors ('p0', 'p1'...) in a chain, into its
     two outputs, base colour and roughness, as CHECKER_OPS has them."""
     ops: Ops = [
-        {'op': 'add', 'definition': 'uniform', 'ref': 'u', 'position': [-900, 0], 'params': {'outputcolor': SLOW_RED}}
+        {
+            'op': 'add',
+            'definition': 'uniform',
+            'ref': 'u',
+            'position': [-900, 0],
+            'params': {'outputcolor': [*SLOW_RED]},
+        }
     ]
     before = 'u'
     for i in range(SLOW_PROCESSORS):

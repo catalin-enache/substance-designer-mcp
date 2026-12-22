@@ -33,6 +33,41 @@ async def check_a_package_made_has_a_uid_of_its_own_and_no_file_and_goes_once_un
     )
 
 
+# a new node of each atomic definition, in a graph of a package made and unloaded: how many definitions, and the class of
+# the resource each node refers to, of those that refer to one (GUIDE.md, Which tool for what)
+ATOMIC_REFERENCES = dedent("""
+    from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
+    package = _PM.newUserPackage()
+    try:
+        g = SDSBSCompGraph.sNew(package)
+        held = {}
+        for d in g.getNodeDefinitions():
+            r = g.newNode(d.getId()).getReferencedResource()
+            held[d.getId()] = None if r is None else type(r).__name__
+        print('DEFINITIONS=%d' % len(held))
+        print('REFERENCED=%r' % {k: v for k, v in held.items() if v is not None})
+    finally:
+        _PM.unloadUserPackage(package)
+""")
+
+
+async def check_an_atomic_node_has_no_graph_behind_it(ctx: Ctx) -> None:
+    """A new node of each of Designer's atomic definitions refers to no graph, but the FX-Map's, which refers to its
+    own graph from the start: most atomic nodes have no graph of their own to open (GUIDE.md, Which tool for what). A
+    Pixel or Value Processor given a function refers to that function: facts' check of what a pass over a graph's nodes
+    reads."""
+    t = text(await ctx.c('execute_designer_code', {'code': ctx.helper_source + ATOMIC_REFERENCES}))
+    count = re.search(r'DEFINITIONS=(\d+)', t)
+    check(
+        'designer facts',
+        "a new atomic node refers to no graph, but an FX-Map's, which refers to its own",
+        count is not None
+        and int(count.group(1)) > 1
+        and "REFERENCED={'sbs::compositing::fxmaps': 'SDSBSFxMapGraph'}" in t,
+        t.strip()[-200:],
+    )
+
+
 # describe_node, aborted at the first of __LINES__ it reaches (common.ABORT_AT); the packages it left, then unloaded for
 # the checks after it
 DESCRIBE_ABORTED = dedent("""
@@ -148,3 +183,4 @@ async def run(ctx: Ctx) -> None:
     await check_a_package_made_has_a_uid_of_its_own_and_no_file_and_goes_once_unloaded(ctx)
     await check_an_abort_unloading_describe_nodes_package_still_unloads_it(ctx)
     await check_a_parameters_description_shows_the_characters_its_entities_stand_for(ctx)
+    await check_an_atomic_node_has_no_graph_behind_it(ctx)

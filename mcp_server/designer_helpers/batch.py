@@ -111,8 +111,9 @@ _OP_FIELDS: dict[str, tuple[str, ...]] = {
 # - A value of another type is converted when its op runs, and fails if it can't be: a node id, a position's numbers,
 #   a parameter's value (_make_value).
 # - An exposed input's label, min, max, step and group are set as SDValues built from them: a bool as a bool, a
-#   number as a float, anything else as text (_set_annotation; REVIEW.md HLP-183). An empty, zero, false or null
-#   label takes the default made from the input id (expose_param; REVIEW.md HLP-185).
+#   number as an int on an int input and as a float on any other, anything else as text (_set_annotation; REVIEW.md
+#   HLP-183). An empty, zero, false or null label takes the default made from the input id (expose_param; REVIEW.md
+#   HLP-185).
 # The functional form, since one key ('from') is a Python keyword.
 EditOp = TypedDict(
     'EditOp',

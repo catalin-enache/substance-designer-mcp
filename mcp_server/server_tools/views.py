@@ -4,7 +4,7 @@ import io
 import os
 import shutil
 import tempfile
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
@@ -178,6 +178,26 @@ def _beside(shot: PILImage.Image, picture: PILImage.Image, max_size: int) -> Ima
     return _sheet([_labelled(im, label) for im, label in zip(shown, ('3D shot', 'reference'), strict=True)])
 
 
+class _SetUp(TypedDict):
+    """screenshot_designer's options that set the 3D view up, as the shot takes them: None, or '', for one it doesn't
+    set."""
+
+    graph: str | None
+    mesh: str | None
+    view: str | None
+    zoom: int | None
+    tiling: float | None
+    orbit: XY | None
+    pan: XY | None
+    environment: str | None
+    environment_rotation: float | None
+    environment_exposure: float | None
+    shader_model: str | None
+    aov: str | None
+    height_scale: float | None
+    tessellation: int | None
+
+
 # a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83's case of about 20 s, not targeted
 @_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
 def screenshot_designer(
@@ -227,8 +247,9 @@ def screenshot_designer(
     zoom: Annotated[
         int,
         Field(
-            description="Steps closer, x1.11 each (negative: away, x1.1 each), from view's framing, a new mesh's "
-            "framing, or else the user's view; after pan it comes closer to what is in the middle."
+            description="Steps closer, -%d to %d, x1.11 each (negative: away, x1.1 each), from view's framing, a new "
+            "mesh's framing, or else the user's view; after pan it comes closer to what is in the middle."
+            % (ZOOM_STEPS, ZOOM_STEPS)
         ),
     ] = 0,
     tiling: Annotated[
@@ -261,15 +282,15 @@ def screenshot_designer(
     orbit: Annotated[
         NoneIfEmpty[XY],
         Field(
-            description='[right, up] degrees the camera turns around the point it looks at (from Front, [90, 0] is '
-            'Right, [0, 20] a low angle from above).'
+            description='[right, up] degrees the camera turns around the point it looks at, -180 to 180 and -90 to 90 '
+            '(from Front, [90, 0] is Right, [0, 20] a low angle from above).'
         ),
     ] = None,
     pan: Annotated[
         NoneIfEmpty[XY],
         Field(
-            description='[right, up] the camera moves sideways, in fractions of the view at that point (nearer parts '
-            'move more).'
+            description='[right, up] the camera moves sideways, in fractions of the view at that point, each -1 to 1 '
+            '(nearer parts move more).'
         ),
     ] = None,
     environment: Annotated[
@@ -380,7 +401,7 @@ def screenshot_designer(
     Designer's window as it is. It saves the session's state to the default 3D state file to read it, then puts the
     user's file back. A backup an earlier call left is put back, or removed, before the Save, and said first."""
     _check_crop(crop)
-    options = {
+    options: _SetUp = {
         'graph': graph,
         'mesh': mesh,
         'view': view,
@@ -400,8 +421,9 @@ def screenshot_designer(
     given = [name for name, value in options.items() if value not in (None, '')]
     if given and panel != '3d':
         raise ToolError("%s: these set up the 3D view, so they go with panel='3d'" % ', '.join(given))
-    reference = {'reference_path': reference_path, 'reference_region': reference_region}
-    beside = [name for name, value in reference.items() if value]
+    beside = [
+        name for name, value in (('reference_path', reference_path), ('reference_region', reference_region)) if value
+    ]
     if beside and panel != '3d':
         raise ToolError("%s: the picture comes beside a 3D shot, so it goes with panel='3d'" % ', '.join(beside))
     if as_text:

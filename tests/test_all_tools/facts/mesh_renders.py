@@ -1,5 +1,6 @@
-"""What a 3D render shows of a mesh, for facts' checks: its pixels against the background, how far its lower edge rises
-and falls, its difference from another render, and the two materials' colours of a mesh file (ROADMAP item 84)."""
+"""What a 3D render shows of a mesh, for facts' checks: its pixels against the background, their mean grey, how far its
+lower edge rises and falls, its difference from another render, and the two materials' colours of a mesh file (ROADMAP
+item 84)."""
 
 import os
 
@@ -27,6 +28,15 @@ def _covered(path: str) -> 'np.ndarray[tuple[int, int], np.dtype[np.bool_]]':
 def shown(path: str) -> float:
     """The share of the render's pixels a mesh covers (_covered)."""
     return float(_covered(path).mean())
+
+
+def mesh_grey(path: str) -> float:
+    """The mean grey, 0 to 255, of the render's pixels a mesh covers (_covered). NaN, so that no comparison holds, for a
+    render missing or one showing no mesh."""
+    if not os.path.isfile(path):
+        return float('nan')
+    covered = _covered(path)
+    return float(_rgb(path).mean(axis=2)[covered].mean()) if covered.any() else float('nan')
 
 
 def edge_rise(path: str) -> float:

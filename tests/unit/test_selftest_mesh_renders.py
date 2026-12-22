@@ -63,6 +63,14 @@ def test_a_render_missing_is_apart_by_nothing(renders: ModuleType, tmp_path: Pat
     assert math.isnan(renders.apart(one, gone)) and math.isnan(renders.apart(gone, one))
 
 
+def test_a_meshs_grey_is_the_mean_of_its_own_pixels_and_of_none_nothing(renders: ModuleType, tmp_path: Path) -> None:
+    # facts' check of the default light: how white a glossy plane comes out, whatever share of the render it covers
+    mesh = saved(tmp_path, 'mesh', (20, 10), [(0, 5, 10, 10, (240, 240, 240)), (10, 5, 20, 10, (120, 60, 0))])
+    empty = saved(tmp_path, 'empty', (20, 10), [])
+    assert renders.mesh_grey(mesh) == 150.0  # the mean of 240 and 60, the background's pixels left out
+    assert math.isnan(renders.mesh_grey(empty)) and math.isnan(renders.mesh_grey(str(tmp_path / 'gone.png')))
+
+
 def test_an_edges_rise_is_the_rows_the_meshs_lower_edge_spans_in_the_middle_columns(
     renders: ModuleType, tmp_path: Path
 ) -> None:

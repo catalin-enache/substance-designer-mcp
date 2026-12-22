@@ -9,7 +9,7 @@ base colour and roughness (STATE_GRAPH); one of a gradient's two outputs, a patt
 (PATTERN_GRAPH); that gradient in one output, base colour (ONE_GRAPH), and as base colour beside a white opacity
 (TWO_GRAPH); grey beside a white metallic (METAL_GRAPH); and the gradient in one output that no channel takes
 (DIFFUSE_GRAPH). Left closed too, for the checks of the relief: that grey beside a height of eight ridges
-(RELIEF_GRAPH)."""
+(RELIEF_GRAPH); and for the check of the default light, that grey beside a roughness of 0.05 (GLOSSY_GRAPH)."""
 
 import os
 
@@ -94,6 +94,28 @@ RELIEF_OPS: Ops = [
     {'op': 'connect', 'from': 'h', 'to': 'p', 'input': 'inputNodeOutput'},
 ]
 
+# the same grey as base colour, glossy: a roughness of 0.05, which shows where the environment's light stands
+GLOSSY_GRAPH = 'mcp_selftest_glossy'
+GLOSSY_OPS: Ops = [
+    *METAL_OPS[:3],
+    {
+        'op': 'add',
+        'definition': 'uniform',
+        'ref': 'r',
+        'position': [-300, 150],
+        'params': {'colorswitch': False, 'outputcolor': [0.05, 0.05, 0.05, 1]},
+    },
+    {
+        'op': 'add',
+        'definition': 'output',
+        'ref': 'p',
+        'usage': 'roughness',
+        'identifier': 'roughness',
+        'position': [0, 150],
+    },
+    {'op': 'connect', 'from': 'r', 'to': 'p', 'input': 'inputNodeOutput'},
+]
+
 
 async def prepare(ctx: Ctx) -> None:
     c = ctx.c
@@ -147,6 +169,7 @@ async def prepare(ctx: Ctx) -> None:
             (METAL_GRAPH, METAL_OPS),
             (RELIEF_GRAPH, RELIEF_OPS),
             (DIFFUSE_GRAPH, DIFFUSE_OPS),
+            (GLOSSY_GRAPH, GLOSSY_OPS),
         ):
             await prepared_call(c, 'create_graph', {'name': name, 'size_log2': 8})
             await prepared_call(c, 'apply_edits', {'graph': name, 'ops': ops})

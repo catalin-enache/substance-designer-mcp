@@ -288,6 +288,22 @@ def test_the_tessellation_said_to_be_taken_by_default_is_the_one_the_set_up_take
     assert 'A shot with height_scale alone takes %d.' % faked_helpers.TESSELLATION_BY_DEFAULT in said
 
 
+@pytest.mark.parametrize(
+    'option, limits',
+    [
+        ('zoom', ['-%d to %d' % (views.ZOOM_STEPS, views.ZOOM_STEPS)]),
+        ('orbit', ['-180 to 180', '-90 to 90']),
+        ('pan', ['-1 to 1']),
+    ],
+)
+def test_a_set_up_options_description_names_the_limits_it_takes(option: str, limits: list[str]) -> None:
+    # item 31's trial: each of its 19 zoom refusals asked 32 to 42, then 30, as the description gave no limit; orbit's
+    # and pan's gave none either (their refusals: test_options_out_of_range_are_refused)
+    [tool] = [tool for tool in asyncio.run(server.server.list_tools()) if tool.name == 'screenshot_designer']
+    said = tool.input_schema['properties'][option]['description']
+    assert [limit for limit in limits if limit not in said] == []
+
+
 def _plain(panel: str, folders: list[str]) -> str:
     """The helper call of a shot with nothing set up: the 3D view's shoot_3d with no set-up, another panel's
     save_screenshot."""

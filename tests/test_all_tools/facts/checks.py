@@ -54,6 +54,7 @@ from test_all_tools.facts.blend_cases import (
 )
 from test_all_tools.facts.preparations import (
     DIFFUSE_GRAPH,
+    GLOSSY_GRAPH,
     METAL_GRAPH,
     ONE_GRAPH,
     PATTERN_GRAPH,
@@ -452,10 +453,13 @@ def low_edge(mesh: str, size: tuple[float, float]) -> 'state3d.Pose':
 
 
 def render_saved(ctx: Ctx, name: str, r: CallToolResult) -> str:
-    """The path of the 3D shot `r`'s render, saved as `name`: no file there without one."""
+    """The path of the 3D shot `r`'s render, saved as `name`: no file there without one. A shot with no image has its
+    text printed, on a line of its own, so that the check its missing render fails says why (REVIEW.md TST-1407)."""
     render = pathlib.Path(ctx.scratch, name + '.png')
     if is_image(r):
         render.write_bytes(base64.b64decode(common.picture(r)))
+    else:
+        print('the 3D shot %s returned no image: %s' % (name, ' '.join(text(r).split())))
     return str(render)
 
 
@@ -824,6 +828,61 @@ async def check_shots_keep_the_material_of_a_view_whose_graph_cant_be_put_back(c
     check('screenshot_designer', lost, twice < 1 and 'of usage diffuse, has no channel' in said[1], detail)
     kept_own = files == theirs and len(theirs) > 1
     check('screenshot_designer', own, over_own < 1 and kept_own, 'files kept %s | %s' % (kept_own, detail))
+
+
+# the yaws a glossy plane is seen from, 5 degrees above: the one the default light stands in front of first, then one
+# 60 degrees off it on each side
+LIGHT_YAWS = (-104, -164, -44)
+
+
+async def check_the_default_light_whitens_a_glossy_plane_seen_low_from_yaw_minus_104(ctx: Ctx) -> None:
+    """With no default 3D state of the user's own, a Designer starts with the environment panorama_map at rotation 0.
+    Its light stands in front of a camera at yaw -104: a glossy plane seen 5 degrees above from there comes out white,
+    and darker from 60 degrees off on each side. Measured 2026-12-22 on the Plane, grey at roughness 0.05
+    (GLOSSY_GRAPH), as the mesh's mean grey: 239 at -104, 226 to 242 from -134 to -74, 113 at -164, 190 at -44 and 108
+    at 76. At roughness 0.9 it was 112 to 126 from every yaw. Skipped in the user's Designer, and in one the run started
+    off macOS, which has no home of its own: each may start from the user's own default 3D state."""
+    default = "with no default 3D state of the user's own, a Designer starts with panorama_map at rotation 0"
+    whitens = 'the default light whitens a glossy plane seen low from yaw -104, and less from 60 degrees off'
+    if ctx.was_running or sys.platform != 'darwin':
+        why = (
+            "the user's Designer shows the user's own environment"
+            if ctx.was_running
+            else "off macOS, the run's Designer has no home of its own: it starts from the user's saved default 3D state, if any"
+        )
+        for name in (default, whitens):
+            skip('designer facts', name, why)
+        return
+    t = text(await ctx.c('screenshot_designer', {'panel': '3d', 'as_text': True}))
+    check(
+        'designer facts',
+        default,
+        '\nenvironment: panorama_map\n' in t and '\nenvironment_rotation: 0\n' in t,
+        ' / '.join(t.strip().splitlines()),
+    )
+    greys: dict[int, float] = {}
+    for yaw in LIGHT_YAWS:
+        r = await ctx.c(
+            'screenshot_designer',
+            {
+                'panel': '3d',
+                'graph': GLOSSY_GRAPH,
+                'mesh': 'Plane',
+                'view': 'Front',
+                'orbit': [yaw, 5],
+                'environment': 'panorama_map',
+                'environment_rotation': 0,
+                'max_size': 320,
+            },
+        )
+        greys[yaw] = mesh_renders.mesh_grey(render_saved(ctx, 'light_yaw_%d' % yaw, r))
+    lit = greys[LIGHT_YAWS[0]]
+    check(
+        'designer facts',
+        whitens,
+        lit >= 200 and all(lit > greys[yaw] + 30 for yaw in LIGHT_YAWS[1:]),
+        "the mesh's mean grey by yaw: %s" % ', '.join('%d: %.0f' % item for item in greys.items()),
+    )
 
 
 async def check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx: Ctx) -> None:
@@ -3238,6 +3297,11 @@ async def run(ctx: Ctx) -> None:
     await check_what_a_pass_over_a_graphs_nodes_reads(ctx)
     await check_a_packages_uid_survives_saving_and_a_restamped_one_loads(ctx)
     await check_plane_hi_res_shows_the_height_output_as_relief_and_plane_stays_flat(ctx)
+    # it reads the state a Designer starts with, so it comes before the checks below, which save and load that state
+    await check_the_default_light_whitens_a_glossy_plane_seen_low_from_yaw_minus_104(ctx)
+    # the checks on the 3D view's own state file (ROADMAP item 131), its view put back after each; last, as one raising
+    # on a format it doesn't know ends the category's run (REVIEW.md TST-898): any other check goes above this line
+    # (REVIEW.md TST-1420)
     await check_height_scale_sets_the_reliefs_strength_and_a_shot_shows_the_users_own(ctx)
     await check_a_tessellation_shows_the_relief_on_the_plane_and_the_users_own_comes_back(ctx)
     await check_a_tessellation_is_refused_with_the_path_tracer_and_a_height_scale_leaves_it(ctx)
@@ -3245,8 +3309,6 @@ async def run(ctx: Ctx) -> None:
     await check_a_level_set_in_designers_tessellation_field_outlasts_the_loads_and_a_shot_says_so(ctx)
     await check_opening_a_graph_puts_the_material_back_at_designers_own_tiling_and_height_scale(ctx)
     await check_shots_keep_the_material_of_a_view_whose_graph_cant_be_put_back(ctx)
-    # the 3D view's own state file (ROADMAP item 131), its view put back after each; last, as one raising on a format
-    # it doesn't know ends the category's run (REVIEW.md TST-898)
     await check_the_3d_views_state_file_is_saved_and_loaded_in_designers_own_home_showing_nothing(ctx)
     await check_a_3d_shots_set_up_is_designers_state_as_it_renders(ctx)
     await check_the_state_files_rotation_is_in_turns_and_its_intensity_the_exposure(ctx)

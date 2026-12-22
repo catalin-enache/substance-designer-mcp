@@ -1,9 +1,29 @@
-"""run_designer_script."""
+"""run_designer_script, and what a script meets in Designer."""
 
 import os
 from textwrap import dedent
 
 from test_all_tools.common import Ctx, Json, check, text
+
+# the modules a script lacks of those named (GUIDE.md, Nodes and graphs)
+LACKS = dedent("""\
+    import importlib.util
+    print('LACKS=%r' % [name for name in ('numpy', 'PIL') if importlib.util.find_spec(name) is None])""")
+# a timer of no delay set as a script starts, then a loop of pure Python: whether the timer had run by the loop's end,
+# then whether it had by the next call (GUIDE.md, Nodes and graphs)
+LOOP = dedent("""\
+    import sys
+    from PySide6.QtCore import QTimer
+    sys._selftest_timer_ran = False
+    QTimer.singleShot(0, lambda: setattr(sys, '_selftest_timer_ran', True))
+    total = 0
+    for i in range(100_000):
+        total += i
+    print('IN_THE_LOOP=%r' % sys._selftest_timer_ran)""")
+AFTER_THE_LOOP = dedent("""\
+    import sys
+    print('AFTER_THE_LOOP=%r' % sys._selftest_timer_ran)
+    del sys._selftest_timer_ran""")
 
 
 async def run(ctx: Ctx) -> None:
@@ -37,3 +57,27 @@ async def run(ctx: Ctx) -> None:
     check('run_designer_script', 'a traceback keeps the line numbers of the script', 'probe_args.py", line 2' in t, t)
     t = text(await c('run_designer_script', {'path': args_script, 'timeout_s': 30}))
     check('run_designer_script', 'ARGS is empty without args', 'ARGS={}' in t, t)
+    await check_designers_python_has_no_numpy_and_no_pil(ctx)
+    await check_designer_handles_no_event_while_a_script_runs(ctx)
+
+
+async def check_designers_python_has_no_numpy_and_no_pil(ctx: Ctx) -> None:
+    """Designer's own Python has neither numpy nor PIL, so a script can't import them. In item 31's trial, agents
+    decoding 2048 px PNG files in pure Python held Designer for minutes."""
+    t = text(await ctx.c('execute_designer_code', {'code': LACKS}))
+    check('designer facts', "Designer's Python has no numpy and no PIL", "LACKS=['numpy', 'PIL']" in t, t.strip())
+
+
+async def check_designer_handles_no_event_while_a_script_runs(ctx: Ctx) -> None:
+    """A script runs on Designer's main thread: a timer of no delay, set as the script starts, runs only after its
+    loop of pure Python has ended, once Designer's event loop runs again. So, while a script that runs no event itself
+    runs, Designer's window neither redraws nor answers. A call that runs code waits too (bridge's check of a queued
+    job), while cancel_designer_job still answers (bridge's check of a running job's cancel)."""
+    looped = text(await ctx.c('execute_designer_code', {'code': LOOP}))
+    after = text(await ctx.c('execute_designer_code', {'code': AFTER_THE_LOOP}))
+    check(
+        'designer facts',
+        'Designer handles no event while a script runs: a timer set as it starts runs once it has ended',
+        'IN_THE_LOOP=False' in looped and 'AFTER_THE_LOOP=True' in after,
+        '%s | %s' % (looped.strip(), after.strip()),
+    )

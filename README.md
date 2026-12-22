@@ -168,9 +168,10 @@ takes the default. Then the installer:
    The plugin used to be called `sd_bridge` (token `~/.sd_bridge_token`). If that old copy is
    there and is this project's, the installer removes it and its token, since two copies
    loaded together fight over the port.
-2. Has uv create `mcp_server/venv` with Python 3.13, and install `mcp`, `pillow` and `numpy` into it. It makes the
-   venv again when another Python made it, or when the venv's Python is gone. Without uv, it installs nothing and says
-   so.
+2. Has uv create `mcp_server/venv` with Python 3.13, and install `mcp`, `pillow` and `numpy` into it for the server.
+   It also installs `scipy`, `scikit-image`, `opencv-python-headless` and `matplotlib`, for scripts agents run on the
+   venv's Python to measure exported images against a reference photo. It makes the venv again when another Python
+   made it, or when the venv's Python is gone. Without uv, it installs nothing and says so.
 3. Registers the server, or prints how, as you answered (see **Where the tools are available**
    below).
 4. Adds a small Claude Code skill, `~/.claude/skills/substance-designer/SKILL.md` (in

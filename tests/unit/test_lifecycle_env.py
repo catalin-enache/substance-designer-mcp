@@ -428,15 +428,63 @@ def test_a_restarted_designer_gets_the_whole_wait(
     assert seconds <= 90, text  # timed from the restart, not the first call
 
 
-def test_designer_status_reports_the_servers_versions(monkeypatch: pytest.MonkeyPatch) -> None:
-    # REVIEW.md SRV-13: the server's own Python and library versions
+def test_designer_status_reports_the_servers_python_and_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md SRV-13: the server's own Python and library versions. The Python's path lets an agent in another folder
+    # run its scripts on the server's venv, and the libraries listed tell it what those scripts can import, as the venv
+    # has no pip (the user, 2026-12-18). The path is the one the server started with: a venv's python is a link,
+    # resolved to uv's own Python, which lacks the venv's libraries. Every library of requirements.txt is listed, in its
+    # order, so that one added there and not to the line fails here
     import platform
+    from importlib.metadata import version
 
     patch_server(monkeypatch, '_send', lambda request, wait, port=None: {'ok': True, 'output': 'bridge idle'})
     fake_bridge(monkeypatch, lambda code: 'Designer 16.0.7')
     text = server.designer_status()
-    assert 'MCP server: Python %s' % platform.python_version() in text
-    assert 'mcp ' in text and 'pillow ' in text and 'numpy ' in text
+    with open(os.path.join(ROOT, 'mcp_server', 'requirements.txt'), encoding='utf-8') as f:
+        required = [l.split('#')[0].strip() for l in f]
+    libraries = [re.split(r'[<>=]', l)[0] for l in required if l]
+    line = 'MCP server: Python %s (%s), ' % (platform.python_version(), sys.executable)
+    assert line + ', '.join('%s %s' % (name, version(name)) for name in libraries) in text.splitlines(), text
+
+
+@pytest.mark.parametrize(
+    'error',
+    [ConnectionRefusedError(), TimeoutError(), ConnectionResetError('closed before the greeting')],
+    ids=['refused', 'timeout', 'reset'],
+)
+def test_designer_status_gives_the_servers_python_when_designer_cant_be_reached(
+    monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    # REVIEW.md SRV-394: the server's Python came only once Designer answered, so while Designer was closed an agent
+    # couldn't learn the Python its scripts run on. The error stays _send's, the server's line added, for each failure
+    # _send tells apart: the connection refused, no reply in time, and any other
+    def unreachable(address: tuple[str, int], timeout: float) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(socket, 'create_connection', unreachable)
+    with pytest.raises(server.ToolError) as sent:
+        server._send({'cmd': 'status'}, wait=10)
+    with pytest.raises(server.ToolError) as raised:
+        server.designer_status()
+    assert str(raised.value) == '%s\n%s' % (sent.value, server._server_versions())
+
+
+def _gone_before_the_listing(request: Request, wait: float, port: int | None = None) -> Reply:
+    # Designer answers the status request, then quits before the package listing reaches it
+    if 'cmd' in request:
+        return {'ok': True, 'output': '%s v3: idle, 0 queued' % server.PLUGIN}
+    return _no_bridge(request, wait, port)
+
+
+@pytest.mark.parametrize('send', [_refused, _gone_before_the_listing], ids=['refused request', 'gone before listing'])
+def test_designer_status_gives_the_servers_python_when_designer_refuses_or_goes(
+    monkeypatch: pytest.MonkeyPatch, send: _Send
+) -> None:
+    # REVIEW.md SRV-394: the plugin refusing the status request, and the listing that follows it, fail as well
+    patch_server(monkeypatch, '_send', send)
+    with pytest.raises(server.ToolError) as raised:
+        server.designer_status()
+    assert str(raised.value).splitlines()[-1] == server._server_versions(), raised.value
 
 
 def test_designer_status_answers_while_a_job_runs(monkeypatch: pytest.MonkeyPatch) -> None:

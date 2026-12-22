@@ -35,7 +35,10 @@ Parameters are described in each tool's schema; this is when to reach for which.
 
 - **Start:** `designer_status`; `quit_designer` (the rules).
 - **Find and understand nodes:** `search_nodes`, then `describe_node` for connector ids, parameter types, **enum
-  values**, library slider ranges. Never guess ids or enum numbers; pick values inside the slider range.
+  values**, library slider ranges. Never guess ids or enum numbers; pick values inside the slider range. Most atomic
+  nodes, whose type `describe_graph` gives as an atomic name, have no graph of their own to open. Of the atomic nodes,
+  only an FX-Map holds one from the start, and a Pixel or Value Processor once given a function ("designer facts", the
+  `discovery` check of atomic nodes, and the `facts` check of what a pass over a graph's nodes reads).
 - **Inspect a graph:** `describe_graph`, `list_graph_inputs`. On a big graph, `describe_graph(summary=True)` first,
   then `frame=` or `upstream_of=` for the part you need.
 - **Safety net:** `undo_edits`, `snapshot_graph`, `list_snapshots`, `diff_graph` (the rules).
@@ -46,7 +49,9 @@ Parameters are described in each tool's schema; this is when to reach for which.
   A material made for one asset is judged on it: `mesh=` takes the path of the asset's mesh file.
   `shader_model` renders the material under another shader model, and `aov` one of its channels alone, by the 3D
   view's AOV names (`aov='Material roughness'`). What the 3D view shows, with no image:
-  `screenshot_designer('3d', as_text=True)`.
+  `screenshot_designer('3d', as_text=True)`, which gives the camera's yaw. With no default 3D state of the user's
+  own, a Designer starts with the environment panorama_map at rotation 0. Its light stands in front of a camera at yaw about -104: a glossy surface seen low from
+  there comes out white ("designer facts", the `facts` check of the default light).
 - **Measure:** `node_stats` (exact numbers; prefer them to eyeballing), `check_tiling` (trim sheets only need
   horizontal), `compare_to_reference` for tones against a reference image (add it to the graph with an `apply_edits`
   `bitmap` op if wanted). `preview_node(tiled=True, crop=...)` shows a seam `check_tiling` reports.
@@ -160,7 +165,16 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
 
 - No `pysbs` (the Automation Toolkit is enterprise-licensed): everything goes through the in-app `sd` API via the
   bridge, plus `sbscooker`/`sbsrender`.
-- Code runs on Designer's main thread, so the UI freezes while a script runs. Keep scripts finite.
+- Designer's Python has no numpy and no PIL (Pillow) ("designer facts", the `script_runner` check of the modules).
+- Your own scripts outside Designer, run from a shell, run on the Python `designer_status` names: the server's venv. It
+  has numpy, Pillow, scipy, scikit-image, OpenCV and matplotlib, and `designer_status` gives their versions. Never
+  install into the venv: the server runs on it, and `install.py` installs its libraries from
+  `mcp_server/requirements.txt`. Ask the user for a library the venv lacks.
+- Code runs on Designer's main thread: a script that doesn't run Designer's events itself (`processEvents`) holds them
+  all until it ends, so Designer's window neither redraws nor answers meanwhile ("designer facts", the `script_runner`
+  check of events). A call that runs code in Designer waits until the script ends, but `cancel_designer_job` still
+  answers (the `bridge` checks of a queued job and of a running job's cancel). Its abort takes effect the next time
+  Python code runs, as its description says. Keep scripts finite.
 - **The abort of a timeout or `cancel_designer_job`** comes from a trace hook in the plugin. A script catching
   `BaseException` swallows it: don't.
 - **An abort landing where Python only reports an exception** (a finalizer such as every sd object's `__del__`, a
