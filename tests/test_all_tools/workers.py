@@ -11,7 +11,7 @@ one after the other (the clipboard, below). A Designer took
 about 1.9 GB after a run, about 11 GB after a heavy compute (2026-11-05); the peak of four at once wasn't measured
 (ROADMAP item 66).
 
-- **lifecycle starts first** (editor_panels_and_fit starts next), and holds
+- **lifecycle starts first** and holds
   launch_lock's lock over its two windows: while it does, no other worker's Designer starts or quits.
   editor_panels_and_fit holds it too while its window checks read; lifecycle's own launches and quits within its checks
   go on then (REVIEW.md TST-467).

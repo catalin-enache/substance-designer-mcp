@@ -113,12 +113,17 @@ async def check_one_undo_reverts_a_whole_code_run(ctx: Ctx) -> None:
 
 # what describe_graph says drives the Pixel Processor's perpixel: the function before, $time read alone, then the new one
 BEFORE, NEW = "a function reading '$time'", 'a function'
+LOOPING = dedent("""
+    n = 0
+    for i in range(3):
+        n = n + 1
+    float4($pos, float(n), 1)""")
 
 
 async def check_one_undo_reverts_a_set_function(ctx: Ctx) -> None:
     """set_function's replacement of a function is one undo step: one Undo brings back the function before, whole, the
     node kept, and Redo the new one. describe_graph tells them apart: the one before is one get node, its output,
-    reading $time (BEFORE); the new one is several (NEW). An Undo reverting only part of the replacement leaves more
+    reading $time (BEFORE); the new one, holding a loop, is several (NEW). An Undo reverting only part of the replacement leaves more
     nodes, or no output. The node is deleted after it."""
     c, G = ctx.c, ctx.G
     added = text(
@@ -129,7 +134,7 @@ async def check_one_undo_reverts_a_set_function(ctx: Ctx) -> None:
     try:
         if refused(await c('set_function', {'expression': '$time', 'node_id': pp, **G})):
             return
-        if refused(await c('set_function', {'expression': 'float4($pos, 0, 1)', 'node_id': pp, **G})):
+        if refused(await c('set_function', {'expression': LOOPING, 'node_id': pp, **G})):
             return
         described: ToolArgs = {**G, 'node_ids': [pp], 'include_params': True}
         driver = perpixel_driver(text(await c('describe_graph', described)))

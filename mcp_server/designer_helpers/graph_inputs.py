@@ -13,6 +13,7 @@ from .core import (
     SDTypeEnum,
     SDValue,
     Sequence,
+    _changed,
     _definition_id,
     _feeding,
     _graph_to_edit,
@@ -99,6 +100,7 @@ def expose_param(
     g = _graph_to_edit(identifier)
     node = _node(g, node_id)
     prop = _parameter(node, node_id, param)
+    _refuse_a_function(node, prop, '%s.%s' % (node_id, param))
     ptype = _type(prop)
     is_enum = isinstance(ptype, SDTypeEnum)
     type_id = _function_type_id(prop)
@@ -131,6 +133,7 @@ def expose_param(
     if is_enum:
         value = SDValueInt.sNew(int(cast(SDValueEnum, value).get()))
     inp = cast(SDProperty, g.newProperty(input_id, SDTypeInt.sNew() if is_enum else ptype, SDPropertyCategory.Input))
+    made = inp.getId()  # Designer makes total.1 total_1, or total_2 where total_1 is taken (REVIEW.md HLP-412)
     get: SDNode | None = None
     old_value = _value(node, prop)  # adding a function graph resets it to the default
     try:
@@ -141,7 +144,7 @@ def expose_param(
                 _set_annotation(g, inp, key, val)
         fg = existing or _new_function_graph(node, prop, '%s.%s' % (node_id, param))
         get = _new_node(fg, 'sbs::function::' + getter)
-        get.setInputPropertyValueFromId('__constant__', SDValueString.sNew(input_id))
+        get.setInputPropertyValueFromId('__constant__', SDValueString.sNew(made))
         fg.setOutputNode(get, True)
     except (Exception, APIException):
         # leave nothing half-made: a function graph left on the parameter would count as "driven";
@@ -150,15 +153,47 @@ def expose_param(
         g.deleteProperty(inp)  # don't leave an input that drives nothing
         raise
     print(
-        'exposed %s.%s as graph input %r (%s, default %r)'
-        % (node_id, param, input_id, type_id, fmt(g.getPropertyValue(inp)))
+        'exposed %s.%s as graph input %r (%s, default %r)%s'
+        % (node_id, param, made, type_id, fmt(g.getPropertyValue(inp)), _changed('id', input_id, made))
     )
 
 
+# the parameter whose newPropertyGraph crashed Designer 16.1, on a new curve node with nothing connected. Its value can
+# be set, and a function on the curve's other bool, addressingrepeat, works
+_CRASHING = ('sbs::compositing::curve', 'exposecurve')
+
+
+def _refuse_a_function(node: SDNode, prop: SDProperty, where: str) -> None:
+    """Raise where no function works on `node`'s parameter `prop`, which messages name `where` (node.parameter): where
+    Designer crashes as one is made (_CRASHING), and on an atomic node's `colorswitch`, where Designer ignored one and
+    put the default back (the user, 2026-12-23). A function on an instance's own input of that name works (a probe, not
+    a check)."""
+    definition, pid = _definition_id(node), prop.getId()
+    if (definition, pid) == _CRASHING:
+        why = 'crashes as one is made there'
+    elif pid == 'colorswitch' and definition != 'sbs::compositing::sbscompgraph_instance':
+        why = 'ignores one there and puts the default back'
+    else:
+        return
+    # `set` refuses a parameter that has one
+    first = 'delete the function it has (deletePropertyGraph in code), then ' if _driving_graph(node, prop) else ''
+    raise RuntimeError('%s takes no function: Designer %s; %sset its value' % (where, why, first))
+
+
 def _new_function_graph(node: SDNode, prop: SDProperty, where: str) -> SDGraph:
-    """A new function graph on `node`'s parameter `prop`, which messages name `where` (node.parameter). Refuses where
+    """A new function graph on `node`'s parameter `prop`, which messages name `where` (node.parameter). Every function a
+    tool makes on a parameter is made here. Refuses, before the call, where none works (_refuse_a_function), and where
     Designer makes none: sd types newPropertyGraph's result as optional, and a curve's or a gradient's parameters gave
-    None (REVIEW.md HLP-244, HLP-249)."""
+    None (REVIEW.md HLP-244, HLP-249).
+
+    The parameter's default is put back first, which newPropertyGraph does too. Made on another value, a function calling
+    a function graph of the package computed in Designer, but the saved file didn't say which package holds that function
+    graph: cooked, or opened again, the call was lost (REVIEW.md HLP-416). A processor's own function takes no value,
+    and kept its calls. A curve's or a gradient's arrays have no default."""
+    _refuse_a_function(node, prop, where)
+    default = None if prop.isFunctionOnly() else prop.getDefaultValue()
+    if default is not None:
+        node.setPropertyValue(prop, default)
     fg = node.newPropertyGraph(prop, 'SDSBSFunctionGraph')
     if fg is None:
         raise RuntimeError("%s takes no function: Designer's newPropertyGraph made none" % where)
@@ -223,9 +258,11 @@ _REPLACE = 'replace the function with set_function'
 def _replacing(*refs: str) -> str:
     """_REPLACE when set_function reaches the function of each of `refs` ('<node>.<param>', as _input_users gives
     them), else '': it doesn't reach an FX-Map's inner function ('<node> (FX-Map) <inner>.<param>') or one on the
-    graph's own parameter ('graph.<param>')."""
-    reached = bool(refs) and all(' (FX-Map) ' not in ref and not ref.startswith('graph.') for ref in refs)
-    return _REPLACE if reached else ''
+    graph's own parameter ('graph.<param>'), and refuses one on the parameters of _refuse_a_function (REVIEW.md
+    HLP-422)."""
+    refused = ('.colorswitch', '.' + _CRASHING[1])
+    unreached = any(' (FX-Map) ' in ref or ref.startswith('graph.') or ref.endswith(refused) for ref in refs)
+    return _REPLACE if refs and not unreached else ''
 
 
 def _refuse_no_input(g: SDSBSCompGraph, fg: SDGraph, node_id: str | None, param: str) -> None:
@@ -254,8 +291,8 @@ def _input_read(get: SDNode) -> str | None:
 
 
 def _names_read(fg: SDGraph) -> set[str]:
-    """The names the get_* nodes of the function graph `fg` read (_input_read), each once: inputs, input values (#name)
-    and variables ($name)."""
+    """The names the get_* nodes of the function graph `fg` read (_input_read), each once: inputs, input values (#name),
+    Designer's variables ($name) and those of the function's own."""
     names = {_input_read(n) for n in _nodes(fg) if '::get_' in _definition_id(n)}
     return {name for name in names if name is not None}
 
@@ -318,11 +355,11 @@ def _fx_map_graph(node: SDNode) -> SDGraph | None:
     return cast(SDGraph | None, node.getReferencedResource())
 
 
-def _fx_map_functions(node: SDNode) -> list[tuple[str, SDProperty, SDGraph]]:
-    """An FX-Map node's inner functions, which read its graph's inputs: (the inner node's id, parameter, function)."""
+def _fx_map_functions(node: SDNode) -> list[tuple[SDNode, SDProperty, SDGraph]]:
+    """An FX-Map node's inner functions, which read its graph's inputs: (the inner node, parameter, function)."""
     fx_graph = _fx_map_graph(node)
     inner_nodes = _nodes(fx_graph) if fx_graph is not None else []
-    return [(inner.getIdentifier(), prop, fg) for inner in inner_nodes for prop, fg in _functions_of(inner)]
+    return [(inner, prop, fg) for inner in inner_nodes for prop, fg in _functions_of(inner)]
 
 
 # a processor's own function, what the node computes, by the processor's definition
@@ -416,8 +453,8 @@ def _input_users(
             else:
                 read(fg, ref)
         if not plain_only:  # never plain, so never unbound
-            for inner_id, prop, fg in _fx_map_functions(node):
-                read(fg, '%s (FX-Map) %s.%s' % (node.getIdentifier(), inner_id, prop.getId()))
+            for inner, prop, fg in _fx_map_functions(node):
+                read(fg, '%s (FX-Map) %s.%s' % (node.getIdentifier(), inner.getIdentifier(), prop.getId()))
     if not plain_only:  # never plain: nothing can unbind them through the API
         for input_id, refs in _graph_parameter_reads(g, connected_only).items():
             users.setdefault(input_id, []).extend(refs)

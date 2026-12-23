@@ -25,8 +25,8 @@ _function_kind as KIND (checks.py, WITH_HELPERS). ARGS: part, the facts it measu
 - `linked`: a package of its own, its graph ARGS['graph'], left loaded for set_fx_map's check, saved in the folder
   ARGS['folder'], its FX-Map holding two Quadrants that share one parameter set, as the `shared` part makes them;
 - `returns`: what the function of each parameter of the readers ARGS['readers'] returns, by each FX-Map variable it
-  reads, each value seen in what the FX-Map draws against the values held; and, with a Quadrant, what a patterntype
-  function reading a graph input draws;
+  reads, each value seen in what the FX-Map draws against the values held, and whether it gives a loop's value and an
+  input value's; and, with a Quadrant, what a patterntype function reading a graph input draws;
 - `built_reads`: the pixels of the FX-Maps set_fx_map built in the 64 px graph ARGS['graph'], read as the `variables`
   part reads its own: ARGS['cells'] read at their places;
 - `reload`: an FX-Map's graph, shared children among its nodes, read before and after a save and a reload, and the
@@ -965,7 +965,7 @@ def measure_set_and_get(g: SDSBSCompGraph) -> None:
     q = square(fg)
     function_on(q, 'opacity', lambda f: shown_read(f, 'float1', get(f, 'float1', 'neverset')))
     placed(fg, root, q, ROOT)
-    cells.append(('a name never set', fx, ROOT, 'float1'))
+    cells.append(('a name set nowhere', fx, ROOT, 'float1'))
     print_reads(Pixels(g), scales, cells)
 
 
@@ -1593,6 +1593,61 @@ def by_variable(variable: FxVariable, values: tuple[Held, Held]) -> Build:
     return build
 
 
+def by_loop(values: tuple[Held, Held]) -> Build:
+    """A function returning values[1] where the variable its loop counts to 2 reads so after it, else values[0]."""
+
+    def build(f: SDGraph) -> SDNode:
+        def set_to(value: SDNode) -> SDNode:
+            return fnode(f, 'set', SDValueString.sNew('count'), value=value)
+
+        def count() -> SDNode:
+            return get(f, 'float1', 'count')
+
+        loop = fnode(
+            f,
+            'while',
+            SDValueInt.sNew(2),
+            init=set_to(const(f, 0)),
+            cond=op(f, 'gteq', count(), const(f, 2)),
+            loop=set_to(op(f, 'add', count(), const(f, 1))),
+        )
+        return fnode(f, 'sequence', seqin=loop, seqlast=by_two(f, count(), values))
+
+    return build
+
+
+def by_input_value(values: tuple[Held, Held]) -> Build:
+    """A function returning values[1] where the FX-Map node's input value `#k`, which feed() gives 2, reads so, else
+    values[0]."""
+    return lambda f: by_two(f, get(f, 'float1', '#k'), values)
+
+
+def by_two(f: SDGraph, read: SDNode, values: tuple[Held, Held]) -> SDNode:
+    """values[1] where the float `read`, 2 or 0, is 2, else values[0]."""
+    a, b = values
+    return fnode(
+        f,
+        'ifelse',
+        condition=op(f, 'gt', read, const(f, 1.5)),
+        ifpath=held_value(f, b),
+        elsepath=held_value(f, a),
+    )
+
+
+def feed(two: SDNode, fx: SDNode) -> SDNode:
+    """The FX-Map node `fx`, its new input value `#k` fed by the Value Processor `two`."""
+    fx.newProperty('#k', SDTypeFloat.sNew(), IN)
+    link(two, fx, '#k')
+    return fx
+
+
+# the functions that compute which of two values to return, by what the lines printed say of them
+COMPUTED: dict[str, Callable[[tuple[Held, Held]], Build]] = {
+    'holding a loop': by_loop,
+    'reading an input value': by_input_value,
+}
+
+
 def built(g: SDGraph, p: Probe, tree: bool, function: Build) -> SDNode:
     """An FX-Map of p's node, its parameter given `function`: in the tree layout (`tree`), the node under the
     top-left and top-right inputs of the new FX-Map's Quadrant, which draws nothing, and under the output0 of a
@@ -1666,14 +1721,16 @@ BLENDS_BY_COPY: dict[float, Verdict] = {
 }
 
 
+def alike(one: list[float], other: list[float]) -> bool:
+    """Whether two draws, read at the same points, are the same."""
+    return all(abs(a - b) < 0.002 for a, b in zip(one, other, strict=True))
+
+
 def verdict(drawn: list[float], refs: tuple[list[float], list[float]], own: list[float], whose: Verdict) -> Verdict:
     """What the function drew, `drawn` at each point read, against the references, its two values held (`refs`), and
     what each place's own value draws (`own`): `whose` own, the same value everywhere, neither, or, the two values
     held drawing alike, nothing told. A function Designer ignored, or one drawing nothing, also gives the same value
     everywhere: it draws as one of the two values held."""
-
-    def alike(one: list[float], other: list[float]) -> bool:
-        return all(abs(a - b) < 0.002 for a, b in zip(one, other, strict=True))
 
     def like(other: list[float]) -> bool:
         return alike(drawn, other)
@@ -1712,12 +1769,18 @@ def measure_returns(g: SDSBSCompGraph) -> None:
     """What the function of each parameter of the readers ARGS['readers'] returns, by each FX-Map variable it reads
     (Probe, by_variable, built): the draw at each place against the two values held, built once for $number and once
     for the tree layout. $number in an Iterate's 4 copies, overlapping and added, on strips, or, for blendingmode, 3
-    copies blended (blended); $depth, $depthpow2 and $pos at the tree layout's three places. With 'a Quadrant', also a
-    patterntype function reading a graph input of 2."""
+    copies blended (blended); $depth, $depthpow2 and $pos at the tree layout's three places. There too, whether a
+    function gives the value its loop computes, or the one it chooses by an input value of the FX-Map node (COMPUTED),
+    of each of the two held: one value alone could be what the parameter takes without it, as blendingmode's 1. With
+    'a Quadrant', also a patterntype function reading a graph input of 2."""
     quadrant = 'a Quadrant' in ARGS['readers']
     every = [*(quadrant_probes(Images(g)) if quadrant else []), *switch_and_iterate_probes()]
     chosen = [p for p in every if p.reader in ARGS['readers']]
     runs: list[Run] = []
+    # by each of COMPUTED, each of the two values held; read where a function reading $pos is, in the tree layout
+    computed: list[tuple[str, Run, Run]] = []
+    two = new_node(g, 'sbs::compositing::valueprocessor')
+    function_on(two, 'function', lambda f: const(f, 2))
     mode = None
     for p in chosen:
         held: dict[bool, tuple[SDNode, SDNode]] = {}  # the FX-Maps of the two values held, by layout: tree or not
@@ -1730,6 +1793,12 @@ def measure_returns(g: SDSBSCompGraph) -> None:
                 held_a, held_b = (built(g, p, tree, partial(held_value, held=v)) for v in p.values)
                 held[tree] = held_a, held_b
             runs.append(Run(p, variable, built(g, p, tree, by_variable(variable, p.values)), held[tree]))
+        for how, by in COMPUTED.items():
+            second, first = (
+                Run(p, '$pos', feed(two, built(g, p, True, by(values))), held[True])
+                for values in (p.values, p.values[::-1])
+            )
+            computed.append((how, first, second))
     graph_input = None
     if quadrant:
         g.newProperty('pt', SDTypeInt.sNew(), IN)
@@ -1757,6 +1826,16 @@ def measure_returns(g: SDSBSCompGraph) -> None:
         print(
             "%s's %s by %s, its two values held, then its function: drew | %s"
             % (p.reader, p.pid, variable, '; '.join(' '.join('%.3f' % v for v in vs) for vs in (*refs, drew)))
+        )
+    for how, first, second in computed:
+        points, _ = points_of(second)
+        drew_second, drew_first, first_held, second_held = (
+            [pixels.at(n, x, y)[0] for x, y in points] for n in (second.function, first.function, *second.held)
+        )
+        gives = alike(drew_first, first_held) and alike(drew_second, second_held)
+        gave = 'nothing told' if alike(first_held, second_held) else 'yes' if gives else 'no'
+        print(
+            "%s's %s function %s: whether it gave its value | %s" % (second.probe.reader, second.probe.pid, how, gave)
         )
     if mode is not None:
         drew_blend = pixels.at(mode, 32, 32)[0]

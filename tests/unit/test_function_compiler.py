@@ -4,6 +4,10 @@ Types), so every compiled function is checked whole against the definitions' tab
 tests compiling calls of function graphs that call each other, in a loop and in a diamond, are the exception: they read
 only the calls' tree (`tree`)."""
 
+import math
+import re
+from collections.abc import Iterable
+
 import pytest
 
 from function_compiler import (
@@ -33,14 +37,21 @@ INPUTS = {
     'b': 'bool',
     's': 'string',
 }
+LAST = {'sequence': 'seqlast', 'while': 'loop'}  # the input whose value a node gives
 VECTORS = ('vector2', 'vector3', 'vector4', 'ivector2', 'ivector3', 'ivector4')  # components that add up
+
+
+def unmarked(constant: Constant | None) -> Constant | None:
+    """A node's constant, a variable's name without the hash it ends with: `total.1`."""
+    return re.sub(r'(?<=\.\d)\.[0-9a-f]{8}$', '', constant) if isinstance(constant, str) else constant
 
 
 def tree(f: Function, index: int | None = None) -> str:
     """Node `index` (default: the output) and what feeds it: `definition[constant](its inputs, in the definition's
-    order)`; an instance node of a function graph `instance[its identifier](its inputs, in the graph's order)`."""
+    order)`, a variable's name `unmarked`; an instance node of a function graph `instance[its identifier](its inputs, in
+    the graph's order)`."""
     n = f['nodes'][f['output'] if index is None else index]
-    constant = n['constant']
+    constant = unmarked(n['constant'])
     shown = ', '.join(str(x) for x in constant) if isinstance(constant, tuple) else constant
     head = n['definition'] + ('' if constant is None else '[%s]' % shown)
     if n['definition'] == 'instance':
@@ -62,8 +73,9 @@ def compiled(
     vector's components aside) of one type, which its output takes when it lists several; a vector's two components
     adding up to its size; a constant exactly where the definition has a `__constant__`, of its type; every node
     feeding the output. An instance node calls one of the function graphs `functions`: fed on each of its inputs, in
-    their order, by an earlier node of that input's type, it gives its output's type. `images`, `defining` and `kind`
-    are compile_expression's."""
+    their order, by an earlier node of that input's type, it gives its output's type. A loop's nodes, `sequence` and
+    `while`, give their last input's type, and keep the rules of `keeps_the_rules_of_loops`. `images`, `defining` and
+    `kind` are compile_expression's."""
     f = compile_expression(expression, inputs, functions, defining, images, kind)
     nodes = f['nodes']
     for k, n in enumerate(nodes):
@@ -83,16 +95,66 @@ def compiled(
         shared = {nodes[n['inputs'][i]]['type'] for i in n['inputs'] if len(d.inputs[i]) > 1}
         if n['definition'] in VECTORS:
             assert sum(size(nodes[source]['type']) for source in n['inputs'].values()) == size(n['type']), n
+        elif n['definition'] in LAST:
+            assert n['type'] == nodes[n['inputs'][LAST[n['definition']]]]['type'], n
         else:
             assert len(shared) <= 1, n
             assert len(d.output) == 1 or shared == {n['type']}, n
-    fed = {f['output']}
-    for k in reversed(range(len(nodes))):
-        if k in fed:
-            fed |= set(nodes[k]['inputs'].values())
+    fed = upstream(f, [f['output']])
     assert fed == set(range(len(nodes))), 'nodes feeding nothing: %s' % sorted(set(range(len(nodes))) - fed)
     assert f['type'] == nodes[f['output']]['type']
+    keeps_the_rules_of_loops(f)
     return f
+
+
+def upstream(f: Function, sources: Iterable[int]) -> set[int]:
+    """The nodes `sources` and all that feed them."""
+    seen: set[int] = set()
+    waiting = list(sources)
+    while waiting:
+        k = waiting.pop()
+        if k not in seen:
+            seen.add(k)
+            waiting += f['nodes'][k]['inputs'].values()
+    return seen
+
+
+def keeps_the_rules_of_loops(f: Function) -> None:
+    """What Designer computes wrongly, raising nothing, and the cooker refuses (GUIDE.md, Functions: The while node):
+    - a node feeding a loop's `cond` or `loop`, directly or not, that feeds anything outside that loop;
+    - a variable read before its first `set` on some path, a loop of no pass included, or with another type than its
+      `set`'s. A variable's name holds a `.`, as no input's id does;
+    - a get node that two steps read, as it keeps the value it read first: no two steps share any node."""
+    nodes = f['nodes']
+    steps = [n['inputs']['value'] for n in nodes if n['definition'] == 'set']
+    if not steps:
+        return
+    for k, n in enumerate(nodes):
+        if n['definition'] == 'while':
+            inside = upstream(f, [n['inputs']['cond'], n['inputs']['loop']])
+            fed = {j for j, m in enumerate(nodes) if inside & set(m['inputs'].values())}
+            assert fed <= inside | {k}, 'nodes of the loop %d feed %s' % (k, fed - inside - {k})
+            assert n['inputs']['init'] not in inside and f['output'] not in inside
+            steps.append(n['inputs']['cond'])
+    steps.append(nodes[f['output']]['inputs']['seqlast'])  # the result, after the last loop
+    own = [upstream(f, [step]) for step in steps]
+    assert sum(map(len, own)) == len(set().union(*own)), 'two steps share a node'
+
+    def run(k: int, held: dict[str, str]) -> dict[str, str]:
+        """The variables set, by name, with their types, once node `k` has run after those in `held`."""
+        n = nodes[k]
+        name = str(n['constant'])
+        if n['definition'] == 'while':
+            held = run(n['inputs']['init'], held)
+            run(n['inputs']['loop'], run(n['inputs']['cond'], held))
+            return held  # as after no pass
+        for source in n['inputs'].values():
+            held = run(source, held)
+        if n['definition'].startswith('get_') and '.' in name:
+            assert held.get(name) == n['type'], '%s is read as %s, and holds %s' % (name, n['type'], held.get(name))
+        return {**held, name: n['type']} if n['definition'] == 'set' else held
+
+    run(f['output'], {})
 
 
 def shape(constant: Constant) -> str:
@@ -134,7 +196,8 @@ def test_a_name_bound_once_is_one_node_shared_by_every_use() -> None:
 
 def test_statements_on_lines_or_after_semicolons_compile_alike() -> None:
     one_line = compiled('xy = $pos * 2 - 1; sqrt(max(0, 1 - dot(xy, xy)))')
-    assert compiled('xy = $pos * 2 - 1  # centred\nsqrt(max(0, 1 - dot(xy, xy)))\n') == one_line
+    lines = compiled('xy = $pos * 2 - 1  # centred\nsqrt(max(0, 1 - dot(xy, xy)))\n')
+    assert {**lines, 'text': None} == {**one_line, 'text': None}
 
 
 def test_a_graph_input_or_a_variable_read_twice_is_one_get_node() -> None:
@@ -339,6 +402,12 @@ def test_a_variable_is_read_with_the_get_node_of_its_type(variable: str, getter:
 def test_the_function_lists_the_variables_it_reads() -> None:
     assert compiled('$size.x * float($tiling) + $size.y')['variables'] == ['$size', '$tiling']
     assert compiled('f')['variables'] == []
+
+
+def test_a_function_holds_the_expression_it_was_compiled_from() -> None:
+    # as given, its comments, blank lines and common indent too: what the build keeps in Designer (ROADMAP item 154)
+    text = '\n    # a mark\n    a = f * 2\n\n    a + 1  \n'
+    assert compiled(text)['text'] == text
 
 
 @pytest.mark.parametrize(
@@ -561,9 +630,10 @@ def test_an_input_of_a_type_no_function_reads_is_refused_only_when_read() -> Non
 UNKNOWN = '; the graph inputs are b, c, f, g, i, i2, i3, s, v2, v3'
 FUNCTIONS = (
     'abs, atan2, cartesian, ceil, clamp, cos, dot, exp, float, float2, float3, float4, floor, int, int2, int3, int4, '
-    'length, lerp, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
+    'len, length, lerp, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
 )
 GRAMMAR = ' is not part of the grammar'
+TOO_LARGE = ', the largest int Designer holds: a larger one wraps around to another int'
 THE_VARIABLES = (
     '; the variables are $depth, $depthpow2, $number, $physicalsize, $pixelratio, $pos, $size, $sizelog2, $tiling, '
     '$time'
@@ -582,13 +652,15 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         ('', 'the expression is empty'),
         ('# a comment', 'the expression is empty'),
         ('x = f', 'column 1: `x = f` binds a name: the last statement gives the result'),
-        ('x += 1; x', 'column 1: `x += 1`' + STATEMENT),
+        ('x += 1; x', 'column 1: `x += 1` is not part of the grammar: write `name = x + 1`'),
+        ('x = f; x += g * 2; x', 'column 8: `x += g * 2` is not part of the grammar: write `name = x + (g * 2)`'),
+        ('$pos += 1; f', 'column 1: `$pos += 1` is not part of the grammar: write `name = $pos + 1`'),
+        ('v2.x += 1; v2', 'column 1: `v2.x += 1`' + STATEMENT),
         ('a = b = f; a', 'column 1: `a = b = f`' + STATEMENT),
         ('f; g', 'column 1: `f` gives a value before the last statement: bind it to a name (`name = value`)'),
         ('x = f; x = g; x', 'column 8: `x` is bound already, at column 1: a name is bound once'),
         ('f = 1; f', 'column 1: `f` is a graph input: bind another name'),
         ('true = 1; true', 'column 1: `true` is a constant: bind another name'),
-        ('x = f; g', 'column 1: `x` is bound but never used'),
         ('x = f\nfoo', 'line 2, column 1: unknown name `foo`' + UNKNOWN),
         # names, variables and functions
         ('foo', 'column 1: unknown name `foo`' + UNKNOWN),
@@ -678,8 +750,9 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         ('$tiling * 0.5', 'column 11: `0.5` must be an int here, as `$tiling` is: write float($tiling)'),
         ('i + 1.0', 'column 5: `1.0` must be an int here, as `i` is: write float(i)'),
         ('k = 0.5; $tiling + k', 'column 20: `k` must be an int here, as `$tiling` is: write float($tiling)'),
-        ('int2(1.5, 2)', 'column 6: `1.5` must be an int here: write it without a decimal point, such as `1`'),
-        ('int(2.5)', 'column 5: `2.5` must be an int here: write it without a decimal point, such as `2`'),
+        # no number to suggest for a fraction: another one computes another value (REVIEW.md SRV-397)
+        ('int2(1.5, 2)', 'column 6: `1.5` must be an int here'),
+        ('int(0.5)', 'column 5: `0.5` must be an int here'),
         ('int(2.0)', 'column 5: `2.0` must be an int here: write it without a decimal point, such as `2`'),
         ('int2(1.0, 2.0)', 'column 6: `1.0` must be an int here: write it without a decimal point, such as `1`'),
         # no whole number to suggest: a negative one is refused in turn, and 1e999 is infinite
@@ -698,9 +771,13 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         # comparisons and the rest of Python
         ('f < g < 1', 'column 1: `f < g < 1` chains comparisons: write (f < g) and (g < 1)'),
         ('f ** 2', 'column 1: `f ** 2`' + GRAMMAR + ': write pow(f, 2)'),
-        ('f // 2', 'column 1: `f // 2`' + GRAMMAR + ': write floor(f / 2)'),
-        ('[f]', 'column 1: `[f]`' + GRAMMAR),
-        ('f[0]', 'column 1: `f[0]`' + GRAMMAR),
+        (
+            'f // 2',
+            'column 1: `f // 2`' + GRAMMAR + ': write floor(f / 2), or f / 2 of two ints, which truncates',
+        ),
+        # Designer stores a larger one as another: 4294967296 as 0, so `i % 4294967296` divided by 0 (REVIEW.md SRV-422)
+        ('i % 4294967296', 'column 5: `4294967296` is above 2147483647' + TOO_LARGE),
+        ('int2(2147483648, 1)', 'column 6: `2147483648` is above 2147483647' + TOO_LARGE),
         ("'a'", "column 1: `'a'`" + GRAMMAR),
         ('None', 'column 1: `None`' + GRAMMAR),
         ('1j', 'column 1: `1j`' + GRAMMAR),
@@ -708,11 +785,96 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         ('+f', 'column 1: `+f`' + GRAMMAR),
         ('f & g', 'column 1: `f & g`' + GRAMMAR),
         ('f is g', 'column 1: `f is g`' + GRAMMAR),
-        ('if b: f', 'column 1: `if b: f`' + STATEMENT),
+        ('if b: f', 'column 1: `if b:` is not part of the grammar: write `name = value if b else other`'),
     ],
 )
 def test_each_mistake_is_refused_naming_its_place_and_what_was_expected(expression: str, message: str) -> None:
     assert refused(expression) == message
+
+
+KEEPS_THE_FRACTION = '; a / b of two ints truncates, and float(a) / float(b) keeps the fraction'
+
+
+@pytest.mark.parametrize(
+    ('expression', 'fix'),
+    [
+        ('sqrt(i / 8)', 'float(i / 8)'),
+        ('float2(float(i % 4), i / 4)', 'float(i / 4)'),
+        ('t = i / 8; float2(t, 0.5)', 'float(t)'),
+        ('t = 0\nfor k in range(2):\n    t = i / 8\nsqrt(t)', 'float(t)'),
+        ('f + i / 8', 'float(i / 8)'),
+        ('v2 + i / 8', 'float2(float(i / 8), float(i / 8))'),
+        ('[f, i / 8][i]', 'float(i / 8)'),
+        ('i / 8 * 0.5', 'float(i / 8)'),
+        ('i / 8 + -1', 'float(i / 8)'),
+        ('-(i / 8 + 1)', '-float(i / 8 + 1)'),
+    ],
+)
+def test_a_hint_casts_a_whole_int_and_says_how_a_division_behind_it_keeps_its_fraction(
+    expression: str, fix: str
+) -> None:
+    # only the writer knows which was meant, a row number or a fraction (REVIEW.md SRV-409, SRV-414)
+    assert refused(expression).endswith(': write ' + fix + KEEPS_THE_FRACTION)
+    nodes = compile_expression('n = 8; t = i / 8; (%s)' % fix, INPUTS)['nodes']
+    assert ('div', 'int') in [(n['definition'], n['type']) for n in nodes]  # which still truncates
+
+
+@pytest.mark.parametrize('divisor', ['8', 'j'], ids=['a number', 'an int input'])
+def test_the_form_a_hint_says_keeps_the_fraction_compiles_and_keeps_it(divisor: str) -> None:
+    # float(i) / j divides a float by an int, which is refused (REVIEW.md SRV-418)
+    inputs = {**INPUTS, 'j': 'int'}
+    form = refused('sqrt(i / %s)' % divisor, inputs).split('truncates, and ')[1].removesuffix(' keeps the fraction')
+    written = form.replace('(a)', '(i)').replace('(b)', '(%s)' % divisor)
+    nodes = compile_expression('sqrt(%s)' % written, inputs)['nodes']
+    assert [n['type'] for n in nodes if n['definition'] == 'div'] == ['float']
+
+
+@pytest.mark.parametrize(
+    ('expression', 'fix'),
+    [
+        ('sqrt(i % 8)', 'float(i % 8)'),
+        ('sqrt(int(f / 2) + 1)', 'float(int(f / 2) + 1)'),
+        ('t = i / 8; [t, 2][f]', 'int(f)'),
+    ],
+    ids=['no division', 'a division of floats', 'an int needed'],
+)
+def test_a_hint_says_nothing_of_a_fraction_no_int_lost(expression: str, fix: str) -> None:
+    assert refused(expression).endswith(': write ' + fix)
+
+
+@pytest.mark.parametrize(
+    ('expression', 'type_'),
+    [
+        ('(i + j) // n', 'int'),
+        ('i // (n + 1)', 'int'),
+        ('(i + j) // n', 'float'),
+        ('i // (n + 1)', 'float'),
+        ('(i + 0.5) // n', 'float'),
+        ('(i if b else j) // n', 'int'),
+    ],
+)
+def test_the_hint_of_a_floor_division_computes_what_it_does(expression: str, type_: str) -> None:
+    # `(i + j) // n` was told to write `i + j / n`, which divides j alone (REVIEW.md SRV-419)
+    values = {'i': 3, 'j': 2, 'n': 4, 'b': True}
+    hint = re.fullmatch(r'.*: write (.+), or (.+) of two ints, which truncates', refused(expression, {}))
+    assert hint is not None
+    floored, truncating = hint.groups()
+    half = floored if type_ == 'float' else truncating
+    compiled(half, {name: 'bool' if name == 'b' else type_ for name in values})  # which the compiler takes
+    assert int(eval(half, {'floor': math.floor}, values)) == eval(expression, {}, values)
+
+
+def test_a_whole_number_a_float_takes_has_no_limit() -> None:
+    for expression in ('f % 4294967296', 'float(4294967296)', 'i + 2147483647'):
+        compiled(expression)
+
+
+def test_the_hint_of_a_floor_division_leads_to_the_row_of_a_grid() -> None:
+    # each hint followed in turn: i // 4 stays a whole number (REVIEW.md SRV-414)
+    assert 'i / 4 of two ints, which truncates' in refused('float2(float(i % 4), i // 4)')
+    assert ': write float(i / 4)' in refused('float2(float(i % 4), i / 4)')
+    nodes = compile_expression('float2(float(i % 4), float(i / 4))', INPUTS)['nodes']
+    assert [n['type'] for n in nodes if n['definition'] == 'div'] == ['int']
 
 
 VALUES = {'f': 'float', '#v': 'float', '#w': 'float2', '#t': 'SDTypeTexture'}  # a graph input and three input values
@@ -768,8 +930,6 @@ LEADING = "`%s` starts its statement and reads as an input value's name, %s: a c
         ('x = f * 2\nx\n#scale and bias', VALUES, 'line 3, column 1: ' + LEADING % ('#scale', 'which the node lacks')),
         ('x = f * 2\n#TODO: tune\nx', VALUES, 'line 2, column 1: ' + LEADING % ('#TODO', 'which the node lacks')),
         ('x = f * 2\n#scale = 2\nx', VALUES, 'line 2, column 1: ' + LEADING % ('#scale', 'which the node lacks')),
-        # the node's own #v alone, or #nope as the whole expression: no comment
-        ('x = f\n#v', VALUES, 'line 1, column 1: `x` is bound but never used'),
     ],
 )
 def test_each_mistake_with_an_input_value_is_refused(expression: str, inputs: dict[str, str], message: str) -> None:
@@ -859,6 +1019,7 @@ def test_a_statement_led_by_the_nodes_own_input_value_compiles() -> None:  # REV
     assert tree(compiled('k = #v * 2\n#v - k', VALUES)) == (
         'sub(get_float1[#v], mul(get_float1[#v], const_float1[2.0]))'
     )
+    assert tree(compiled('k = #v * 2\n#v', VALUES)) == 'get_float1[#v]'
 
 
 def test_a_comment_without_its_space_in_a_function_graphs_expression_is_named() -> None:  # REVIEW.md SRV-210

@@ -139,13 +139,13 @@ def describe_graph(
             line += _output_tags_text(n)
         print(line + _links_text(n))
         if include_params:
-            for inner_id, prop, fg in _fx_map_functions(n):
+            for inner, prop, fg in _fx_map_functions(n):
                 if _has_output(fg):
-                    print('    FX-Map %s %s <- %s' % (inner_id, prop.getId(), _driver_text(g, fg)))
+                    print('    FX-Map %s %s <- %s' % (inner.getIdentifier(), prop.getId(), _driver_text(g, fg)))
                 else:
                     print(
                         '    FX-Map %s %s: a function with no output node, which drives nothing'
-                        % (inner_id, prop.getId())
+                        % (inner.getIdentifier(), prop.getId())
                     )
             for prop in n.getProperties(SDPropertyCategory.Input):
                 if prop.isConnectable():

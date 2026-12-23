@@ -30,6 +30,7 @@ from .graph_inputs import (
     _driving_graph,
     _offset_note,
     _plain_binding,
+    _refuse_a_function,
     _refuse_bad_size_on_input,
     _refuse_no_input,
     _refuse_no_output,
@@ -58,6 +59,7 @@ def _parameter_to_try(
         raise RuntimeError('%r is not a parameter of %s; see describe_node / list_graph_inputs' % (param, node_id))
     driven = _driving_graph(cast(SDNode, target), prop) if node_id != 'graph' else None
     if driven is not None:
+        _refuse_a_function(cast(SDNode, target), prop, '%s.%s' % (node_id, param))
         _refuse_no_output(driven, node_id, param)
         _refuse_no_input(g, driven, node_id, param)
         raise RuntimeError(
@@ -195,8 +197,8 @@ def _parameter_to_fit(g: SDSBSCompGraph, node_id: str, param: str) -> _Tried:
     if kind not in ('float', 'int'):
         raise RuntimeError(
             '%s.%s is of type %s, and fit_to_reference takes a parameter of one number, a float or an int. An hsl '
-            "node's hue, saturation and luminosity are such ones. Or drive this parameter from a float graph input with "
-            'set_function, and fit that input' % (node_id, param, kind)
+            "node's hue, saturation and luminosity are such ones. Or drive this parameter, if not a colorswitch, from a "
+            'float graph input with set_function, and fit that input' % (node_id, param, kind)
         )
     return _before('%s.%s' % (node_id, param), target, prop, _absolute_on_set(param))
 

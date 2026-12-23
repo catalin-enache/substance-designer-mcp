@@ -7,6 +7,9 @@ graph's nodes: common.py (near, described)."""
 import ctypes
 import math
 import re
+from textwrap import dedent
+
+from mcp.types import CallToolResult
 
 from function_compiler import (
     Constant,
@@ -92,6 +95,24 @@ async def pixel_at(ctx: Ctx, node: str) -> list[float] | None:
     return (await pixels(ctx, node)).get((0, 0))
 
 
+# forget_the_text's, of the graph, `function`, `node` and `parameter` (designer_helpers/kept_text.py)
+FORGET_THE_TEXT = dedent("""
+    g = find_graph(%r)
+    function, node_id, parameter = %r, %r, %r
+    fg = _function_graph(g, function) if function else _driving_graph(*_function_parameter(g, node_id, parameter)[:2])
+    for kept in _text_comments(fg):
+        fg.deleteGraphObject(kept)""")
+
+
+async def forget_the_text(
+    ctx: Ctx, function: str | None = None, node: str | None = None, parameter: str | None = None
+) -> CallToolResult:
+    """Deletes the text kept in the function graph `function`, or in `node`'s function on `parameter`, a processor's own
+    when None. describe_graph then writes the text from the nodes, as for a function made by hand (REVIEW.md TST-1432)."""
+    code = ctx.helper_source + FORGET_THE_TEXT % (ctx.G['graph'], function, node, parameter)
+    return await ctx.c('execute_designer_code', {'code': code})
+
+
 async def sampler(ctx: Ctx, sources: list[str], size_log2: int | None = None) -> dict[str, str]:
     """A Pixel Processor feeding an output, `sources` connected into its input images in order (input, input:1...), of
     2^size_log2 px if given, else the graph's: {'pp': its id, 'out': the output's}."""
@@ -123,9 +144,9 @@ def nothing(node: str, image: str, before: str = '') -> str:
     )
 
 
-def at(x: int, y: int) -> tuple[float, float]:
-    """$pos at pixel (x, y) of an 8 px Pixel Processor: the pixel's centre over the size."""
-    return (x + 0.5) / 8, (y + 0.5) / 8
+def at(x: int, y: int, size: int = 8) -> tuple[float, float]:
+    """$pos at pixel (x, y) of a Pixel Processor of `size` px: the pixel's centre over the size."""
+    return (x + 0.5) / size, (y + 0.5) / size
 
 
 def _kept(constant: Constant | None) -> Constant | None:
@@ -234,8 +255,8 @@ def expression_differs(
 ) -> str:
     """How the expression describe_graph's text `t` shows of a function differs from `expression`, the one set_function
     built it from: '' when both compile, as set_function compiles them with these arguments, to the same nodes
-    (same_function); else what is wrong, short enough for a check's line. describe_graph writes a function's
-    normal form (function_shown.normalized), so a node more than compiled shows only in its first line's count, and in
+    (same_function); else what is wrong, short enough for a check's line. With no text kept, describe_graph writes a
+    function's normal form (function_shown.normalized), so a node more than compiled shows only in its first line's count, and in
     the line saying what setting the text back changes, which that count implies (REVIEW.md TST-1147)."""
     shown = expression_shown(t)
     if shown is None:
@@ -261,4 +282,11 @@ def read_function(read: ReadBack) -> Function:
     """The function read back, as compiled (read_nodes), its first output node the output. Its samples and variables
     are left empty: same_function compares the nodes alone."""
     nodes, output = read_nodes(read), read['outputs'][0]
-    return {'type': nodes[output]['type'], 'nodes': nodes, 'output': output, 'samples': [], 'variables': []}
+    return {
+        'type': nodes[output]['type'],
+        'nodes': nodes,
+        'output': output,
+        'samples': [],
+        'variables': [],
+        'text': None,
+    }

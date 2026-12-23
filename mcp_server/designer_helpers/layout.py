@@ -322,6 +322,20 @@ def _comments_on(g: SDGraph, nodes: Sequence[SDNode]) -> list[SDGraphObject]:
     return [o for o in g.getGraphObjects() if (node := _node_of(o)) is not None and node.getIdentifier() in ids]
 
 
+def _free_comments(g: SDGraph, nodes: Sequence[SDNode]) -> int:
+    """Makes each comment on one of `nodes` again as a free one, at the same place and with its text, all that a comment
+    holds: deleting a node deletes the comments on it. Returns how many."""
+    from sd.api.sdbasetypes import float2
+    from sd.api.sdgraphobjectcomment import SDGraphObjectComment
+
+    comments = _comments_on(g, nodes)
+    for o in comments:
+        free = SDGraphObjectComment.sNew(g)
+        free.setDescription(o.getDescription())
+        free.setPosition(float2(*_corner(o, _node_of(o))))
+    return len(comments)
+
+
 def _drawn_objects() -> list[_Box] | None:
     """The boxes of the frames' and comments' scene items in the editor's graph view: its selectable items at
     _OBJECTS_Z. None when no graph view is visible, as behind Designer's Home screen, though the graph keeps its view's

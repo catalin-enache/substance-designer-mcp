@@ -153,6 +153,20 @@ def test_a_refused_set_up_is_one_failed_check_named_after_its_check(capsys: pyte
     assert capsys.readouterr().out.splitlines() == [refusal]
 
 
+def test_a_set_up_scripts_error_is_a_refused_set_up_too(capsys: pytest.CaptureFixture[str]) -> None:
+    # REVIEW.md TST-1438: the code tools give a script's error as normal text (call_failed), so the check went on, and
+    # failed later on what the script had to make
+    common = fresh('common')
+
+    def check_x(answer: str) -> bool:
+        return bool(common.refused(tool_result(answer, False)))
+
+    assert not check_x('loaded')
+    assert check_x('loading\n\n--- ERROR ---\nTraceback (most recent call last):\n  File "x"\nRuntimeError: no file\n')
+    refusal = 'FAIL  %-22s check_x: a set-up refused | RuntimeError: no file' % 'execute_designer_code'
+    assert [line for line in capsys.readouterr().out.splitlines() if 'set-up' in line] == [refusal]
+
+
 def test_a_failing_checks_detail_keeps_1000_characters_and_a_passing_ones_150(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

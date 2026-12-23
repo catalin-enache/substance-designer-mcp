@@ -126,9 +126,10 @@ set: node "graph" = the graph itself, e.g. a fixed-size graph's $outputsize (an 
   every key.
 connect: from's output (default: the one tagged base colour, else its first; the result says which) to to's input connector; replaces an existing
   link on that input. An input "#name" (a letter after the #) is an input value of the to node, which set_function's
-  expressions on that node read as #name. It is made with the output's type if missing; the output must be a value (a
-  Value Processor's) of its type. A Pixel or Value Processor's second and later input images are "input:1",
-  "input:2"...: each appears once the one before it has a connection, so connect them in order.
+  expressions on that node, and set_fx_map's in an FX-Map node, read as #name. It is made with the output's type if
+  missing; the output must be a value (a Value Processor's) of its type. A Pixel or Value Processor's second and later
+  input images are "input:1", "input:2"...: each appears once the one before it has a connection, so connect them in
+  order.
 disconnect: removes the connection(s) going into the node's input connector.
 delete: the node and its connections.
 expose: a node parameter as a graph input (same type as the parameter; enums become ints),

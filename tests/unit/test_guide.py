@@ -54,6 +54,7 @@ SCRIPTING_SECTIONS = (
     '## Values',
     '## Images',
     '## Functions',
+    '## Loops and lists',
     '## Processors',
     '## Input values and function graphs',
     '## FX-Maps',

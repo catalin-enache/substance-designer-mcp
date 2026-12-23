@@ -4,7 +4,20 @@ Designer as the list; and describe_graph's FX-Map branch (server_tools/discovery
 import json
 
 import pytest
-from fx_map_list import BLENDING_MODES, CHILDREN, KEPT, TYPES, FunctionRead, NodeRead, Read, Value, listed, written
+from fx_map_list import (
+    BLENDING_MODES,
+    CHILDREN,
+    KEPT,
+    TYPES,
+    FunctionRead,
+    NodeRead,
+    ParameterRead,
+    Read,
+    Value,
+    listed,
+    planned,
+    written,
+)
 from test_function_text import function, node
 
 from conftest import fake_bridge, server
@@ -305,6 +318,7 @@ PAINT: _Resource = {
     'calls': [],
     'samples': [],
     'variables': [],
+    'loops': False,
 }
 
 
@@ -329,6 +343,57 @@ def test_describe_graph_says_why_each_function_is_kept_before_the_list(monkeypat
     t = described(monkeypatch, READ)
     assert t.startswith(HEAD + KEPT_LINE + '\n' + CHANGED_LINE + '\n' + AS_LIST + '\n{"root": "1",\n')
     assert json.loads(t.split(AS_LIST + '\n', 1)[1]) == LISTED
+
+
+# an author's text a list holds as given: one line of JSON (ROADMAP item 154)
+AUTHORED = 'fade = 0.0  # none yet\n\nfor i in range(3):\n    fade = fade + $number * f\nfade'
+
+
+def with_text(function: Function) -> Read:
+    """An FX-Map of one quadrant, its patternrotation computed by `function`."""
+    return {
+        'root': '1',
+        'nodes': {'1': fx_node('sbs::fxmap::paramset', functions={'patternrotation': read_of(function)})},
+        'enums': {},
+    }
+
+
+def test_the_text_kept_in_a_function_is_listed_and_given_back_keeps_it() -> None:
+    fx_map, lines, kept_nodes = written(with_text(compile_expression(AUTHORED, INPUTS, kind='fxmap')), INPUTS, {})
+    assert fx_map['nodes']['1']['functions'] == {'patternrotation': AUTHORED} and (lines, kept_nodes) == ([], [])
+    assert json.loads(listed(fx_map)) == fx_map
+    rotation: ParameterRead = {'type': 'float', 'getter': 'get_float1', 'default': 0.0, 'enum': None}
+    types = {'sbs::fxmap::paramset': {'patternrotation': rotation}}
+    assert planned(fx_map, fx_map, types)['functions'] == []
+    # a comment changed alone is a function to build: the text given is the one kept
+    renamed = json.loads(listed(fx_map).replace('none yet', 'from nothing'))
+    [build] = planned(renamed, fx_map, types)['functions']
+    assert build['expression'] == AUTHORED.replace('none yet', 'from nothing')
+
+
+def test_a_kept_text_that_no_longer_gives_a_functions_nodes_isnt_listed() -> None:
+    changed: Function = compile_expression('$number * f', INPUTS, kind='fxmap')
+    fx_map, lines, _ = written(with_text({**changed, 'text': AUTHORED}), INPUTS, {})
+    assert fx_map['nodes']['1']['functions'] == {'patternrotation': '$number * f'}
+    assert lines == [
+        "1.patternrotation: the text its function was built from no longer compiles to its nodes, so it isn't shown."
+    ]
+
+
+def test_a_kept_text_the_compiler_refuses_is_listed_to_be_corrected() -> None:
+    # an input added since under a name the text binds, no node changed. The line names the function and gives the
+    # compiler's reason; its nodes, which no other call lists, come with list_nodes (REVIEW.md SRV-403, SRV-411)
+    text = 'spin = $number * f\nspin'
+    built = compile_expression(text, INPUTS, kind='fxmap')
+    fx_map, lines, kept_nodes = written(with_text(built), {**INPUTS, 'spin': 'float'}, {})
+    assert fx_map['nodes']['1']['functions'] == {'patternrotation': text}
+    assert lines == [
+        '1.patternrotation: the text its function was built from no longer compiles: line 1, column 1: `spin` is a '
+        'graph input: bind another name. Correct the text shown before giving it back. Whether the nodes were changed '
+        "by hand since can't be told until it compiles. Given back as listed, the function is left as it is."
+    ]
+    [nodes] = kept_nodes
+    assert nodes.startswith("The nodes of 1.patternrotation's function, as Designer holds them:\n")
 
 
 def test_describe_graph_compiles_an_fx_maps_function_with_the_reads_inputs_and_function_graphs(

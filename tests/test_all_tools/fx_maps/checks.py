@@ -7,21 +7,25 @@ agent's code needs, each with the script's part that measures it, and the docstr
 mcp_server/designer_helpers/fx_maps.py the others, each with its check."""
 
 import json
+import os
 from textwrap import dedent
 
 from function_compiler import VARIABLES, getter_of
 from project_constants import Json
 from test_all_tools.common import (
     Ctx,
+    ToolArgs,
     call_failed,
     check,
     designer_script,
     expect,
+    exported_and_rendered,
     positions as positions_by_id,
     refs,
     refused,
     said,
     script_path,
+    shown_by_output,
     text,
 )
 from test_all_tools.fx_maps.node_lists import (
@@ -45,6 +49,7 @@ from test_all_tools.fx_maps.readings import (
     BLENDED_BY_NUMBER,
     QUARTERS,
     RETURNS,
+    SAME_EVERYWHERE,
     SAMPLED_AT,
     SEED_STRIPS,
     variable_lines,
@@ -168,9 +173,11 @@ async def run(ctx: Ctx) -> None:
     await check_describe_graph_shows_an_fx_maps_graph_as_a_node_list(ctx)
     await check_set_fx_map_builds_an_fx_map_from_scratch(ctx)
     await check_set_fx_map_changes_an_fx_map_in_place(ctx)
+    await check_set_fx_map_says_the_functions_and_comments_it_deletes(ctx)
     await check_set_fx_map_refuses_before_changing_anything(ctx)
     await check_set_fx_map_warns_where_a_variable_gives_one_value(ctx)
     await check_set_fx_map_builds_functions_reading_each_variable(ctx)
+    await check_set_fx_map_builds_functions_reading_a_connected_value(ctx)
     await check_opening_an_fx_maps_graph_in_the_editor(ctx)
     await check_open_graph_says_an_fx_maps_own_graph_is_not_opened(ctx)
 
@@ -347,7 +354,7 @@ async def check_the_helpers_kind_of_an_fx_maps_function(ctx: Ctx) -> None:
 async def check_variables_of_a_functions_own_in_an_fx_map(ctx: Ctx) -> None:
     """A variable of the function's own, 0.75, set in one node's function and read with a get_float1 in a Quadrant
     below it (part `set_and_get`): from a Switch's switch, an Iterate's numberadded, through a second Iterate, and from
-    a Quadrant's opacity, patternsize, branchoffset and patterntype, with a pattern or none. A name never set reads
+    a Quadrant's opacity, patternsize, branchoffset and patterntype, with a pattern or none. A name set nowhere reads
     0."""
     c = ctx.c
     t = text(await designer_script(c, 'fx_maps/fx_map_graphs', part='set_and_get'))
@@ -364,7 +371,7 @@ async def check_variables_of_a_functions_own_in_an_fx_map(ctx: Ctx) -> None:
             '0.75 set in the patternsize of a Quadrant with no pattern, read in its children': none,
             '0.75 set in the branchoffset of a Quadrant with no pattern, read in its children': four,
             '0.75 set in the patterntype of a Quadrant with no pattern, read in its children': four,
-            'a name never set': '0.000',
+            'a name set nowhere': '0.000',
         },
     )
 
@@ -396,8 +403,9 @@ async def check_what_each_parameters_function_returns(ctx: Ctx) -> None:
     """What the function of each parameter of a Quadrant, a Switch and an Iterate returns, by each of $number, $depth,
     $depthpow2 and $pos (part `returns`, run for the Quadrant's, then for the Switch's and the Iterate's; REVIEW.md
     SRV-311): each value seen in what the FX-Map draws, against the two values the function returns held. RETURNS
-    gives each; SEED_STRIPS the seeds' strips, and BLENDED_BY_NUMBER blendingmode's draw, by $number. And a
-    Quadrant's patterntype function reading a graph input of 2, at the root."""
+    gives each; SEED_STRIPS the seeds' strips, and BLENDED_BY_NUMBER blendingmode's draw, by $number. Whether each gives
+    the value its loop computes, and the one it chooses by an input value of the FX-Map node: all but SAME_EVERYWHERE's
+    (REVIEW.md SRV-410, SRV-423). And a Quadrant's patterntype function reading a graph input of 2, at the root."""
     lines: dict[str, str] = {
         "a Quadrant's patterntype function reading a graph input of 2, at the root": 'square',
         "a Quadrant's blendingmode by $number, in 3 copies of opacities 0.5, 0.2 and 0.125: drew": BLENDED_BY_NUMBER,
@@ -409,6 +417,9 @@ async def check_what_each_parameters_function_returns(ctx: Ctx) -> None:
         for pid, by_variable in by_pid.items():
             for variable, returned in by_variable.items():
                 lines["%s's %s function by %s: what it returned" % (reader, pid, variable)] = returned
+            gave = 'no' if pid in SAME_EVERYWHERE[reader] else 'yes'
+            for how in ('holding a loop', 'reading an input value'):
+                lines["%s's %s function %s: whether it gave its value" % (reader, pid, how)] = gave
     for reader, strips in SEED_STRIPS.items():
         lines["%s's randomseed by $number, its two values held, then its function: drew" % reader] = strips
     expect(t, "what each parameter's function returns", lines)
@@ -657,6 +668,86 @@ async def check_set_function_names_an_fx_maps_call_of_a_function_graph(ctx: Ctx,
         await c('undo_edits', {})
 
 
+VALUE_GRAPH = 'mcp_selftest_fx_value'
+
+
+async def check_set_fx_map_builds_functions_reading_a_connected_value(ctx: Ctx) -> None:
+    """set_fx_map building functions of a Quadrant that read `#m`, an input value of the FX-Map node which a Value
+    Processor's 0.25 is connected into (REVIEW.md SRV-423):
+    - before it is connected, `#m` is refused, as the FX-Map node has no input value;
+    - the FX-Map draws what one holding that value draws, in Designer and rendered from the saved file;
+    - describe_graph lists the functions as given, after one line for `#m`, which both read, saying what feeds it; that
+      list given back builds nothing;
+    - once `#m` is disconnected, that line says so (REVIEW.md HLP-423)."""
+    import numpy as np
+    from PIL import Image
+
+    c, graph = ctx.c, {'graph': VALUE_GRAPH}
+    if refused(await c('create_graph', {'name': VALUE_GRAPH, 'size_log2': 6})):
+        return
+    ops: list[dict[str, Json]] = [{'op': 'add', 'definition': 'valueprocessor', 'ref': 'value'}]
+    for name in ('read', 'held'):
+        ops.append({'op': 'add', 'definition': 'fxmaps', 'ref': name})
+        ops += shown_by_output(name)
+    added = await c('apply_edits', {**graph, 'ops': ops})
+    if refused(added):
+        return
+    made = refs(text(added))
+    read: ToolArgs = {**graph, 'node_id': made['read']}
+    if refused(await c('set_function', {**graph, 'node_id': made['value'], 'expression': '0.5 * 0.5'})):
+        return
+    functions: dict[str, Json] = {'patternsize': 'float2(#m, #m * 2)', 'frameoffset': 'float2(#m, 0)'}
+
+    def square(**given: Json) -> dict[str, Json]:
+        nodes: dict[str, Json] = {'square': {'type': 'quadrant', 'patterntype': 'square', **given}}
+        return {'root': 'square', 'nodes': nodes}
+
+    result = await c('set_fx_map', {**read, 'fx_map': square(functions=functions)})
+    t = text(result)
+    ok = call_failed(result) and 'the FX-Map node has no input value `#m`, nor any other' in t and t.endswith(NOTHING)
+    check('set_fx_map', 'refuses a function reading an input value the FX-Map node lacks', ok, t)
+    into: list[dict[str, Json]] = [{'op': 'connect', 'from': made['value'], 'to': made['read'], 'input': '#m'}]
+    if refused(await c('apply_edits', {**graph, 'ops': into})):
+        return
+    held = square(patternsize=[0.25, 0.5], frameoffset=[0.25, 0])
+    if refused(await c('set_fx_map', {**graph, 'node_id': made['held'], 'fx_map': held})):
+        return
+    result = await c('set_fx_map', {**read, 'fx_map': square(functions=functions)})
+    check(
+        'set_fx_map',
+        'builds functions reading a value connected into the FX-Map node',
+        not result.is_error,
+        text(result),
+    )
+    if result.is_error:
+        return
+    t = text(await c('describe_graph', read))
+    fed = 'reads #m: an input value of type float, fed by %s.unique_filter_output, of type float' % made['value']
+    ok = t.splitlines()[1:3] == [fed, AS_LIST]
+    check('describe_graph', "an input value an FX-Map's functions read: what feeds it, once", ok, t)
+    listed = node_list(t)
+    [node] = nodes_of(listed).values()
+    ok = node.get('functions') == functions
+    check('describe_graph', "lists an FX-Map's functions reading #m as given", ok, json.dumps(listed))
+    t = text(await c('set_fx_map', {**read, 'fx_map': listed}))
+    check('set_fx_map', 'that list given back builds nothing', t.rstrip().endswith(NOTHING_SET), t)
+    folders = await exported_and_rendered(ctx, VALUE_GRAPH)
+    if folders is None:
+        return
+    for where, folder in zip(('in Designer', 'rendered'), folders, strict=True):
+        drawn, wanted = (np.array(Image.open(os.path.join(folder, n + '.png'))).astype(int) for n in ('read', 'held'))
+        same = drawn.shape == wanted.shape and int(np.abs(drawn - wanted).max()) <= 1
+        ok = same and int(wanted.min()) < int(wanted.max())
+        check('set_fx_map', 'the connected value draws as that value held does, ' + where, ok, 'same: %s' % same)
+    out: list[dict[str, Json]] = [{'op': 'disconnect', 'node': made['read'], 'input': '#m'}]
+    if refused(await c('apply_edits', {**graph, 'ops': out})):
+        return
+    t = text(await c('describe_graph', read))
+    unfed = 'reads #m: an input value of type float, with nothing connected'
+    ok = t.splitlines()[1:3] == [unfed, AS_LIST]
+    check('describe_graph', "an input value an FX-Map's functions read left with nothing connected: says so", ok, t)
+
+
 async def check_opening_an_fx_maps_graph_in_the_editor(ctx: Ctx) -> None:
     """What openResourceInEditor does with an FX-Map's graph (part `opening`), which open_graph relies on. The FX-Map
     sits in its package's second graph. From the package's first graph in the editor, and from another package's graph,
@@ -726,8 +817,9 @@ async def check_open_graph_says_an_fx_maps_own_graph_is_not_opened(ctx: Ctx) -> 
 async def check_set_fx_map_builds_an_fx_map_from_scratch(ctx: Ctx) -> None:
     """set_fx_map filling an FX-Map apply_edits adds with a list of new names (SCRATCH): an Iterate, a Switch, a
     Quadrant, a Dot and a leaf in the blending mode max, with two functions. The new FX-Map's Quadrant is deleted and
-    each node made; describe_graph then lists the FX-Map as given, each name its new id, and the nodes made in a row
-    for each depth below the root (SCRATCH_PLACES; REVIEW.md TST-1177)."""
+    each node made; describe_graph then lists the FX-Map as given, its functions as the texts kept in them (functions'
+    kept_texts.py), each name its new id, and the nodes made in a row for each depth below the root (SCRATCH_PLACES;
+    REVIEW.md TST-1177)."""
     c, graph = ctx.c, ctx.G
     added = await c('apply_edits', {**graph, 'ops': [{'op': 'add', 'definition': 'fxmaps', 'ref': 'fx'}]})
     if refused(added):
@@ -765,7 +857,18 @@ async def check_set_fx_map_builds_an_fx_map_from_scratch(ctx: Ctx) -> None:
 
 NOTHING_SET = 'set 0 values and 0 inputs; built 0 functions (0 function nodes); deleted 0 functions'
 NOTHING = 'Nothing was changed.'  # how set_fx_map's refusals end
+# after the functions it counts, when a node it deletes held one
+WITH_NODES = '; the functions that only the deleted nodes held went with them, and any comments in those'
 LINKED = 'mcp_selftest_fx_linked'  # the graph of the `linked` part's package, which the clean-up unloads
+
+
+# a function made on a node's patternrotation, one const_float1 node its output, with a comment made by hand in it
+IN_BOTH = dedent("""
+    node = _fx_map_graph(_node(find_graph(%r), %r)).getNodeFromId(%r)
+    fg = node.newPropertyGraph(_parameter(node, node.getIdentifier(), 'patternrotation'), 'SDSBSFunctionGraph')
+    fg.setOutputNode(_new_node(fg, 'sbs::function::const_float1'), True)
+    SDGraphObjectComment.sNew(fg).setDescription('by hand')
+""")
 
 
 async def check_set_fx_map_changes_an_fx_map_in_place(ctx: Ctx) -> None:
@@ -778,9 +881,13 @@ async def check_set_fx_map_changes_an_fx_map_in_place(ctx: Ctx) -> None:
       every node keeps its id and position;
     - a node added, d deleted, c moved under a; c's patternrotation function given a new expression, its patterntype
       left out and its opacity's function kept ({"kept": true}); r's function left out for a value (REVIEW.md
-      TST-1177): describe_graph lists the FX-Map as given;
+      TST-1177): describe_graph lists the FX-Map as given, the function built as the text kept in it;
     - one undo_edits takes that call back whole. A refused call leaves no step, so the check ends before the undo
-      (REVIEW.md TST-1189).
+      (REVIEW.md TST-1189);
+    - a function made on a, and so on b, with a comment by hand in it (IN_BOTH). With a left out, then, that call
+      undone, a and b, the result counts no function and no comment, and says in words that those only the deleted
+      nodes held went with them (REVIEW.md HLP-421). With both kept and that function left out of both, it counts one
+      function and one comment (REVIEW.md HLP-419).
     A list that lacks a node the next step edits ends the check, its failure recorded (REVIEW.md TST-1178)."""
     c = ctx.c
     linked = await designer_script(c, 'fx_maps/fx_map_graphs', part='linked', graph=LINKED, folder=ctx.scratch)
@@ -856,6 +963,84 @@ async def check_set_fx_map_changes_an_fx_map_in_place(ctx: Ctx) -> None:
         return
     undone = text(await c('undo_edits', {}))
     check('set_fx_map', 'one undo_edits takes the call back whole', await shown() == after, undone)
+    if refused(await c('execute_designer_code', {'code': ctx.helper_source + IN_BOTH % (LINKED, fx, a)})):
+        return
+    nodes = nodes_of(node_list(await shown()))
+    both_hold = 'functions' in nodes.get(a, {}) and 'functions' in nodes.get(b, {})
+    check('set_fx_map', 'a function made on one of a linked pair is on both', both_hold, json.dumps(nodes))
+    plain = {n: {key: value for key, value in nodes[n].items() if key != 'functions'} for n in (a, b)}
+    for what, out, kept, deleted in (
+        ('one of a linked pair left out', (a,), {}, 'deleted 0 functions of the nodes kept' + WITH_NODES),
+        ('both of a linked pair left out', (a, b), {}, 'deleted 0 functions of the nodes kept' + WITH_NODES),
+        ('the function of a linked pair left out of both', (), plain, 'deleted 1 function and 1 comment'),
+    ):
+        root = {key: value for key, value in nodes[r].items() if value not in out}
+        listed: dict[str, Json] = {**{n: v for n, v in nodes.items() if n not in out}, **kept, r: root}
+        rest: dict[str, Json] = {'root': r, 'nodes': listed}
+        result = await c('set_fx_map', {**graph, 'node_id': fx, 'fx_map': rest})
+        done = text(result)
+        ok = 'deleted %d\n' % len(out) in done and done.rstrip().endswith('; ' + deleted)
+        check('set_fx_map', '%s: %s' % (what, deleted), ok, done)
+        if result.is_error or refused(await c('undo_edits', {})):
+            return
+
+
+# comments made by hand in an FX-Map: a free one and one on its node `inner`; then a free one and one on the output node
+# in the functions of inner's opacity and of its root's patternrotation. The free one of its own graph alone stays
+COMMENTED = dedent("""
+    def commented(graph, node):
+        SDGraphObjectComment.sNew(graph).setDescription('by hand')
+        SDGraphObjectComment.sNewAsChild(node).setDescription('by hand, on a node')
+    fx_graph = _fx_map_graph(_node(find_graph(%r), %r))
+    root, inner = (fx_graph.getNodeFromId(i) for i in %r)
+    commented(fx_graph, inner)
+    for node, pid in ((inner, 'opacity'), (root, 'patternrotation')):
+        fg = node.getPropertyGraph(_parameter(node, node.getIdentifier(), pid))
+        commented(fg, next(iter(fg.getOutputNodes())))
+""")
+
+
+async def check_set_fx_map_says_the_functions_and_comments_it_deletes(ctx: Ctx) -> None:
+    """set_fx_map on an FX-Map whose Quadrant `inner` and root each have a function, with comments made by hand on inner
+    and in both functions (COMMENTED). A list leaving out inner, its function with it, and the root's function: the
+    result counts the root's function, the two comments in it and the one on inner, not the texts the tools keep, nor
+    the free comment that stays. It says in words that inner's function went with it, and its comments (REVIEW.md
+    HLP-421). One undo_edits brings them back. The same list given twice deletes nothing the second time, and the
+    result names no comment (REVIEW.md HLP-418)."""
+    c, graph = ctx.c, ctx.G
+    added = await c('apply_edits', {**graph, 'ops': [{'op': 'add', 'definition': 'fxmaps', 'ref': 'fx'}]})
+    if refused(added):
+        return
+    fx = refs(text(added))['fx']
+    inner: Json = {'type': 'quadrant', 'functions': {'opacity': 'float4(0.5, 0.5, 0.5, 1)'}}
+    root: Json = {'type': 'quadrant', 'top_left': 'inner', 'functions': {'patternrotation': '0.1 + 0.2'}}
+    first: Json = {'root': 'outer', 'nodes': {'outer': root, 'inner': inner}}
+    built = await c('set_fx_map', {**graph, 'node_id': fx, 'fx_map': first})
+    if refused(built):
+        return
+    made = made_ids(text(built))
+    code = ctx.helper_source + COMMENTED % (graph['graph'], fx, (made['outer'], made['inner']))
+    if refused(await c('execute_designer_code', {'code': code})):
+        return
+    alone: Json = {'root': made['outer'], 'nodes': {made['outer']: {'type': 'quadrant'}}}
+    counted = (
+        'deleted 1\nset 1 value and 1 input; built 0 functions (0 function nodes); deleted 1 function of the nodes '
+        'kept and 3 comments' + WITH_NODES
+    )
+    for when in ('left out', 'left out again after one undo_edits'):
+        done = text(await c('set_fx_map', {**graph, 'node_id': fx, 'fx_map': alone}))
+        check('set_fx_map', 'counts the functions and the comments of a node ' + when, counted in done, done)
+        if when == 'left out' and refused(await c('undo_edits', {})):
+            return
+    done = text(await c('set_fx_map', {**graph, 'node_id': fx, 'fx_map': alone}))
+    check('set_fx_map', 'names no comment when it deletes none', done.rstrip().endswith(NOTHING_SET), done)
+
+
+LOOPED = dedent("""\
+    n = 0
+    for i in range(2):
+        n = n + 1
+    n > 1""")
 
 
 async def check_set_fx_map_refuses_before_changing_anything(ctx: Ctx) -> None:
@@ -899,6 +1084,10 @@ async def check_set_fx_map_refuses_before_changing_anything(ctx: Ctx) -> None:
         "a function giving another type than its parameter's": (
             with_leaf(functions={'patternrotation': 'float2(1, 2)'}),
             '.patternrotation takes a float, and the expression gives a float2',
+        ),
+        'a loop where it gives no value': (
+            with_leaf(functions={'randominherited': LOOPED}),
+            '.randominherited: its function holds a loop, or calls a function graph holding one',
         ),
         '{"kept": true} where no function is held': (
             with_leaf(functions={'patternsuppl': {'kept': True}}),

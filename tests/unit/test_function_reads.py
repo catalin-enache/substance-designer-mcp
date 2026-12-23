@@ -330,6 +330,7 @@ def reading(faked_helpers: types.ModuleType) -> types.ModuleType:
         'calls': [],
         'samples': [],
         'variables': [],
+        'loops': False,
     }
     vars(faked_helpers).update(
         SDSBSFunctionGraph=_FunctionGraph,
@@ -359,6 +360,7 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
     other = _function_node('8', 'instance', calls=_FunctionGraph('paint', 'library'), inputs={'k': third})
     added = _function_node('9', 'add', inputs={'a': own, 'b': other})
     g, fg = _graph_of([k, third, own, other, added], added)
+    vars(reading)['_kept_text'] = lambda read: 'k / 3' if read is fg else None
     read = reading._function_read(g, fg, None, None, 'paint')
     assert read['function'] == {
         'type': 'float',
@@ -373,6 +375,7 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
         'output': 4,
         'samples': [],
         'variables': [],
+        'text': 'k / 3',  # as its comment keeps it, which the server compiles and compares (ROADMAP item 154)
     }
     assert read['ids'] == ['5', '6', '7', '8', '9'] and read['why'] is None
     # a function graph's own inputs, as the package's function graphs give them
@@ -511,14 +514,19 @@ def test_an_fx_maps_functions_whose_package_cant_be_read_say_why(reading: types.
     inner = mock.MagicMock(definition='sbs::fxmap::paramset')
     inner.getIdentifier.return_value = '5'
     inner.getProperties.return_value = [opacity]
+    # what its functions compile back with: the graph's inputs and the FX-Map node's input values (REVIEW.md SRV-423)
+    k_input, m = (mock.MagicMock(**{'getId.return_value': name}) for name in ('k', '#m'))
+    fx_map = mock.MagicMock(**{'getProperties.return_value': [m], 'getPropertyConnections.return_value': []})
     vars(reading).update(
         _functions_read=unread,
-        _graph_inputs=lambda g: [],
+        _graph_inputs=lambda g: [k_input],
+        _typed=lambda prop: 'type of ' + prop.getId(),
         _driving_graph=lambda n, prop: fg,
         _function_node_line=lambda n: 'line of %s' % n.getIdentifier(),
     )
-    read = reading._fx_map_read(g, [inner], '5')
+    read = reading._fx_map_read(g, fx_map, [inner], '5')
     assert (read['root'], read['functions'], read['nodes']['5']['parameters']) == ('5', {}, {})
+    assert read['inputs'] == {'k': 'type of k', '#m': 'type of #m'}
     assert read['nodes']['5']['functions'] == {
         'opacity': {
             'function': None,

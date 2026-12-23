@@ -11,8 +11,11 @@ graph has none. A node holds:
   ids name other modes (the fx_maps checks, check_what_an_fx_maps_graph_holds). An int no id or name has stays the int;
 - its children, each by the input it is under, by what that input does (CHILDREN), naming a node of the list. A child
   under several inputs, or under several parents, is named at each;
-- `functions`: `{parameter: expression}`, each function written as set_function's expression of the kind fxmap, when
-  that text compiles back to the same nodes (function_shown.py). A parameter with a function lists no value: the
+- `functions`: `{parameter: expression}`, each function as the text it was built from, kept in it, or else written as
+  set_function's expression of the kind fxmap. Either is listed when it compiles back to the same nodes, and a line says
+  so of a kept text that no longer does (function_shown.py). A kept text that the compiler refuses is listed all the
+  same, to be corrected: the line gives the refusal, and list_nodes its nodes. Given back as listed, it is a function
+  given unchanged, so it stays as Designer holds it (REVIEW.md SRV-411). A parameter with a function lists no value: the
   function computes it. A function no expression writes is KEPT, kept as Designer holds it: a line says why, and its
   nodes are listed with list_nodes (REVIEW.md SRV-304). A function with no output node drives nothing, so its
   parameter lists its value too. A function whose nodes would change, built again from its expression, gets a line
@@ -41,7 +44,7 @@ from collections.abc import Mapping
 from typing import NamedTuple, TypedDict
 
 from function_compiler import Function, Resource, joined_with
-from function_shown import shown
+from function_shown import Shown, outdated_clause, shown
 from function_text import float_text
 
 # each node's type in the list, by its definition (the fx_maps checks: Designer 16 lists these four)
@@ -65,6 +68,8 @@ KEPT = {'kept': True}  # a function kept as Designer holds it, which set_functio
 # the lines on a node's parameter's function: why it is kept, what building it from its expression changes, and
 # before its nodes
 KEPT_LINE = '%s.%s: the nodes of its function are kept as Designer holds them, as %s.'
+OUTDATED_LINE = '%s.%s: the text its function was built from %s'  # and function_shown.outdated_clause
+LEFT = ' Given back as listed, the function is left as it is.'  # after it, for a text listed to be corrected
 CHANGED_LINE = '%s.%s: built from its expression, as set_fx_map builds a changed one, it %s.'
 KEPT_NODES = "The nodes of %s.%s's function, as Designer holds them:"
 
@@ -183,8 +188,9 @@ SPACING = 160.0  # between two nodes the list makes, in graph units: a node is 9
 
 
 class Written(NamedTuple):
-    """The node list written; the lines before it, one for each function it keeps, saying why, and one for each whose
-    nodes would change, built again from its expression; and each kept function's nodes, after a line naming it."""
+    """The node list written; the lines before it, one for each function it keeps, saying why, one for each whose nodes
+    would change, built again from its expression, and one for each whose own text no longer compiles to its nodes; and
+    the nodes of each function kept, or listed as a text to be corrected, after a line naming it."""
 
     fx_map: FxMap
     lines: list[str]
@@ -192,10 +198,10 @@ class Written(NamedTuple):
 
 
 def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resource]) -> Written:
-    """The node list of the FX-Map's graph `read`, its functions written as set_function's expressions reading the
-    graph's inputs `inputs` ({id: type}, as the compiler reads them) and calling the package's function graphs
-    `functions`. A function of the kind fxmap samples the FX-Map node's input images (the fx_maps checks,
-    check_what_an_fx_map_draws)."""
+    """The node list of the FX-Map's graph `read`, its functions written as set_function's expressions reading
+    `inputs`, the graph's and the FX-Map node's input values ({id or #name: type}, as the compiler reads them), and
+    calling the package's function graphs `functions`. A function of the kind fxmap samples the FX-Map node's
+    input images (the fx_maps checks, check_what_an_fx_map_draws)."""
     lines: list[str] = []
     kept_nodes: list[str] = []
     nodes: dict[str, dict[str, Entry]] = {}
@@ -210,19 +216,21 @@ def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resou
             entry[names.get(input_id, input_id)] = child
         texts: dict[str, str | dict[str, bool]] = {}
         for pid, fn in node['functions'].items():
-            text, line = (
-                (None, fn['why'] or '')
+            text, line, outdated = (
+                Shown(None, fn['why'] or '', None)
                 if fn['function'] is None
                 else shown(fn['function'], fn['ids'], inputs, functions, 'fxmap', None, True)
             )
+            if outdated is not None:
+                left = LEFT if outdated else ''
+                lines.append(OUTDATED_LINE % (node_id, pid, outdated_clause(outdated, 'its nodes')) + left)
+            texts[pid] = KEPT if text is None else text
             if text is None:
-                texts[pid] = KEPT
                 lines.append(KEPT_LINE % (node_id, pid, line))
+            elif line:
+                lines.append(CHANGED_LINE % (node_id, pid, line))
+            if text is None or outdated:  # the list doesn't say what its nodes compute
                 kept_nodes.append('\n'.join([KEPT_NODES % (node_id, pid), *fn['lines']]) + '\n')
-            else:
-                texts[pid] = text
-                if line:
-                    lines.append(CHANGED_LINE % (node_id, pid, line))
         if texts:
             entry['functions'] = texts
         nodes[node_id] = entry

@@ -22,11 +22,14 @@ The text is written from the output node:
 - parentheses go where Python's precedence needs them.
 
 The compiler builds several nodes for some of the grammar's functions, and the text writes those nodes: clamp(x, 0, 1)
-is written min(max(x, 0), 1), length(v) sqrt(dot(v, v)), and a float in `+ - /` with a float vector its vector,
-`v2 + float2(f, f)`.
+is written min(max(x, 0), 1), length(v) sqrt(dot(v, v)), a float in `+ - /` with a float vector its vector,
+`v2 + float2(f, f)`, and an item read from a list the conditionals that pick it, `0.2 if i < 1 else 0.7`.
 
 What the text can't write (FunctionTextError):
-- a node of a definition the grammar has no form for: sequence, set, while, passthrough, isdefined, const_string;
+- a sequence, set or while node in a function with a while (LOOP_NODES): `for` builds a loop of them, and no text is
+  written back from them;
+- a node of a definition the grammar has no form for: passthrough, isdefined, const_string, and a sequence or a set in
+  a function with no while;
 - a node with an input that has nothing connected;
 - a node no path reaches from the output, which the text would drop;
 - a get node of a variable the function can't read (REFUSED) or the grammar doesn't know, of a name that isn't one of
@@ -95,6 +98,7 @@ MODES = {
 }
 
 NO_FORM = "set_function's grammar has no form for this node"
+LOOP_NODES = "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
 NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongly'
 ATAN2 = 'its input is fed by %s, and atan2(y, x) builds a vector2 or a const_float2 of its own there'
 
@@ -248,7 +252,8 @@ class _Writer:
             return self._call(k)
         form = FORMS.get(definition)
         if form is None:
-            raise self._refused(k, NO_FORM)
+            loops = any(n['definition'] == 'while' for n in self.nodes)
+            raise self._refused(k, LOOP_NODES if loops and definition in ('sequence', 'set', 'while') else NO_FORM)
         self._connected(k, DEFINITIONS[definition].inputs)
         return form(self, k)
 
@@ -455,7 +460,7 @@ class _Writer:
         return FunctionTextError(k, self.nodes[k]['definition'], reason)
 
 
-# how each definition is written, by the _Writer method writing it; a definition with none has no form in the grammar
+# how each definition is written, by the _Writer method writing it; a definition with none isn't written (_expression)
 FORMS: dict[str, Callable[[_Writer, int], _Written]] = {
     **dict.fromkeys((d for d in DEFINITIONS if d.startswith('get_')), _Writer._get),
     **dict.fromkeys((d for d in DEFINITIONS if d.startswith('const_') and d != 'const_string'), _Writer._constant),

@@ -78,7 +78,7 @@ def own(variable: FxVariable) -> Verdict:
 
 
 # the parameters whose function gives every copy and every node the same value, whatever FX-Map variable it reads (what
-# else reads so: the script's verdict)
+# else reads so: the script's verdict), and not the value a loop of its own computes
 SAME_EVERYWHERE: dict[Reader, tuple[str, ...]] = {
     'a Quadrant': ('patterntype', 'blendingmode', 'randominherited', 'imagepremul', 'imagefiltering'),
     'a Switch': ('randominherited',),

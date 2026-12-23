@@ -5,7 +5,9 @@ Processor's `node`, and the function made on its perpixel, by `mode`:
 - `sequence`: a sequence node, the output, of a const_float1 0.25 and a const_float4 (0.5, 0.5, 0.5, 1), which the
   grammar has no form for;
 - `duplicates`: float4($pos + $pos, float2(0, 1)), each $pos read by a get_float2 node of its own, and a const_float1
-  0.5 that feeds nothing.
+  0.5 that feeds nothing;
+- `shared`: a while node of 4 passes, each adding a const_float1 0.1 to the variable `n`, then `n` and that same
+  const_float1 added, which feeds the loop and the rest.
 
 Prints `built`."""
 
@@ -28,7 +30,7 @@ from sd.api.sdvaluestring import SDValueString
 class Args(TypedDict):
     graph: str
     node: str
-    mode: Literal['sequence', 'duplicates']
+    mode: Literal['sequence', 'duplicates', 'shared']
 
 
 ARGS: Args = globals()['ARGS']
@@ -60,6 +62,14 @@ if ARGS['mode'] == 'sequence':
     first = node('const_float1', SDValueFloat.sNew(0.25))
     last = node('const_float4', SDValueFloat4.sNew(float4(0.5, 0.5, 0.5, 1.0)))
     fg.setOutputNode(node('sequence', seqin=first, seqlast=last), True)
+elif ARGS['mode'] == 'shared':
+    n = SDValueString.sNew('n')
+    step = node('const_float1', SDValueFloat.sNew(0.1))
+    start = node('set', n, value=node('const_float1', SDValueFloat.sNew(0.0)))
+    done = node('gteq', a=node('get_float1', n), b=node('const_float1', SDValueFloat.sNew(0.35)))
+    body = node('set', n, value=node('add', a=node('get_float1', n), b=step))
+    loop = node('while', init=start, cond=done, loop=body)
+    fg.setOutputNode(node('sequence', seqin=loop, seqlast=node('add', a=node('get_float1', n), b=step)), True)
 else:
     pos = [node('get_float2', SDValueString.sNew('$pos')) for _ in range(2)]
     added = node('add', a=pos[0], b=pos[1])

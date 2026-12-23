@@ -731,6 +731,22 @@ def test_the_helper_says_which_parameter_is_an_hsl_nodes_hue(
     assert capsys.readouterr().out == 'CURRENT={"graph": "g", "parameters": [["%s", 0.25]]}\n' % kind
 
 
+def test_a_parameter_of_another_type_says_which_a_fit_takes(faked_helpers: types.ModuleType) -> None:
+    """The way through set_function leaves out a colorswitch, where it refuses a function (REVIEW.md HLP-422)."""
+    prop = types.SimpleNamespace(
+        isConnectable=lambda: False, getType=lambda: types.SimpleNamespace(getId=lambda: 'bool')
+    )
+    target = types.SimpleNamespace(getPropertyFromId=lambda name, category: prop, getPropertyGraph=lambda its: None)
+    vars(faked_helpers)['_target'] = lambda g, node_id: target
+    with pytest.raises(RuntimeError) as e:
+        faked_helpers._parameter_to_fit(None, '7', 'colorswitch')
+    assert str(e.value) == (
+        '7.colorswitch is of type bool, and fit_to_reference takes a parameter of one number, a float or an int. An hsl '
+        "node's hue, saturation and luminosity are such ones. Or drive this parameter, if not a colorswitch, from a "
+        'float graph input with set_function, and fit that input'
+    )
+
+
 ONE = _asked('n.grey')[0]
 
 

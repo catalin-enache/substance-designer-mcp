@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from function_compiler import Function, Kind
-from function_shown import shown
+from function_shown import Shown, outdated_clause, shown
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
 from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _callable, _Resource, _Typed, _types
@@ -82,7 +82,7 @@ def describe_graph(
         Field(
             description="With node_id or function: after the function's text, or an FX-Map's node list, lists its "
             "nodes as Designer holds them, each with its id, position and links, and after an FX-Map's, the nodes of "
-            "each function its list keeps. A node's function or a function graph shown with no text lists them "
+            "each function its list keeps, or gives as a text to be corrected. A node's function or a function graph shown with no text lists them "
             'anyway. Not with node_ids, which lists only the nodes asked for.'
         ),
     ] = False,
@@ -136,22 +136,24 @@ def describe_graph(
     its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
     gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are written as JSON
     writes a string. Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
-    aren't listed. With node_id or function, it
-    shows a function instead: its node count and output node, then its text as set_function's expression, when that
-    text compiles back to the same nodes. Set back, the text builds one get node of each name and leaves out the nodes
-    feeding nothing the output reads, and a line says so when that changes the nodes. Otherwise a line says why, then
-    the function's nodes follow in the graph's form, each with its constant and its output's types. With list_nodes,
-    they follow the text too. A node's function also says each input value (#name) it reads and what feeds it, so that
-    one left reading another type, or nothing, shows. A function on a $ parameter, but $randomseed, says when the
-    parameter isn't Absolute: set_function makes it Absolute, which changes what a function on $outputsize or $format
-    computes. With node_id an FX-Map node and no parameter, it shows the FX-Map's graph instead: its node count and
-    root, then the graph as set_fx_map's node list (its fx_map), each node by its Designer id, a child under several
-    inputs named at each: edit it and give it back to set_fx_map. A function no expression writes is {"kept": true},
-    kept as Designer holds it, and a line before the list says why. A line there also says what building a function
-    from its expression changes in its nodes, which set_fx_map does only for a changed expression. Two nodes may share
-    one parameter set, which the list can't show: a change of one changes the other. With selected, it lists the nodes
-    the user selected in the editor, then counts the frames, comments and pins selected and gives each frame and comment
-    its line; or it says nothing is selected.
+    aren't listed. With node_id or function, it shows a function instead: its node count and output node, then the text
+    set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no longer compiles is
+    shown too, after a line giving the compiler's reason: correct it before giving it back. One that compiles to other
+    nodes, as after a change by hand, isn't shown, and a line says so. Then, or with none kept, a text is written from
+    the nodes as set_function's expression, when that text compiles back to the same nodes. Set back, it builds one get
+    node of each name and leaves out the nodes feeding nothing the output reads, and a line says so when that changes
+    the nodes. Otherwise a line says why, then the function's nodes follow in the graph's form, each with its constant
+    and its output's types. With list_nodes, they follow the text too. Each input value (#name) read by a node's
+    function, or by an FX-Map's functions, has a line saying what feeds it, so that one left reading another type, or
+    nothing, shows. A function on a $ parameter, but $randomseed, says when the parameter isn't Absolute: set_function
+    makes it Absolute, which changes what a function on $outputsize or $format computes. With node_id an FX-Map node and
+    no parameter, it shows the FX-Map's graph instead: its node count and root, then the graph as set_fx_map's node list
+    (its fx_map), each node by its Designer id, a child under several inputs named at each: edit it and give it back to
+    set_fx_map. A function no text gives back is {"kept": true}, kept as Designer holds it, and a line before the list
+    says why. A line there also says what building a function from its expression changes in its nodes, which set_fx_map
+    does only for a changed expression. Two nodes may share one parameter set, which the list can't show: a change of
+    one changes the other. With selected, it lists the nodes the user selected in the editor, then counts the frames,
+    comments and pins selected and gives each frame and comment its line; or it says nothing is selected.
     With frame, it lists the nodes in that frame, and its first line names the frame and their count.
     With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
     back the walk went. With summary, it gives the graph's overview instead of its nodes."""
@@ -229,13 +231,16 @@ class _FunctionRead(TypedDict):
 
 class _FxMapRead(Read):
     """What describe_function prints after FX_MAP_READ= for an FX-Map node (designer_helpers/describe_functions.py,
-    which prints the same keys): its graph (fx_map_list.Read), and the graph's inputs and the package's function graphs,
-    which its functions read and call."""
+    which prints the same keys): its graph (fx_map_list.Read), and what its functions read and call: the graph's inputs,
+    the FX-Map node's input values, by #name, and the package's function graphs."""
 
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
 
 
+# the line before what a function shows when the text kept in it no longer compiles to its nodes, ended by
+# function_shown.outdated_clause
+OUTDATED = 'The text it was built from is kept in it, but %s'
 # the line between a function's text, or an FX-Map's node list, and its nodes, with list_nodes
 LISTED = 'Its nodes, as Designer holds them:'
 NODES = 'Its nodes follow, as %s.'  # the line before a function's nodes, saying why no text is shown (function_shown)
@@ -245,10 +250,10 @@ AS_LIST = "its graph as set_fx_map's node list:"  # the line before an FX-Map's 
 
 def _function_described(answer: str, defining: str | None, list_nodes: bool) -> str:
     """describe_function's answer as describe_graph gives it, for the function graph `defining` or a node's function:
-    its first lines, then the function as set_function's expression when that text compiles back to the same nodes
-    (function_shown.shown), and its nodes after LISTED if `list_nodes`; else the line saying why and its nodes. For an
-    FX-Map node, its graph as a node list (_fx_map_described). An answer with no FUNCTION_READ or FX_MAP_READ line, such
-    as one for node_ids, is given as it is."""
+    its first lines, then the function as set_function's expression (function_shown.shown), and its nodes after LISTED
+    if `list_nodes`; else the line saying why and its nodes. OUTDATED comes before either when the text kept in the
+    function no longer compiles to its nodes. For an FX-Map node, its graph as a node list (_fx_map_described). An answer
+    with no FUNCTION_READ or FX_MAP_READ line, such as one for node_ids, is given as it is."""
     fx_map = re.search(r'^FX_MAP_READ=(\{.*\})$\n?', answer, re.M)
     if fx_map:
         return _fx_map_described(answer, fx_map, list_nodes)
@@ -262,11 +267,13 @@ def _function_described(answer: str, defining: str | None, list_nodes: bool) -> 
     # callers'. The node is never one inside an FX-Map: fx_map_list.written writes an FX-Map's functions (REVIEW.md
     # TST-1188)
     images = kind != 'parameter'
-    text, line = (
-        (None, read['why'] or '')
+    text, line, outdated = (
+        Shown(None, read['why'] or '', None)
         if function is None
         else shown(function, read['ids'], _types(read['inputs']), _callable(read['functions']), kind, defining, images)
     )
+    if outdated is not None:
+        head += OUTDATED % outdated_clause(outdated, 'these nodes') + '\n'
     if text is None:
         return head + NODES % line + '\n' + listing
     nodes = '\n%s\n%s' % (LISTED, listing) if list_nodes else ''
@@ -275,9 +282,10 @@ def _function_described(answer: str, defining: str | None, list_nodes: bool) -> 
 
 def _fx_map_described(answer: str, found: re.Match[str], list_nodes: bool) -> str:
     """describe_function's answer for an FX-Map node, its FX_MAP_READ line `found`, as describe_graph gives it: its
-    first line; the lines on its functions, why each kept one is kept, and what building each from its expression
-    changes; then its graph as a node list (fx_map_list.py). With `list_nodes`, its nodes follow after LISTED, then
-    each kept function's nodes."""
+    first line; the lines on the input values its functions read; those on its functions, why each kept one is kept,
+    what building each from its expression changes, and which text needs a correction; then its graph as a node list
+    (fx_map_list.py). With `list_nodes`, its nodes follow after LISTED, then those of each function kept, or listed as a
+    text to be corrected."""
     read: _FxMapRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
     fx_map, lines, kept_nodes = written(read, _types(read['inputs']), _callable(read['functions']))

@@ -247,6 +247,13 @@ def test_a_diff_value_says_what_a_function_reads(tmp_path: Path) -> None:
     assert "reads 'b'" in _levels_with(tmp_path, 'b.sbs', _function(get='b'))
 
 
+def test_a_diff_value_leaves_out_a_functions_own_variables(tmp_path: Path) -> None:
+    # a loop's names, which the change of any letter of the text renames (REVIEW.md SRV-412)
+    own = _levels_with(tmp_path, 'a.sbs', _function(get='total.1.3fa9c1b2'))
+    assert 'reads' not in own
+    assert _levels_with(tmp_path, 'b.sbs', _function(get='total.1.0b2c4d6e')) != own  # still a change
+
+
 def test_each_paramset_of_an_fx_map_keeps_its_own_parameters(tmp_path: Path) -> None:
     """Same-named parameters of two paramsets used to overwrite each other, hiding a change in the first."""
 

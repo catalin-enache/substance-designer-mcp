@@ -11,11 +11,16 @@ from test_all_tools.common import (
     TEST_GRAPH,
     Ctx,
     Json,
+    Ops,
     added_id,
     check,
     designer_script,
     helpers_source,
     line_starting,
+    near,
+    pixel_values,
+    refs,
+    refused,
     text,
 )
 
@@ -627,6 +632,39 @@ async def run(ctx: Ctx) -> None:
     t = text(await c('remove_graph_input', {'input_id': 'Samples', **G}))
     check('remove_graph_input', 'unbinds + keeps value', 'kept value 16' in t and 'removed graph input' in t, t)
     await check_an_int_input_takes_a_range_of_whole_numbers(ctx)
+    await check_expose_reads_the_input_by_the_id_designer_gives_it(ctx)
+
+
+async def check_expose_reads_the_input_by_the_id_designer_gives_it(ctx: Ctx) -> None:
+    """Designer changes an id holding a `.`, `total.1` to total_1, or to the next number free, total_2, when the graph
+    has a total_1 (REVIEW.md HLP-412). expose then says which it gave, and the colour it drives is that input's: set
+    to another value, the pixels follow. So no input's id holds a `.`, which the names of a loop's variables rely on
+    (function_compiler.py, is_own_variable)."""
+    c, G = ctx.c, ctx.G
+    given = {'one': ('total_1', 0.2), 'two': ('total_2', 0.6)}  # each node's input, and the grey it is set to
+    ops: Ops = [{'op': 'add', 'definition': 'uniform', 'ref': ref} for ref in given]
+    ops += [{'op': 'expose', 'node': ref, 'param': 'outputcolor', 'input_id': 'total.1'} for ref in given]
+    ops.append({'op': 'set', 'node': 'graph', 'params': {made: [grey, grey, grey, 1] for made, grey in given.values()}})
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    nodes = refs(text(added))
+    try:
+        for ref, (made, grey) in given.items():
+            line = line_starting(text(added), 'exposed %s.' % nodes[ref])
+            check(
+                'apply_edits',
+                "expose 'total.1': the result names the input Designer made, %s, and the id it changed" % made,
+                "as graph input '%s'" % made in line and "changed the id asked, 'total.1'" in line,
+                line,
+            )
+            read = text(await c('node_stats', {'node_id': nodes[ref], 'points': [[0, 0]], **G}))
+            got = pixel_values(read).get((0, 0))
+            check('apply_edits', 'expose: %s drives the parameter' % made, near(got, [grey] * 3 + [1]), str(got))
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in nodes.values()], **G})
+        for made, _ in given.values():
+            await c('remove_graph_input', {'input_id': made, **G})
 
 
 async def check_an_int_input_takes_a_range_of_whole_numbers(ctx: Ctx) -> None:

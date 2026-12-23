@@ -53,6 +53,7 @@ from .graph_inputs import (
     _driving_graph,
     _offset_note,
     _plain_binding,
+    _refuse_a_function,
     _refuse_bad_size_on_input,
     _refuse_no_input,
     _refuse_no_output,
@@ -339,6 +340,7 @@ def set_params(graph_id: str | SDSBSCompGraph | None, node_id: str | None, param
         driven = _driving_graph(cast(SDNode, target), prop) if not is_graph else None
         if driven is not None:
             # setting it would cut the parameter loose from its graph input or function
+            _refuse_a_function(cast(SDNode, target), prop, '%s.%s' % (node_id, pid))
             _refuse_no_output(driven, node_id, pid)
             _refuse_no_input(g, driven, node_id, pid)
             if _plain_binding(driven) is None:  # a function, which no graph input stands for (REVIEW.md HLP-230)

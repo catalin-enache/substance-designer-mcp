@@ -1,14 +1,24 @@
 """An expression compiled into the function nodes Designer builds (ROADMAP item 9): pure Python, run on the server.
 
-compile_expression(expression, inputs, functions, defining, images, kind) returns a Function: the result's type, the nodes
-to build, each fed only by earlier ones, and the input images it samples. Every name, and the type of every connection, is checked against DEFINITIONS
-first, as Designer connects a wrong type silently and computes a wrong value (GUIDE.md, Functions: Types).
-A mistake raises ExpressionError, naming its place in the expression and what was expected there.
+compile_expression(expression, inputs, functions, defining, images, kind) returns a Compiled function: the result's
+type, the nodes to build, each fed only by earlier ones, the input images it samples, and the names its result doesn't
+use. Every name, and the type of every connection, is checked against DEFINITIONS first, as Designer connects a wrong
+type silently and computes a wrong value (GUIDE.md, Functions: Types). A mistake raises ExpressionError, naming its
+place in the expression and what was expected there.
 
 The grammar is Python's expressions, parsed with `ast`, each `$` and each `#` of a name read as `_` so that the
 columns stay the text's:
 - statements `name = value`, on lines of their own or after `;`, then the result. The indent they all hold is left
-  out. A name is bound once, and every use reads its one node. A name bound to a number is a number at each use;
+  out. A name is bound once, and every use reads its one node. A name bound to a number is a number at each use. One
+  the result doesn't use, directly or through others, is checked, then left out: no node is built for it, nor for a
+  loop giving only such names (_needed), and Compiled.unused names them;
+- `for name in range(N):` and its body, statements too, N a whole number written in the expression. `name` is an int
+  counting the passes from 0. The body may give a name bound before the loop a new value of its type, which the next
+  pass and what follows the loop read. A name first bound in the body holds its value to the end of the pass, and is
+  read nowhere else (Loops, below);
+- lists, `name = [a, b, ...]`, their items of one type, read by an index, `name[i]`, and counted, `len(name)`, a number
+  (Lists, below). In an index and in a range's N, `+`, `-`, `*`, `//` and `%` of whole numbers and lengths give a number
+  too, such as `len(name) - 1` (_whole);
 - comments: a `#` followed by a letter starts an input value's name, and any other `#` starts a comment, to the end
   of its line. A refusal names such a name where a comment written without its space may have been meant: one
   starting a statement of several (LEADING), or one before a syntax error on its line (_value_before);
@@ -38,16 +48,37 @@ columns stay the text's:
 Designer computes negative ints wrongly (GUIDE.md, What nodes compute: measured on macOS arm64), so a negative int
 number and unary minus on an int are refused, naming the float form. An int that goes negative as the function runs,
 such as `i - j`, isn't seen.
+
+Loops: a function without one is built of nodes each name shares. One holding a loop is built of steps instead, which
+sequence nodes run in order, as a while node needs (GUIDE.md, Functions: The while node):
+- each name bound to a value built is a variable of the function's own: a set node writes it, and each step reads it
+  with a get node of its own. So no step shares a node with another, and no node feeds both a loop and the rest of the
+  function, which would compute a wrong value in Designer, and which sbscooker refuses;
+- a loop is one step, a while node. Its `init` is the steps before it, then its counter set to 0. Its `cond` is the
+  counter at N, its `loop` the body's steps, then the counter raised by 1, and its cap N;
+- a variable is named `x.1.3fa9c1b2` for the name `x`, `x.2.3fa9c1b2` for the next name `x` of the function. The name
+  before the number is the one written, and what follows it a hash of the variable's type and the text (_kept says why).
+
+Lists: a list is no value of its own. Reading an item builds a balanced tree of ifelse nodes, each asking whether the
+index is below k, so an index past an end gives the item at that end. A number written as the index picks the item
+itself, and one out of range is refused:
+- each item is built once, where the list is bound, and every read shares it;
+- in a function holding a loop no step may share a node. So a constant is built again at each read, and an item computed
+  is a variable, set where the list is bound: `points.1.0.3fa9c1b2` for the first item of `points`, then
+  `points.1.1.3fa9c1b2`;
+- in a function holding no loop, an item no read reaches is left out of the nodes (_used).
 """
 
 import ast
 import dataclasses
+import hashlib
 import keyword
 import math
+import operator
 import re
 import textwrap
-from collections.abc import Mapping, Sequence
-from typing import Literal, NamedTuple, TypedDict, get_args
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Literal, NamedTuple, ReadOnly, TypedDict, get_args
 
 
 class Definition(NamedTuple):
@@ -227,25 +258,41 @@ class Node(TypedDict):
 
 class Function(TypedDict):
     """The nodes of a compiled expression, each fed only by earlier ones, which of them is the output, the indices of
-    the input images it samples and the variables it reads, through the function graphs it calls too."""
+    the input images it samples and Designer's variables it reads, through the function graphs it calls too; and `text`,
+    the expression as given, which the build keeps in Designer. Of a function read from Designer, `text` is the one kept
+    in it, None for none."""
 
     type: str
     nodes: list[Node]
     output: int
     samples: list[int]
     variables: list[str]
+    text: ReadOnly[str | None]
+
+
+class Compiled(Function):
+    """A function as compile_expression gives it, which always has its text. `loops` is whether it holds a loop, or
+    calls a function graph that does, directly or through others. `unused` is what the text holds and the result doesn't
+    use, which has no nodes: each name, where it is bound, and each loop giving only such names, in the text's order, as
+    a message names them."""
+
+    text: str
+    loops: bool
+    unused: list[str]
 
 
 class Resource(NamedTuple):
     """A function graph of the package, as an expression calls it: its inputs' ids and types, in the order a call gives
     them; its output's type, None when it has no output node of one type; the package's function graphs it calls; the
-    indices of its caller's input images its own nodes sample; the variables its own nodes read."""
+    indices of its caller's input images its own nodes sample; Designer's variables its own nodes read; whether they
+    hold a loop."""
 
     inputs: dict[str, str]
     output: str | None
     calls: tuple[str, ...]
     samples: tuple[int, ...] = ()
     variables: tuple[str, ...] = ()
+    loops: bool = False
 
 
 class ExpressionError(ValueError):
@@ -259,7 +306,7 @@ def compile_expression(
     defining: str | None = None,
     images: bool = False,
     kind: Kind | None = None,
-) -> Function:
+) -> Compiled:
     """The nodes `expression` compiles to, reading the graph inputs and the node's input values `inputs` ({id: type},
     such as 'float2' or 'int'; an input value's id is its `#name`) and calling the package's function graphs
     `functions`, by identifier, every name and type checked. `defining` is the function graph whose expression this
@@ -267,8 +314,21 @@ def compile_expression(
     to sample: a Pixel or Value Processor's, an FX-Map's, which samples the FX-Map node's, or a function graph's, which
     samples its caller's. A parameter's function has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is refused
     where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or for None.
-    Raises ExpressionError on the first mistake, naming its place."""
-    return _Compiler(expression, inputs, functions or {}, defining, images, kind).compiled()
+    What the result doesn't use is named (Compiled) and gets no nodes. Raises ExpressionError on the first mistake, in
+    such a name's value too, naming its place."""
+    given = expression, inputs, functions or {}, defining, images, kind
+    whole = _Compiler(*given)
+    compiled = whole.compiled()
+    if not compiled['unused']:
+        return compiled
+    # again, without those statements: in a function holding a loop, each was a step, built among the others
+    return {**_Compiler(*given, whole.unneeded()).compiled(), 'unused': compiled['unused']}
+
+
+def is_own_variable(name: str) -> bool:
+    """Whether `name`, read by a function, is a variable of its own, which a loop's names are, and no input: Designer
+    makes a `.` in an input's id a `_`."""
+    return '.' in name
 
 
 def variable_refusal(name: str, kind: Kind | None) -> str | None:
@@ -321,6 +381,7 @@ ARITY = {
     'atan2': 2,
     'clamp': 3,
     **dict.fromkeys(SAMPLES, 2),  # then filter= and wrap= by name
+    'len': 1,  # of a list
     'length': 1,
     'normalize': 1,
     'float': 1,
@@ -328,14 +389,28 @@ ARITY = {
 }
 FUNCTIONS = sorted({*ARITY, *NUMBERS})
 BOOLS = {'true': True, 'false': False}
-ARITHMETIC: dict[type[ast.operator], str] = {
-    ast.Add: 'add',
-    ast.Sub: 'sub',
-    ast.Mult: 'mul',
-    ast.Div: 'div',
-    ast.Mod: 'mod',
+ARITHMETIC: dict[type[ast.operator], tuple[str, str]] = {
+    ast.Add: ('add', '+'),
+    ast.Sub: ('sub', '-'),
+    ast.Mult: ('mul', '*'),
+    ast.Div: ('div', '/'),
+    ast.Mod: ('mod', '%'),
 }
-HINTS: dict[type[ast.operator], str] = {ast.Pow: ': write pow(%s, %s)', ast.FloorDiv: ': write floor(%s / %s)'}
+FOLDED: dict[type[ast.operator], Callable[[int, int], int]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+HINTS: dict[type[ast.operator], str] = {
+    ast.Pow: ': write pow({0}, {1})',
+    ast.FloorDiv: ': write floor({0} / {1}), or {0} / {1} of two ints, which truncates',
+}
+VALUE_HINTS: dict[type[ast.expr], str] = {
+    ast.ListComp: ': write each item',
+    ast.Tuple: ': write a vector with float2() to float4()',
+}
 COMPARISONS: dict[type[ast.cmpop], tuple[str, str]] = {
     ast.Eq: ('eq', '=='),
     ast.NotEq: ('noteq', '!='),
@@ -362,10 +437,45 @@ NONE_HERE = '`%s` is an input value, and a function graph has none: it reads its
 STATEMENT = (
     ' is not part of the grammar: a statement binds one name (`name = value`), and the last one gives the result'
 )
+# what to write instead of a loop the grammar doesn't have
+A_LOOP = 'write `for i in range(N):`, N the %s'
+AS_IT_IS = 'leave a name as it is %s, as in `name = %s`'
+ONCE_DONE = AS_IT_IS % ('once done', 'name if done else value')
+STATEMENT_HINTS: dict[type[ast.stmt], str] = {
+    ast.For: A_LOOP % 'number of passes',
+    ast.While: A_LOOP % 'most passes, and ' + ONCE_DONE,
+    ast.Break: 'a loop makes all its passes, so ' + ONCE_DONE,
+    ast.Continue: 'a pass runs whole, so ' + AS_IT_IS % ('in a pass to skip', 'name if skipped else value'),
+}
+PASSES = '`%s` must be the number of passes: write a whole number, 0 or more'
+COMPUTED_PASSES = (
+    '`%s` is %s computed as the function runs, and range takes a number written in the expression: write the most '
+    'passes there, and ' + AS_IT_IS % ('in the passes past `%s`', 'name if done else value')
+)
+# a name read outside the pass that binds it, and a loop's counter after the loop
+PER_PASS = (
+    '`%s` is bound in a loop, at %s, and holds its value from there to the end of the pass: bind it before the loop to '
+    'read it in the next pass or after the loop'
+)
+COUNTER = (
+    '`%s` counts the passes of the loop at %s, which only its body reads: bind another name before the loop, and give '
+    'it `%s` in the body'
+)
+# a list used as a value, changed, or read by a number that is no index of it
+LIST = 'a list is only read or measured: bind it to a name, `name = [...]`, then write `name[i]` or `len(name)`'
+LIST_NAMED = '`%s` is a list of %s, which is only read, as in `%s[i]`, or measured, `len(%s)`'
+LIST_GIVEN = '`%s` gives `%s` a list, and it is %s from %s on: bind the list to a name of its own'
+LIST_KEPT = 'a list keeps the items it is bound with, and is only read, as in `%s[i]`, or measured, `len(%s)`'
+LIST_LOOPED = 'loop over `range(len(%s))`, and read each item by the counter, as in `%s[i]`'
+NO_INDEX = '`%s` is no index of `%s`: write a whole number from 0, the first item, to %d, the last'
+IN_A_LIST = (
+    '`%s` is in a list, whose items are single values: write a vector, such as float2(x, y), or bind each list to a '
+    'name of its own'
+)
 # a sample anywhere else
 ONLY_PROCESSORS = "only a Pixel or Value Processor's function, or an FX-Map's (set_fx_map), has input images"
 INDEX = "an input image's index"
-INT_MAX = 2**31 - 1  # the largest index __constant__ holds (GUIDE.md, Sampling an image; REVIEW.md SRV-201)
+INT_MAX = 2**31 - 1  # the largest int __constant__ holds (GUIDE.md, Sampling an image; REVIEW.md SRV-201)
 WHOLE = ': write a whole number, 0 for input, 1 for input:1...'
 
 
@@ -387,6 +497,43 @@ class _Literal:
 
 
 type _Value = _Built | _Literal
+# what a statement gives: values to a name, by where it is bound, or the passes of a loop
+type _Given = ast.Name | ast.For
+type _Reader = _Given | None  # what reads a name: one of those, or the result, None
+type _Place = tuple[int, int]  # a statement's line and column, as ast gives them
+
+
+@dataclasses.dataclass(frozen=True)
+class _Variable:
+    """A name's value in a function holding a loop: one of Designer's variables, `name`, which a `set` node writes and
+    get_* nodes read."""
+
+    type: str
+    name: str
+
+
+@dataclasses.dataclass(frozen=True)
+class _List:
+    """A list's items, all of one type: nodes built, and in a function holding a loop a variable for each item
+    computed."""
+
+    items: tuple[_Built | _Variable, ...]
+
+
+@dataclasses.dataclass
+class _Bound:
+    """A name bound: its value, where it is bound, whether it counts a loop's passes, and the number its variable starts
+    with, if one, for messages."""
+
+    value: _Value | _Variable | _List
+    target: ast.Name
+    counts: bool = False
+    start: _Literal | None = None
+
+
+def _described(v: _Value) -> str:
+    """What `v` is, as a message says it: 'a number', 'a float2'."""
+    return 'a number' if isinstance(v, _Literal) else with_article(v.type)
 
 
 def _kind(t: str) -> str:
@@ -460,6 +607,17 @@ def converted(text: str, have: str, need: str) -> str:
     return text
 
 
+def truncated(have: str, need: str, nodes: Sequence[Node]) -> str:
+    """What a hint writing a `have` as a `need` ends with, once `nodes` divide two ints: how to keep the fraction, which
+    the cast of an int to a float has lost already. '' for another cast. Any of `nodes` counts, behind the value or not:
+    a sentence too many does no harm. The hint itself casts the whole, as only the writer knows whether a row number or
+    a fraction was meant (REVIEW.md SRV-409, SRV-414)."""
+    if (_kind(have), _kind(need)) != ('int', 'float'):
+        return ''
+    divided = any(n['definition'] == 'div' and n['type'] == 'int' for n in nodes)
+    return '; a / b of two ints truncates, and float(a) / float(b) keeps the fraction' if divided else ''
+
+
 def _code(line: str) -> str:
     """The part of an expression's line before its comment, which a `#` not followed by a letter starts."""
     comment = re.search(r'#(?![A-Za-z])', line)
@@ -477,7 +635,9 @@ class _Compiler:
         defining: str | None,
         images: bool,
         kind: Kind | None,
+        left_out: Collection[_Place] = (),
     ) -> None:
+        self.given = text
         # the indent every line holds is left out before parsing, and added back to the columns of the messages
         self.text = textwrap.dedent(text)
         self.lines = self.text.split('\n')
@@ -489,50 +649,190 @@ class _Compiler:
         self.defining = defining
         self.images = images
         self.kind = kind
-        self.sampled: set[int] = set()  # the input images sampled, by index, through calls too
-        self.read: set[str] = set()  # the variables read, through calls too
+        # the node whose input values it reads, as the messages say it
+        self.owner = 'the FX-Map node' if kind == 'fxmap' else 'the node'
         self.nodes: list[Node] = []
-        self.gets: dict[str, _Built] = {}  # one get node per graph input or variable read
-        self.bound: dict[str, tuple[_Value, ast.Name]] = {}  # each name's value, and where it is bound
-        self.used: set[str] = set()
+        self.gets: dict[str, _Built] = {}  # one get node per name read, in one step when the function holds a loop
+        self.bound: dict[str, _Bound] = {}  # the names a statement can read
+        # what the result uses (_needed). A loop's counter is read, and is no reader: nothing says it isn't used, as a
+        # loop may only repeat
+        self.reader: _Reader = None  # the one whose names are being compiled
+        self.reads: dict[_Reader, set[_Given]] = {None: set()}  # what each reads, and the loops giving it a value
+        self.gives: dict[_Place, _Given] = {}  # the name each statement gives a value to, or the loop it is
+        self.left_out = left_out  # the statements passed over, as the result uses nothing they give
+        # a function holding a loop (_loop):
+        self.loops = False
+        self.steps: list[_Built] = []  # what the function, or the body of the loop being compiled, runs in order
+        self.before: dict[str, _Bound] = {}  # the names bound before that loop; {} outside loops
+        self.passing: dict[str, str] = {}  # each name bound in a loop, and why it can't be read outside its pass
+        self.numbered: dict[str, int] = {}  # how many variables each name has had
 
-    def compiled(self) -> Function:
+    def compiled(self) -> Compiled:
         statements = self._statements()
         if not statements:
             raise ExpressionError('the expression is empty')
         if len(statements) > 1:
             self._refuse_a_leading_value(statements)
         *bindings, last = statements
+        bindings = self._kept_in(bindings)
+        self.loops = any(isinstance(statement, ast.For) for statement in bindings)
         for statement in bindings:
-            if isinstance(statement, ast.Expr):
-                raise self._error(
-                    statement,
-                    '`%s` gives a value before the last statement: bind it to a name (`name = value`)'
-                    % self._text(statement),
-                )
-            if not (
-                isinstance(statement, ast.Assign)
-                and len(statement.targets) == 1
-                and isinstance(target := statement.targets[0], ast.Name)
-            ):
-                raise self._error(statement, '`%s`%s' % (self._text(statement), STATEMENT))
-            self._bind(target, statement.value)
+            self._statement(statement, 'gives a value before the last statement')
+        if self._list_changed(last):
+            raise self._not_a_statement(last)
         if isinstance(last, ast.Assign):
             raise self._error(last, '`%s` binds a name: the last statement gives the result' % self._text(last))
+        if isinstance(last, ast.For):
+            message = '`%s` is a loop: the last statement gives the result, so end with a name the loop gave a value'
+            raise self._error(last, message % self._header(last))
         if not isinstance(last, ast.Expr):
-            raise self._error(last, '`%s`%s' % (self._text(last), STATEMENT))
+            raise self._not_a_statement(last)
+        self.reader = None
         value = self._value(last.value)
         result = self._typed(value, 'float') if isinstance(value, _Literal) else value  # a number alone is a float
-        for name, (_, target) in self.bound.items():
-            if name not in self.used:
-                raise self._error(target, '`%s` is bound but never used' % name)
+        result = self._in_order([*self.steps, result])
+        nodes = self._used(result)
+        samples, variables, loops = self._sampled_and_read(nodes)
+        needed = self._needed()
         return {
             'type': result.type,
-            'nodes': self.nodes,
-            'output': result.node,
-            'samples': sorted(self.sampled),
-            'variables': sorted(self.read),
+            'nodes': nodes,
+            'output': len(nodes) - 1,
+            'samples': sorted(samples),
+            'variables': sorted(variables),
+            'loops': loops,
+            'text': self.given,
+            'unused': [
+                '`%s` (%s)' % (r.id if isinstance(r, ast.Name) else self._header(r), self._where(r))
+                for r in self.reads
+                if r is not None and r not in needed
+            ],
         }
+
+    def _needed(self) -> set[_Reader]:
+        """The names and the loops that the result uses, directly or through others, and the result itself. A name used
+        needs every value given to it, and so each loop giving it one. A name read only for its own next value, as in
+        `total = total + x`, isn't used."""
+        needed: set[_Reader] = set()
+        waiting: list[_Reader] = [None]
+        while waiting:
+            reader = waiting.pop()
+            if reader not in needed:
+                needed.add(reader)
+                waiting += self.reads.get(reader, ())
+        return needed
+
+    def unneeded(self) -> set[_Place]:
+        """The statements giving a value only to what the result doesn't use, once compiled."""
+        needed = self._needed()
+        return {place for place, given in self.gives.items() if given not in needed}
+
+    def _kept_in(self, statements: Sequence[ast.stmt]) -> list[ast.stmt]:
+        """`statements` without those left out."""
+        return [s for s in statements if (s.lineno, s.col_offset) not in self.left_out]
+
+    def _giving(self, given: _Given, statement: ast.stmt) -> None:
+        """Starts `statement`, which gives a value to the name bound at `given`, or is the loop `given`: the names
+        compiled next are read for it."""
+        self.reader = given
+        self.reads.setdefault(given, set())
+        self.gives[statement.lineno, statement.col_offset] = given
+
+    def _used(self, result: _Built) -> list[Node]:
+        """The nodes `result` reads, itself the last. Without a loop, a list's item that no read reaches leaves nodes
+        unused."""
+        used = {result.node}
+        for k in range(result.node, -1, -1):  # each is fed by earlier ones
+            if k in used:
+                used.update(self.nodes[k]['inputs'].values())
+        places = {k: place for place, k in enumerate(sorted(used))}
+        return [
+            {**self.nodes[k], 'inputs': {i: places[source] for i, source in self.nodes[k]['inputs'].items()}}
+            for k in places
+        ]
+
+    def _sampled_and_read(self, nodes: list[Node]) -> tuple[set[int], set[str], bool]:
+        """The input images `nodes` sample, by index, Designer's variables they read, and whether they hold a loop, a
+        `while` node, through the function graphs they call too. Taken from the nodes kept, as an item left out samples
+        and reads nothing (REVIEW.md SRV-400)."""
+        samples: set[int] = set()
+        variables: set[str] = set()
+        loops = False
+        for n in nodes:
+            constant = n['constant']
+            if n['definition'] in SAMPLES.values() and isinstance(constant, tuple):
+                samples.add(int(constant[0]))
+            elif n['definition'] == 'instance':
+                sampled, read, looping = self._reached(str(constant))
+                samples |= sampled
+                variables |= read
+                loops |= looping
+            elif n['definition'] == 'while':
+                loops = True
+            elif isinstance(constant, str) and constant in VARIABLES:
+                variables.add(constant)
+        return samples, variables, loops
+
+    def _statement(self, statement: ast.stmt, unread: str) -> None:
+        """Compiles a statement that doesn't give the result: a loop, or a name bound. `unread` says what is wrong with
+        one that gives a value."""
+        if isinstance(statement, ast.For):
+            self._loop(statement)
+        elif isinstance(statement, ast.Expr) and not self._list_changed(statement):
+            raise self._error(
+                statement, '`%s` %s: bind it to a name (`name = value`)' % (self._text(statement), unread)
+            )
+        elif (
+            isinstance(statement, ast.Assign)
+            and len(statement.targets) == 1
+            and isinstance(target := statement.targets[0], ast.Name)
+        ):
+            self._bind(statement, target)
+        else:
+            raise self._not_a_statement(statement)
+
+    def _not_a_statement(self, statement: ast.stmt) -> ExpressionError:
+        """`statement`, which the grammar doesn't have, naming what to write instead."""
+        hint = STATEMENT_HINTS.get(type(statement))
+        if changed := self._list_changed(statement):
+            hint = LIST_KEPT % (changed, changed)
+        elif isinstance(statement, ast.For) and self._list_named(statement.iter):
+            named = self._text(statement.iter)
+            hint = LIST_LOOPED % (named, named)
+        elif isinstance(statement, ast.If):
+            hint = 'write `name = value if %s else other`' % self._text(statement.test)
+        elif (
+            isinstance(statement, ast.AugAssign)
+            and isinstance(statement.target, ast.Name)
+            and type(statement.op) in ARITHMETIC
+        ):
+            name, value = self._text(statement.target), self._operand(statement.value)
+            # only a name bound before the loop takes a new value: another needs a name of its own (REVIEW.md SRV-395)
+            bound = self.before.get(name)
+            given = name if bound and not bound.counts else 'name'
+            hint = 'write `%s = %s %s %s`' % (given, name, ARITHMETIC[type(statement.op)][1], value)
+        said = ' is not part of the grammar: ' + hint if hint else STATEMENT
+        return self._error(statement, '`%s`%s' % (self._header(statement), said))
+
+    def _list_changed(self, statement: ast.stmt) -> str | None:
+        """The list `statement` would change, as `a[0] = x`, `a += [x]` and `a.append(x)` would `a`, or None."""
+        changed: ast.expr | None = None
+        if isinstance(statement, ast.Assign) and isinstance(statement.targets[0], ast.Subscript):
+            changed = statement.targets[0].value
+        elif isinstance(statement, ast.AugAssign):
+            changed = statement.target.value if isinstance(statement.target, ast.Subscript) else statement.target
+        elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+            called = statement.value.func
+            changed = called.value if isinstance(called, ast.Attribute) else None
+        return self._text(changed) if changed and self._list_named(changed) else None
+
+    def _header(self, statement: ast.stmt) -> str:
+        """`statement` as a message names it: its first line, and without its body."""
+        if isinstance(statement, ast.For):
+            return 'for %s in %s:' % (self._text(statement.target), self._text(statement.iter))
+        if isinstance(statement, ast.If | ast.While):
+            return '%s %s:' % ('if' if isinstance(statement, ast.If) else 'while', self._text(statement.test))
+        return self._text(statement).split('\n')[0]
 
     def _statements(self) -> list[ast.stmt]:
         """The statements, parsed with each `$` and each `#` of a name read as `_`, so that columns stay those of the
@@ -550,7 +850,16 @@ class _Compiler:
             return ast.parse('\n'.join(read)).body
         except SyntaxError as e:
             where = self._place(e.lineno or 1, e.offset or 1)
-            raise ExpressionError('%s: %s%s' % (where, e.msg, self._value_before(e, where))) from None
+            raise ExpressionError(
+                '%s: %s%s%s' % (where, e.msg, self._for_after(e), self._value_before(e, where))
+            ) from None
+
+    def _for_after(self, e: SyntaxError) -> str:
+        """What the syntax error `e` adds when it is at a `for` that follows something on its line, such as `x = 0; for`,
+        which Python doesn't take. '' elsewhere."""
+        column = e.offset or 1
+        at = (e.text or '')[column - 1 :]
+        return ': a `for` starts a line of its own' if column > 1 and at.startswith('for ') else ''
 
     def _value_before(self, e: SyntaxError, where: str) -> str:
         """What the syntax error `e`, at `where`, adds for the first `#` and a letter on its line before its end, such
@@ -578,24 +887,190 @@ class _Compiler:
         for s in statements:
             leading = VALUE_NAME.match(self._text(s))
             if leading and leading.group() not in self.inputs:
-                lacking = 'and a function graph has none' if self.defining is not None else 'which the node lacks'
+                lacking = 'which %s lacks' % self.owner if self.defining is None else 'and a function graph has none'
                 raise self._error(s, LEADING % (leading.group(), lacking))
+            if isinstance(s, ast.For):
+                self._refuse_a_leading_value(s.body)
 
-    def _bind(self, target: ast.Name, value: ast.expr) -> None:
+    def _bind(self, statement: ast.Assign, target: ast.Name) -> None:
+        """`name = value`: a name bound, in a function holding a loop to a variable set to the value, unless it is a
+        number or a list. Or, in a loop's body, a new value given to a name bound before the loop."""
+        value = statement.value
+        given = self.before.get(self._text(target))  # its text: `$pos` is read as `_pos`, a name of its own
+        if given and not given.counts and isinstance(given.value, _Variable):  # _loop made a number's name one
+            if isinstance(value, ast.List):
+                now = with_article(given.value.type), self._where(given.target)
+                raise self._error(value, LIST_GIVEN % (self._text(value), target.id, *now))
+            self._giving(given.target, statement)
+            self._set(given.value, self._kept_type(given, given.value.type, self._value(value)))
+        else:
+            self._refuse_a_name(target)
+            self._giving(target, statement)
+            held = self._items(value, target.id) if isinstance(value, ast.List) else self._value(value)
+            self.bound[target.id] = bound = _Bound(held, target)
+            if self.loops and isinstance(held, _Built):
+                self._start(bound, held)
+
+    def _refuse_a_name(self, target: ast.Name) -> None:
+        """Refuses to bind `target` when it is bound already, or names something else."""
         name = target.id
         if self._is_variable(target):
             raise self._error(target, "`%s` is Designer's variable: it can't be bound" % self._text(target))
         if self._is_value(target):  # the node's own: one it lacks is refused first (_refuse_a_leading_value)
-            raise self._error(target, "`%s` is an input value of the node: it can't be bound" % self._text(target))
+            message = "`%s` is an input value of %s: it can't be bound"
+            raise self._error(target, message % (self._text(target), self.owner))
         if name in self.bound:
-            where = self._where(self.bound[name][1])
-            raise self._error(target, '`%s` is bound already, at %s: a name is bound once' % (name, where))
+            where = self._where(self.bound[name].target)
+            if self.bound[name].counts:
+                message = '`%s` counts the passes of the loop at %s: bind another name'
+                raise self._error(target, message % (name, where))
+            once = ''
+            if isinstance(self.bound[name].value, _List):
+                once = ', and a list takes no new value'
+            elif name in self.passing:
+                once = ', and a loop gives a new value only to one bound before it'
+            raise self._error(target, '`%s` is bound already, at %s: a name is bound once%s' % (name, where, once))
         if name in BOOLS:
             raise self._error(target, '`%s` is a constant: bind another name' % name)
         if name in self.inputs:
             what = 'an input' if self.defining else 'a graph input'
             raise self._error(target, '`%s` is %s: bind another name' % (name, what))
-        self.bound[name] = (self._value(value), target)
+
+    def _start(self, bound: _Bound, value: _Built) -> _Variable:
+        """Makes `bound` a variable, set to `value`."""
+        bound.value = variable = self._kept(self._unique(bound.target.id), value)
+        return variable
+
+    def _unique(self, name: str) -> str:
+        """The next name `name` of the function, numbered. The number tells it from the others, whose types may differ.
+        The `.` tells it from every input: Designer makes one in an input's id a `_`."""
+        self.numbered[name] = self.numbered.get(name, 0) + 1
+        return '%s.%d' % (name, self.numbered[name])
+
+    def _kept(self, name: str, value: _Built) -> _Variable:
+        """The new variable `name`, set to `value`. A hash of its type and of the function's text ends its name, as
+        Designer shares variables between the functions that run together: a function and the function graphs it calls,
+        the functions of one node's parameters, and those of an FX-Map's nodes. One name of two types there computed
+        wrong values, or made sbscooker refuse the package (REVIEW.md SRV-405, SRV-408).
+        - A function graph's identifier wouldn't do: the nodes keep the names when it is renamed (REVIEW.md SRV-404).
+        - The type is there for one text built with inputs of other types.
+        - Functions of one text and one type do share a name. It is harmless: each sets it before it reads it, and none
+          runs in the middle of another, as a function graph the text calls would then run itself, which is refused,
+          unless it was renamed between the two builds."""
+        whose = hashlib.sha256(('%s %s' % (value.type, self.given)).encode()).hexdigest()[:8]
+        variable = _Variable(value.type, '%s.%s' % (name, whose))
+        self._set(variable, value)
+        return variable
+
+    def _set(self, variable: _Variable, value: _Built) -> None:
+        """The next step: `variable` set to `value`. The steps after it read with get nodes of their own, as one keeps
+        the value it read first, and no step shares a node with another. So a loop, whose nodes may feed nothing outside
+        it, never does."""
+        self.steps.append(self._added('set', value.type, {'value': value}, value.at, variable.name))
+        self.gets = {}
+
+    def _in_order(self, steps: Sequence[_Built]) -> _Built:
+        """`steps` run in order, giving the last one's value."""
+        whole = steps[0]
+        for step in steps[1:]:
+            whole = self._added('sequence', step.type, {'seqin': whole, 'seqlast': step}, step.at, None)
+        return whole
+
+    def _loop(self, node: ast.For) -> None:
+        """`for i in range(N):` and its body: a while node, its `init` every step before it, its `cond` true once `i`
+        is N, its cap N too. A name it gives a new value is a variable from before it, so a number there takes its type:
+        int, or float when written with a decimal point."""
+        self._giving(node, node)
+        target, passes = self._passes(node)
+        self._refuse_a_name(target)
+        given = [n for s in ast.walk(node) if isinstance(s, ast.Assign) for n in s.targets if isinstance(n, ast.Name)]
+        given.sort(key=lambda n: (n.lineno, n.col_offset))
+        # a name's first place binds it, and the later ones give it new values (REVIEW.md SRV-396)
+        self.passing |= {n.id: PER_PASS % (n.id, self._where(n)) for n in reversed(given) if n.id not in self.bound}
+        for name in given:
+            bound = self.bound.get(name.id)
+            if bound and isinstance(number := bound.value, _Literal):
+                bound.start = number
+                self._start(bound, self._typed(number, 'int' if isinstance(number.value, int) else 'float'))
+        self.passing[target.id] = COUNTER % (target.id, self._where(target), target.id)
+        outside = self.before, self.bound
+        self.before, self.bound = self.bound, dict(self.bound)
+        zero, one, last = (_Literal(n, target) for n in (0, 1, passes))
+        self.bound[target.id] = counter = _Bound(zero, target, counts=True)
+        count = self._start(counter, self._typed(zero, 'int'))
+        init, self.steps = self._in_order(self.steps), []
+        for statement in self._kept_in(node.body):
+            self._statement(statement, 'gives a value nothing reads')
+            self.reads[self.gives[statement.lineno, statement.col_offset]].add(node)  # what it gives needs the loop
+        self._set(count, self._apply('add', {'a': self._name(target), 'b': one}, target))
+        body = self._in_order(self.steps)
+        end = self._apply('gteq', {'a': self._name(target), 'b': last}, target)
+        inputs = {'init': init, 'cond': end, 'loop': body}
+        self.steps, self.gets = [self._added('while', body.type, inputs, target, passes)], {}
+        self.before, self.bound = outside
+
+    def _passes(self, node: ast.For) -> tuple[ast.Name, int]:
+        """The name counting the passes of the loop `node`, and their number."""
+        target, call = node.target, node.iter
+        if not (
+            isinstance(target, ast.Name)
+            and isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == 'range'
+        ):
+            raise self._not_a_statement(node)
+        if node.orelse:
+            message = '`%s` has an `else`, which is not part of the grammar: write its lines after the loop'
+            raise self._error(node, message % self._header(node))
+        if len(call.args) != 1 or call.keywords:
+            message = (
+                '`%s`: range takes one number, the passes, and `%s` counts them from 0: compute another start or step '
+                'from `%s` in the loop'
+            )
+            raise self._error(call, message % (self._text(call), target.id, target.id))
+        count = self._whole(call.args[0])
+        text = self._text(count.at)
+        if isinstance(count, _Built):
+            raise self._error(count.at, COMPUTED_PASSES % (text, with_article(count.type), text))
+        if not isinstance(count.value, int) or count.value < 0:
+            raise self._error(count.at, PASSES % text)
+        if count.value > INT_MAX:
+            message = "`%s` is above %d, the most passes Designer's `while` node holds"
+            raise self._error(count.at, message % (text, INT_MAX))
+        return target, count.value
+
+    def _kept_type(self, bound: _Bound, type_: str, value: _Value) -> _Built:
+        """`value`, given in a loop to the name `bound`, of the type `type_`: a number takes it, and another type is
+        refused, a number with a decimal point given to an int included. The hint for a float given to an int is to
+        start the name as a float: made an int, it would lose what each pass adds (REVIEW.md SRV-398)."""
+        if isinstance(value, _Built):
+            if value.type == type_:
+                return value
+            given, fix = value.type, self._hint(value, type_)
+        elif _kind(type_) == 'int' and isinstance(value.value, float):
+            given, fix = 'float', ''
+        else:
+            return self._typed(value, type_)
+        if bound.start and given in FLOATS:
+            fix = ': write it there as ' + self._start_as(bound.start, given)
+        elif _kind(type_) == 'int' and given in FLOATS:
+            fix = ': bind it there to ' + with_article(given)
+        raise self._error(
+            value.at,
+            '`%s` gives `%s` %s, and it is %s from %s on%s'
+            % (
+                self._text(value.at),
+                bound.target.id,
+                with_article(given),
+                with_article(type_),
+                self._where(bound.target),
+                fix,
+            ),
+        )
+
+    def _start_as(self, number: _Literal, type_: str) -> str:
+        """The number a name starts with, written as a `type_`, float to float4: 0 as 0.0, or float2(0.0, 0.0)."""
+        return converted(repr(float(number.value)), 'float', type_)
 
     def _value(self, node: ast.expr) -> _Value:
         """What `node` gives: a node built, or a number that takes its type where it is used."""
@@ -610,7 +1085,7 @@ class _Compiler:
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             return self._apply('not', {'a': self._value(node.operand)}, node)
         if isinstance(node, ast.BinOp) and type(node.op) in ARITHMETIC:
-            return self._arithmetic(ARITHMETIC[type(node.op)], self._value(node.left), self._value(node.right), node)
+            return self._arithmetic(ARITHMETIC[type(node.op)][0], self._value(node.left), self._value(node.right), node)
         if isinstance(node, ast.Compare) and all(type(op) in COMPARISONS for op in node.ops):
             return self._compared(node)
         if isinstance(node, ast.BoolOp):
@@ -627,9 +1102,15 @@ class _Compiler:
             return self._call(node)
         if isinstance(node, ast.Attribute):
             return self._swizzle(node)
-        hint = ''
+        if isinstance(node, ast.Subscript):
+            return self._indexed(node)
+        if isinstance(node, ast.List):
+            raise self._error(node, LIST)
+        hint = VALUE_HINTS.get(type(node), '')
         if isinstance(node, ast.BinOp) and type(node.op) in HINTS:
-            hint = HINTS[type(node.op)] % (self._text(node.left), self._text(node.right))
+            # pow() takes its operands as arguments, and `/` binds them: `i + j / n` divides j alone (REVIEW.md SRV-419)
+            written = self._operand if isinstance(node.op, ast.FloorDiv) else self._text
+            hint = HINTS[type(node.op)].format(written(node.left), written(node.right))
         raise self._error(node, '`%s` is not part of the grammar%s' % (self._text(node), hint))
 
     def _name(self, node: ast.Name) -> _Value:
@@ -643,7 +1124,6 @@ class _Compiler:
                 raise self._error(
                     node, 'unknown variable `%s`; the variables are %s' % (name, ', '.join(sorted(VARIABLES)))
                 )
-            self.read.add(name)
             return self._get(name, VARIABLES[name], node)
         if self._is_value(node):
             name = self._text(node)
@@ -656,15 +1136,24 @@ class _Compiler:
                     if values
                     else ", nor any other: connect a value into it first (apply_edits' connect to input %r)" % name
                 )
-                raise self._error(node, 'the node has no input value `%s`%s' % (name, listed))
+                raise self._error(node, '%s has no input value `%s`%s' % (self.owner, name, listed))
             return self._input(node, name)
         if node.id in BOOLS:
             return self._node('const_bool', {}, node, BOOLS[node.id])
         if node.id in self.bound:
-            self.used.add(node.id)
-            return dataclasses.replace(self.bound[node.id][0], at=node)
+            bound = self.bound[node.id]
+            self.reads[self.reader].add(bound.target)
+            if isinstance(bound.value, _Variable):
+                return self._get(bound.value.name, bound.value.type, node)
+            if isinstance(bound.value, _List):
+                count = len(bound.value.items)
+                held = '%d item%s' % (count, '' if count == 1 else 's')
+                raise self._error(node, LIST_NAMED % (node.id, held, node.id, node.id))
+            return dataclasses.replace(bound.value, at=node)
         if node.id in self.inputs:
             return self._input(node, node.id)
+        if node.id in self.passing:
+            raise self._error(node, self.passing[node.id])
         graph_inputs = sorted(i for i in self.inputs if not i.startswith('#'))
         whose = (
             ('its inputs are', 'it has no inputs')
@@ -673,6 +1162,109 @@ class _Compiler:
         )
         listed = '; %s %s' % (whose[0], ', '.join(graph_inputs)) if graph_inputs else '; ' + whose[1]
         raise self._error(node, 'unknown name `%s`%s' % (node.id, listed))
+
+    def _items(self, node: ast.List, name: str | None = None) -> _List:
+        """`[a, b, ...]`: its items, each built, of one type. A number takes the type of the items that aren't. When all
+        are numbers, they are ints if all are whole, and floats otherwise. `name` is the one the list is bound to: in a
+        function holding a loop, each of its items computed is then a variable."""
+        if not node.elts:
+            raise self._error(node, '`[]` is empty: a list holds one item or more')
+        variable = self._unique(name) if name and self.loops else None
+        items: list[_Literal | _Built | _Variable] = []
+        first: _Built | None = None  # the first that isn't a number
+        for k, element in enumerate(node.elts):
+            if isinstance(element, ast.List | ast.Tuple):
+                raise self._error(element, IN_A_LIST % self._text(element))
+            item = self._value(element)
+            if isinstance(item, _Built):
+                first = first or item
+                if item.type != first.type:
+                    said = '`%s` is %s, and `%s` %s, where the items of a list are of one type%s'
+                    whats = self._text(item.at), with_article(item.type), self._text(first.at), with_article(first.type)
+                    raise self._error(item.at, said % (*whats, self._mixed(first, item)))
+            if variable and isinstance(item, _Built) and not self._is_constant(item):
+                items.append(self._kept('%s.%d' % (variable, k), item))
+            else:
+                items.append(item)
+        numbers = [item for item in items if isinstance(item, _Literal)]
+        type_ = first.type if first else 'int' if all(isinstance(n.value, int) for n in numbers) else 'float'
+        for n in numbers:
+            if first is None and type_ == 'int' and n.value < 0:
+                message = '`%s` is a negative int%s: write %s, and the items are floats'
+                raise self._error(n.at, message % (self._text(n.at), WRONGLY, float(n.value)))
+        built = [self._typed(item, type_, first) if isinstance(item, _Literal) else item for item in items]
+        return _List(tuple(built))
+
+    def _is_constant(self, v: _Built) -> bool:
+        return self.nodes[v.node]['definition'].startswith('const_')
+
+    def _list_named(self, node: ast.expr) -> _List | None:
+        """The list the name `node` is bound to, or None."""
+        bound = self.bound.get(self._text(node))  # its text: `$a` is read as `_a`, a name of its own
+        return bound.value if bound and isinstance(bound.value, _List) else None
+
+    def _list(self, node: ast.expr) -> _List | _Value:
+        """The list `node` names or writes, or the value of anything else, which the caller refuses."""
+        if isinstance(node, ast.List):
+            return self._items(node)
+        named = self._list_named(node)
+        if named is None:
+            return self._value(node)
+        self.reads[self.reader].add(self.bound[self._text(node)].target)
+        return named
+
+    def _counted(self, node: ast.Call) -> _Literal:
+        """`len(a_list)`: a number, known as the expression compiles."""
+        [argument] = node.args
+        held = self._list(argument)
+        if isinstance(held, _List):
+            return _Literal(len(held.items), node)
+        text = self._text(argument)
+        vector = isinstance(held, _Built) and held.type in FLOATS[1:]
+        fix = ": a vector's length is length(%s)" % text if vector else ''
+        raise self._error(argument, '`%s` is %s, and len counts the items of a list%s' % (text, _described(held), fix))
+
+    def _indexed(self, node: ast.Subscript) -> _Built:
+        """`points[i]`: the item a tree of ifelse nodes picks (_picked), or the item itself when the index is a number,
+        which must be one of the list's."""
+        held, text = self._list(node.value), self._text(node.value)
+        if not isinstance(held, _List):
+            fix = ''
+            if isinstance(held, _Built) and held.type in NUMBERS and _size(held.type) > 1:
+                fix = ': a swizzle reads a component, `%s` the first' % converted(text, held.type, _kind(held.type))
+            message = '`%s` is %s, and `%s` reads an item of a list%s'
+            raise self._error(node.value, message % (text, _described(held), self._text(node), fix))
+        if isinstance(node.slice, ast.Slice | ast.Tuple):
+            raise self._error(
+                node.slice, '`%s` is not part of the grammar: an index is one int' % self._text(node.slice)
+            )
+        items = held.items
+        index = self._whole(node.slice)
+        if isinstance(index, _Built):
+            self._accepts(index, ('int',), node)
+            return self._picked(index, items, 0, node)
+        if not isinstance(index.value, int) or not 0 <= index.value < len(items):
+            raise self._error(index.at, NO_INDEX % (self._text(index.at), text, len(items) - 1))
+        return self._item(items[index.value], node)
+
+    def _picked(self, index: _Built, items: Sequence[_Built | _Variable], first: int, at: ast.expr) -> _Built:
+        """The item of `items` at `index`, or the nearest one: `items` are those of a list from its item `first` on."""
+        if len(items) == 1:
+            return self._item(items[0], at)
+        half = len(items) // 2
+        below = self._apply('lr', {'a': index, 'b': _Literal(first + half, at)}, at)
+        low, high = self._picked(index, items[:half], first, at), self._picked(index, items[half:], first + half, at)
+        return self._apply('ifelse', {'condition': below, 'ifpath': low, 'elsepath': high}, at)
+
+    def _item(self, item: _Built | _Variable, at: ast.expr) -> _Built:
+        """`item`, read once: a variable's get node, a constant built again in a function holding a loop, where no step
+        shares a node with another, or its one node."""
+        if isinstance(item, _Variable):
+            return self._get(item.name, item.type, at)
+        if self.loops and self._is_constant(item):
+            node = self.nodes[item.node]
+            return self._added(node['definition'], node['type'], {}, at, node['constant'])
+        return dataclasses.replace(item, at=at)
 
     def _input(self, node: ast.Name, name: str) -> _Built:
         """The graph input or input value (`#name`) `name` of `inputs`, read with the get_* node of its type."""
@@ -695,7 +1287,7 @@ class _Compiler:
             return _Literal(-v.value, node)
         if _kind(v.type) == 'int':
             message = '`%s` makes negative ints%s: write -%s' % (self._text(node), WRONGLY, self._as_float(v))
-            raise self._error(node, message)
+            raise self._error(node, message + truncated('int', 'float', self.nodes))
         self._accepts(v, FLOATS, node)
         return self._apply('neg', {'a': v}, node)
 
@@ -712,6 +1304,22 @@ class _Compiler:
                 wide = self._broadcast(scalar, _size(vector.type))
                 a, b = (wide, b) if scalar is a else (a, wide)
         return self._apply(definition, {'a': a, 'b': b}, at)
+
+    def _whole(self, node: ast.expr) -> _Value:
+        """The value of `node`, a range's number or an index, where FOLDED's operations of whole numbers and lengths give
+        a number known as the expression compiles. Anywhere else `2 * 8` is a float (REVIEW.md SRV-399, SRV-402)."""
+        if not (isinstance(node, ast.BinOp) and type(node.op) in {*ARITHMETIC, *FOLDED}):
+            return self._value(node)
+        a, b = self._whole(node.left), self._whole(node.right)
+        whole = [v.value for v in (a, b) if isinstance(v, _Literal) and isinstance(v.value, int)]
+        if type(node.op) in FOLDED and len(whole) == 2:
+            try:
+                return _Literal(FOLDED[type(node.op)](*whole), node)
+            except ZeroDivisionError:
+                raise self._error(node, '`%s` divides by 0' % self._text(node)) from None
+        if type(node.op) not in ARITHMETIC:
+            return self._value(node)  # `//` of anything else, which it refuses
+        return self._arithmetic(ARITHMETIC[type(node.op)][0], a, b, node)
 
     def _compared(self, node: ast.Compare) -> _Built:
         operands = [node.left, *node.comparators]
@@ -746,6 +1354,8 @@ class _Compiler:
             raise self._arity(name, node, count)
         if name in SAMPLES:
             return self._sample(name, node)
+        if name == 'len':
+            return self._counted(node)
         args = [self._value(a) for a in node.args]
         if name in NUMBERS:
             return self._vector(name, args, node)
@@ -783,23 +1393,19 @@ class _Compiler:
             )
         if len(node.args) != len(resource.inputs):
             raise self._arity(name, node, len(resource.inputs), ', '.join('%s %s' % i for i in resource.inputs.items()))
-        reached = self._reached(name)
-        samples = {index for r in reached for index in r.samples}
+        samples, variables, _ = self._reached(name)
         if samples and not self.images:
             raise self._error(
                 node,
                 '`%s` calls %s, which samples input image %d, and %s'
                 % (self._text(node), name, max(samples), ONLY_PROCESSORS),
             )
-        variables = sorted({variable for r in reached for variable in r.variables})
-        for variable in variables:
+        for variable in sorted(variables):
             refusal = variable_refusal(variable, None) or variable_refusal(variable, self.kind)
             if refusal:
                 raise self._error(
                     node, '`%s` calls %s, which reads `%s`, and %s' % (self._text(node), name, variable, refusal)
                 )
-        self.sampled |= samples
-        self.read.update(variables)
         built: dict[str, _Built] = {}
         for (input_id, type_), argument in zip(resource.inputs.items(), node.args, strict=True):
             v = self._value(argument)
@@ -838,9 +1444,9 @@ class _Compiler:
 
         return path(name) if self.defining is not None else None
 
-    def _reached(self, name: str) -> list[Resource]:
-        """The function graph `name` and those it calls, directly or through others, each once: what a call of `name`
-        samples and reads."""
+    def _reached(self, name: str) -> tuple[set[int], set[str], bool]:
+        """What a call of the function graph `name` samples, the input images' indices, the variables it reads, and
+        whether it holds a loop: its own, and those of the function graphs it calls, directly or through others."""
         seen: dict[str, Resource] = {}
         waiting = [name]
         while waiting:
@@ -849,7 +1455,9 @@ class _Compiler:
                 continue
             seen[f] = self.functions[f]
             waiting.extend(seen[f].calls)
-        return list(seen.values())
+        reached = seen.values()
+        samples, variables = {i for r in reached for i in r.samples}, {v for r in reached for v in r.variables}
+        return samples, variables, any(r.loops for r in reached)
 
     def _sample(self, name: str, node: ast.Call) -> _Built:
         """sample(index, pos) or sample_lum(index, pos), with filter= and wrap= by name: a samplecol or samplelum node,
@@ -895,7 +1503,6 @@ class _Compiler:
                 '`%s` is above %d, the largest index Designer holds: a larger one wraps around to a negative index'
                 % (self._text(index.at), INT_MAX),
             )
-        self.sampled.add(index.value)
         return self._apply(SAMPLES[name], {'pos': pos}, node, (index.value, sum(chosen.values())))
 
     def _length(self, v: _Value, at: ast.expr) -> _Built:
@@ -945,10 +1552,10 @@ class _Compiler:
         indices = tuple(sets[0].index(c) for c in letters)
         v = self._value(node.value)
         if isinstance(v, _Literal) or v.type not in NUMBERS or _size(v.type) == 1:
-            what = 'a number' if isinstance(v, _Literal) else with_article(v.type)
             raise self._error(
                 node,
-                "`%s`: `%s` is %s; a swizzle reads a vector's components" % (self._text(node), self._text(v.at), what),
+                "`%s`: `%s` is %s; a swizzle reads a vector's components"
+                % (self._text(node), self._text(v.at), _described(v)),
             )
         if max(indices) >= _size(v.type):
             beyond = letters[indices.index(max(indices))]
@@ -1002,24 +1609,46 @@ class _Compiler:
             )
 
     def _mix(self, at: ast.expr, a: _Built, b: _Built) -> ExpressionError:
-        """`a` and `b` of two types where one is needed. The hint, whatever their order, converts both to one type: a
-        float if either is, the vector's size if the other is a scalar, else the smaller size."""
-        hint = ''
-        if a.type in NUMBERS and b.type in NUMBERS:
-            sizes = (_size(a.type), _size(b.type))
-            kind = 'float' if 'float' in (_kind(a.type), _kind(b.type)) else 'int'
-            target = _sized(kind, max(sizes) if 1 in sizes else min(sizes))
-            fixes = [converted(self._text(v.at), v.type, target) for v in (a, b) if v.type != target]
-            hint = ': write ' + ' and '.join(fixes)
-        return self._error(
-            at,
-            '`%s` mixes %s (`%s`) and %s (`%s`)%s'
-            % (self._text(at), with_article(a.type), self._text(a.at), with_article(b.type), self._text(b.at), hint),
+        """`a` and `b` of two types where `at` needs one."""
+        given = with_article(a.type), self._text(a.at), with_article(b.type), self._text(b.at)
+        return self._error(at, '`%s` mixes %s (`%s`) and %s (`%s`)%s' % (self._text(at), *given, self._mixed(a, b)))
+
+    def _mixed(self, a: _Built, b: _Built) -> str:
+        """The hint for `a` and `b` of two types where one is needed. Whatever their order, it converts both to one
+        type: a float if either is, the vector's size if the other is a scalar, else the smaller size. '' unless both
+        are numbers."""
+        if a.type not in NUMBERS or b.type not in NUMBERS:
+            return ''
+        sizes = (_size(a.type), _size(b.type))
+        kind = 'float' if 'float' in (_kind(a.type), _kind(b.type)) else 'int'
+        target = _sized(kind, max(sizes) if 1 in sizes else min(sizes))
+        others = [v for v in (a, b) if v.type != target]
+        fixes = ' and '.join(self._converted(v, target) for v in others)
+        starts = ''.join(self._or_start(v, target) for v in others) if kind == 'float' else ''
+        lost = ''.join(truncated(v.type, target, self.nodes) for v in others)  # one of them an int at most
+        return ': write ' + fixes + starts + lost
+
+    def _or_start(self, v: _Built, type_: str) -> str:
+        """What else to write when `v` is a name a whole number started as an int, and `type_`, a float to float4, was
+        meant: that number, there. '' when it isn't."""
+        bound = self.bound.get(v.at.id) if isinstance(v.at, ast.Name) else None
+        if bound is None or bound.start is None or v.type != 'int':
+            return ''
+        return ', or start `%s` as %s at %s' % (
+            bound.target.id,
+            self._start_as(bound.start, type_),
+            self._where(bound.target),
         )
 
     def _hint(self, v: _Built, need: str | None) -> str:
-        fix = converted(self._text(v.at), v.type, need) if need else ''
-        return ': write ' + fix if fix else ''
+        if need is None:
+            return ''
+        fix = self._converted(v, need)
+        return ': write ' + fix + truncated(v.type, need, self.nodes) if fix else ''
+
+    def _converted(self, v: _Built, need: str) -> str:
+        """The expression of `v` written as a `need` (converted)."""
+        return converted(self._text(v.at), v.type, need)
 
     def _typed(self, v: _Literal, need: str, like: _Built | None = None) -> _Built:
         """A constant node of `need` holding the number `v`, in each component."""
@@ -1031,24 +1660,31 @@ class _Compiler:
         if kind == 'float':
             return float(v.value)
         if kind == 'int' and isinstance(v.value, int):
+            if v.value > INT_MAX:  # as an index's and a range's: 4294967296 was stored as 0 (REVIEW.md SRV-422)
+                message = '`%s` is above %d, the largest int Designer holds: a larger one wraps around to another int'
+                raise self._error(v.at, message % (self._text(v.at), INT_MAX))
             if v.value >= 0:
                 return v.value
-            fix = 'write ' + self._as_float(like) if like else 'compute it in floats'
+            lost = truncated('int', 'float', self.nodes)
+            fix = 'write ' + self._as_float(like) + lost if like else 'compute it in floats'
             raise self._error(v.at, '`%s` is a negative int%s: %s' % (self._text(v.at), WRONGLY, fix))
         hint = ''
         if kind == 'bool':
             hint = ': write true or false'
         elif kind == 'int' and like:
             hint = ', as `%s` is: write %s' % (self._text(like.at), self._as_float(like))
+            hint += self._or_start(like, 'float') + truncated('int', 'float', self.nodes)
         elif kind == 'int':
-            # a negative whole number is refused in turn, and an infinite one has none
-            whole = math.isfinite(v.value) and v.value >= 0
-            hint = ': write it without a decimal point, such as `%d`' % v.value if whole else ': compute it in floats'
+            # a negative whole number is refused in turn, and any whole number changes a fraction's value (SRV-397)
+            if v.value < 0 or not math.isfinite(v.value):
+                hint = ': compute it in floats'
+            elif v.value == int(v.value):
+                hint = ': write it without a decimal point, such as `%d`' % v.value
         raise self._error(v.at, '`%s` must be %s here%s' % (self._text(v.at), with_article(kind), hint))
 
     def _as_float(self, v: _Built) -> str:
-        """The cast that makes the int `v` a float of its size, such as float2(i2)."""
-        return converted(self._text(v.at), v.type, _sized('float', _size(v.type)))
+        """The int `v` written as a float of its size, such as float2(i2)."""
+        return self._converted(v, _sized('float', _size(v.type)))
 
     def _broadcast(self, scalar: _Built, n: int) -> _Built:
         """A float2 to float4 of `scalar` in each component, sharing one vector2."""
@@ -1098,7 +1734,13 @@ class _Compiler:
     def _text(self, node: ast.stmt | ast.expr | ast.keyword) -> str:
         return ast.get_source_segment(self.text, node) or ''
 
+    def _operand(self, node: ast.expr) -> str:
+        """`node` as a hint writes it beside an operator: in parentheses when it is itself computed by one."""
+        text = self._text(node)
+        return '(%s)' % text if isinstance(node, ast.BinOp | ast.IfExp | ast.BoolOp | ast.Compare) else text
+
     def _where(self, node: ast.stmt | ast.expr | ast.keyword) -> str:
+        # col_offset counts bytes
         line = self.lines[node.lineno - 1]
         return self._place(node.lineno, len(line.encode()[: node.col_offset].decode(errors='replace')) + 1)
 

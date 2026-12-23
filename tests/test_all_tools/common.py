@@ -942,16 +942,19 @@ def refused(result: CallToolResult) -> bool:
     set_function building the function the check then reads. A refusal is recorded as a failed check of the call's
     tool, named `<check>: a set-up refused` after the check calling refused, its detail the refusal. The check then
     returns, its `finally` still running, and the checks after it still run:
-    `if refused(await c('set_function', {...})): return`.
+    `if refused(await c('set_function', {...})): return`. A script given to execute_designer_code that raises is one too
+    (REVIEW.md TST-1438).
 
     A refusal thrown away showed later as another failure, its text lost, or the check passed on a function an earlier
     check left (REVIEW.md TST-1139, TST-1145). The call stays written in the check, where the unit tests' scans of the
     self-test read its arguments (tests/unit/test_server.py)."""
-    if not result.is_error:
+    if not call_failed(result):
         return False
-    # the MCP server's refusal is 'Error executing tool <tool>: <why>': the tool named once, more of `why` in the
-    # detail
-    tool, _, why = text(result).strip().removeprefix('Error executing tool ').partition(': ')
+    said = text(result).strip()
+    if result.is_error:  # 'Error executing tool <tool>: <why>': the tool named once, more of `why` in the detail
+        tool, _, why = said.removeprefix('Error executing tool ').partition(': ')
+    else:
+        tool, why = 'execute_designer_code', said.splitlines()[-1]
     check(tool, '%s: a set-up refused' % sys._getframe(1).f_code.co_name, False, why)
     return True
 
@@ -977,6 +980,29 @@ def jobs_waiting(token: str) -> int:
     """How many jobs wait behind the one that runs, as job_running reads the bridge's status."""
     waiting = re.search(r'(\d+) queued', str(raw_request({'cmd': 'status'}, token).get('output', '')))
     return int(waiting.group(1)) if waiting else 0
+
+
+def shown_by_output(name: str) -> Ops:
+    """The ops that show the node of ref `name` by an output of that identifier."""
+    return [
+        {'op': 'add', 'definition': 'output', 'ref': 'to_' + name, 'identifier': name},
+        {'op': 'connect', 'from': name, 'to': 'to_' + name, 'input': 'inputNodeOutput'},
+    ]
+
+
+async def exported_and_rendered(ctx: Ctx, name: str) -> tuple[str, str] | None:
+    """The folders of the graph `name`'s maps: Designer's own, then those rendered from its package, saved. None when a
+    call was refused."""
+    c, graph = ctx.c, {'graph': name}
+    exported, rendered = (os.path.join(ctx.scratch, name, folder) for folder in ('exported', 'rendered'))
+    sbs = os.path.join(ctx.scratch, name + '.sbs')
+    if refused(await c('export_outputs', {'output_dir': exported, **graph})):
+        return None
+    if refused(await c('save_package', {'graph_or_path': name, 'save_as': sbs})):
+        return None
+    if refused(await c('render_sbs', {'sbs_path': sbs, 'output_dir': rendered})):
+        return None
+    return exported, rendered
 
 
 async def until_job_running(limit: float) -> None:

@@ -21,6 +21,7 @@ from test_all_tools.common import (
     GRAPH_IN_EDITOR,
     TEST_GRAPH,
     Ctx,
+    Json,
     Ops,
     ToolArgs,
     added_id,
@@ -33,12 +34,28 @@ from test_all_tools.common import (
     line_starting,
     near,
     picture,
+    pixel_values,
     positions,
     refs,
     refused,
     said,
     text,
 )
+from test_all_tools.functions.cases import compute_what_python_does, maps_are_pythons
+from test_all_tools.functions.kept_texts import (
+    check_a_callers_text_is_shown_to_be_corrected,
+    check_a_function_graph_renamed_shows_the_text_it_was_built_from,
+    check_function_graphs_built_under_one_identifier_compute_apart,
+    check_the_text_a_function_was_built_from_comes_back,
+)
+from test_all_tools.functions.lists import LIST_CASES, nearest_end, written
+from test_all_tools.functions.loop_parameters import (
+    check_a_function_graph_given_a_loop_names_where_it_is_lost,
+    check_a_loop_made_by_hand_is_known,
+    check_a_text_loses_a_loops_value,
+    check_where_a_loop_gives_no_value,
+)
+from test_all_tools.functions.loops import LOOP_CASES
 from test_all_tools.functions.parsing import (
     compiler_table,
     definitions_in,
@@ -56,6 +73,7 @@ from test_all_tools.functions.results import (
     differing,
     expression_differs,
     expression_shown,
+    forget_the_text,
     function_built,
     nodes_differ,
     normal,
@@ -69,6 +87,18 @@ from test_all_tools.functions.results import (
     sampler,
     stored,
 )
+from test_all_tools.functions.saved_calls import (
+    BLEND,
+    FX_MAP,
+    IN_AN_FX_MAP,
+    ON_A_BLEND,
+    STORED,
+    a_call_in_an_fx_map,
+    map_computed,
+    package_calling_half,
+)
+from test_all_tools.functions.shared_names import ALIKE, ALIKE_GRAPH, build_functions_alike
+from test_all_tools.functions.unused_names import check_a_name_the_result_doesnt_use
 
 F = 'designer facts'
 S = 'set_function'
@@ -104,6 +134,7 @@ async def run(ctx: Ctx) -> None:
     await check_function_resources(ctx)
     await check_sampling_an_image(ctx)
     await check_a_processors_image_inputs(ctx)
+    await check_the_while_node_and_a_functions_own_variables(ctx)
     await check_opening_a_function_in_the_editor(ctx)
     await check_set_function_computes_known_pixels(ctx)
     await check_set_function_on_a_value_processor(ctx)
@@ -114,6 +145,7 @@ async def run(ctx: Ctx) -> None:
     await check_set_function_on_a_parameter(ctx)
     await check_set_function_keeps_the_nodes_connections_and_parameters(ctx)
     await check_set_function_with_colorswitch_off(ctx)
+    await check_a_function_on_colorswitch_is_refused(ctx)
     await check_set_function_on_a_dollar_parameter(ctx)
     await check_set_function_builds_a_function_graph_a_pixel_processor_calls(ctx)
     await check_dropping_a_function_graphs_input_keeps_the_calls_connections_into_the_others(ctx)
@@ -124,6 +156,23 @@ async def run(ctx: Ctx) -> None:
     await check_set_function_samples_two_inputs(ctx)
     await check_set_function_samples_in_a_value_processor(ctx)
     await check_set_function_samples_an_input_with_nothing_connected(ctx)
+    await check_loops_compute_what_python_does(ctx)
+    await check_lists_compute_what_python_does(ctx)
+    await check_a_long_list_as_an_image(ctx)
+    await check_the_text_a_function_was_built_from_comes_back(ctx)
+    await check_a_callers_text_is_shown_to_be_corrected(ctx)
+    await check_a_function_graph_renamed_shows_the_text_it_was_built_from(ctx)
+    await check_function_graphs_built_under_one_identifier_compute_apart(ctx)
+    await check_functions_that_run_together_compute_apart(ctx)
+    await check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx)
+    await check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ctx)
+    await check_where_a_loop_gives_no_value(ctx)
+    await check_a_function_graph_given_a_loop_names_where_it_is_lost(ctx)
+    await check_a_loop_made_by_hand_is_known(ctx)
+    await check_a_text_loses_a_loops_value(ctx)
+    await check_a_name_the_result_doesnt_use(ctx)
+    await check_rand_in_a_loop_gives_each_pass_its_own_value(ctx)
+    await check_a_loop_sharing_a_node_with_the_rest_is_refused_by_the_cooker(ctx)
     await check_set_function_refusals_leave_the_graph_unchanged(ctx)
     await check_describe_node_and_search_nodes_know_the_function_nodes(ctx)
     await check_what_a_function_set_function_built_reads_back(ctx)
@@ -721,7 +770,8 @@ async def check_function_resources(ctx: Ctx) -> None:
             'abc without b, which its body still reads': '0.20 0.00 0.60 1.00',
             # input ids newProperty is given and the ids it makes (REVIEW.md HLP-235): none starts with `$`, which the
             # helper's read of the variables a function graph reads relies on (_variables_read)
-            "newProperty's ids for Uv, _k, k_, a1, x_2, $x": 'Uv float, _k float, k_ float, a1 float, x_2 float, _x float',
+            # nor holds a `.`, which the compiler's names for a loop's variables rely on (is_own_variable)
+            "newProperty's ids for Uv, _k, k_, a1, x_2, $x, y.1": 'Uv float, _k float, k_ float, a1 float, x_2 float, _x float, y_1 float',
             'after a save and a reload, two': 'inputs y float, x float',
             'after a save and a reload, two(y 0.2, x 0.6)': '0.20 0.60 0.00 1.00',
         },
@@ -833,6 +883,33 @@ async def check_a_processors_image_inputs(ctx: Ctx) -> None:
             'after a save and a reload, the three of a Pixel Processor, then the Value Processor': (
                 'input 1, input:1 1, input:2 1, input:3 0 | input 1, input:1 1, input:2 0'
             ),
+        },
+    )
+
+
+async def check_the_while_node_and_a_functions_own_variables(ctx: Ctx) -> None:
+    """What a loop of set_function's relies on (functions/designer_scripts/function_nodes.py, part `loops`). A while
+    node's `cond` is an exit test, read before each pass, so no pass is possible. Its `__constant__` is a cap, 32 on a
+    new node, which ends the loop silently, and -1 sets none. After no pass the node itself gives 0, where a variable
+    keeps its value. A get node reads its variable once. A variable set nowhere reads 0, and one set only in an arm not taken reads something
+    else. A function graph's variables are its caller's."""
+    c = ctx.c
+    t = text(await designer_script(c, 'functions/function_nodes', part='loops'))
+    expect(
+        t,
+        'the while node and variables',
+        {
+            "a new while node's cap": '32',
+            '0.1 a pass, exit test n >= 0.35': '0.41 0.41 0.41 1.00',
+            '0.1 a pass, exit test n < 0.35, true at once': '0.01 0.01 0.01 1.00',
+            '0.1 a pass, exit test n >= 0.35, cap 2': '0.21 0.21 0.21 1.00',
+            "0.01 a pass, exit test n >= 0.805, a new node's cap": '0.33 0.33 0.33 1.00',
+            '0.01 a pass, exit test n >= 0.805, cap -1': '0.81 0.81 0.81 1.00',
+            'the while node itself, after its passes': '0.41 0.41 0.41 1.00',
+            'the while node itself, after no pass': '0.00 0.00 0.00 1.00',
+            'n set to 0.2, then 0.6: one get node before and after, then another': '0.20 0.20 0.60 1.00',
+            'n set to 0.7 only in the arm not taken; a name set nowhere': '0.70 0.00 0.00 1.00',
+            'n set to 0.2, then a call of a function graph setting its own n to 0.9': '0.20 0.90 0.00 1.00',
         },
     )
 
@@ -1211,6 +1288,51 @@ async def check_set_function_on_a_parameter(ctx: Ctx) -> None:
     check(S, "a parameter's function: the levels show it", near(got[:3] if got else None, [0.2, 0.3, 0.4]), str(got))
     graph = await described(ctx, [ctx.lv])
     check(S, "a parameter's function: describe_graph shows it", 'leveloutlow <- a function' in graph, graph)
+
+
+# a function made by hand on a node's colorswitch, one const_bool node its output
+SWITCHED_BY_HAND = dedent("""
+    node = _node(find_graph(%r), %r)
+    fg = node.newPropertyGraph(_parameter(node, node.getIdentifier(), 'colorswitch'), 'SDSBSFunctionGraph')
+    fg.setOutputNode(_new_node(fg, 'sbs::function::const_bool'), True)
+""")
+
+
+async def check_a_function_on_colorswitch_is_refused(ctx: Ctx) -> None:
+    """set_function and an expose op refuse a uniform's colorswitch, saying that Designer ignores a function there and
+    puts the default back. The node keeps its value, off, its grey picture, and the graph its inputs. A function made
+    there by hand is refused too, not deleted, the refusal naming what deletes it. The nodes are deleted after it."""
+    c, G = ctx.c, ctx.G
+    params: dict[str, Json] = {'colorswitch': False, 'outputcolor': [0.25, 0.25, 0.25, 1]}
+    ops: Ops = [{'op': 'add', 'definition': 'uniform', 'ref': r, 'params': params} for r in ('held', 'by_hand')]
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    held, by_hand = (refs(text(added))[r] for r in ('held', 'by_hand'))
+    why = 'colorswitch takes no function: Designer ignores one there and puts the default back; '
+    try:
+        before = text(await c('node_stats', {'node_id': held, **G})), text(await c('list_graph_inputs', G))
+        give: ToolArgs = {'expression': 'false', 'parameter': 'colorswitch', **G}
+        r = await c('set_function', {**give, 'node_id': held})
+        check(S, 'refuses a function on colorswitch', call_failed(r) and why + 'set its value' in text(r), text(r))
+        r = await c('apply_edits', {'ops': [{'op': 'expose', 'node': held, 'param': 'colorswitch'}], **G})
+        check('apply_edits', 'expose: refuses it too', call_failed(r) and why + 'set its value' in text(r), text(r))
+        after = text(await c('node_stats', {'node_id': held, **G})), text(await c('list_graph_inputs', G))
+        shown = await described(ctx, [held])
+        kept = after == before and 'LUM' in after[0] and 'colorswitch = False' in shown and 'function' not in shown
+        check(S, 'the node keeps its value and its picture, and the graph its inputs', kept, shown + after[0])
+        code = ctx.helper_source + SWITCHED_BY_HAND % (G['graph'], by_hand)
+        if refused(await c('execute_designer_code', {'code': code})):
+            return
+        r = await c('set_function', {**give, 'node_id': by_hand})
+        said_ = 'delete the function it has (deletePropertyGraph in code), then set its value'
+        check(S, 'refuses to replace one made there by hand', call_failed(r) and why + said_ in text(r), text(r))
+        r = await c('apply_edits', {'ops': [{'op': 'expose', 'node': by_hand, 'param': 'colorswitch'}], **G})
+        check('apply_edits', 'expose: refuses it too, for the same', call_failed(r) and why + said_ in text(r), text(r))
+        shown = await described(ctx, [by_hand])
+        check(S, 'which stays', 'colorswitch <- a function' in shown, shown)
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in (held, by_hand)], **G})
 
 
 async def check_set_function_with_colorswitch_off(ctx: Ctx) -> None:
@@ -1837,6 +1959,287 @@ REFUSALS: list[tuple[str, dict[str, str], str, bool]] = [
 ]
 
 
+async def check_loops_compute_what_python_does(ctx: Ctx) -> None:
+    """The loops of loops.py, in each kind of function (compute_what_python_does)."""
+    await compute_what_python_does(ctx, LOOP_CASES)
+
+
+async def check_lists_compute_what_python_does(ctx: Ctx) -> None:
+    """The lists of lists.py, in each kind of function (compute_what_python_does). An index the function computes below 0
+    gives the first item there. Then an int graph input holds -1, then -5. A Pixel Processor reads it as a large number,
+    so the index gives the last item, alone, in a sum and in a function graph, and the input isn't below 0. A Value
+    Processor and a parameter's function read it right. A float input made an int is below 0 and adds up right, in a
+    Pixel Processor and in a Value Processor."""
+    c, graph = ctx.c, {'graph': LIST_CASES.graph}
+    nodes = await compute_what_python_does(ctx, LIST_CASES)
+    if nodes is None:
+        return
+    ops: Ops = [
+        {'op': 'add', 'definition': 'blend', 'ref': 'blend'},
+        {'op': 'expose', 'node': 'blend', 'param': 'blendingmode', 'input_id': 'below', 'default': 0},
+        {'op': 'expose', 'node': 'blend', 'param': 'opacitymult', 'input_id': 'signed', 'default': 0},
+    ]
+    if refused(await c('apply_edits', {'ops': ops, **graph})):
+        return
+    held = 'items = [0.2, 0.4, 0.8]; '
+    if refused(
+        await c('set_function', {'expression': held + 'items[k]', 'function': 'held', 'inputs': {'k': 'int'}, **graph})
+    ):
+        return
+    whole: ToolArgs = {'expression': 'float(int(signed) + 6) / 10 if int(signed) < 0 else 1'}
+    # what each reads: the node showing it, the function, and its values with -1 and with -5
+    reads: list[tuple[str, str, ToolArgs, tuple[float, float]]] = [
+        ('a Pixel Processor, the input: the last item', 'floats_1', {'expression': held + 'items[below]'}, (0.8, 0.8)),
+        (
+            'a Pixel Processor, 2 + the input: the last item',
+            'floats_2',
+            {'expression': held + 'items[2 + below]'},
+            (0.8, 0.8),
+        ),
+        (
+            'a function graph a Pixel Processor calls: the last item',
+            'floats_3',
+            {'expression': 'held(below)'},
+            (0.8, 0.8),
+        ),
+        (
+            'a Pixel Processor, the input < 0: false',
+            'floats_16',
+            {'expression': '0.2 if below < 0 else 0.8'},
+            (0.8, 0.8),
+        ),
+        (
+            'a Pixel Processor, 2 + a float input: its item',
+            'floats_64',
+            {'expression': held + 'items[int(2 + signed)]'},
+            (0.4, 0.2),
+        ),
+        (
+            'a Pixel Processor, an index of int constants below 0: the last item',
+            'float2s',
+            {'expression': held + 'items[int(0) - 1]'},
+            (0.8, 0.8),
+        ),
+        # 1 / 10 with -5: neither the test nor the sum passes on a cast that gives 0 (REVIEW.md TST-1430)
+        ('a Pixel Processor, a float input made an int: below 0, and right in a sum', 'ints', whole, (0.5, 0.1)),
+        (
+            'a Value Processor, 2 + the input: its item',
+            'value',
+            {'expression': held + 'items[2 + below]', 'node_id': nodes['vp']},
+            (0.4, 0.2),
+        ),
+        (
+            'a Value Processor, a float input made an int: below 0, and right in a sum',
+            'value',
+            {**whole, 'node_id': nodes['vp']},
+            (0.5, 0.1),
+        ),
+        (
+            "a parameter's function, 2 + the input: its item",
+            'parameter',
+            {'expression': held + 'q = items[2 + below]; float4(q, q, q, 1)', 'parameter': 'outputcolor'},
+            (0.4, 0.2),
+        ),
+    ]
+    for k, below in enumerate((-1, -5)):
+        given: Ops = [{'op': 'set', 'node': 'graph', 'params': {'below': below, 'signed': float(below)}}]
+        if refused(await c('apply_edits', {'ops': given, **graph})):
+            return
+        for what, name, function, wanted in reads:
+            # each node keeps its function for the second value, but for the Value Processor, which holds two in turn
+            again = k == 0 or 'node_id' in function
+            if again and refused(await c('set_function', {'node_id': nodes[name], **function, **graph})):
+                return
+            got = pixel_values(text(await c('node_stats', {'node_id': nodes[name], 'points': [[3, 5]], **graph})))
+            check(F, 'a graph input of %d: %s' % (below, what), near(got.get((3, 5)), [wanted[k]]), str(got))
+
+
+async def check_functions_that_run_together_compute_apart(ctx: Ctx) -> None:
+    """The loops of shared_names.py, one name in two types in functions that run together: every pixel is what Python
+    computes (maps_are_pythons)."""
+    if await build_functions_alike(ctx):
+        await maps_are_pythons(ctx, ALIKE_GRAPH, ALIKE)
+
+
+async def check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx: Ctx) -> None:
+    """set_function on a blend's opacitymult and set_fx_map on a quadrant's opacity, each holding a value of its own
+    before, give each a call to a function graph of the package (saved_calls.py). The maps are what Python computes in
+    Designer, cooked from the saved file and rendered, and in Designer once the package is closed and opened again.
+    undo_edits took the first set_function back whole, the value stored before included."""
+    c, graph = ctx.c, 'mcp_selftest_saved_blend'
+    nodes = await package_calling_half(ctx, graph, BLEND)
+    if nodes:
+        blend = nodes[ON_A_BLEND.name]
+        call = {'expression': ON_A_BLEND.source, 'node_id': blend, 'parameter': 'opacitymult', 'graph': graph}
+        if refused(await c('set_function', call)) or refused(await c('undo_edits', {'count': 1})):
+            return
+        t = text(await c('describe_graph', {'graph': graph, 'node_ids': [blend], 'include_params': True}))
+        check('undo_edits', "the call's undo gives the stored value back", 'opacitymult = %s' % STORED in t, t)
+        if not refused(await c('set_function', call)) and await maps_are_pythons(ctx, graph, [(S, ON_A_BLEND)]):
+            wrong = await map_computed(ctx, graph, 'opened', ON_A_BLEND, again=True)
+            check(S, '%s: opened again, the same' % ON_A_BLEND.label, wrong == '', wrong)
+    graph = 'mcp_selftest_saved_fx_map'
+    nodes = await package_calling_half(ctx, graph, FX_MAP)
+    if nodes is None or not await a_call_in_an_fx_map(ctx, {'node_id': nodes[IN_AN_FX_MAP.name], 'graph': graph}):
+        return
+    if await maps_are_pythons(ctx, graph, [('set_fx_map', IN_AN_FX_MAP)]):
+        wrong = await map_computed(ctx, graph, 'opened', IN_AN_FX_MAP, again=True)
+        check('set_fx_map', '%s: opened again, the same' % IN_AN_FX_MAP.label, wrong == '', wrong)
+
+
+async def check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ctx: Ctx) -> None:
+    """A function made with Designer's newPropertyGraph on a parameter holding a value other than its default, calling a
+    function graph of the package: the call computes in Designer, and no longer once the package is saved, closed and
+    opened again. set_function on that parameter there mends it: it computes, saved and opened again too."""
+    c, graph = ctx.c, 'mcp_selftest_saved_raw'
+    nodes = await package_calling_half(ctx, graph, BLEND)
+    if nodes is None:
+        return
+    blend = nodes[ON_A_BLEND.name]
+    function = compile_expression(ON_A_BLEND.source, {}, {'half': Resource({}, 'float', ())}, kind='parameter')
+    code = dedent("""
+        g = find_graph(%r)
+        node = _node(g, %r)
+        prop = _parameter(node, '', 'opacitymult')
+        make = lambda: node.newPropertyGraph(prop, 'SDSBSFunctionGraph')
+        _built_beside(make, %r, _package_functions(g.getPackage()), lambda added: None)
+    """) % (graph, blend, function)
+    if refused(await c('execute_designer_code', {'code': ctx.helper_source + code})):
+        return
+    wrong = await map_computed(ctx, graph, 'made', ON_A_BLEND)
+    check(F, 'a call made on a stored value computes, unsaved', wrong == '', wrong)
+    wrong = await map_computed(ctx, graph, 'opened', ON_A_BLEND, again=True)
+    check(F, 'saved and opened again, it computes another value', 'pixels differ' in wrong, wrong)
+    call = {'expression': ON_A_BLEND.source, 'node_id': blend, 'parameter': 'opacitymult', 'graph': graph}
+    if refused(await c('set_function', call)):
+        return
+    wrong = await map_computed(ctx, graph, 'mended', ON_A_BLEND, again=True)
+    check(S, 'its function given again there, it computes once more opened again', wrong == '', wrong)
+
+
+async def check_a_long_list_as_an_image(ctx: Ctx) -> None:
+    """A list of 50 float4 as an image, built and read with apply_edits and set_function alone. The image is a Pixel
+    Processor of 64 x 1 px, as a node's side is a power of 2. Its function gives each pixel the item at its place, and
+    the last item past the end. Another Pixel Processor samples it at (i + 0.5) / 64, nearest and clamped, for an index
+    i from 8 below 0 to 247. In 32-bit float, each component read is the item's own, in Designer's map and in the cooked
+    package's. In 16-bit float (hdr_low_precision) the values are rounded, and in 16 bits they are clipped to 0 to 1."""
+    import cv2
+    import numpy as np
+
+    c, graph = ctx.c, {'graph': 'mcp_selftest_image_list'}
+    if refused(await c('create_graph', {'name': graph['graph'], 'size_log2': 5})):
+        return
+    formats = {'exact': 'hdr_high_precision', 'half': 'hdr_low_precision', 'clipped': '16_bits_per_channel'}
+    ops: Ops = []
+    for name, format_ in formats.items():
+        held: dict[str, Json] = {'$outputsize': [6, 0], '$format': format_}
+        read: dict[str, Json] = {'colorswitch': False, '$format': 'hdr_high_precision'}
+        ops += [
+            {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'list_' + name, 'params': held},
+            {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'read_' + name, 'params': read},
+            {'op': 'connect', 'from': 'list_' + name, 'to': 'read_' + name, 'input': 'input'},
+            {'op': 'add', 'definition': 'output', 'ref': 'to_' + name, 'identifier': name},
+            {'op': 'connect', 'from': 'read_' + name, 'to': 'to_' + name, 'input': 'inputNodeOutput'},
+        ]
+    added = await c('apply_edits', {'ops': ops, **graph})
+    if refused(added):
+        return
+    nodes = refs(text(added))
+    # none alike, from -30 to 30
+    items = [[(k * 37 % 200 - 99.7) * scale for scale in (0.3, 0.01, 0.0001, 0.2)] for k in range(50)]
+    row = 'items = %s; items[int($pos.x * 64)]' % written(['float4(%r, %r, %r, %r)' % tuple(v) for v in items])
+    # each row of 4 px reads one index per column, a component per pixel down it
+    reading = dedent("""
+        i = int($pos.x * 32) + 32 * int($pos.y * 8) - 8
+        item = sample(0, float2((float(i) + 0.5) / 64, 0.5), wrap='clamp')
+        part = int($pos.y * 32) % 4
+        (item.x if part == 0 else item.y) if part < 2 else item.z if part == 2 else item.w""")
+    for name in formats:
+        for node, expression in (('list_' + name, row), ('read_' + name, reading)):
+            if refused(await c('set_function', {'expression': expression, 'node_id': nodes[node], **graph})):
+                return
+    exported, rendered = (os.path.join(ctx.scratch, 'image_list', folder) for folder in ('exported', 'rendered'))
+    if refused(await c('export_outputs', {'output_dir': exported, 'file_format': 'tif', **graph})):
+        return
+    sbs = os.path.join(ctx.scratch, 'image_list.sbs')
+    if refused(await c('save_package', {'graph_or_path': graph['graph'], 'save_as': sbs})):
+        return
+    if refused(await c('render_sbs', {'sbs_path': sbs, 'output_dir': rendered, 'output_format': 'tif'})):
+        return
+    want = np.array(
+        [[nearest_end(items, x + 32 * (y // 4) - 8)[y % 4] for x in range(32)] for y in range(32)], np.float32
+    )
+    for what, folder in (("Designer's map", exported), ('cooked and rendered', rendered)):
+        got = {name: cv2.imread(os.path.join(folder, name + '.tif'), cv2.IMREAD_UNCHANGED) for name in formats}
+        shapes = {name: None if m is None else (m.dtype.name, m.shape) for name, m in got.items()}
+        if set(shapes.values()) != {('float32', want.shape)}:
+            check(S, 'a list as an image, %s: three maps in 32-bit float' % what, False, str(shapes))
+            continue
+        off = {name: float(np.abs(m - want).max()) for name, m in got.items() if m is not None}
+        check(S, 'a list as an image, %s: every value read is the item, in 32 bits' % what, off['exact'] == 0, str(off))
+        check(F, 'a list as an image, %s: a 16-bit float format rounds' % what, 0 < off['half'] < 0.02, str(off))
+        clipped = np.abs(got['clipped'] - want.clip(0, 1)).max()
+        check(F, 'a list as an image, %s: a 16-bit one clips to 0 to 1' % what, clipped < 1e-4, str(clipped))
+
+
+async def check_rand_in_a_loop_gives_each_pass_its_own_value(ctx: Ctx) -> None:
+    """rand in a loop's body varies from pass to pass: at each of three pixels, the smallest and the largest of 16
+    values differ. The Pixel Processor's loop is then replaced by a function without one, which computes, its result
+    naming the nodes it deleted."""
+    c, G = ctx.c, ctx.G
+    rand = dedent("""
+        low = 1.0
+        high = 0.0
+        for i in range(16):
+            r = rand(1)
+            low = min(low, r)
+            high = max(high, r)
+        float4(low, high, 0, 1)""")
+    if refused(await c('set_function', {'expression': rand, 'node_id': ctx.pp, **G})):
+        return
+    got = await pixels(ctx, ctx.pp)
+    apart = len(got) == len(POINTS) and all(high - low > 0.1 for low, high, *_ in got.values())
+    check(S, 'rand in a loop: another value in each pass', apart, str(got))
+    t = text(await c('set_function', {'expression': NORMAL, 'node_id': ctx.pp, **G}))
+    expected = built(ctx.pp, NORMAL, before=rand) + '\ncolorswitch is on: the float4 is the colour.'
+    check(S, 'a loop replaced: the result says what was deleted', t == expected, t)
+    got = await pixels(ctx, ctx.pp)
+    check(
+        S,
+        "a loop replaced: the pixels are the new function's",
+        all_near(got, {(x, y): normal(x, y) for x, y in POINTS}),
+        str(got),
+    )
+
+
+async def check_a_loop_sharing_a_node_with_the_rest_is_refused_by_the_cooker(ctx: Ctx) -> None:
+    """A while node made with raw sd whose step also feeds what comes after the loop (functions/designer_scripts/
+    hand_made.py, mode `shared`): Designer computes it with no error, and gives 0.1 where the loop gives 0.5. The
+    package saved, render_sbs fails, as sbscooker refuses it, naming the While node."""
+    c, graph = ctx.c, {'graph': 'mcp_selftest_shared'}
+    if refused(await c('create_graph', {'name': 'mcp_selftest_shared', 'size_log2': 4})):
+        return
+    ops: Ops = [
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp'},
+        {'op': 'add', 'definition': 'output', 'ref': 'out', 'identifier': 'out'},
+        {'op': 'connect', 'from': 'pp', 'to': 'out', 'input': 'inputNodeOutput'},
+    ]
+    added = await c('apply_edits', {'ops': ops, **graph})
+    if refused(added):
+        return
+    pp = refs(text(added))['pp']
+    await designer_script(c, 'functions/hand_made', graph=graph['graph'], node=pp, mode='shared')
+    got = pixel_values(text(await c('node_stats', {'node_id': pp, 'points': [[0, 0]], **graph}))).get((0, 0))
+    wrong = near(got, [0.1] * 3 + [1])
+    check(F, 'a node shared by a loop and the rest: Designer computes a wrong value, 0.1 for 0.5', wrong, str(got))
+    sbs = os.path.join(ctx.scratch, 'shared.sbs')
+    if refused(await c('save_package', {'graph_or_path': graph['graph'], 'save_as': sbs})):
+        return
+    r = await c('render_sbs', {'sbs_path': sbs, 'output_dir': os.path.join(ctx.scratch, 'shared')})
+    t = text(r)
+    check(F, 'a node shared by a loop and the rest: sbscooker refuses it', r.is_error and 'While node' in t, t)
+
+
 async def check_set_function_refusals_leave_the_graph_unchanged(ctx: Ctx) -> None:
     """Each refusal says what is wrong, and leaves the graph as it was, read after each one. A refusal of the read, in
     Designer, is read with describe_graph: the nodes and parameters, and the Value Processor's function, as
@@ -2170,12 +2573,12 @@ READ_W = 'float4(#w, #w * 0.5, 0, 1)'
 
 
 async def check_describe_graph_shows_a_processors_function_and_what_feeds_its_input_values(ctx: Ctx) -> None:
-    """describe_graph with node_id shows a Pixel Processor's own function, as set_function built READ_W: as
-    set_function's expression, which compiles back to the nodes READ_W compiles to (results.expression_differs).
-    It says what feeds #w, the input value it reads: a Value Processor's float. A stale drive shows: the Value
-    Processor's output made a float4 outside the tools, #w is fed another type, which Designer reads wrongly; once
-    disconnected, #w has nothing connected. A get node reading #q, which the node lacks, added outside the tools, is
-    said to read no input value. The nodes are deleted after it."""
+    """describe_graph with node_id shows a Pixel Processor's own function, as set_function built READ_W: with
+    the text kept in it deleted, as the expression written from its nodes, which compiles back to the nodes READ_W
+    compiles to (results.expression_differs). It says what feeds #w, the input value it reads: a Value Processor's
+    float. A stale drive shows: the Value Processor's output made a float4 outside the tools, #w is fed another type,
+    which Designer reads wrongly; once disconnected, #w has nothing connected. A get node reading #q, which the node
+    lacks, added outside the tools, is said to read no input value. The nodes are deleted after it."""
     c, G = ctx.c, ctx.G
     ops: Ops = [
         {'op': 'add', 'definition': 'valueprocessor', 'ref': 'feeder'},
@@ -2189,6 +2592,8 @@ async def check_describe_graph_shows_a_processors_function_and_what_feeds_its_in
             return
         await c('apply_edits', {'ops': [{'op': 'connect', 'from': feeder, 'to': reader, 'input': '#w'}], **G})
         if refused(await c('set_function', {'expression': READ_W, 'node_id': reader, **G})):
+            return
+        if refused(await forget_the_text(ctx, node=reader)):
             return
         t = text(await c('describe_graph', shown))
         inputs = {'#w': 'float'}
@@ -2210,7 +2615,7 @@ async def check_describe_graph_shows_a_processors_function_and_what_feeds_its_in
         )
         t = text(await c('describe_graph', shown))
         stale = fed + '4, which Designer reads wrongly'
-        lacking = 'reads #q: the node has no input value of that name'
+        lacking = 'reads #q: node %s has no input value of that name' % reader
         check(
             'describe_graph',
             'an input value fed another type: says Designer reads it wrongly',
@@ -2233,7 +2638,7 @@ EMPTY_FUNCTION = dedent("""
 
 
 async def check_describe_graph_shows_a_value_processors_function_and_says_when_there_is_none(ctx: Ctx) -> None:
-    """describe_graph with node_id shows a Value Processor's own function, 0.5, as set_function's expression (REVIEW.md
+    """describe_graph with node_id shows a Value Processor's own function, 0.5, as the text it was built from (REVIEW.md
     TST-750). A new Pixel Processor has no function (GUIDE.md, A processor's function), which it says; given an empty
     one outside the tools, it says that. The nodes are deleted after it."""
     c, G = ctx.c, ctx.G
@@ -2251,7 +2656,7 @@ async def check_describe_graph_shows_a_value_processors_function_and_says_when_t
         header = t.startswith("%s.function, a Value Processor's function, in graph %s: " % (value, TEST_GRAPH))
         check(
             'describe_graph',
-            "a Value Processor's function: as the expression that compiles back to its node",
+            "a Value Processor's function: as the text it was built from, which compiles to its node",
             header and not differs,
             differs or t,
         )
@@ -2268,7 +2673,7 @@ async def check_describe_graph_shows_a_value_processors_function_and_says_when_t
 
 async def check_describe_graph_shows_a_parameters_function(ctx: Ctx) -> None:
     """describe_graph with node_id and parameter shows the levels node's leveloutlow function, tint * 0.5, as
-    set_function's expression, and no input value read. Its levelinlow has no function, which it says."""
+    the text it was built from, and no input value read. Its levelinlow has no function, which it says."""
     c, G = ctx.c, ctx.G
     # check_set_function_refusals_leave_the_graph_unchanged leaves this function there: after a refusal, refused keeps
     # the check from reading it (REVIEW.md TST-1145)
@@ -2282,7 +2687,7 @@ async def check_describe_graph_shows_a_parameters_function(ctx: Ctx) -> None:
     header = t.startswith("%s.leveloutlow, a parameter's function, in graph %s: " % (ctx.lv, TEST_GRAPH))
     check(
         'describe_graph',
-        "a parameter's function: as the expression that compiles back to its nodes",
+        "a parameter's function: as the text it was built from, which compiles to its nodes",
         header and not differs and 'reads ' not in t,
         differs or t,
     )
@@ -2320,7 +2725,9 @@ SCALED = 'tint * float4(0.1234567891, 1, 1, 1)'
 
 async def check_set_function_takes_back_the_expression_describe_graph_shows(ctx: Ctx) -> None:
     """describe_graph shows a Pixel Processor's function, SHARED, and the levels node's leveloutlow function, SCALED,
-    as set_function's expression (ROADMAP item 117), which compiles to the nodes the expression set compiles to.
+    as set_function's expression (ROADMAP item 117), which compiles to the nodes the expression set compiles to. Each
+    function's kept text is deleted first (forget_the_text), so that the text is written from its nodes, as for one made
+    by hand.
     SHARED's text binds the two nodes it shares, each statement on a line of its own. Each text, given back to
     set_function, builds nodes that READ_BACK reads as the nodes before, up to their order (same_function): the round
     trip in Designer. A refusal of either set_function stops the check, failed with its text (common.refused): an
@@ -2336,6 +2743,8 @@ async def check_set_function_takes_back_the_expression_describe_graph_shows(ctx:
         if refused(await c('set_function', {'expression': expression, **where})):
             return
         before, wrong = read_back_in(text(await c('execute_designer_code', {'code': code})))
+        if refused(await forget_the_text(ctx, node=node, parameter=parameter)):
+            return
         t = text(await c('describe_graph', where))
         shown = expression_shown(t)
         differs = expression_differs(t, expression, inputs, images=kind != 'parameter', kind=kind)
@@ -2444,15 +2853,17 @@ CALLING = 'shown($pos * 2, 0.5)'  # a Pixel Processor's function calling DESCRIB
 
 async def check_describe_graph_shows_a_function_graph_of_the_package(ctx: Ctx) -> None:
     """describe_graph with function shows the function graph shown(uv, k) = float4(uv, k, 1), as set_function made it:
-    its inputs, then set_function's expression, which compiles back to its nodes. A Pixel Processor's function calling
-    it, CALLING, shows as its expression, the call included. node_ids picks some of shown's nodes, its output node
-    here, as the header names it, and names one it lacks. describe_graph of the graph names it among its package's
-    function graphs, with its inputs and its output's type, but focused on node_ids (REVIEW.md HLP-242). An identifier
-    the package lacks is refused, naming the ones it has."""
+    its inputs, then the expression written from its nodes, which compiles back to them, as the text kept in it is
+    deleted. A Pixel Processor's function calling it, CALLING, shows the same way, the call included. node_ids picks
+    some of shown's nodes, its output node here, as the header names it, and names one it lacks. describe_graph of the
+    graph names it among its package's function graphs, with its inputs and its output's type, but focused on node_ids
+    (REVIEW.md HLP-242). An identifier the package lacks is refused, naming the ones it has."""
     c, G = ctx.c, ctx.G
     if refused(
         await c('set_function', {'expression': DESCRIBED, 'function': 'shown', 'inputs': DESCRIBED_INPUTS, **G})
     ):
+        return
+    if refused(await forget_the_text(ctx, function='shown')):
         return
     t = text(await c('describe_graph', {'function': 'shown', **G}))
     differs = expression_differs(t, DESCRIBED, DESCRIBED_INPUTS, defining='shown', images=True)
@@ -2468,6 +2879,8 @@ async def check_describe_graph_shows_a_function_graph_of_the_package(ctx: Ctx) -
     )
     first = output_node(t)
     if refused(await c('set_function', {'expression': CALLING, 'node_id': ctx.pp, **G})):
+        return
+    if refused(await forget_the_text(ctx, node=ctx.pp)):
         return
     called = text(await c('describe_graph', {'node_id': ctx.pp, **G}))
     functions = {'shown': Resource(DESCRIBED_INPUTS, 'float4', ())}

@@ -10,6 +10,7 @@ from .core import (
     SDNode,
     SDSBSCompGraph,
     Sequence,
+    _changed,
     _current_graph,
     _function_definitions,
     _graph_to_edit,
@@ -337,7 +338,8 @@ def create_graph(name: str, save_path: str | None = None, size_log2: int = 11) -
     prop = _size_property(g)
     g.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
     g.setPropertyValue(prop, SDValueInt2.sNew(int2(size_log2, size_log2)))
-    print('created graph %s (%d px)' % (name, 2**size_log2))
+    made = g.getIdentifier()
+    print('created graph %s (%d px)%s' % (made, 2**size_log2, _changed('name', name, made)))
     if save_path:
         save_path = os.path.abspath(os.path.expanduser(save_path))
         os.makedirs(os.path.dirname(save_path), exist_ok=True)

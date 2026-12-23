@@ -15,6 +15,10 @@ async def run(ctx: Ctx) -> None:
     saved_sbs = os.path.join(scratch, SAVED_GRAPH + '.sbs')
     t = text(await c('create_graph', {'name': SAVED_GRAPH, 'save_path': saved_sbs, 'size_log2': 8}))
     check('create_graph', 'save_path writes the .sbs', os.path.isfile(saved_sbs), t)
+    # Designer changes the space to _: later calls name the graph by what the result says
+    t = text(await c('create_graph', {'name': 'mcp_selftest renamed', 'size_log2': 4}))
+    named = 'created graph mcp_selftest_renamed (16 px)' in t and "changed the name asked, 'mcp_selftest renamed'" in t
+    check('create_graph', 'a name Designer changes: the result gives both', named, t)
     G = {'graph': TEST_GRAPH}
     await c('open_graph', {'graph': TEST_GRAPH})  # so you can watch the nodes appear
     r_ = await c('diff_graph', {'against': 'saved', **G})

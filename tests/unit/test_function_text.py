@@ -49,7 +49,14 @@ def node(definition: str, type_: str, constant: Constant | None = None, **inputs
 
 def function(output: int, *nodes: Node) -> Function:
     """A function made by hand, as a person can build one in Designer."""
-    return {'type': nodes[output]['type'], 'nodes': list(nodes), 'output': output, 'samples': [], 'variables': []}
+    return {
+        'type': nodes[output]['type'],
+        'nodes': list(nodes),
+        'output': output,
+        'samples': [],
+        'variables': [],
+        'text': None,
+    }
 
 
 F, G, V2, I = (
@@ -268,6 +275,8 @@ def refusal(
 
 
 NO_FORM = "set_function's grammar has no form for this node"
+# `for` builds these, with a while (REVIEW.md SRV-424, SRV-425)
+LOOP_NODES = "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
 NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongly'
 
 
@@ -279,7 +288,19 @@ NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongl
         (function(1, F, node('set', 'float', 'x', value=0)), 'node 1 (set): ' + NO_FORM),
         (
             function(3, F, node('const_bool', 'bool', True), G, node('while', 'float', 2, init=0, cond=1, loop=2)),
-            'node 3 (while): ' + NO_FORM,
+            'node 3 (while): ' + LOOP_NODES,
+        ),
+        # as `for` builds one, the sequence is met first
+        (
+            function(
+                4,
+                F,
+                node('const_bool', 'bool', True),
+                G,
+                node('while', 'float', 2, init=0, cond=1, loop=2),
+                node('sequence', 'float', seqin=3, seqlast=0),
+            ),
+            'node 4 (sequence): ' + LOOP_NODES,
         ),
         (function(0, node('isdefined', 'bool', 'x')), 'node 0 (isdefined): ' + NO_FORM),
         (function(0, node('const_string', 'string', 'x')), 'node 0 (const_string): ' + NO_FORM),

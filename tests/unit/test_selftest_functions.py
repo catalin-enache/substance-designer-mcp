@@ -159,3 +159,14 @@ SHOWN = "7.perpixel, a Pixel Processor's function, in graph G: %s, output node 1
 def test_an_expression_shown_differs_when_designer_holds_other_nodes(t: str, differs: bool) -> None:
     results = fresh('functions.results')
     assert bool(results.expression_differs(t, 'f + g', {'f': 'float', 'g': 'float'})) is differs
+
+
+def test_each_function_checked_gives_values_a_map_holds_and_not_only_black() -> None:
+    # a map clips what isn't from 0 to 1. REVIEW.md TST-1427: a list of one item was checked against 0 at every pixel,
+    # what a function computing nothing gives
+    cases = fresh('functions.cases')
+    at = fresh('functions.results').at
+    checked = [*fresh('functions.lists').LIST_CASES.every(), *fresh('functions.loops').LOOP_CASES.every()]
+    pixels = [at(x, y, cases.SIZE) for x in range(cases.SIZE) for y in range(cases.SIZE)]
+    values = {case.name: [case.value(*pixel) for pixel in pixels] for case in checked}
+    assert not [name for name, given in values.items() if min(given) < 0 or not 0.01 < max(given) <= 1]

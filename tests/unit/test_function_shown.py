@@ -8,7 +8,7 @@ import pytest
 from test_function_text import V2, F, G, function, node
 
 from conftest import fake_bridge, server
-from function_compiler import ONLY_PROCESSORS, Function, Kind
+from function_compiler import ONLY_PROCESSORS, Function, Kind, Resource, compile_expression
 from function_shown import Shown, normalized, shown
 from function_text import NO_FORM
 from server_tools.discovery import _FunctionRead
@@ -25,6 +25,83 @@ INPUTS = {'f': 'float', 'g': 'float', 'v2': 'float2'}
 F_AGAIN = node('get_float1', 'float', 'f')  # another get node reading f, with F's getter
 TWICE = function(2, F, F_AGAIN, node('add', 'float', a=0, b=1))  # f + f, f read by two get nodes
 SAMPLED = function(1, V2, node('samplecol', 'float4', (0, 0), pos=0))  # sample(0, v2)
+
+
+# an author's text with what no expression written from its nodes gives back: names, a comment, a blank line, a list and
+# a loop (ROADMAP item 154)
+AUTHORED = """# the marks' weights
+weights = [0.25, f, g]
+total = 0.0
+
+for i in range(len(weights)):
+    total = total + weights[i]  # each in turn
+total / 3
+"""
+
+
+IDS = [str(10 + k) for k in range(100)]  # the nodes' Designer ids
+
+
+def kept(function: Function, text: str) -> Function:
+    """`function` read from Designer with `text` kept in it."""
+    return {**function, 'text': text}
+
+
+def test_a_function_shows_the_text_it_was_built_from() -> None:
+    # as given, whole: function_text writes neither its loop (LOOP_NODES) nor its names
+    read = compile_expression(AUTHORED, INPUTS)
+    assert read['text'] == AUTHORED
+    assert shown(read, [], INPUTS, {}, 'perpixel', None, True) == Shown(AUTHORED, '', None)
+
+
+def test_a_kept_text_that_gives_other_nodes_isnt_shown() -> None:
+    # f * 2, where the nodes give f + g: a node changed by hand
+    read = kept(function(2, F, G, node('add', 'float', a=0, b=1)), 'twice = f * 2\ntwice')
+    assert shown(read, IDS, INPUTS, {}, 'perpixel', None, True) == Shown('f + g', '', '')
+
+
+@pytest.mark.parametrize(
+    ('text', 'refusal'),
+    [
+        ('twice = old + g\ntwice', 'line 1, column 9: unknown name `old`; the graph inputs are '),
+        ('gone(f, g)', 'column 1: unknown function `gone`; '),
+        # what a caller of a function graph that got an input since holds, its loop in no text written from the nodes
+        (
+            'x = f\nfor i in range(2):\n    x = paint(x)\nx',
+            'paint takes 2 arguments (x float, k float), and `paint(x)` gives 1',
+        ),
+        ('g = f * 2\ng', 'line 1, column 1: `g` is a graph input: bind another name'),
+        ('f + ', 'invalid syntax'),
+    ],
+    ids=[
+        'an input renamed',
+        'a function graph deleted',
+        'a function graph given an input',
+        'an input added',
+        'the comment changed by hand',
+    ],
+)
+def test_a_kept_text_the_compiler_refuses_is_shown_with_its_refusal(text: str, refusal: str) -> None:
+    # to be corrected, though the nodes would write another text (the user, 2026-12-23; REVIEW.md SRV-403, SRV-411)
+    read = kept(function(2, F, G, node('add', 'float', a=0, b=1)), text)
+    paint = Resource({'x': 'float', 'k': 'float'}, 'float', ())
+    given, line, outdated = shown(read, IDS, INPUTS, {'paint': paint}, 'perpixel', None, True)
+    assert (given, line) == (text, '') and outdated is not None and refusal in outdated
+
+
+def test_the_text_of_a_function_graph_holding_a_loop_shows_under_another_identifier() -> None:
+    # renamed, or an Explorer copy, one that calls another function graph too (REVIEW.md SRV-404)
+    calling = 'total = 0.0\nfor i in range(2):\n    total = total + paint(f)\ntotal'
+    functions = {'paint': Resource({'k': 'float'}, 'float', ())}
+    read = compile_expression(calling, INPUTS, functions, 'blend', True)
+    assert shown(read, IDS, INPUTS, functions, None, 'fade', True) == Shown(calling, '', None)
+
+
+def test_a_kept_text_isnt_shown_beside_a_node_added_by_hand() -> None:
+    # raw nodes: G feeds nothing, which the text doesn't build
+    read = kept(function(1, F, node('neg', 'float', a=0), G), 'minus = -f\nminus')
+    given = shown(read, IDS, INPUTS, {}, 'perpixel', None, True)
+    assert given == Shown('-f', 'drops 1 node that feeds nothing the output reads', '')
 
 
 def test_get_nodes_reading_one_name_with_one_getter_are_merged() -> None:
@@ -63,10 +140,12 @@ def shown_of(
     ids: list[str] | None = None,
     kind: Kind | None = 'perpixel',
     images: bool = True,
-) -> Shown:
-    """shown() of `read`, its nodes' Designer ids 10, 11... unless given, reading INPUTS."""
-    named = ids or [str(10 + k) for k in range(len(read['nodes']))]
-    return shown(read, named, INPUTS, {}, kind, None, images)
+) -> tuple[str | None, str]:
+    """shown()'s text and line of `read`, which keeps no text, its nodes' Designer ids 10, 11... unless given, reading
+    INPUTS."""
+    text, line, outdated = shown(read, ids or IDS, INPUTS, {}, kind, None, images)
+    assert outdated is None
+    return text, line
 
 
 def test_a_function_whose_text_compiles_back_to_it_is_shown_as_its_text() -> None:
@@ -172,6 +251,42 @@ def test_describe_graph_shows_a_function_as_its_expression(monkeypatch: pytest.M
     )
 
 
+def test_describe_graph_shows_the_text_kept_in_a_function(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = compile_expression(AUTHORED, INPUTS)
+    assert described(monkeypatch, read) == HEAD + "as set_function's expression:\n" + AUTHORED
+    # and in a function graph of the package, compiled as one
+    read = compile_expression(AUTHORED, INPUTS, {}, 'blend', True)
+    assert described(monkeypatch, read, defining='blend', kind=None).endswith('expression:\n' + AUTHORED)
+
+
+def test_describe_graph_says_that_a_kept_text_no_longer_gives_the_nodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # beside the line on the text shown, or on the nodes listed when none is
+    kept_in_it = 'The text it was built from is kept in it, but no longer compiles'
+    outdated = kept_in_it + " to these nodes, so it isn't shown.\n"
+    assert described(monkeypatch, kept(TWICE, AUTHORED)) == HEAD + outdated + (
+        'Setting the expression below back with set_function makes one get node of each name (1 fewer).\n'
+        "as set_function's expression:\n"
+        'f + f'
+    )
+    changed = compile_expression(AUTHORED.replace('0.25', '0.5'), INPUTS)
+    listed = described(monkeypatch, kept(changed, AUTHORED))
+    assert listed.startswith(HEAD + outdated + 'Its nodes follow, as ') and listed.endswith(LISTING)
+
+
+def test_describe_graph_shows_a_kept_text_the_compiler_refuses_to_be_corrected(monkeypatch: pytest.MonkeyPatch) -> None:
+    # under the compiler's reason, and with no word that the text matches the nodes, which list_nodes gives (REVIEW.md
+    # SRV-403, SRV-411)
+    text = 'g = f * 2\ng'
+    refused = HEAD + (
+        'The text it was built from is kept in it, but no longer compiles: line 1, column 1: `g` is a graph input: bind '
+        "another name. Correct the text shown before giving it back. Whether the nodes were changed by hand since can't "
+        "be told until it compiles.\nas set_function's expression:\n"
+    )
+    assert described(monkeypatch, kept(TWICE, text)) == refused + text
+    listed = described(monkeypatch, kept(TWICE, text), list_nodes=True)
+    assert listed == refused + text + '\nIts nodes, as Designer holds them:\n' + LISTING
+
+
 def test_describe_graph_shows_the_statements_on_lines_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
     shared = node('add', 'float', a=0, b=0)
     read = function(2, F, shared, node('mul', 'float', a=1, b=1))
@@ -187,6 +302,7 @@ def test_describe_graph_shows_a_function_graph_as_its_expression(monkeypatch: py
         'calls': [],
         'samples': [],
         'variables': [],
+        'loops': False,
     }
     shown_graph: _Resource = {**paint, 'inputs': READ_INPUTS, 'calls': ['paint']}
     t = described(monkeypatch, read, functions={'paint': paint, 'shown': shown_graph}, defining='shown', kind=None)
@@ -313,6 +429,7 @@ def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytes
         'calls': ['loop'],
         'samples': [],
         'variables': [],
+        'loops': False,
     }
     read = function(1, F, node('instance', 'float', 'loop', f=0))
     assert (
@@ -328,7 +445,14 @@ def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytes
 
 def test_describe_graph_lists_a_call_reading_pos_where_it_isnt_the_pixels(monkeypatch: pytest.MonkeyPatch) -> None:
     # only the compiler refuses a variable read through a call: the kind reaches it too (REVIEW.md TST-1151)
-    at_pos: _Resource = {'inputs': {}, 'output': 'float2', 'calls': [], 'samples': [], 'variables': ['$pos']}
+    at_pos: _Resource = {
+        'inputs': {},
+        'output': 'float2',
+        'calls': [],
+        'samples': [],
+        'variables': ['$pos'],
+        'loops': False,
+    }
     read = function(0, node('instance', 'float2', 'at_pos'))
     assert (
         described(monkeypatch, read, functions={'at_pos': at_pos}, kind='function')

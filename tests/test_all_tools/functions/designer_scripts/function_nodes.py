@@ -23,6 +23,8 @@ nodes, and the processors that hold them, do. ARGS: part, the facts it measures:
 - `sampling`: what samplecol and samplelum read: their modes, where pos reads, each index, in a function graph a Pixel
   Processor calls and in a Value Processor;
 - `image_inputs`: a Pixel or Value Processor's input images, input:1 and after: what lists them, and what connects;
+- `loops`: the while node: its exit test, its cap and what it gives itself; and the function's own variables, with set
+  and get_* nodes;
 - `editor`: what openResourceInEditor opens of a function graph of the package, of a Pixel Processor's perpixel and of
   a parameter's function: the graph the editor has current then, and the title of its graph panel.
 
@@ -1463,9 +1465,9 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     print('abc without b: the call | inputs %s | connected %s' % (connectors(call_abc, IN), links(call_abc)))
     computed(g, [('abc without b, which its body still reads', pp_abc)])
     ids = resource(g, 'ids')
-    for pid in ('Uv', '_k', 'k_', 'a1', 'x_2', '$x'):
+    for pid in ('Uv', '_k', 'k_', 'a1', 'x_2', '$x', 'y.1'):
         ids.newProperty(pid, float1, IN)
-    print("newProperty's ids for Uv, _k, k_, a1, x_2, $x | " + connectors(ids, IN))
+    print("newProperty's ids for Uv, _k, k_, a1, x_2, $x, y.1 | " + connectors(ids, IN))
     return pp_two.getIdentifier()
 
 
@@ -1699,6 +1701,89 @@ def measure_image_inputs(g: SDSBSCompGraph) -> None:
         )
 
 
+def put(fg: SDGraph, name: str, value: SDNode) -> SDNode:
+    """A set node giving the function's own variable `name` the `value`."""
+    n = node(fg, 'set', SDValueString.sNew(name))
+    link(value, n, 'value')
+    return n
+
+
+def in_order(fg: SDGraph, *steps: SDNode) -> SDNode:
+    """`steps` run one after the other through sequence nodes, giving the last one's value."""
+    whole = steps[0]
+    for step in steps[1:]:
+        whole = fed(fg, 'sequence', seqin=whole, seqlast=step)
+    return whole
+
+
+def loop(fg: SDGraph, init: SDNode, cond: SDNode, body: SDNode, cap: int | None) -> SDNode:
+    """A while node, its __constant__ `cap`, or a new node's own."""
+    n = fed(fg, 'while', init=init, cond=cond, loop=body)
+    if cap is not None:
+        n.setInputPropertyValueFromId('__constant__', SDValueInt.sNew(cap))
+    return n
+
+
+def measure_loops(g: SDSBSCompGraph) -> None:
+    """Each cell counts passes in `n`, from 0 up by a step, or shows (red, green, blue) reads of the function's own
+    variables. The function graph `sets_n` gives `n` 0.9."""
+    cells: Cells = []
+
+    def counting(label: str, step: float, exit_test: str, limit: float, cap: int | None, own: bool = False) -> None:
+        """`n`, 0.01 before the loop, after it: or, with `own`, what the while node itself gives."""
+        pp, fg = cell(g)
+        test = binary(fg, exit_test, get(fg, 'get_float1', 'n'), constant(fg, limit))
+        body = put(fg, 'n', binary(fg, 'add', get(fg, 'get_float1', 'n'), constant(fg, step)))
+        whole = loop(fg, put(fg, 'n', constant(fg, 0.01)), test, body, cap)
+        fg.setOutputNode(whole if own else in_order(fg, whole, get(fg, 'get_float1', 'n')), True)
+        cells.append((label, pp))
+
+    def shown(label: str, build: Callable[[SDGraph], tuple[list[SDNode], list[SDNode]]]) -> None:
+        """The steps `build` makes, run in order, then its three reads as a colour."""
+        pp, fg = cell(g)
+        steps, reads = build(fg)
+        show(fg, in_order(fg, *steps, joined(fg, 'vector3', joined(fg, 'vector2', *reads[:2]), reads[2])), 3)
+        cells.append((label, pp))
+
+    new_cap = node(cell(g)[1], 'while').getInputPropertyValueFromId('__constant__')
+    print("a new while node's cap | %d" % cast(SDValueInt, new_cap).get())
+    counting('0.1 a pass, exit test n >= 0.35', 0.1, 'gteq', 0.35, 10)
+    counting('0.1 a pass, exit test n < 0.35, true at once', 0.1, 'lr', 0.35, 10)
+    counting('0.1 a pass, exit test n >= 0.35, cap 2', 0.1, 'gteq', 0.35, 2)
+    counting("0.01 a pass, exit test n >= 0.805, a new node's cap", 0.01, 'gteq', 0.805, None)
+    counting('0.01 a pass, exit test n >= 0.805, cap -1', 0.01, 'gteq', 0.805, -1)
+    counting('the while node itself, after its passes', 0.1, 'gteq', 0.35, 10, own=True)
+    counting('the while node itself, after no pass', 0.1, 'lr', 0.35, 10, own=True)
+
+    def reading_once(fg: SDGraph) -> tuple[list[SDNode], list[SDNode]]:
+        one = get(fg, 'get_float1', 'n')
+        steps = [put(fg, 'n', constant(fg, 0.2)), put(fg, 'm', one), put(fg, 'n', constant(fg, 0.6))]
+        return steps, [get(fg, 'get_float1', 'm'), one, get(fg, 'get_float1', 'n')]
+
+    def in_an_arm(fg: SDGraph) -> tuple[list[SDNode], list[SDNode]]:
+        x = node(fg, 'swizzle1', SDValueInt.sNew(0))
+        link(get(fg, 'get_float2', '$pos'), x, 'vector')
+        right = binary(fg, 'gt', x, constant(fg, 0.5))  # false at the pixel read, the first
+        arm = fed(fg, 'ifelse', condition=right, ifpath=put(fg, 'n', constant(fg, 0.7)), elsepath=constant(fg, 0.3))
+        return [arm], [get(fg, 'get_float1', 'n'), get(fg, 'get_float1', 'nowhere'), constant(fg, 0)]
+
+    sets_n = resource(g, 'sets_n')
+    sets_n.setOutputNode(put(sets_n, 'n', constant(sets_n, 0.9)), True)
+
+    def calling(fg: SDGraph) -> tuple[list[SDNode], list[SDNode]]:
+        call = instance_in(fg, sets_n)
+        return [put(fg, 'n', constant(fg, 0.2)), put(fg, 'm', get(fg, 'get_float1', 'n')), call], [
+            get(fg, 'get_float1', 'm'),
+            get(fg, 'get_float1', 'n'),
+            constant(fg, 0),
+        ]
+
+    shown('n set to 0.2, then 0.6: one get node before and after, then another', reading_once)
+    shown('n set to 0.7 only in the arm not taken; a name set nowhere', in_an_arm)
+    shown('n set to 0.2, then a call of a function graph setting its own n to 0.9', calling)
+    computed(g, cells)
+
+
 def in_the_editor() -> str:
     """The graph Designer's editor has current, its class and identifier, and the title of the graph panel (areaB_),
     once the events an open queued have run."""
@@ -1750,6 +1835,7 @@ PARTS: dict[str, tuple[int, Callable[[SDSBSCompGraph], None]]] = {  # each part'
     'resources': (2, measure_resources),
     'sampling': (2, measure_sampling),
     'image_inputs': (2, measure_image_inputs),
+    'loops': (2, measure_loops),
     'editor': (2, measure_editor),
 }
 size_log2, measure = PARTS[ARGS['part']]

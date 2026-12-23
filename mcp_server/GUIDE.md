@@ -63,8 +63,12 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
   `set_graph_size`.
 - **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
-  `describe_graph(function=...)`, which shows it as `set_function`'s expression when it can, edit that text, and give it
-  back to `set_function`.
+  `describe_graph(function=...)`, edit the text it shows, and give it back to `set_function`. The tools keep the text
+  they build a function from in the file, as a comment in its own graph, which whoever opens it sees. The read shows it
+  whole. If it no longer compiles, a line says why: correct it. For a function without one, or changed by hand since,
+  which a line says, the text is written from the nodes, or they are listed when they hold a loop.
+  In a Pixel Processor, every pixel makes all N passes of a loop, which costs little on the GPU and far more on the CPU.
+  A long list costs more at each read, unless an image holds it (the scripting part, Loops and lists).
 - **Build or change an FX-Map's graph:** `set_fx_map`. To change one, read it with
   `describe_graph(node_id=<the FX-Map node>)`, edit that node list, and give it back to `set_fx_map`.
 - **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then
@@ -97,7 +101,7 @@ grouping and no `ARGS`.
 
 For an agent that starts others. The rules above hold for each of them.
 
-- **Split only big work.** Each subagent reads the guide itself: about 5,000 tokens for this core, and 24,000 more if it
+- **Split only big work.** Each subagent reads the guide itself: about 6,000 tokens for this core, and 31,000 more if it
   needs raw code. Designer runs their calls one at a time, so what runs in parallel is the thinking, such as two
   functions worked out at once.
 - **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
@@ -419,17 +423,18 @@ Building a function graph, from The definitions on: "designer facts", the `funct
   | Nodes and an output node | the function | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse; `set_function` replaces it |
 
   `$` parameters differ: `deletePropertyGraph` switches any of them back to the node's default inheritance (relative to
-  input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the inheritance
-  back, then set the value, as `remove_graph_input` does. At Absolute, `$outputsize` with an empty function or none
-  reaching an output node follows its input or parent, not the stored value. Setting an int on an enum parameter is
-  accepted whatever it is, and a value beyond the enum's can't be read back (`get()` raises). Adding a function graph
-  resets the stored value to the default. `newPropertyGraph` on a parameter that has one returns it, nodes kept. A graph
-  has one output node: `setOutputNode(k, True)` moves it to `k`, leaving the old function unused in the graph. A `get`
-  node not feeding the output has no effect. An FX-Map's own graph (the section FX-Maps) holds functions that read the
-  graph's inputs too: its output follows such an input. A function on the graph's own parameter drives it too (measured
-  on `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those from the package's file, as last
-  saved. Removing an input that a connected `get` reads changes the output with no error, so use
-  `remove_graph_input`, which looks for such a `get` first.
+  input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the
+  inheritance back, then set the value, as `remove_graph_input` does. At Absolute, `$outputsize` with an empty function
+  or none reaching an output node follows its input or parent, not the stored value. Setting an int on an enum parameter
+  is accepted whatever it is, and a value beyond the enum's can't be read back (`get()` raises). Adding a function graph
+  resets the stored value to the default. **Never add one to a curve's `exposecurve`:** `newPropertyGraph` crashed
+  Designer 16.1 there (a probe, not a check), so the tools refuse it. `newPropertyGraph` on a parameter that has one
+  returns it, nodes kept. A graph has one output node: `setOutputNode(k, True)` moves it to `k`, leaving the old function
+  unused in the graph. A `get` node not feeding the output has no effect. An FX-Map's own graph (the section FX-Maps)
+  holds functions that read the graph's inputs too: its output follows such an input. A function on the graph's own
+  parameter drives it too (measured on `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those
+  from the package's file, as last saved. Removing an input that a connected `get` reads changes the output with no
+  error, so use `remove_graph_input`, which looks for such a `get` first.
 - **The definitions:** `app.getModuleMgr().getModuleFromId('sbs::function').getDefinitions()` lists 85. Each has
   its inputs and one output, `unique_filter_output`. Read a property's types with `getTypes()`. `getType()` gives
   only the first: `int` for an unconnected `add`, which lists all eight number types. Every input but `__constant__`
@@ -451,9 +456,9 @@ Building a function graph, from The definitions on: "designer facts", the `funct
   `$pos` reads (0, 0) when the Value Processor's function calls it, and not the pixel's when `opacitymult` does. So
   `$pos` is the pixel's only in a Pixel Processor's function and the function graphs one calls. Adobe's
   system-variables page gives these types, and a float for `$time`, which reads 0 (the `fx_maps` checks). Adobe's page
-  lists `$depth`, `$depthpow2` and `$number` under the FX-Map (the section FX-Maps), and Designer's own packages read
-  them only in FX-Map graphs. Three more variables were read in that 8 px graph with the getter of Adobe's type, in a
-  Pixel Processor's function, a Value Processor's and `opacitymult`, and read the same in all three:
+  lists `$depth`, `$depthpow2` and `$number` under the FX-Map (the section FX-Maps). Three more variables were read in
+  that 8 px graph with the getter of Adobe's type, in a Pixel Processor's function, a Value Processor's and
+  `opacitymult`, and read the same in all three:
   - `$physicalsize`, with `get_float3`, reads the graph's `physical_size` annotation: (40, 80, 120) once set to it,
     and (0, 0, 0) before, in a Value Processor's function;
   - `$pixelratio`, with `get_integer1`, reads the node's own `$pixelratio` parameter: 0 made Absolute at `stretch`,
@@ -473,15 +478,30 @@ Building a function graph, from The definitions on: "designer facts", the `funct
   `fx_maps` checks). `n.setInputPropertyValueFromId('__constant__', value)` sets it. Another class raised
   `APIException` `InvalidType`: an `SDValueFloat` on `const_float2`, an `SDValueInt` on `const_float1`.
 - **Swizzles:** `swizzle1`'s `__constant__` is an int, 0 for x up to 3 for w. `swizzle2` to `swizzle4` take an int2
-  to int4, one index per component of the result: (2, 0) gives (z, x), (2, 0, 1) gives (z, x, y), and (3, 2, 1, 0)
-  gives (w, z, y, x).
+  to int4, one index per component of the result: (2, 0) gives (z, x), and (3, 2, 1, 0) gives (w, z, y, x).
 - **Reading one back:** `getNodes()` lists the nodes in the order they were built. `get()` of a `__constant__` gave
   a float, int, bool or str, and an `int2` or `float2` of `x` and `y`, the only vectors read. A float comes back in
   32 bits: 0.1234567891 and 0.12345679 both give 0.12345679104328156. An instance node has no `__constant__`. The
   resource it references has the function graph's identifier, and the URL `pkg:///<identifier>?dependency=<n>`.
+- **The text a function was built from** is kept in the function's own graph, as one comment below its nodes, in each
+  kind of function (the `functions` check of the text):
+  - `set_function` and `set_fx_map` write it: a line saying which tools built the nodes, then the expression, whole.
+    Building the function again replaces it, in the same undo step. A comment made by hand there stays. One on a node,
+    which the build replaces, becomes a free one at the same place, as the result says;
+  - it is saved in the `.sbs`, and is there once loaded again. The cooked `.sbsar` doesn't hold it (a probe, not a
+    check);
+  - `describe_graph` shows it while it compiles to the nodes that are there. Once it compiles to others, as after a
+    change by hand, a line says so, and what follows is written from the nodes, or lists them;
+  - a text the compiler refuses is shown too, to be corrected, under a line giving the reason: an input or a function
+    graph it names is gone or takes other inputs, or a graph input took a name it binds. The nodes may have been changed
+    by hand as well: `list_nodes` lists them. An FX-Map's node list given back with such a text as it is leaves that
+    function as it is;
+  - `diff_graph` and `describe_graph` of the whole graph leave the text out;
+  - it also holds the names the function's result doesn't use, which the tool's result lists. They have no nodes, nor
+    has a loop giving only such names. A name read only for its own next value, as in `total = total + x`, is one.
 - **Vectors:** `vector3` and `vector4` put `componentsin` first. `vector3` takes a float or a float2 on each input,
   `vector4` a float, a float2 or a float3. Sizes that don't add up connect too, raising nothing: the missing
-  components compute 0, and the extra ones are dropped.
+  components compute 0, and the extra are dropped.
 - **What nodes compute**, of asymmetric constants, against Python's values:
   - as Python does: the order of `vector2` to `vector4`, `ivector2` to `ivector4`, the swizzles and the `iswizzle`s;
     `sub`, `div`, `pow`, `mod` and `lerp` (`x` weighs `b`), and `sub`, `div`, `pow`, `mod`, `min` and `max` of two
@@ -489,18 +509,133 @@ Building a function graph, from The definitions on: "designer facts", the `funct
     `!=`; `and`, `or` and `not`. Float `mod` of -0.3 by 1 gives 0.7, as Python's `%`;
   - so do `abs`, `sqrt`, `sin`, `cos`, `tan` (angles in radians), `exp`, `log` (the natural one), `log2`, `pow2` as
     `2 ** x`, `floor` and `ceil` (-0.3 gives -1 and 0), `neg`, `min`, `max` and `dot` of floats. `rand` of 0.1 gave
-    a value from 0 to 0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel: more than 8
-    among the 16 pixels of a 4 px graph;
+    a value from 0 to 0.1. `rand` of 1 in a Pixel Processor gave values varying from pixel to pixel;
   - `ifelse` takes `ifpath` when the condition is true. `cartesian` takes (rho, theta), theta in radians. `mul` of
     two float2 multiplies them component by component. `toint1` to `toint4` truncate (1.7 gives 1, 2.5 gives 2), and
     so does `div` of the ints 7 and 2 (3);
-  - **a negative int computes a wrong value** (measured on macOS arm64): `lr` of -1 and 1 is false, `div` of 7 by
-    -2, `mod` of -7 by 3 and `neg` of 3 give 0, and a constant -7 cast to a float gives 5 or more, as does `sub` of
-    the ints 2 and 5. `toint1` of a negative float gives 0. Signed values need floats.
-- **A function on a `$` parameter** of a uniform colour in a 64 px graph: at the uniform's default inheritance,
+  - **an int below 0 can compute a wrong value** (measured on macOS arm64), by where the int comes from:
+    - from constants, it does. `lr` of -1 and 1 is false. `div` of 7 by -2, `mod` of -7 by 3, `neg` of 3 and `toint1`
+      of -1.7 give 0. A constant -7 cast to a float gives 5 or more, as does `sub` of the ints 2 and 5. Write signed
+      constants as floats;
+    - from an int graph input, it does in a Pixel Processor on the GPU, which reads the input as a large number: with
+      -1, `k < 0` is false, and `2 + k` is no 1. A Value Processor's function and a parameter's read it right, and so
+      did `sbsrender`'s CPU engine (a probe, not a check);
+    - from a float graph input, these are right, in a Pixel Processor and a Value Processor. With `g` at -5.0,
+      `int(g) < 0` is true and `int(g) + 6` is 1. In a probe, not a check, `float(int(g))` gave -5, `int(g) % 3` gave 1
+      and `int(g) / 2` gave -2, but 0 in a Pixel Processor on `sbsrender`'s `ogl3` engine. `set_function` refuses
+      `-int(g)`. So take a signed whole number as `int(g)` of a float input;
+    - from `$pos` or a loop's counter, it compares right, as an index does, and a counter's `%` is Python's (Loops and
+      lists). A cast to a float (`float(i - 1)`), `abs`, `*` and `/`, which truncates toward 0, were right too of a
+      counter below 0, in a Pixel Processor's, a Value Processor's and a parameter's function, rendered too (a probe,
+      not a check);
+  - **an int above 16777216 can compute a wrong value in a Pixel Processor,** as a 32-bit float holds it:
+    `x + 16777216 - 16777215` did (a probe, not a check).
+- **A function's own variables:** a `set` node writes the variable its `__constant__` names, and a `get_*` node of its
+  type reads it. A `sequence` runs `seqin`, then `seqlast`, whose value it gives:
+  - a `get_*` node reads its variable once. Read before and after a second `set`, one node gave the first value both
+    times, so make a new one after each `set`;
+  - a name no function sets reads 0, those of a function graph's callers and of an FX-Map's nodes above included. One
+    set elsewhere, but not before the read, reads anything: one set to 0.7 in the arm an `ifelse` didn't take read 0.7.
+    Set each name before it is read, on every path;
+  - a function graph shares its variables with its caller: one setting its own `n` changed the caller's `n`. The
+    functions of one node's parameters share theirs too, and so do those of an FX-Map's nodes. There one name of two
+    types computed wrong values, and `sbscooker` refused the package (a probe, not a check). An input's id never holds a
+    `.` (`y.1` becomes `y_1`), so a variable named with one is no input's.
+- **The while node:** `init` runs once. Then `cond` is read before each pass, and the `loop` runs until `cond` is
+  **true**: it is an exit test. Values go from pass to pass, and out of the loop, in variables:
+  - `__constant__` caps the passes, and a loop it ends says nothing. It is 32 on a new node, and -1 sets no cap;
+  - after no pass, the node itself gives 0, not `init`'s value. So read a result with a `sequence` of the node, then a
+    `get_*`;
+  - **a node that feeds `cond` or `loop`, directly or through others, must feed nothing outside the loop.** Designer
+    computes a wrong value, raising nothing (0.1 for a loop giving 0.5), and `sbscooker` refuses the package. A value
+    from outside goes in through a `set` in `init`, and a `get_*` node made for the loop reads it.
+- **A function on a `$` parameter** of a uniform colour in a 64 px graph: at its default inheritance,
   RelativeToParent, one on `$outputsize` gives an offset (the int2 (1, 1) computed 128 px), and one on `$format` is
   ignored (the int 1 left RGBA8). Made Absolute after the function is built, the function stays and both take effect:
-  2 px, and RGBA16. `set_function` makes them Absolute, as `apply_edits`' `set` does.
+  2 px, and RGBA16. `set_function` makes them Absolute, as `set` does.
+
+## Loops and lists
+
+The facts of this section: the `functions` checks, against Python's arithmetic, but for the times.
+
+- **Loops in `set_function`'s expression** compute what the same Python does: a sum, the smallest, the index of the
+  nearest, nested loops, two in a row, a function graph's loop called in a loop, one in a Value Processor, on a
+  parameter or in an FX-Map's `opacity`. `render_sbs` renders the same. But an int divided by an int truncates, the
+  counter included (`i / 2` is 1 in the pass where `i` is 3):
+  - `range(0)` makes no pass, and the names keep their values. A loop can't end early: a name stays as it is with
+    `name = value if condition else name`. What a body computes is computed again in each pass, so a value no pass
+    changes costs less bound before the loop. `rand` gives another value in each pass;
+  - a name first bound in a body is bound once in it, and holds its value to the end of the pass. One bound before the
+    loop can be given new values;
+  - a name is a variable of the function's own in its nodes, such as `total.1.3fa9c1b2` for `total`, or a constant when
+    it is bound to a number that no loop changes. The hash, of its type and the function's text, keeps it apart from the
+    names of the other functions it shares variables with (Functions, A function's own variables);
+  - a loop's nodes have no other text than the one kept with them (Functions). Without it, `describe_graph` lists them,
+    and gives a function in an FX-Map as `{"kept": true}`;
+  - what one Pixel Processor costs at 2048 px, summing a `sin` per pass (a probe with `sbsrender` on an M1 Max, not
+    a check):
+
+    | | Loop, GPU | Written out, GPU | Loop, CPU | Written out, CPU |
+    |---|---|---|---|---|
+    | 16 passes | under 2 ms | under 2 ms | 37 ms | 20 ms |
+    | 144 passes | 5 ms | 4 ms | 350 ms | 220 ms |
+    | 1,000 passes | 18 ms | not measured | 2.4 s | not measured |
+
+    The loop is the same 44 nodes at any N. The sum written out for 144 is 1,592 nodes.
+- **A loop's value and an input value's (`#name`) are lost on some parameters,** a called function graph's loop too,
+  though the same value computed without them arrives. `set_function` and `set_fx_map` refuse both there. A
+  function graph given a loop is built, and the result names each function calling it there. Those of the nodes inside
+  an FX-Map are in `set_fx_map`'s description. Each enum, int and bool parameter of the atomic nodes was measured, but a
+  curve's `exposecurve` and an FX-Map node's `culling`. Of the 42 float and colour ones, both are lost on 3 and arrive
+  on 38, and a Pixel Processor's `$pixelsize` showed nothing (a probe, not a check, but for the 3). On these, an input
+  value never came, and a loop's value came in some runs only, in Designer and rendered:
+  - `$format`, `$tiling` and `$pixelratio`, each on one node;
+  - a blend's `blendingmode`, `colorblending`, `alphablending` and `maskrectangle`, and a shuffle's four `channel...`;
+  - `addressingrepeat` of a curve, a gradient and a dyngradient, a gradient's `interpmode` and `smoothness`, and a
+    dyngradient's `uvselector`;
+  - a bitmap's `resizemode`, `resizealignment` and `paddingcolor`, and a transformation's `mipmapmode`;
+  - a distance's `combinedistance`, a grayscaleconversion's `alphamult` and a levels' `clampinterm`;
+  - a text's `text`, the one string parameter measured, where a string picked from a list arrives;
+  - an input value alone, a loop's arriving: `$randomseed` (a Pixel Processor's, and two library noises' in a probe, not
+    a check), a bitmap's `resizemethod` and a transformation's `filtering`;
+  - a loop on an instance's input that drives one of these in its graph (a probe with a `blendingmode`, not a check).
+    Nothing refuses it there;
+  - on an atomic node's `colorswitch`, any function is ignored: the default comes back. So the tools refuse one.
+- **Lists in `set_function`'s expression:** `points[i]` gives what the same Python does, but at an index out of range.
+  It does in each kind of function that loops do, inside loops and outside, and `render_sbs` renders the same:
+  - an index doesn't wrap: past the end it gives the last item, and below 0 the first, computed from `$pos`, a loop's
+    counter or a float graph input. So `points[i - 1]` is the first item where `i` is 0, and the last one in Python. To
+    wrap, write `points[(i - 1) % len(points)]`. For a value of your own, write
+    `points[i - 1] if i > 0 else float2(0.5, 0.5)`. An index below 0 gives the last item when it uses an int graph input
+    in a Pixel Processor on the GPU, alone (`points[k]`) or in a sum, or only int constants (`int(0) - 1`): Functions,
+    an int below 0. A number written as the index must be one of the list's;
+  - in an index and in a `range`, `+`, `-`, `*`, `//` and `%` of whole numbers and lengths give a whole number:
+    `range(len(points) - 1)`, `range(len(points) // 2)`, or `points[len(points) - 1 - i]` to read a list backwards.
+    Anywhere else `2 * 8` is a float, and `//` is refused;
+  - numbers all whole are ints, and one with a decimal point makes them all floats. An item computed keeps the value
+    it had where the list is bound;
+  - each read costs about 4 nodes an item, so an item used twice costs less bound to a name (`p = points[i]`). In a
+    function holding a loop, each item computed adds 2 nodes. `set_function` took about 2 s for a list of 64 float2
+    and 10 s for one of 256 (a probe in a hidden Designer on an M1 Max, not a check);
+  - a small image holds a list too, and a read of it is one `sample`, whatever the length. What one Pixel Processor
+    costs at 2048 px, a loop of 144 passes reading one float in each (a probe as for the loops' times, not a check):
+
+    | | No list | 16 items | 64 items | 256 items | An image of 256 |
+    |---|---|---|---|---|---|
+    | GPU | 5 ms | 6 ms | 19 ms | 66 ms | 5 ms |
+    | CPU | 300 ms | 550 ms | 1.7 s | 4.9 s | 470 ms |
+
+    So a list of 16 items cost about a fifth more than the image, and one of 64 nearly four times as much;
+  - such an image is a Pixel Processor whose function holds the list and gives each pixel its item
+    (`values[int($pos.x * 64)]`), so it takes as many nodes and as long to build. Another function's `sample` reads
+    every item exactly, negative ones and those above 1 too, when:
+    - its `$outputsize` is 1 px high and at least as wide as the list is long: `[6, 0]` is 64 x 1 px. A side is a power
+      of 2, so 50 items take 64 px, the last ones repeating the last item;
+    - its `$format` is 32-bit float, `hdr_high_precision`. 16-bit float rounds (by up to 0.015 for values up to 30),
+      and 16 bits hold only 0 to 1;
+    - the position is the pixel's centre, `float2((float(i) + 0.5) / 64, 0.5)`, with the `nearest` filter. With
+      `wrap='clamp'`, an index out of range gives the nearest end. With `repeat`, it starts over after the image's
+      width, so past 50 items in 64 px it first gives the last item.
 
 ## Processors
 
@@ -573,9 +708,9 @@ The facts of this section: "designer facts", the `functions` checks.
     replaces the first. Connecting into `x` raises `ItemNotFound`;
   - a `get_*` node whose `__constant__` is `#x` reads the node's own `#x`: in a parameter's function (a blend's
     `opacitymult` followed the Value Processor, 0.25 then 0.75), in a Pixel Processor's `perpixel` and in a Value
-    Processor's `function`. In a Pixel Processor, a name the node lacks reads 0. In a Pixel Processor's `perpixel`
-    and a Value Processor's `function`, a float `#x` with nothing connected, never or after a disconnect, reads 0
-    too: each read + 0.5 gave 0.5. Other types aren't measured;
+    Processor's `function`. On some parameters its value is lost (Loops and lists). In a Pixel Processor, a name the
+    node lacks reads 0. In a Pixel Processor's `perpixel` and a Value Processor's `function`, a float `#x` with nothing
+    connected, never or after a disconnect, reads 0 too: each read + 0.5 gave 0.5. Other types aren't measured;
   - **a mismatch connects and computes a wrong value, raising nothing:**
     - an image, or a float2, into a float `#x` made `opacitymult` compute 1, not the value. So did a `#x` with
       nothing connected, never or after a disconnect, read in `opacitymult`'s function;
@@ -583,14 +718,17 @@ The facts of this section: "designer facts", the `functions` checks.
     - when the Value Processor's output changes type, the connection stays and `#x` keeps its own type. Reading it
       then computed 1 too.
 
-    The tools check these types: `apply_edits`' `connect` makes `#x` and connects into it, and `set_function` reads it;
+    The tools check these types: `apply_edits`' `connect` makes `#x` and connects into it, `set_function` reads it, and
+    `set_fx_map` reads an FX-Map node's;
   - the drive survives a save with `savePackageAs` (what `save_package` calls given a path) and a reload: `#x`, its
     connection and the function. After the reload, the blend read the value saved, not one changed after the save,
     and followed the Value Processor;
   - one Undo of `apply_edits`' connect into a new `#x` removes the connection and `#x`, and Redo brings both back
     (the `undo` category).
 - **Function graphs of the package** (the `resources` part of the `functions` checks):
-  - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. An identifier the package has already
+  - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. **On one that a node calls,
+    `setIdentifier` opens a modal dialog,** "Affected Path(s)", and the call waits until a person answers it (a probe, not
+    a check). On one nothing calls, no dialog opened. An identifier the package has already
     gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph.
     `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it returns;
   - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
@@ -615,7 +753,12 @@ The facts of this section: "designer facts", the `functions` checks.
     it. The connections into the others stay, one after an input deleted too. An input made again is listed last.
     After such a change, some of the call's inputs listed no types until a save and a reload. The call follows a
     change of `fn`'s output's type too;
-  - the call survives a save with `savePackageAs` and a reload;
+  - the call survives a save with `savePackageAs` and a reload, unless its function was made on a parameter holding
+    another value than its default. The call then computes until the package is closed (a probe, not a check). Opened
+    again, it gives another value, and `sbscooker` can refuse the file. The tools put the default back before
+    `newPropertyGraph`, which resets the value anyway. In a file already saved so, the function given again with
+    `set_function` computes, and is saved right. In an FX-Map, `describe_graph` lists it as `{"kept": true}`, which given
+    back to `set_fx_map` mends nothing: its expression does (a probe, not a check);
   - one Undo of `set_function`'s `function` removes the function graph it made, and one Undo of a replacement brings
     back its inputs and nodes before; Redo brings each back (the `undo` category).
 
@@ -628,7 +771,7 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
 - **First, `set_fx_map`:** it makes and changes an FX-Map's nodes, links, root, values and functions, refusing a cycle
   or a wrong type. Its `fx_map` says what the nodes draw. Write code for what it can't: move a node
   already there (`setPosition`), or make or change a function `set_function`'s grammar has no form for, such as one with
-  a `while` node, or with a `set` and a `sequence`, which passes a value to the nodes below (A variable of its own).
+  a `set` and a `sequence` that pass a value to the nodes below (A variable of its own).
 - **The graph** (`graph`) of an `sbs::compositing::fxmaps` node `fx` is `fg = fx.getReferencedResource()`. A new one's
   only node, `fg.getNodes()[0]`, is a quadrant and the root. `fg.newNode(definition)` makes a node. Its inputs take its
   children (`drawing`, `variables`):
@@ -662,7 +805,8 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
 - **Nodes may share one parameter set** (`shared`), and no tool tells which: an `opacity` set on one was the other's
   too, and so was a function on its `patternsize`. After changing a node you didn't make, read the others.
 - **A function on a parameter** is built as on any node's (the section Functions). It gives the parameter's type, an int
-  for an enum. It reads the inputs of the compositing graph that holds `fx`, and four variables (`variables`):
+  for an enum. It reads the inputs of the compositing graph that holds `fx`, the input values of `fx` (`#x`, `returns`;
+  the section Input values and function graphs), and four variables (`variables`):
   - `$number`, a float: the copy the nearest iterate above draws, from 0, and 0 below no iterate. With `patternsize`
     (0.25, 1), a `frameoffset` of (($number + 0.5) / 4 - 0.5, 0) put 4 copies side by side, left to right;
   - `$depth`, a float: the quadrants above the node. `$depthpow2`: 1 / 2^`$depth`;
@@ -670,10 +814,12 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
     iterate at the root it reads (0.5, 0.5), whatever their `frameoffset`;
   - on a quadrant's `patterntype`, all four read 0, and so does a variable the iterate above sets (`patterntype`). On
     its `blendingmode`, `imagepremul` and `imagefiltering`, and on any `randominherited`, every copy and node drew with
-    the same value, as they would if Designer ignored the function (`returns`).
+    the same value, as they would if Designer ignored the function (`returns`). On all of these a function holding a
+    loop didn't give the value it computes, nor did one reading an input value, nor one calling a function graph that
+    holds a loop (a probe, not a check), so `set_fx_map` refuses the three.
 - **A variable of its own** (`set_and_get`): a function's output may be a `sequence`. Its `seqin` is a `set`
   (`__constant__` the name, `value` the value), its `seqlast` the parameter's value. Functions of the nodes below read
-  the name with a `get_float1`, and a name never set reads 0. Measured with the read on a quadrant's `opacity`, and the
+  the name with a `get_float1`, and a name set nowhere reads 0. Measured with the read on a quadrant's `opacity`, and the
   `set` in a `switch`, a `numberadded` and a square's `opacity`. In a quadrant with no pattern, `branchoffset` and
   `patterntype` passed it on, `opacity` and `patternsize` didn't.
 

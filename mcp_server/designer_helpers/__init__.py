@@ -42,6 +42,7 @@ PARTS = (
     'quit',
     'editor',
     'graph_inputs',
+    'kept_text',
     'functions',
     'describe_functions',
     'fx_maps',

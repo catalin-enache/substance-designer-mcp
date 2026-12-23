@@ -29,11 +29,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from selftest_fakes import fresh
 from test_fx_map_list import INPUTS, READ, fx_node, read_of
 from test_server import _described
-from test_set_function import Faked, arguments, fields, plain
+from test_set_function import UNUSED, Faked, arguments, fields, plain
 
 from conftest import server
-from function_compiler import compile_expression
+from function_compiler import Compiled, Resource, compile_expression
 from server_tools import fx_maps as tool
+from server_tools.functions import LOST_ON, _End, _Resource
 from server_tools.fx_maps import _FxMapTarget
 
 QUADRANT, SWITCH, ITERATE, DOT = ('sbs::fxmap::' + d for d in ('paramset', 'markov2', 'addnode', 'passthrough'))
@@ -438,7 +439,8 @@ TARGET: _FxMapTarget = {
     'root': '6',
     'nodes': {LEAF_ID: {'definition': QUADRANT, 'parameters': {}, 'children': {}, 'functions': {}}},
     'enums': {},
-    'inputs': {'k': {'type': 'float', 'getter': 'get_float1'}},
+    'inputs': {n: {'type': 'float', 'getter': 'get_float1'} for n in ('k', '#v')},  # the graph's, then the node's
+    'fed': {'#v': {'end': '12.unique_filter_output', 'type': 'float'}},
     'functions': {},
     'types': TYPES_READ,
 }
@@ -481,6 +483,68 @@ def test_the_list_is_read_planned_compiled_and_built_in_one_undo_step(monkeypatc
     assert said == BUILT
 
 
+def test_a_function_reads_a_value_connected_into_the_fx_map_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    # as set_function's reads its node's (REVIEW.md SRV-423)
+    fake = faked(monkeypatch)
+    assert server.set_fx_map('9', leaf(patternrotation='#v * k')) == BUILT
+    [(call, _)] = fake.edits
+    plan = arguments(call)[2]
+    compiled = compile_expression('#v * k', {'k': 'float', '#v': 'float'}, {}, images=True, kind='fxmap')
+    built = {'node': LEAF_ID, 'parameter': 'patternrotation', 'function': compiled}
+    assert isinstance(plan, dict) and plan['functions'] == [built]
+
+
+@pytest.mark.parametrize(
+    ('fed', 'expression', 'refusal'),
+    [
+        (
+            TARGET['fed'],
+            '#w',
+            '6.patternrotation: column 1: the FX-Map node has no input value `#w`; its input values are #v.',
+        ),
+        (
+            {'#v': None},
+            '#v = 1; #v',
+            "6.patternrotation: column 1: `#v` is an input value of the FX-Map node: it can't be bound.",
+        ),
+        (
+            {'#v': None},
+            'k\n#half',
+            "6.patternrotation: line 2, column 1: `#half` starts its statement and reads as an input value's name, "
+            'which the FX-Map node lacks: a comment starts with `# `.',
+        ),
+        (
+            {'#v': None},
+            '#v',
+            '6.patternrotation: 9.#v has nothing connected: connect a value into it first '
+            "(apply_edits' connect to input '#v').",
+        ),
+        (
+            {'#v': {'end': '12.unique_filter_output', 'type': 'float4'}},
+            '#v',
+            '6.patternrotation: 9.#v is an input value of type float, and 12.unique_filter_output, connected into it, '
+            'gives float4, which Designer reads wrongly: connect that output into another #name.',
+        ),
+    ],
+    ids=[
+        'a name the node lacks',
+        'a value bound',
+        'a comment read as a name',
+        'nothing connected',
+        'fed another type',
+    ],
+)
+def test_an_input_value_set_function_would_refuse_is_refused(
+    monkeypatch: pytest.MonkeyPatch, fed: dict[str, _End | None], expression: str, refusal: str
+) -> None:
+    # each names the function's place, and the FX-Map node as the one with the input values (REVIEW.md SRV-426)
+    fake = faked(monkeypatch, {**TARGET, 'fed': fed})
+    with pytest.raises(ToolError) as e:
+        server.set_fx_map('9', leaf(patternrotation=expression))
+    assert str(e.value) == refusal + ' Nothing was changed.'
+    assert fake.edits == []
+
+
 def test_a_function_sampling_the_fx_maps_input_image_is_built(monkeypatch: pytest.MonkeyPatch) -> None:
     # compiled with the FX-Map node's input images, as written compiles it back
     # (test_fx_map_list.py, test_a_function_sampling_the_fx_maps_input_image_is_written_as_its_expression)
@@ -520,13 +584,19 @@ def test_the_build_reads_the_target_and_the_plan_as_the_server_sends_them(faked_
     h = faked_helpers
     assert plain(h._Made) == plain(Made)
     assert plain(h._LinkSet) == plain(LinkSet)
-    assert plain(h._FunctionBuilt) == plain(tool._FunctionBuilt)
-    assert fields(h._FxPlan, 'values') == fields(tool._FxPlan, 'values')
+    assert fields(h._FunctionBuilt, 'function') == fields(tool._FunctionBuilt, 'function')
+    assert fields(h._FxPlan, 'values', 'functions') == fields(tool._FxPlan, 'values', 'functions')
     assert fields(h._ValueSet, 'value') == fields(ValueSet, 'value')
     assert fields(h._FxParameter, 'default') == fields(ParameterRead, 'default')
     assert fields(h._FxMapTarget, 'nodes', 'types') == fields(_FxMapTarget, 'nodes', 'types')
-    # the fields that differ on purpose, one by one: a value set is Json, as _make_value takes it, since a list of
+    # the fields that differ on purpose, one by one: a function built always has its text, as test_set_function.py
+    # compares _Function; a value set is Json, as _make_value takes it, since a list of
     # Value is no list of Json to mypy; a default is what fmt reads, its vectors tuples, which JSON makes lists
+    built = typing.get_type_hints(h._FxPlan)['functions']
+    assert typing.get_origin(built) is list and typing.get_args(built) == (h._FunctionBuilt,)
+    assert typing.get_type_hints(tool._FxPlan)['functions'] == list[tool._FunctionBuilt]
+    assert typing.get_type_hints(h._FunctionBuilt)['function'] == h._Function | None
+    assert typing.get_type_hints(tool._FunctionBuilt)['function'] == Compiled | None
     values = typing.get_type_hints(h._FxPlan)['values']
     assert typing.get_origin(values) is list and typing.get_args(values) == (h._ValueSet,)
     assert typing.get_type_hints(tool._FxPlan)['values'] == list[ValueSet]
@@ -651,6 +721,7 @@ def test_fx_maps_description_names_each_parameter_warned_of() -> None:
     said = described[start : described.index('the result warns of it', start)]
     warned = {pid for by_pid in tool.WARNED.values() for pid in by_pid}
     assert {pid for pid in warned if pid not in said} == set()
+    assert 'On both sets a loop' in described and 'or an input value' in described  # refused there (REVIEW.md SRV-410)
 
 
 def test_the_parameters_warned_of_are_those_measured_giving_one_value() -> None:
@@ -660,6 +731,8 @@ def test_the_parameters_warned_of_are_those_measured_giving_one_value() -> None:
     definitions = {'a Quadrant': QUADRANT, 'a Switch': SWITCH, 'an Iterate': ITERATE}
     measured = {(definitions[reader], pid) for reader, pids in same.items() for pid in pids}
     assert {(d, pid) for d, by_pid in tool.WARNED.items() for pid in by_pid} == measured
+    # a loop gives no value on the same ones (check_what_each_parameters_function_returns; REVIEW.md SRV-410)
+    assert {(d, pid) for d in tool.WARNED for pid in LOST_ON[d]} == measured
 
 
 @pytest.mark.parametrize(
@@ -680,11 +753,85 @@ def test_a_parameter_whose_function_gives_each_its_own_value_takes_it_with_no_wa
     assert len(fake.edits) == 1
 
 
+LOOP = 'n = 0\nfor i in range(2):\n    n = n + 1\n'
+
+
+@pytest.mark.parametrize(('definition', 'pid'), [(d, pid) for d, by_pid in tool.WARNED.items() for pid in by_pid])
+@pytest.mark.parametrize('called', [False, True], ids=['its own loop', "a function graph's"])
+def test_a_loop_where_it_gives_no_value_is_refused(
+    monkeypatch: pytest.MonkeyPatch, definition: str, pid: str, called: bool
+) -> None:
+    # Designer gives another value there, raising nothing: the parameters a variable is warned of on, which the fx_maps
+    # checks measured (check_what_each_parameters_function_returns; REVIEW.md SRV-410)
+    result = 'n' if TYPES_READ[definition][pid]['getter'] == 'get_integer1' else 'n > 1'
+    looped = compile_expression(LOOP + result, {}, {}, defining='looped')
+    resource: _Resource = {
+        'inputs': {},
+        'output': looped['type'],
+        'calls': [],
+        'samples': [],
+        'variables': [],
+        'loops': looped['loops'],
+    }
+    functions: dict[str, _Resource] = {
+        'looped': resource,
+        'calling': {**resource, 'calls': ['looped'], 'loops': False},
+    }
+    fake = faked(monkeypatch, {**TARGET, 'functions': functions})
+    node: dict[str, object] = {
+        'type': TYPES[definition],
+        'functions': {pid: 'calling()' if called else LOOP + result},
+    }
+    with pytest.raises(ToolError) as e:
+        server.set_fx_map('9', {'root': LEAF_ID, 'nodes': {LEAF_ID: {'type': 'quadrant'}, 'new': node}})
+    assert str(e.value) == (
+        "new.%s: its function holds a loop, or calls a function graph holding one, and a loop's value is lost there: "
+        'give it a value, or a function without a loop. Nothing was changed.' % pid
+    )
+    assert fake.edits == []
+
+
+@pytest.mark.parametrize(('definition', 'pid'), [(d, pid) for d, by_pid in tool.WARNED.items() for pid in by_pid])
+def test_an_input_value_where_it_is_lost_is_refused(monkeypatch: pytest.MonkeyPatch, definition: str, pid: str) -> None:
+    # on the same parameters as a loop's, in set_function's words (check_what_each_parameters_function_returns;
+    # REVIEW.md SRV-423)
+    fake = faked(monkeypatch)
+    result = 'int(#v)' if TYPES_READ[definition][pid]['getter'] == 'get_integer1' else '#v > 1'
+    node: dict[str, object] = {'type': TYPES[definition], 'functions': {pid: result}}
+    with pytest.raises(ToolError) as e:
+        server.set_fx_map('9', {'root': LEAF_ID, 'nodes': {LEAF_ID: {'type': 'quadrant'}, 'new': node}})
+    assert str(e.value) == (
+        'new.%s: its function reads #v, and an input value is lost there: give it a value, or a function without an '
+        'input value. Nothing was changed.' % pid
+    )
+    assert fake.edits == []
+
+
+def test_a_loop_is_built_on_the_other_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
+    # and a loop the result doesn't use builds nothing, on patterntype too
+    fake = faked(monkeypatch)
+    assert server.set_fx_map('9', leaf(imageindex=LOOP + 'n', patternrotation=LOOP + 'float(n)')) == BUILT
+    assert server.set_fx_map('9', leaf(patterntype=LOOP + '2 if k > 1 else int(3)')).startswith(BUILT + '\nWarning: ')
+    assert len(fake.edits) == 2
+
+
 def test_a_variable_the_warnings_dont_name_is_built_with_no_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     # set_fx_map warns only of the four variables measured on each parameter (FX_MAP_VARIABLES): $tiling, unmeasured on
     # patterntype, is built with no warning (designer_helpers/fx_maps.py's docstring; REVIEW.md HLP-370)
     fake = faked(monkeypatch)
     assert server.set_fx_map('9', leaf(patterntype='int($tiling)')) == BUILT
+    assert len(fake.edits) == 1
+
+
+def test_the_result_names_what_each_function_doesnt_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    # each by its node and its parameter. A variable only an unused name reads isn't warned of
+    fake = faked(monkeypatch)
+    given = leaf(patternrotation='turn = k / 2\nk', patterntype='d = $depth; int(k)', patternsuppl='k')
+    assert server.set_fx_map('9', given).splitlines() == [
+        BUILT,
+        UNUSED % ('6.patterntype', '`d` (column 1)'),
+        UNUSED % ('6.patternrotation', '`turn` (line 1, column 1)'),
+    ]
     assert len(fake.edits) == 1
 
 
@@ -695,8 +842,9 @@ def test_the_build_links_through_linked(faked_helpers: types.ModuleType, monkeyp
         '_graph_to_edit': lambda identifier: None,
         '_fx_map_target': lambda g, node_id: target,
         '_node': lambda g, node_id: None,
-        '_fx_map_graph': lambda node: None,
+        '_fx_map_graph': lambda node: mock.MagicMock(),
         '_nodes': lambda fg: [mock.Mock(**{'getIdentifier.return_value': n}) for n in ('1', '2')],
+        '_comments_on': lambda fx_graph, nodes: [],
         '_print_done': lambda *args: None,
     }.items():
         monkeypatch.setitem(vars(h), name, value)
@@ -758,4 +906,33 @@ def test_a_warned_function_given_back_unchanged_gives_no_warning(monkeypatch: py
     assert server.set_fx_map('9', leaf(randominherited='$number > 1.5')).startswith(
         BUILT + '\nWarning: 6.randominherited'
     )
+    assert len(fake.edits) == 2
+
+
+def test_a_text_that_no_longer_compiles_given_back_as_listed_leaves_its_function(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a function graph got an input since: the list holds the text to correct. Given back uncorrected, the function is
+    # left as it is, and changed, it is built or refused, never something else (REVIEW.md SRV-411)
+    text = 'turn = 0.0\nfor i in range(2):\n    turn = turn + paint(k)\nturn'
+    paint: _Resource = {
+        'inputs': {'a': {'type': 'float', 'getter': 'get_float1'}},
+        'output': 'float',
+        'calls': [],
+        'samples': [],
+        'variables': [],
+        'loops': False,
+    }
+    function = compile_expression(
+        text, {'k': 'float'}, {'paint': Resource({'a': 'float'}, 'float', ())}, images=True, kind='fxmap'
+    )
+    held = fx_node(QUADRANT, functions={'patternrotation': read_of(function)})
+    wider: _Resource = {**paint, 'inputs': {**paint['inputs'], 'b': paint['inputs']['a']}}
+    fake = faked(monkeypatch, {**TARGET, 'nodes': {LEAF_ID: held}, 'functions': {'paint': wider}})
+    assert server.set_fx_map('9', leaf(patternrotation=text)) == BUILT
+    [(call, _)] = fake.edits
+    assert "'functions': []" in call and "'deleted': []" in call
+    with pytest.raises(ToolError, match=r'6\.patternrotation: .*paint takes 2 arguments'):
+        server.set_fx_map('9', leaf(patternrotation=text.replace('0.0', '1.0')))
+    assert server.set_fx_map('9', leaf(patternrotation=text.replace('(k)', '(k, 1)'))) == BUILT
     assert len(fake.edits) == 2

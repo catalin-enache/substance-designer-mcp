@@ -83,6 +83,13 @@ that measures it:
   parameter). There every copy and every node gets the same value. A function Designer ignored, or one drawing nothing,
   would read so too. set_fx_map warns of a changed or new function reading one of the four variables there.
 
+  A function computing one of the two values in a loop gives that value on every parameter but the same ones, WARNED's.
+  There the draw isn't the computed value's: `patterntype` drew nothing, and `blendingmode` drew as `max` whatever the
+  loop gave. A function graph holding the loop, called there, did the same (a probe, not a check). So set_fx_map
+  refuses a function holding a loop there (REVIEW.md SRV-410). A function choosing between the two by an input value of
+  the FX-Map node, `#name`, gives its value on the same parameters as a loop, and set_fx_map refuses it on the others
+  (REVIEW.md SRV-423).
+
   The check asserts the seeds' strips too: a `randomseed` function choosing between seeds 0 and 3 by `$number` gave
   each copy its own seed. `int($number)`, a seed per copy, is unsettled, and set_fx_map doesn't warn of it. An earlier
   probe held each of seeds 0 to 3, then gave each copy `toint1($number)` as its seed, on each of the three types:
@@ -142,7 +149,8 @@ that measures it:
   connections include a node under two parents and one under all four inputs of a Quadrant. The file stores each node
   under its API id.
 - **A function deleted** (check_set_fx_map_changes_an_fx_map_in_place). `deletePropertyGraph` on a node's parameter
-  removes its function, and the value set after it holds.
+  removes its function, and the value set after it holds. Two nodes sharing one parameter set share its function:
+  deleted on one, it is gone from both.
 - **The editor** (check_opening_an_fx_maps_graph_in_the_editor). `openResourceInEditor` of an FX-Map's graph raises
   nothing and opens the compositing graph holding the FX-Map instead. It does so from the package's first graph, the
   FX-Map being in its second, and from another package's graph: the editor's current graph is the one holding the
@@ -172,8 +180,20 @@ from .core import (
 )
 from .describe_functions import _enum_ids, _fx_map_read, _fx_map_root, _FxMapRead
 from .edits import _make_value, _node, _parameter
-from .functions import _built_beside, _counted, _Function, _package_functions, _Typed, _typed
-from .graph_inputs import _driving_graph, _fx_map_graph, _new_function_graph
+from .functions import (
+    _built_beside,
+    _counted,
+    _End,
+    _freed_part,
+    _Function,
+    _input_values,
+    _package_functions,
+    _Typed,
+    _typed,
+)
+from .graph_inputs import _driving_graph, _functions_of, _fx_map_graph, _new_function_graph
+from .kept_text import _made_by_hand
+from .layout import _comments_on
 
 
 class _FxParameter(_Typed):
@@ -186,11 +206,12 @@ class _FxParameter(_Typed):
 
 class _FxMapTarget(_FxMapRead):
     """What fx_map_target prints and set_fx_map gets back (server_tools/fx_maps.py reads the same keys): the FX-Map's
-    graph as describe_graph reads it, the graph holding the FX-Map node, that node, and each node type's parameters, by
-    its definition."""
+    graph as describe_graph reads it, the graph holding the FX-Map node, that node, what is connected into each of its
+    input values, None for nothing, and each node type's parameters, by its definition."""
 
     graph: str
     node: str
+    fed: dict[str, _End | None]
     types: dict[str, dict[str, _FxParameter]]
 
 
@@ -249,9 +270,9 @@ def _fx_map_target(g: SDSBSCompGraph, node_id: str) -> _FxMapTarget:
             "node %s is %s, not an FX-Map (sbs::compositing::fxmaps): set_fx_map sets an FX-Map's own graph"
             % (node_id, _definition_id(node))
         )
-    read = _fx_map_read(g, _nodes(fx_graph), _fx_map_root(fx_graph))
+    read = _fx_map_read(g, node, _nodes(fx_graph), _fx_map_root(fx_graph))
     types = {d.getId(): _parameters_of(d) for d in fx_graph.getNodeDefinitions()}
-    return {**read, 'graph': g.getIdentifier(), 'node': node_id, 'types': types}
+    return {**read, 'graph': g.getIdentifier(), 'node': node_id, 'fed': _input_values(node)[1], 'types': types}
 
 
 def _parameters_of(definition: SDDefinition) -> dict[str, _FxParameter]:
@@ -294,13 +315,23 @@ def set_fx_map(identifier: str | SDSBSCompGraph | None, target: _FxMapTarget, pl
     for made in plan['made']:
         nodes[made['name']] = _new_node(fx_graph, made['definition'])
         nodes[made['name']].setPosition(float2(*made['position']))
-    for gone in plan['deleted']:
-        fx_graph.deleteNode(nodes.pop(gone))
-    deleted = [f for f in plan['functions'] if f['function'] is None]
+    gone = [nodes.pop(deleted) for deleted in plan['deleted']]
+    functions_lost = 0
+    comments_lost = len(_comments_on(fx_graph, gone))
+    # said in words, not counted: a node that stays may share one, which nothing tells (REVIEW.md HLP-419, HLP-421)
+    with_nodes = any(_functions_of(n) for n in gone)
+    for n in gone:
+        fx_graph.deleteNode(n)
+    for f in plan['functions']:  # before the values: the parameter is set after its function goes
+        if f['function'] is None:
+            holder = nodes[f['node']]
+            prop = _parameter(holder, f['node'], f['parameter'])
+            left_out = _driving_graph(holder, prop)
+            if left_out is not None:  # None once it went from a node sharing its parameters with this one
+                functions_lost += 1
+                comments_lost += _made_by_hand(left_out)
+                holder.deletePropertyGraph(prop)
     built = [(f, function) for f in plan['functions'] if (function := f['function']) is not None]
-    for change in deleted:  # before the values: the parameter is set after its function goes
-        holder = nodes[change['node']]
-        holder.deletePropertyGraph(_parameter(holder, change['node'], change['parameter']))
     for value in plan['values']:
         holder = nodes[value['node']]
         prop = _parameter(holder, value['node'], value['parameter'])
@@ -308,16 +339,23 @@ def set_fx_map(identifier: str | SDSBSCompGraph | None, target: _FxMapTarget, pl
         held = cast(SDValue, prop.getDefaultValue()) if value['value'] is None else _make_value(prop, value['value'])
         holder.setPropertyValue(prop, held)
     functions = _package_functions(g.getPackage()) if built else {}  # the function graphs its calls call
-    function_nodes = 0
+    function_nodes = freed = 0
     for change, function in built:
         holder = nodes[change['node']]
         prop = _parameter(holder, change['node'], change['parameter'])
         made_graph = partial(_function_graph_of, holder, prop, '%s.%s' % (change['node'], change['parameter']))
-        function_nodes += _built_beside(made_graph, function, functions, lambda added: None)[0]
+        counts = _built_beside(made_graph, function, functions, lambda added: None)
+        function_nodes += counts.built
+        freed += counts.freed
     _linked(nodes, plan['links'])
     if plan['root'] is not None:
         fx_graph.setOutputNode(nodes[plan['root']], True)
-    _print_done(g, node_id, plan, nodes, len(built), function_nodes)
+    lost = _counted(functions_lost, 'function') + (' of the nodes kept' if with_nodes else '')
+    if comments_lost:
+        lost += ' and ' + _counted(comments_lost, 'comment')
+    if with_nodes:
+        lost += '; the functions that only the deleted nodes held went with them, and any comments in those'
+    _print_done(g, node_id, plan, nodes, len(built), function_nodes, lost, freed)
 
 
 def _linked(nodes: dict[str, SDNode], links: list[_LinkSet]) -> None:
@@ -341,10 +379,18 @@ def _function_graph_of(node: SDNode, prop: SDProperty, where: str) -> SDGraph:
 
 
 def _print_done(
-    g: SDSBSCompGraph, node_id: str, plan: _FxPlan, nodes: dict[str, SDNode], built: int, function_nodes: int
+    g: SDSBSCompGraph,
+    node_id: str,
+    plan: _FxPlan,
+    nodes: dict[str, SDNode],
+    built: int,
+    function_nodes: int,
+    lost: str,
+    freed: int,
 ) -> None:
     """set_fx_map's lines: the nodes kept, made and deleted; each node made, by its name and its id; then the values
-    and the inputs set, the functions built, with their nodes, and deleted, and the root set."""
+    and the inputs set, the functions built, with their nodes, `lost`, what went with the functions left out and the
+    nodes deleted, the root set, and the comments that the nodes of the functions replaced held."""
     made = [m['name'] for m in plan['made']]
     print(
         'FX-Map %s of graph %s: kept %s, made %d, deleted %d'
@@ -355,8 +401,8 @@ def _print_done(
     done = [
         'set %s and %s' % (_counted(len(plan['values']), 'value'), _counted(len(plan['links']), 'input')),
         'built %s (%s)' % (_counted(built, 'function'), _counted(function_nodes, 'function node')),
-        'deleted %s' % _counted(len(plan['functions']) - built, 'function'),
+        'deleted ' + lost,
     ]
     if plan['root'] is not None:
         done.append('the root is %s (%s)' % (plan['root'], nodes[plan['root']].getIdentifier()))
-    print('; '.join(done))
+    print('; '.join(done) + _freed_part(freed))

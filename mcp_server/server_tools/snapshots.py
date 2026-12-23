@@ -16,6 +16,7 @@ from typing import Annotated, TypedDict, cast
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from function_compiler import is_own_variable
 from project_constants import Json
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool
@@ -292,14 +293,16 @@ class _GraphModel(TypedDict):
 
 def _function_value(function: ET.Element) -> str:
     """A function graph on a parameter, comparable: 'function (reads 'a', 'b') <digest>' of what it computes, where its
-    nodes sit left out, and 'no output' in the brackets for one with no output node, which drives nothing (GUIDE.md)."""
+    nodes sit left out, and 'no output' in the brackets for one with no output node, which drives nothing (GUIDE.md).
+    The variables of its own aren't named: a loop's names are no input, and any change of the text renames them."""
     root = function.find('rootnode')
     parts = [root.get('v', '') if root is not None else '']
     reads: set[str] = set()
     for node in function.iter('paramNode'):
         parts.extend(ET.canonicalize(ET.tostring(c), strip_text=True) for c in node if c.tag != 'GUILayout')
         if node.find('function') is not None and _v(node, 'function').startswith('get_'):
-            reads.update(c.get('v', '') for c in node.iter('constantValueString'))
+            names = (c.get('v', '') for c in node.iter('constantValueString'))
+            reads.update(name for name in names if not is_own_variable(name))
     digest = hashlib.sha1('\n'.join(parts).encode('utf-8')).hexdigest()[:8]
     notes = ([] if root is not None else ['no output']) + (
         ['reads ' + ', '.join(map(repr, sorted(reads)))] if reads else []

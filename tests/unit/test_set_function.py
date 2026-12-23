@@ -14,7 +14,8 @@ from unittest import mock
 
 import pytest
 
-from conftest import FakeGraph, fake_bridge, patch_server, server
+import designer_helpers
+from conftest import FakeGraph, fake_bridge, patch_server, server, server_source
 from function_compiler import ExpressionError, Kind, Resource, compile_expression
 from server_tools.functions import EXPRESSION, _Reach, _Resource, _ResourceTarget, _Target, _Typed
 
@@ -31,12 +32,21 @@ INPUTS: dict[str, _Typed] = {
 TYPES = {'tint': 'float4', 'mode': 'int', 'name': 'string', 'img': 'SDTypeTexture', '#v': 'float'}
 
 
+# the node of each kind of function here
+DEFINITION: dict[Kind, str] = {
+    'perpixel': 'sbs::compositing::pixelprocessor',
+    'function': 'sbs::compositing::valueprocessor',
+    'parameter': 'sbs::compositing::uniform',
+}
+
+
 def target(kind: Kind, parameter: str, value: _Typed, colorswitch: bool | None = None) -> _Target:
     """What the read prints: a Pixel Processor's perpixel, a Value Processor's function, or a parameter."""
     return {
         'graph': 'G',
         'package': '/p/mine.sbs',
         'node': '7',
+        'definition': DEFINITION[kind],
         'parameter': parameter,
         'kind': kind,
         'value': value,
@@ -293,6 +303,19 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
             'tint',
             '7.opacity takes a float, and the expression gives a float4: write c.x for its result c. Nothing was built.',
         ),
+        # as the compiler's hints say it (REVIEW.md SRV-409), and only where a float is needed (SRV-415)
+        (
+            FLOAT,
+            'mode / 8 + 1',
+            '7.opacity takes a float, and the expression gives an int: write float(c) for its result c; a / b of two '
+            'ints truncates, and float(a) / float(b) keeps the fraction. Nothing was built.',
+        ),
+        (
+            SIZE,
+            'mode / 2 + 5',
+            '7.$outputsize takes an int2, and the expression gives an int: write int2(c, c) for its result c. Nothing '
+            'was built.',
+        ),
     ],
     ids=[
         'a float4',
@@ -303,6 +326,8 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
         'a float for an enum',
         'a float for an int',
         'a float4 for a float',
+        'a division of ints for a float',
+        'a division of ints for an int2',
     ],
 )
 def test_a_parameter_takes_its_own_type(
@@ -310,6 +335,121 @@ def test_a_parameter_takes_its_own_type(
 ) -> None:
     # Designer would connect another type and compute a wrong value (GUIDE.md, Functions: Types)
     assert refused(monkeypatch, read, expression) == refusal
+
+
+LOOP = 'n = 0\nfor i in range(2):\n    n = n + 1\n'
+LOOPED: _Resource = {
+    'inputs': {},
+    'output': 'int',
+    'calls': [],
+    'samples': [],
+    'variables': [],  # those of its loop aren't listed, whatever they are called (REVIEW.md SRV-417)
+    'loops': True,
+}
+NO_VALUE = "its function holds a loop, or calls a function graph holding one, and a loop's value is lost there: "
+
+
+def on(definition: str, parameter: str) -> _Target:
+    """An int parameter of a node of `definition`, which has the input value `#m`, in a package whose `calling` calls
+    `looped`, which holds a loop."""
+    return {
+        **target('parameter', parameter, {'type': 'int', 'getter': 'get_integer1'}),
+        'definition': definition,
+        'inputs': {**INPUTS, '#m': {'type': 'int', 'getter': 'get_integer1'}},
+        'fed': {'#m': {'end': '9.unique_filter_output', 'type': 'int'}},
+        'functions': {'looped': LOOPED, 'calling': {**LOOPED, 'calls': ['looped'], 'loops': False}},
+    }
+
+
+@pytest.mark.parametrize('expression', [LOOP + 'n', 'calling()'], ids=['its own loop', "a function graph's"])
+@pytest.mark.parametrize(
+    ('definition', 'parameter'),
+    [('sbs::compositing::blend', 'blendingmode'), ('sbs::compositing::uniform', '$format')],
+    ids=["a node's parameter", 'a $ parameter, on every node'],
+)
+def test_a_loop_is_refused_where_it_gives_no_value(
+    monkeypatch: pytest.MonkeyPatch, definition: str, parameter: str, expression: str
+) -> None:
+    # as set_fx_map refuses it (REVIEW.md SRV-410, SRV-416); the parameters: LOST_ON, which
+    # check_where_a_loop_gives_no_value measures
+    assert refused(monkeypatch, on(definition, parameter), expression) == (
+        '7.%s: %sgive it a value, or a function without a loop. Nothing was built.' % (parameter, NO_VALUE)
+    )
+
+
+@pytest.mark.parametrize(
+    ('expression', 'lost'),
+    [
+        ('s = one\nfor i in range(2):\n    s = two\ns', 'a loop'),
+        ('n = 0\nfor i in range(2):\n    n = n + 1\none if n > 1 else two', 'a loop'),
+        ('one if #m > 1 else two', 'an input value'),
+        ('one', None),
+        ('texts = [one, two]\ntexts[int($time)]', None),
+    ],
+    ids=['a string a loop carries', 'one a loop picks', 'one an input value picks', 'an input', "a list's item"],
+)
+def test_a_texts_text_takes_a_lists_item_and_neither_a_loop_nor_an_input_value(
+    monkeypatch: pytest.MonkeyPatch, expression: str, lost: str | None
+) -> None:
+    # with either, the text drew nothing or the other string (check_a_text_loses_a_loops_value)
+    string: _Typed = {'type': 'string', 'getter': 'get_string'}
+    read = on('sbs::compositing::text', 'text')
+    said = refused(
+        monkeypatch, {**read, 'value': string, 'inputs': {**read['inputs'], 'one': string, 'two': string}}, expression
+    )
+    if lost is None:
+        assert said is None
+    else:
+        assert said is not None and said.endswith('or a function without %s. Nothing was built.' % lost), said
+
+
+@pytest.mark.parametrize('expression', ['#m', 'max(#m, 1)'])
+@pytest.mark.parametrize(
+    ('definition', 'parameter'),
+    [
+        ('sbs::compositing::blend', 'blendingmode'),
+        ('sbs::compositing::uniform', '$format'),
+        ('sbs::compositing::transformation', 'filtering'),
+        ('sbs::compositing::uniform', '$randomseed'),
+    ],
+    ids=[
+        "a node's parameter",
+        'a $ parameter, on every node',
+        "a node's where a loop's value arrives",
+        "a $ parameter where a loop's value arrives",
+    ],
+)
+def test_an_input_value_is_refused_where_it_is_lost(
+    monkeypatch: pytest.MonkeyPatch, definition: str, parameter: str, expression: str
+) -> None:
+    # the way around the refusal of a loop, lost too, with no word (REVIEW.md SRV-420)
+    assert refused(monkeypatch, on(definition, parameter), expression) == (
+        '7.%s: its function reads #m, and an input value is lost there: give it a value, or a function without an input '
+        'value. Nothing was built.' % parameter
+    )
+
+
+@pytest.mark.parametrize(
+    ('definition', 'parameter', 'expression'),
+    [
+        ('sbs::compositing::transformation', 'filtering', LOOP + 'n'),
+        ('sbs::compositing::transformation', 'manualmiplevel', '#m'),
+        ('sbs::compositing::sbscompgraph_instance', 'blendingmode', 'calling()'),
+        ('sbs::compositing::blend', 'blendingmode', LOOP + '2 if mode > 1 else int(3)'),
+    ],
+    ids=[
+        'another parameter',
+        'an input value on another parameter',
+        "another node's of that name",
+        "a loop the result doesn't use",
+    ],
+)
+def test_a_loop_is_built_where_it_gives_its_value(
+    monkeypatch: pytest.MonkeyPatch, definition: str, parameter: str, expression: str
+) -> None:
+    fake = faked(monkeypatch, on(definition, parameter))
+    server.set_function(expression, '7', parameter)
+    assert len(fake.edits) == 1
 
 
 @pytest.mark.parametrize(
@@ -338,6 +478,30 @@ def test_the_result_says_how_the_processor_gives_the_output(
     faked(monkeypatch, read)
     said = server.set_function(expression, '7')
     assert said.rstrip('\n').splitlines()[-1] == shown, said
+
+
+UNUSED = "Warning: %s's result doesn't use %s, left out of the nodes but kept in the text."
+
+
+def test_the_result_names_what_a_nodes_function_doesnt_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    # built, not refused (ROADMAP item 155; the user, 2026-12-22)
+    fake = faked(monkeypatch, PIXEL_GREY)
+    said = server.set_function('half = tint * 0.5\n0.5', '7')
+    assert said.splitlines()[1:] == [
+        'colorswitch is off: the float is the grayscale value.',
+        UNUSED % ('7.perpixel', '`half` (line 1, column 1)'),
+    ]
+    source = 'x = 0.0; y = x + 1\nfor i in range(2):\n    x = x + 1\n0.5'
+    names = '`x` (line 1, column 1), `y` (line 1, column 10) or `for i in range(2):` (line 2, column 1)'
+    assert server.set_function(source, '7').splitlines()[-1] == UNUSED % ('7.perpixel', names)
+    assert len(fake.edits) == 2
+
+
+def test_an_input_only_an_unused_name_reads_isnt_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    # with nothing connected into #v, a parameter's function reading it is refused
+    faked(monkeypatch, {**FLOAT, 'fed': {'#v': None}})
+    said = server.set_function('x = #v; 0.5', '7', 'opacity')
+    assert said.splitlines()[1:] == [UNUSED % ('7.opacity', '`x` (column 1)')]
 
 
 def test_a_parameters_result_adds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -415,7 +579,14 @@ def test_a_call_to_a_function_graph_reading_pos_is_refused_where_it_isnt_the_pix
     monkeypatch: pytest.MonkeyPatch, read: _Target, where: str
 ) -> None:
     # the variables the read gives of each function graph reach the compiler (REVIEW.md SRV-219)
-    at: _Resource = {'inputs': {}, 'output': 'float4', 'calls': [], 'samples': [], 'variables': ['$pos']}
+    at: _Resource = {
+        'inputs': {},
+        'output': 'float4',
+        'calls': [],
+        'samples': [],
+        'variables': ['$pos'],
+        'loops': False,
+    }
     assert refused(monkeypatch, {**read, 'functions': {'at': at}}, 'at()') == (
         "column 1: `at()` calls at, which reads `$pos`, and `$pos` isn't the pixel's position in %s: use it in a Pixel "
         "Processor's function. Nothing was built." % where
@@ -430,7 +601,14 @@ def test_a_parameters_function_samples_nothing(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_a_call_samples_the_images_its_function_graph_samples(monkeypatch: pytest.MonkeyPatch) -> None:
-    blur: _Resource = {'inputs': {'uv': FLOAT2}, 'output': 'float4', 'calls': [], 'samples': [1], 'variables': []}
+    blur: _Resource = {
+        'inputs': {'uv': FLOAT2},
+        'output': 'float4',
+        'calls': [],
+        'samples': [1],
+        'variables': [],
+        'loops': False,
+    }
     two: _Target = {**PIXEL, 'images': [True, True], 'functions': {'blur': blur}}
     faked(monkeypatch, two)
     assert 'nothing connected' not in server.set_function('blur($pos)', '7')
@@ -771,6 +949,38 @@ def test_the_build_replaces_the_old_nodes_once_the_new_output_is_set(
     )
 
 
+def test_the_build_keeps_the_text_once_the_old_nodes_are_deleted(helpers: types.ModuleType) -> None:
+    # as given, in the function's graph, below the nodes it built (kept_text.py; ROADMAP item 154)
+    fg: mock.MagicMock = helpers.fg
+    keep = mock.MagicMock(side_effect=lambda *_: fg.deleteNode.assert_called_once())
+    vars(helpers)['_keep_text'] = keep
+    helpers.set_function('G', PIXEL, FUNCTION)
+    lowest = max(y for _, y in helpers._laid_out(FUNCTION['nodes']))
+    keep.assert_called_once_with(fg, 'float4($pos, 0, 1)', lowest + 100)  # a node ends 48 units under its centre
+
+
+def test_the_build_frees_the_old_nodes_comments_before_it_deletes_them(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a comment goes with its node (REVIEW.md HLP-413; _free_comments: test_kept_text.py). The result says it, as the
+    # comments, the user's, are on no node now (REVIEW.md HLP-415)
+    fg: mock.MagicMock = helpers.fg
+    [old] = fg.getNodes.return_value
+
+    def free(*_: object) -> int:
+        fg.deleteNode.assert_not_called()
+        return 2
+
+    vars(helpers)['_free_comments'] = freeing = mock.MagicMock(side_effect=free)
+    helpers.set_function('G', PIXEL, FUNCTION)
+    freeing.assert_called_once_with(fg, [old])
+    assert deleted_nodes(fg) == [old]
+    assert capsys.readouterr().out == (
+        '7.perpixel: built 5 function nodes, its output a float4; deleted the 1 node it replaced; kept 2 comments of '
+        'nodes it replaced, on no node now\n'
+    )
+
+
 def failing_on(count: int) -> Callable[[str], mock.MagicMock]:
     """newNode raising on its `count`th call, each call before giving a node of its own."""
     made = 0
@@ -788,8 +998,10 @@ def failing_on(count: int) -> Callable[[str], mock.MagicMock]:
 def test_a_failed_build_deletes_only_the_new_nodes(helpers: types.ModuleType) -> None:
     fg: mock.MagicMock = helpers.fg
     fg.newNode.side_effect = failing_on(3)
+    vars(helpers)['_free_comments'] = free = mock.MagicMock()
     with pytest.raises(RuntimeError, match='newNode failed'):
         helpers.set_function('G', PIXEL, FUNCTION)
+    free.assert_not_called()  # the old nodes keep their comments
     assert [n._mock_name for n in deleted_nodes(fg)] == ['new 1', 'new 2']  # the old node, and its output, are kept
     fg.setOutputNode.assert_not_called()
 
@@ -809,7 +1021,17 @@ def taken_back(helpers: types.ModuleType) -> list[object]:
     vars(helpers)['_driving_graph'] = lambda n, p: None
     vars(helpers)['_delete_function'] = lambda n, p: deleted.append((n, p))
     vars(helpers)['_value'] = lambda n, p: 'the value before'
+    helpers.prop.isFunctionOnly.return_value = False  # as a parameter's, which holds a value too
+    helpers.prop.getDefaultValue.return_value = 'its default'
     return deleted
+
+
+def values_set(helpers: types.ModuleType) -> list[object]:
+    """What the parameter was set to, in order: its default for its function graph to be made on (REVIEW.md HLP-416),
+    then, once the build failed, the value it held."""
+    calls = helpers.node.setPropertyValue.call_args_list
+    assert all(c.args[0] is helpers.prop for c in calls)
+    return [c.args[1] for c in calls]
 
 
 def test_a_failure_reading_the_old_nodes_takes_the_new_function_back(helpers: types.ModuleType) -> None:
@@ -819,7 +1041,27 @@ def test_a_failure_reading_the_old_nodes_takes_the_new_function_back(helpers: ty
     with pytest.raises(RuntimeError, match='getNodes failed'):
         helpers.set_function('G', PIXEL, FUNCTION)
     assert deleted == [(helpers.node, helpers.prop)]
-    helpers.node.setPropertyValue.assert_called_once_with(helpers.prop, 'the value before')
+    assert values_set(helpers) == ['its default', 'the value before']
+
+
+@pytest.mark.parametrize(
+    ('default', 'function_only'),
+    [('its default', False), (None, False), ('its default', True)],
+    ids=['a default', "none, a curve's points", "a processor's own function, which takes no value"],
+)
+def test_a_function_graph_is_made_on_the_parameters_default(
+    helpers: types.ModuleType, default: str | None, function_only: bool
+) -> None:
+    # made on another value, a call in it found no function graph once the package was saved and opened again
+    # (REVIEW.md HLP-416)
+    taken_back(helpers)
+    helpers.prop.getDefaultValue.return_value = default
+    helpers.prop.isFunctionOnly.return_value = function_only
+    helpers.set_function('G', PIXEL, FUNCTION)
+    done = [c for c in helpers.node.method_calls if c[0] in ('setPropertyValue', 'newPropertyGraph')]
+    made = mock.call.newPropertyGraph(helpers.prop, 'SDSBSFunctionGraph')
+    before = [mock.call.setPropertyValue(helpers.prop, default)] if default and not function_only else []
+    assert done == [*before, made]
 
 
 def test_a_parameter_newpropertygraph_makes_no_function_on_is_refused_naming_it(helpers: types.ModuleType) -> None:
@@ -830,6 +1072,92 @@ def test_a_parameter_newpropertygraph_makes_no_function_on_is_refused_naming_it(
     with pytest.raises(RuntimeError, match=r"^7\.perpixel takes no function: Designer's newPropertyGraph made none$"):
         helpers.set_function('G', PIXEL, FUNCTION)
     assert deleted == [(helpers.node, helpers.prop)]
+
+
+CRASHES = '7.%s takes no function: Designer crashes as one is made there; %sset its value'
+IGNORED = '7.%s takes no function: Designer ignores one there and puts the default back; %sset its value'
+
+
+@pytest.mark.parametrize(
+    ('definition', 'parameter', 'why'),
+    [
+        ('sbs::compositing::curve', 'exposecurve', CRASHES % ('exposecurve', '')),
+        ('sbs::compositing::uniform', 'colorswitch', IGNORED % ('colorswitch', '')),
+        ('sbs::compositing::curve', 'addressingrepeat', None),
+        # a graph's own input of that name
+        ('sbs::compositing::sbscompgraph_instance', 'exposecurve', None),
+        ('sbs::compositing::sbscompgraph_instance', 'colorswitch', None),
+    ],
+)
+def test_no_function_is_made_where_designer_crashes_or_ignores_it(
+    faked_helpers: types.ModuleType, definition: str, parameter: str, why: str | None
+) -> None:
+    # Designer ended in newPropertyGraph itself, the user's unsaved work with it: the call is never made. On colorswitch
+    # the image turned to colour, whatever the function gave (the user, 2026-12-23: refuse it and explain why). Each
+    # tool's functions are made here (test_every_function_on_a_parameter_is_made_by_one_helper)
+    vars(faked_helpers)['_driving_graph'] = lambda n, p: None
+    node, prop = mock.MagicMock(), mock.MagicMock()
+    node.getDefinition.return_value.getId.return_value = definition
+    prop.getId.return_value = parameter
+    if why:
+        with pytest.raises(RuntimeError) as e:
+            faked_helpers._new_function_graph(node, prop, '7.' + parameter)
+        assert str(e.value) == why
+        assert {c[0] for c in node.method_calls} == {'getDefinition'}  # nothing set, nothing made
+    else:
+        assert faked_helpers._new_function_graph(node, prop, '7.' + parameter) is node.newPropertyGraph.return_value
+
+
+# the parameters that take no function, each with its node's definition and why. A file may hold one on them: a message
+# then says to delete it, as `set` refuses their value while they have one (REVIEW.md HLP-420, HLP-422)
+DELETE = 'delete the function it has (deletePropertyGraph in code), then '
+TAKES_NONE = pytest.mark.parametrize(
+    ('definition', 'parameter', 'why'),
+    [
+        ('sbs::compositing::uniform', 'colorswitch', IGNORED % ('colorswitch', DELETE)),
+        ('sbs::compositing::curve', 'exposecurve', CRASHES % ('exposecurve', DELETE)),
+    ],
+    ids=['colorswitch', 'exposecurve'],
+)
+
+
+@TAKES_NONE
+def test_a_function_a_file_holds_where_none_works_is_refused_and_kept(
+    helpers: types.ModuleType, definition: str, parameter: str, why: str
+) -> None:
+    # `set` says to replace it with set_function, which built another one Designer ignores. The read refuses it, before
+    # the expression's type is checked
+    read: _Target = {**PIXEL, 'parameter': parameter}
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, read)
+    helpers.prop.getId.return_value = parameter
+    helpers.node.getDefinition.return_value.getId.return_value = definition
+    with pytest.raises(RuntimeError, match='^%s$' % re.escape(why)):
+        helpers.function_target('G', '7', parameter)
+    assert not helpers.fg.method_calls  # the function it has, as it was
+
+
+@pytest.mark.parametrize(
+    ('ref', 'offered'),
+    [
+        ('7.leveloutlow', 'replace the function with set_function'),
+        ('7.colorswitch', ''),
+        ('7.exposecurve', ''),
+        ('graph.$outputsize', ''),
+        ('7 (FX-Map) 3.opacity', ''),
+    ],
+)
+def test_set_function_is_offered_only_for_a_function_it_replaces(
+    faked_helpers: types.ModuleType, ref: str, offered: str
+) -> None:
+    # remove_graph_input names the functions that read the input: one it doesn't replace leaves no offer (HLP-422)
+    assert faked_helpers._replacing(ref) == offered
+    assert faked_helpers._replacing('7.opacity', ref) == offered
+
+
+def test_every_function_on_a_parameter_is_made_by_one_helper() -> None:
+    # which refuses where Designer crashes, and puts the default back first (REVIEW.md HLP-416)
+    made = re.findall(r'\.newPropertyGraph\w*\(', designer_helpers.source() + server_source())
+    assert made == ['.newPropertyGraph(']
 
 
 def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_helpers: types.ModuleType) -> None:
@@ -851,6 +1179,67 @@ def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_
     ):
         h.expose_param('G', '7', 'opacitymult')
     g.deleteProperty.assert_called_once_with(g.newProperty.return_value)
+
+
+@pytest.mark.parametrize('has_output', [True, False], ids=['a function', 'an empty one, which expose reuses'])
+def test_expose_refuses_a_colorswitch_that_has_a_function(faked_helpers: types.ModuleType, has_output: bool) -> None:
+    # before a graph input is made. An empty function was reused, so nothing refused it
+    h = faked_helpers
+    g, node, prop, fg = (mock.MagicMock() for _ in range(4))
+    g.getPropertyFromId.return_value = None
+    node.getPropertyGraph.return_value = fg
+    node.getDefinition.return_value.getId.return_value = 'sbs::compositing::uniform'
+    prop.getId.return_value = 'colorswitch'
+    prop.getType.return_value.getId.return_value = 'bool'
+    vars(h).update(
+        _graph_to_edit=lambda identifier: g,
+        _node=lambda g, node_id: node,
+        _parameter=lambda n, node_id, pid: prop,
+        _driving_graph=lambda n, p: fg if has_output else None,
+        SDTypeEnum=type('SDTypeEnum', (), {}),  # the parameter's type is none
+    )
+    delete = DELETE if has_output else ''
+    with pytest.raises(RuntimeError, match='^%s$' % re.escape(IGNORED % ('colorswitch', delete))):
+        h.expose_param('G', '7', 'colorswitch')
+    assert not g.newProperty.called and not fg.method_calls
+
+
+@TAKES_NONE
+@pytest.mark.parametrize('source', ['gray', None], ids=['reading a graph input', 'any other'])
+@pytest.mark.parametrize(
+    'change',
+    [
+        lambda h, g, pid: h.set_params('G', '7', {pid: False}),
+        lambda h, g, pid: h._parameter_to_try(g, '7', pid, 'sweep'),
+    ],
+    ids=['set', 'sweep and fit'],
+)
+def test_a_value_for_a_parameter_with_a_function_where_none_works_says_to_delete_it(
+    faked_helpers: types.ModuleType,
+    change: Callable[[types.ModuleType, mock.MagicMock, str], object],
+    source: str | None,
+    definition: str,
+    parameter: str,
+    why: str,
+) -> None:
+    # HLP-420: the answer was to set the graph input, which Designer ignores there, or to replace the function with
+    # set_function, which refuses
+    h = faked_helpers
+    g, node, prop = (mock.MagicMock() for _ in range(3))
+    node.getDefinition.return_value.getId.return_value = definition
+    node.getPropertyFromId.return_value = prop
+    prop.getId.return_value = parameter
+    prop.isConnectable.return_value = False
+    vars(h).update(
+        _graph_to_edit=lambda identifier: g,
+        _target=lambda g, node_id: node,
+        _driving_graph=lambda n, p: mock.MagicMock(),
+        _has_output=lambda fg: True,
+        _plain_binding=lambda fg: source,
+    )
+    with pytest.raises(RuntimeError, match='^%s$' % re.escape(why)):
+        change(h, g, parameter)
+    assert not node.setPropertyValue.called
 
 
 def absolute() -> object:
@@ -917,7 +1306,7 @@ def test_a_failed_build_on_a_new_function_deletes_it_and_puts_the_value_back(hel
     with pytest.raises(RuntimeError, match='newNode failed'):
         helpers.set_function('G', PIXEL, FUNCTION)
     assert deleted == [(helpers.node, helpers.prop)]
-    helpers.node.setPropertyValue.assert_called_once_with(helpers.prop, 'the value before')
+    assert values_set(helpers) == ['its default', 'the value before']
 
 
 def plain(annotation: object) -> object:
@@ -950,7 +1339,8 @@ def test_the_build_reads_the_compilers_function_and_the_reads_target_as_they_are
     from function_compiler import Function
     from server_tools import functions
 
-    assert plain(helpers._Function) == plain(Function)
+    assert fields(helpers._Function, 'text') == fields(Function, 'text')
+    assert typing.get_type_hints(helpers._Function)['text'] is str  # one built was compiled, so it has its text
     assert plain(helpers._Target) == plain(functions._Target)
     assert plain(helpers._ResourceTarget) == plain(functions._ResourceTarget)
 
@@ -977,8 +1367,9 @@ PAINT: _Resource = {
     'calls': [],
     'samples': [],
     'variables': [],
+    'loops': False,
 }
-WRAP: _Resource = {'inputs': {'uv': FLOAT2}, 'output': 'float4', 'calls': ['paint'], 'samples': [], 'variables': []}
+WRAP: _Resource = {**PAINT, 'inputs': {'uv': FLOAT2}, 'calls': ['paint']}
 
 
 def resource_target(
@@ -999,6 +1390,12 @@ def resource_target(
     }
 
 
+def reach(where: str, parameter: str, kind: Kind, images: list[bool] | None, definition: str | None = None) -> _Reach:
+    """A node's function reaching a function graph, as the read prints it."""
+    definition = definition or DEFINITION[kind]
+    return {'where': where, 'parameter': parameter, 'kind': kind, 'definition': definition, 'images': images}
+
+
 def faked_resource(monkeypatch: pytest.MonkeyPatch, read: _ResourceTarget) -> Faked:
     return Faked(monkeypatch, 'FUNCTION_RESOURCE=%s\n' % json.dumps(read))
 
@@ -1016,6 +1413,13 @@ def test_a_function_graph_is_read_compiled_with_its_inputs_and_built_in_one_undo
     function = compile_expression('float4(uv, k, 1)', {'uv': 'float2', 'k': 'float'}, {}, 'paint')
     assert arguments(call) == ['G', read, [('uv', 'float2'), ('k', 'float')], function]
     assert said == '7.perpixel: built 3 function nodes, its output a float4'  # what the build printed
+
+
+def test_the_result_names_what_a_function_graph_doesnt_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = faked_resource(monkeypatch, resource_target({}))
+    said = server.set_function('d = 2 * k; k', function='paint', inputs={'k': 'float'})
+    assert said.splitlines()[1:] == [UNUSED % ('paint', '`d` (column 1)')]
+    assert len(fake.edits) == 1
 
 
 def test_a_function_graphs_expression_reads_pos(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1048,6 +1452,7 @@ def test_inputs_left_out_reach_the_build_as_none_to_keep_them(monkeypatch: pytes
         'calls': [],
         'samples': [],
         'variables': [],
+        'loops': False,
     }
     fake = faked_resource(monkeypatch, resource_target({'paint': tinted}))
     server.set_function('tint.x * k', function='paint')
@@ -1173,7 +1578,9 @@ def test_a_function_graph_gives_a_value(monkeypatch: pytest.MonkeyPatch) -> None
     # a string can't be an input, so no expression gives one: only a person's function graph could
     said = resource_refused(
         monkeypatch,
-        resource_target({'text': {'inputs': {}, 'output': 'string', 'calls': [], 'samples': [], 'variables': []}}),
+        resource_target(
+            {'text': {'inputs': {}, 'output': 'string', 'calls': [], 'samples': [], 'variables': [], 'loops': False}}
+        ),
         'text()',
     )
     assert said == (
@@ -1246,11 +1653,13 @@ def test_a_function_graph_whose_inputs_and_output_stay_adds_nothing(monkeypatch:
 
 
 def test_a_function_graph_sampling_an_input_its_callers_lack_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    # each node calling it, directly or through others, reads (0, 0, 0, 0) there (REVIEW.md SRV-199)
+    # each node calling it, directly or through others, reads (0, 0, 0, 0) there (REVIEW.md SRV-199). An FX-Map's inner
+    # node samples the FX-Map's input images, so it isn't named
     reaching: list[_Reach] = [
-        {'where': 'G/7', 'parameter': 'perpixel', 'kind': 'perpixel', 'images': [True]},
-        {'where': 'G/8', 'parameter': 'function', 'kind': 'function', 'images': [True, True]},
-        {'where': 'G/9', 'parameter': 'opacity', 'kind': 'parameter', 'images': None},
+        reach('G/7', 'perpixel', 'perpixel', [True]),
+        reach('G/8', 'function', 'function', [True, True]),
+        reach('G/9', 'opacity', 'parameter', None),
+        reach('G/5/3', 'opacity', 'fxmap', None, 'sbs::fxmap::paramset'),
     ]
     faked_resource(monkeypatch, resource_target({}, reaching=reaching))
     said = server.set_function('sample(1, uv)', function='paint', inputs={'uv': 'float2'})
@@ -1283,7 +1692,19 @@ MISREAD = (
     ('expression', 'functions'),
     [
         ('$pos.x', {}),
-        ('where().x', {'where': {'inputs': {}, 'output': 'float2', 'calls': [], 'samples': [], 'variables': ['$pos']}}),
+        (
+            'where().x',
+            {
+                'where': {
+                    'inputs': {},
+                    'output': 'float2',
+                    'calls': [],
+                    'samples': [],
+                    'variables': ['$pos'],
+                    'loops': False,
+                }
+            },
+        ),
     ],
     ids=['directly', 'through a call'],
 )
@@ -1292,11 +1713,12 @@ def test_a_function_graph_reading_pos_names_the_callers_where_it_isnt_the_pixels
 ) -> None:
     # a node's function calling it, directly or through others, reads $pos there as (0, 0) if it is a Value
     # Processor's, and not as the pixel's if it is a parameter's (REVIEW.md SRV-219): a Pixel Processor's is named for
-    # nothing, and an FX-Map's inner node isn't in `reaching`, as its function reads `$pos` too (_misread_by_callers)
+    # nothing, and neither is an FX-Map's inner node, whose function reads `$pos` too (_misread_by_callers)
     reaching: list[_Reach] = [
-        {'where': 'G/7', 'parameter': 'perpixel', 'kind': 'perpixel', 'images': [True]},
-        {'where': 'G/8', 'parameter': 'function', 'kind': 'function', 'images': []},
-        {'where': 'G/9', 'parameter': 'opacity', 'kind': 'parameter', 'images': None},
+        reach('G/7', 'perpixel', 'perpixel', [True]),
+        reach('G/8', 'function', 'function', []),
+        reach('G/9', 'opacity', 'parameter', None),
+        reach('G/5/3', 'opacity', 'fxmap', None, 'sbs::fxmap::paramset'),
     ]
     read = resource_target(functions, fx_map_callers=['G/5/3.opacity'], reaching=reaching)
     faked_resource(monkeypatch, read)
@@ -1307,6 +1729,26 @@ def test_a_function_graph_reading_pos_names_the_callers_where_it_isnt_the_pixels
     ]
     faked_resource(monkeypatch, read)
     assert '\n' not in server.set_function('$size.x', function='paint')  # reading none refused there
+
+
+def test_a_function_graph_holding_a_loop_names_the_callers_where_it_gives_no_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a call of it there is refused; one built before it held a loop gives another value now (REVIEW.md SRV-416)
+    blend = 'sbs::compositing::blend'
+    reaching: list[_Reach] = [
+        reach('G/8', 'blendingmode', 'parameter', None, blend),
+        reach('G/9', 'opacitymult', 'parameter', None, blend),
+        reach('G/5/3', 'blendingmode', 'fxmap', None, 'sbs::fxmap::paramset'),
+        reach('G/5/3', 'opacity', 'fxmap', None, 'sbs::fxmap::paramset'),
+    ]
+    for functions, expression in (({}, LOOP + 'n'), ({'looped': LOOPED}, 'looped()')):
+        faked_resource(monkeypatch, resource_target(functions, reaching=reaching))
+        said = server.set_function(expression, function='paint')
+        assert said.splitlines()[1:] == [
+            '%s.blendingmode calls paint: %sgive it a value, or a function without a loop.' % (where, NO_VALUE)
+            for where in ('G/8', 'G/5/3')
+        ]
 
 
 def test_a_refused_read_of_a_function_graph_builds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1370,6 +1812,9 @@ class FakeFunction:
 
     def getOutputNodes(self) -> list[mock.MagicMock]:
         return list(self.outputs)
+
+    def getGraphObjects(self) -> list[object]:
+        return []  # no comment: test_kept_text.py
 
     def delete(self) -> None:
         self.deleted = True
@@ -1458,7 +1903,10 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     perpixel = mock.MagicMock(**{'getId.return_value': 'perpixel'})
     caller = mock.MagicMock(**{'getNodes.return_value': [instance_of(paint)]})
     # an FX-Map whose inner node 3's opacity calls paint too (REVIEW.md HLP-236)
-    inner = mock.MagicMock(**{'getIdentifier.return_value': '3'})
+    quadrant = 'sbs::fxmap::paramset'
+    inner = mock.MagicMock(
+        **{'getIdentifier.return_value': '3', 'getDefinition.return_value.getId.return_value': quadrant}
+    )
     opacity = mock.MagicMock(**{'getId.return_value': 'opacity'})
     fx = mock.MagicMock(
         **{
@@ -1472,7 +1920,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     functions = {id(pp): [(perpixel, caller)], id(inner): [(opacity, caller)]}
     vars(package).update(
         _functions_of=lambda node: functions.get(id(node), []),
-        _images=lambda node, p: [True],
+        _images=lambda node, p: [True] if p is perpixel else None,
     )
     read = package._resource_target(g, 'paint')
     assert read == {
@@ -1480,7 +1928,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
         'package': '/p/mine.sbs',
         'function': 'paint',
         'functions': {
-            'pi': {'inputs': {}, 'output': 'float', 'calls': [], 'samples': [], 'variables': []},
+            'pi': {'inputs': {}, 'output': 'float', 'calls': [], 'samples': [], 'variables': [], 'loops': False},
             'paint': {
                 'inputs': {
                     'uv': {'type': 'float2', 'getter': 'get_float2'},
@@ -1490,6 +1938,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
                 'calls': ['pi'],
                 'samples': [],
                 'variables': [],
+                'loops': False,
             },
             'wrap': {
                 'inputs': {'uv': {'type': 'float2', 'getter': 'get_float2'}},
@@ -1497,11 +1946,15 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
                 'calls': ['paint'],
                 'samples': [],
                 'variables': [],
+                'loops': False,
             },
         },
         'callers': ['wrap', 'G/7.perpixel'],
         'fx_map_callers': ['G/9/3.opacity'],
-        'reaching': [{'where': 'G/7', 'parameter': 'perpixel', 'kind': 'perpixel', 'images': [True]}],
+        'reaching': [
+            reach('G/7', 'perpixel', 'perpixel', [True]),
+            reach('G/9/3', 'opacity', 'fxmap', None, quadrant),
+        ],
     }
 
 
@@ -1530,14 +1983,30 @@ def test_the_read_gives_each_nodes_function_reaching_the_function_graph_with_its
     read = package._resource_target(g, 'paint')
     assert read['callers'] == ['wrap']  # its own inputs are connected by wrap's call only
     assert read['reaching'] == [
-        {'where': 'G/7', 'parameter': 'perpixel', 'kind': 'perpixel', 'images': [True, False]},
-        {
-            'where': 'G/8',
-            'parameter': 'opacity',
-            'kind': 'parameter',
-            'images': None,
-        },  # a parameter's function has none
+        reach('G/7', 'perpixel', 'perpixel', [True, False]),
+        reach('G/8', 'opacity', 'parameter', None, 'sbs::compositing::blend'),  # a parameter's function has none
     ]
+
+
+def test_the_read_gives_each_fx_map_function_reaching_the_function_graph(package: types.ModuleType) -> None:
+    # an inner node's function calling wrap, which calls looped: a loop given to it can be lost there (REVIEW.md SRV-416)
+    looped = FakeFunction('looped')
+    wrap = FakeFunction('wrap')
+    wrap.nodes = [instance_of(looped)]
+    fx_map, quadrant = processor('5', 'fxmaps'), mock.MagicMock()
+    quadrant.getIdentifier.return_value = '3'
+    quadrant.getDefinition.return_value.getId.return_value = 'sbs::fxmap::paramset'
+    blendingmode = mock.MagicMock(**{'getId.return_value': 'blendingmode'})
+    calls_wrap = mock.MagicMock(**{'getNodes.return_value': [instance_of(wrap)]})
+    g = holding(looped, wrap)
+    g.nodes = [fx_map]
+    vars(package).update(
+        _functions_of=lambda node: [],
+        _fx_map_functions=lambda node: [(quadrant, blendingmode, calls_wrap)],
+    )
+    read = package._resource_target(g, 'looped')
+    assert (read['callers'], read['fx_map_callers']) == (['wrap'], [])
+    assert read['reaching'] == [reach('G/5/3', 'blendingmode', 'fxmap', None, 'sbs::fxmap::paramset')]
 
 
 def sampler(definition: str, index: int, mode: int) -> mock.MagicMock:
@@ -1580,6 +2049,18 @@ def test_the_read_gives_the_variables_a_function_graph_reads(package: types.Modu
     where = FakeFunction('where', (('uv', 'float2'),), 'float2')
     where.nodes = [getter('$size'), getter('uv'), getter('$pos'), getter('$size'), sampler('samplecol', 0, 0)]
     assert package._resource_target(holding(where), 'paint')['functions']['where']['variables'] == ['$pos', '$size']
+
+
+def test_the_read_says_whether_a_function_graph_holds_a_loop(package: types.ModuleType) -> None:
+    # by its while node: a loop made by hand has variables of any name (REVIEW.md SRV-417). One that calls it says no,
+    # and the compiler finds the loop through what it calls
+    steps, calling = FakeFunction('steps', output='int'), FakeFunction('calling', output='int')
+    loop = mock.MagicMock(**{'getDefinition.return_value.getId.return_value': 'sbs::function::while'})
+    steps.nodes = [getter('n'), loop]
+    calling.nodes = [instance_of(steps)]
+    functions = package._resource_target(holding(steps, calling), 'paint')['functions']
+    assert (functions['steps']['loops'], functions['steps']['variables']) == (True, [])
+    assert (functions['calling']['loops'], functions['calling']['calls']) == (False, ['steps'])
 
 
 def test_a_function_graph_with_no_output_of_one_type_reads_as_none(package: types.ModuleType) -> None:

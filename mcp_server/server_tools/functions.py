@@ -14,6 +14,7 @@ from function_compiler import (
     DEFINITIONS,
     NUMBERS,
     ONLY_PROCESSORS,
+    Compiled,
     ExpressionError,
     Function,
     Kind,
@@ -23,6 +24,7 @@ from function_compiler import (
     image_input,
     joined_with,
     name_refusal,
+    truncated,
     variable_refusal,
     with_article,
 )
@@ -33,6 +35,13 @@ from .core import Graph, _bridge, _checked, _edit, _helpers_call, _sentence, _to
 EXPRESSION = """\
 The function, in Python's expression syntax: statements `name = value`, each on a line of its own or after `;`, then \
 the result. Example: `xy = $pos * 2 - 1; sqrt(max(0, 1 - dot(xy, xy)))`. A # not followed by a letter starts a comment.
+Loops: `for i in range(N):`, then its indented statements. N is a whole number known in advance, such as 8 or \
+len(points) - 1, and i an int from 0. The statements may give a name bound before the loop a new value of its type, \
+which the next pass and what follows the loop read. A name first bound inside lives for one pass. Start a float sum \
+at 0.0, as 0 is an int.
+Lists: `points = [float2(0.1, 0.2), float2(0.7, 0.4)]`, its items of one type (numbers all whole are ints), only read, \
+as points[i], i an int, or counted, as len(points). An index out of range gives the item at the nearest end, but \
+for an int graph input below 0 in a Pixel Processor.
 Values: numbers, int or float as their use needs (alone, a float); true, false; the graph's inputs by id (a colour is \
 a float4, an enum an int); the node's input values by #name, each a value connected into it (apply_edits' connect to \
 input "#name"), such as a Value Processor's; a function graph's own inputs by id, in its own expression; Designer's \
@@ -51,7 +60,7 @@ float4(xy, 0, 1). Swizzles: .x, .xy, .zyx, .rgba.
 Operators: + - * / %, unary -, == != < <= > >=, and, or, not, `a if condition else b`. A float times a float vector \
 scales it; in + - /, a float with a float vector acts on each component. Another mix of types is refused, the message \
 naming the cast or swizzle to write. / of two ints truncates (int(7) / 2 is 3). Designer computes negative ints wrongly: \
-keep ints at 0 or above, and use floats for signed values (a negative int number is refused).
+keep ints at 0 or above, graph inputs too, and use floats for signed values (a negative int number is refused).
 Functions: abs, ceil, floor, sqrt, exp, log (natural), log2, sin, cos, tan (radians), min, max, pow, pow2(x) (2 to \
 the power x), lerp(a, b, x), dot, rand(max) (from 0 to max; in a Pixel Processor's function, varying from pixel to \
 pixel), cartesian(rho, theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs \
@@ -83,13 +92,14 @@ class _End(TypedDict):
 class _Resource(TypedDict):
     """A function graph of the package, as the read gives it: its inputs by id, in a call's order; its output's type,
     None without an output node of one type; the package's function graphs it calls; the indices of its caller's input
-    images it samples; the variables it reads."""
+    images it samples; Designer's variables it reads; whether it holds a loop."""
 
     inputs: dict[str, _Typed]
     output: str | None
     calls: list[str]
     samples: list[int]
     variables: list[str]
+    loops: bool
 
 
 class _Target(TypedDict):
@@ -98,6 +108,7 @@ class _Target(TypedDict):
     graph: str  # the graph's identifier
     package: str  # its package's file, or for one never saved its UID
     node: str
+    definition: str  # the node's, such as sbs::compositing::blend
     parameter: str
     # a Pixel or Value Processor's own function, or a parameter's: set_function's node is never one inside an FX-Map,
     # whose kind, fxmap, is set_fx_map's (REVIEW.md TST-1188)
@@ -113,13 +124,14 @@ class _Target(TypedDict):
 
 
 class _Reach(TypedDict):
-    """A node's function calling a function graph, directly or through others: the node as graph/node, the parameter,
-    the function's kind, and the node's input images as the read gives a processor's (_Target's images), None for a
-    parameter's function."""
+    """A node's function calling a function graph, directly or through others: the node as graph/node, or
+    graph/node/inner inside an FX-Map, the parameter, the function's kind, the node's definition, and its input images as
+    the read gives a processor's (_Target's images), None for any other's."""
 
     where: str
     parameter: str
     kind: Kind
+    definition: str
     images: list[bool] | None
 
 
@@ -154,6 +166,38 @@ SHOWN = {
     (False, 'float'): 'colorswitch is off: the float is the grayscale value.',
     (False, 'float4'): 'colorswitch is off: the float4 is averaged to grey (the mean of R, G and B, alpha left out).',
 }
+# the parameters where a loop's value, the function's own or a called function graph's, is lost, and an input value's
+# (#name) too: those of every node, then the others by the node's definition. No type tells them from the rest
+# (REVIEW.md SRV-416, SRV-420, SRV-421). On the atomic nodes' an input value's never came, and a loop's came in some
+# runs only, in Designer and rendered (check_where_a_loop_gives_no_value,
+# tests/test_all_tools/functions/loop_parameters.py; a text's `text`, a string: check_a_text_loses_a_loops_value there).
+# The fx_maps checks measure those of the nodes inside an FX-Map
+# (check_what_each_parameters_function_returns; REVIEW.md SRV-410)
+EVERY_NODE = ''
+LOST_ON: dict[str, tuple[str, ...]] = {
+    EVERY_NODE: ('$format', '$pixelratio', '$tiling'),
+    'sbs::compositing::bitmap': ('paddingcolor', 'resizealignment', 'resizemode'),
+    'sbs::compositing::blend': ('alphablending', 'blendingmode', 'colorblending', 'maskrectangle'),
+    'sbs::compositing::curve': ('addressingrepeat',),
+    'sbs::compositing::distance': ('combinedistance',),
+    'sbs::compositing::dyngradient': ('addressingrepeat', 'uvselector'),
+    'sbs::compositing::gradient': ('addressingrepeat', 'interpmode', 'smoothness'),
+    'sbs::compositing::grayscaleconversion': ('alphamult',),
+    'sbs::compositing::levels': ('clampinterm',),
+    'sbs::compositing::shuffle': ('channelalpha', 'channelblue', 'channelgreen', 'channelred'),
+    'sbs::compositing::text': ('text',),
+    'sbs::compositing::transformation': ('mipmapmode',),
+    'sbs::fxmap::paramset': ('blendingmode', 'imagefiltering', 'imagepremul', 'patterntype', 'randominherited'),
+    'sbs::fxmap::markov2': ('randominherited',),
+    'sbs::fxmap::addnode': ('randominherited',),
+}
+# those where an input value alone is lost
+INPUT_VALUE_LOST_ON: dict[str, tuple[str, ...]] = {
+    EVERY_NODE: ('$randomseed',),
+    'sbs::compositing::bitmap': ('resizemethod',),
+    'sbs::compositing::transformation': ('filtering',),
+}
+LOST = '%s: its function %s, and %s is lost there: give it a value, or a function without %s.'
 
 
 def _function_type(typed: _Typed) -> str:
@@ -185,14 +229,21 @@ def _types(inputs: dict[str, _Typed]) -> dict[str, str]:
 def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
     """The package's function graphs as the compiler calls them."""
     return {
-        name: Resource(_types(r['inputs']), r['output'], tuple(r['calls']), tuple(r['samples']), tuple(r['variables']))
+        name: Resource(
+            _types(r['inputs']),
+            r['output'],
+            tuple(r['calls']),
+            tuple(r['samples']),
+            tuple(r['variables']),
+            r['loops'],
+        )
         for name, r in functions.items()
     }
 
 
-def _refusal(target: _Target, result: str) -> str | None:
-    """Why the target can't take a function giving `result`, or None when it can (a parameter's: _parameter_refusal)."""
-    where = '%s.%s' % (target['node'], target['parameter'])
+def _refusal(target: _Target, function: Compiled) -> str | None:
+    """Why the target can't take what `function` gives, or None when it can (a parameter's: _parameter_refusal)."""
+    where, result = '%s.%s' % (target['node'], target['parameter']), function['type']
     if target['kind'] == 'perpixel':
         if result in PIXEL:
             return None
@@ -206,18 +257,19 @@ def _refusal(target: _Target, result: str) -> str | None:
             "%s: the expression gives %s, and a Value Processor's function takes a bool, an int to int4 or a float to "
             'float4.' % (where, with_article(result))
         )
-    return _parameter_refusal(where, target['value'], result)
+    return _parameter_refusal(where, target['definition'], target['parameter'], target['value'], function)
 
 
-def _parameter_refusal(where: str, value: _Typed, result: str) -> str | None:
-    """Why the parameter `where`, of the type `value`, can't take a function giving `result`, or None when it can."""
-    need = _function_type(value)
+def _parameter_refusal(where: str, definition: str, parameter: str, value: _Typed, function: Compiled) -> str | None:
+    """Why the parameter `where`, `parameter` of a node of `definition`, of the type `value`, can't take what `function`
+    gives, or None when it can."""
+    need, result = _function_type(value), function['type']
     if result == need:
-        return None
+        return _lost(where, definition, parameter, function)
     designer = ' (its type, %s, as a function gives it)' % value['type'] if value['type'] != need else ''
     # a colour's alpha only the writer knows, as for a Pixel Processor (REVIEW.md SRV-193)
     fix = 'float4(c, 1)' if (result, need) == ('float3', 'float4') else converted('c', result, need)
-    hint = ': write %s for its result c' % fix if fix else ''
+    hint = ': write %s for its result c%s' % (fix, truncated(result, need, function['nodes'])) if fix else ''
     return '%s takes %s%s, and the expression gives %s%s.' % (
         where,
         with_article(need),
@@ -225,6 +277,22 @@ def _parameter_refusal(where: str, value: _Typed, result: str) -> str | None:
         with_article(result),
         hint,
     )
+
+
+def _lost(where: str, definition: str, parameter: str, function: Compiled) -> str | None:
+    """Why what `function` gives is lost on `where`, `parameter` of a node of `definition`, or None where it arrives. It
+    holds a loop, or calls a function graph that does, directly or through others; or it reads an input value, which no
+    function graph does (the compiler refuses one there)."""
+
+    def on(table: dict[str, tuple[str, ...]]) -> bool:
+        return parameter in (*table[EVERY_NODE], *table.get(definition, ()))
+
+    if function['loops'] and on(LOST_ON):
+        return LOST % (where, 'holds a loop, or calls a function graph holding one', "a loop's value", 'a loop')
+    read = _values_read(function)
+    if read and (on(LOST_ON) or on(INPUT_VALUE_LOST_ON)):
+        return LOST % (where, 'reads ' + joined_with(read, 'and'), 'an input value', 'an input value')
+    return None
 
 
 def _values_read(function: Function) -> list[str]:
@@ -237,20 +305,38 @@ def _values_read(function: Function) -> list[str]:
 CONNECT = "connect a value into it first (apply_edits' connect to input %r)"
 
 
-def _value_refusal(target: _Target, function: Function) -> str | None:
-    """Why Designer would read an input value wrongly, raising nothing (GUIDE.md, Input values): one a parameter's
-    function reads has nothing connected; one the function reads is fed another type; or the Value Processor's result
-    has another type than one it drives. None when none would be."""
+class _Fed(TypedDict):
+    """What a read says of a node's input values (_Target, and set_fx_map's read of an FX-Map node): the node, its
+    inputs and input values, and what is connected into each input value."""
+
+    node: str
+    inputs: dict[str, _Typed]
+    fed: dict[str, _End | None]
+
+
+def _fed_refusal(target: _Fed, function: Function, processor: bool) -> str | None:
+    """Why Designer would read an input value of the node wrongly, raising nothing (GUIDE.md, Input values): one that
+    `function` reads is fed another type, or has nothing connected, unless `function` is a `processor`'s own. None when
+    none would be."""
     node = target['node']
     for name in _values_read(function):
         source, own = target['fed'][name], target['inputs'][name]['type']
-        if source is None and target['kind'] not in ('perpixel', 'function'):  # a parameter's (TST-1188)
+        if source is None and not processor:
             return '%s.%s has nothing connected: %s.' % (node, name, CONNECT % name)
         if source is not None and source['type'] != own:
             return (
                 '%s.%s is an input value of type %s, and %s, connected into it, gives %s, which Designer reads wrongly: '
                 'connect that output into another #name.' % (node, name, own, source['end'], source['type'])
             )
+    return None
+
+
+def _value_refusal(target: _Target, function: Function) -> str | None:
+    """Why Designer would read an input value wrongly, raising nothing (GUIDE.md, Input values): one the function reads
+    (_fed_refusal), or one the Value Processor drives, its result having another type. None when none would be."""
+    refusal = _fed_refusal(target, function, processor=target['kind'] in ('perpixel', 'function'))
+    if refusal:
+        return refusal
     for driven in target['drives']:
         if driven['type'] != function['type']:
             other, value = driven['end'].split('.', 1)
@@ -258,7 +344,7 @@ def _value_refusal(target: _Target, function: Function) -> str | None:
                 "%s's output drives %s, an input value of type %s, and the expression gives %s, which Designer would "
                 'read wrongly there: give %s, or disconnect %s first (an apply_edits disconnect op on node %r, input %r).'
                 % (
-                    node,
+                    target['node'],
                     driven['end'],
                     driven['type'],
                     with_article(function['type']),
@@ -273,7 +359,7 @@ def _value_refusal(target: _Target, function: Function) -> str | None:
 
 def _unconnected(target: _Target, function: Function) -> list[str]:
     """A line for each input value a Pixel or Value Processor's function reads with nothing connected: a float one
-    reads 0 there, the only type measured (GUIDE.md, Input values). A parameter's is refused (_value_refusal)."""
+    reads 0 there, the only type measured (GUIDE.md, Input values). A parameter's is refused (_fed_refusal)."""
     return [
         '%s.%s has nothing connected: %s.'
         % (target['node'], name, 'it reads 0' if target['inputs'][name]['type'] == 'float' else CONNECT % name)
@@ -303,11 +389,14 @@ def _unsampled(node: str, images: list[bool], samples: list[int]) -> list[str]:
 
 def _unsampled_by_callers(function: str, reaching: list[_Reach], samples: list[int]) -> list[str]:
     """The lines _unsampled gives for each node calling the function graph `function`, which samples `samples`, and one
-    for each parameter's function calling it, which has no input images (REVIEW.md SRV-199)."""
+    for each parameter's function calling it, which has no input images (REVIEW.md SRV-199). An FX-Map's inner node
+    samples the FX-Map's, and gets none."""
     if not samples:
         return []
     lines = []
     for r in reaching:
+        if r['kind'] == 'fxmap':
+            continue
         caller = '%s.%s' % (r['where'], r['parameter'])
         if r['images'] is None:
             lines.append(
@@ -323,8 +412,8 @@ def _unsampled_by_callers(function: str, reaching: list[_Reach], samples: list[i
 def _misread_by_callers(function: str, reaching: list[_Reach], variables: list[str]) -> list[str]:
     """A line for each node's function calling the function graph `function`, directly or through others, whose kind
     refuses a variable `function` reads (`variables`; variable_refusal): `$pos` in a Value Processor's function or a
-    parameter's, as a function graph's own expression refuses the others. An FX-Map's inner nodes aren't in `reaching`:
-    their kind, fxmap, refuses no variable that a function graph's own expression reads."""
+    parameter's, as a function graph's own expression refuses the others. An FX-Map's inner node gets no line: its kind,
+    fxmap, refuses no variable that a function graph's own expression reads."""
     lines = []
     for r in reaching:
         refused = next(((v, why) for v in variables if (why := variable_refusal(v, r['kind']))), None)
@@ -335,6 +424,25 @@ def _misread_by_callers(function: str, reaching: list[_Reach], variables: list[s
                 % (caller, function, variable, why, caller)
             )
     return lines
+
+
+def _lost_by_callers(function: str, reaching: list[_Reach], compiled: Compiled) -> list[str]:
+    """A line for each function calling the function graph `function`, directly or through others, on a parameter where
+    the loop `compiled` holds gives no value."""
+    lines = []
+    for r in reaching:
+        called = '%s.%s calls %s' % (r['where'], r['parameter'], function)
+        lines.append(_lost(called, r['definition'], r['parameter'], compiled))
+    return [line for line in lines if line]
+
+
+def _unused(where: str, function: Compiled) -> list[str]:
+    """A line naming what the result of `where`'s function doesn't use, or none: the user, 2026-12-22, warn, not refuse,
+    as an agent building a function bit by bit binds names before it uses them (ROADMAP item 155)."""
+    if not function['unused']:
+        return []
+    names = joined_with(function['unused'], 'or')
+    return ["Warning: %s's result doesn't use %s, left out of the nodes but kept in the text." % (where, names)]
 
 
 def _resource_refusal(function: str, inputs: dict[str, str]) -> str | None:
@@ -395,7 +503,8 @@ def _set_resource(expression: str, function: str, inputs: dict[str, str] | None,
         )
     lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])
     lines += _misread_by_callers(function, target['reaching'], compiled['variables'])
-    return '\n'.join(lines)
+    lines += _lost_by_callers(function, target['reaching'], compiled)
+    return '\n'.join(lines + _unused(function, compiled))
 
 
 @_tool(read_only=False, destructive=True, idempotent=True, open_world=False)
@@ -440,15 +549,20 @@ def set_function(
     (0, 0, 0, 0): the result says so, of each node calling a function graph too. A `$` parameter but $randomseed
     is made Absolute, as apply_edits' set makes it: inherited, a function on $outputsize is an offset and one on
     $format is ignored. On $outputsize the function gives log2 of the size, and a
-    constant above 13 is refused. Nothing is built
-    when anything is wrong: a name, a type, the node or the parameter. The result says how many nodes were built and the
-    output's type, and how a Pixel Processor's colorswitch shows it.
+    constant above 13 is refused. A loop, a called function graph's too, and an input value are refused on the
+    parameters where they are lost, such as a blend's blendingmode. Nothing is built
+    when anything is wrong: a name, a type, the node or the parameter. A name the function's result doesn't use, or a
+    loop giving only such names, is no mistake: it gets no nodes, and a warning says which and where. The result says how
+    many nodes were built and the output's type, and how a Pixel Processor's colorswitch shows it. The expression is
+    kept in the file as given, its comments too, in a comment in the function's own graph: whoever opens the function
+    sees it, and describe_graph shows it again.
 
     With `function` instead of `node_id`, it makes or replaces a function graph stored in the package, which any
     expression of the package then calls by name: the result gives its identifier, inputs and output's type, and names
     what calls it when its inputs or output changed, and each node's function calling it where a variable it reads
-    gives another value, such as `$pos` in a Value Processor's function. If a function graph it replaces fails to take
-    its new inputs, Designer's Undo takes that step back while it is the newest, and the error says so."""
+    gives another value, such as `$pos` in a Value Processor's function, or where its loop's value is lost. If a function
+    graph it replaces fails to take its new inputs, Designer's Undo takes that step back while it is the newest, and
+    the error says so."""
     if bool(node_id) == bool(function):
         raise ToolError('%s%s.%s' % (NODE_OR_FUNCTION, ', not both' if node_id else '', NOTHING))
     if function:
@@ -469,7 +583,7 @@ def set_function(
         )
     except ExpressionError as e:
         raise ToolError(_sentence(str(e)) + NOTHING) from e
-    refusal = _refusal(target, compiled['type']) or _value_refusal(target, compiled)
+    refusal = _refusal(target, compiled) or _value_refusal(target, compiled)
     if refusal:
         raise ToolError(refusal + NOTHING)
     where = '%s.%s' % (target['node'], target['parameter'])
@@ -479,4 +593,4 @@ def set_function(
     elif target['kind'] == 'function':
         lines.append("The Value Processor's output is %s now." % with_article(compiled['type']))
     sampled = _unsampled(target['node'], images or [], compiled['samples'])
-    return '\n'.join(lines + _unconnected(target, compiled) + sampled)
+    return '\n'.join(lines + _unconnected(target, compiled) + sampled + _unused(where, compiled))

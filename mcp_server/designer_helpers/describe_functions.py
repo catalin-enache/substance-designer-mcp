@@ -9,12 +9,14 @@ text, given back to set_function, computes something else.
 
 For a function with nodes, unless node_ids picks some of them, describe_function prints FUNCTION_READ=<json>
 (_function_read) between its first lines and its nodes: the nodes in the compiler's shape, and what compiling them back
-needs. A function graph with no nodes is described by its first two lines alone (REVIEW.md HLP-364). The server writes
-the nodes as set_function's expression. When that text compiles back to them, it shows the text, and the nodes after it
-only when list_nodes asks for them (server_tools/discovery.py, function_shown.py).
+needs, the text kept in the function included. A function graph with no nodes is described by its first two lines alone
+(REVIEW.md HLP-364). The server shows the kept text when it compiles to the nodes, and under a line giving the reason
+when the compiler refuses it. Else it writes the nodes as set_function's expression, and shows that text when it
+compiles back to them. The nodes follow either text only when list_nodes asks for them, and stand alone when neither is
+shown (server_tools/discovery.py, function_shown.py).
 
 An FX-Map node named with no parameter is described by its own graph instead (_describe_fx_map, ROADMAP item 115):
-FX_MAP_READ=<json> (_fx_map_read) between its first line and the graph's nodes, which the server writes as a node list
+FX_MAP_READ=<json> (_fx_map_read) between its first lines and the graph's nodes, which the server writes as a node list
 (fx_map_list.py). The graph's nodes are read as describe_graph reads a graph's: their parameters, the nodes connected
 into their inputs and the functions on their parameters, through the generic SDNode calls. SDSBSFxMapGraph and
 SDSBSFxMapNode add no method of their own: sd's `sd/api/sbs/sdsbsfxmapgraph.py` and `sdsbsfxmapnode.py` define
@@ -67,7 +69,8 @@ from .functions import (
     _Typed,
     _typed,
 )
-from .graph_inputs import _driving_graph, _fx_map_graph, _graph_inputs, _has_output, _names_read
+from .graph_inputs import _driving_graph, _functions_of, _fx_map_graph, _graph_inputs, _has_output, _names_read
+from .kept_text import _kept_text
 
 
 class _NodeRead(TypedDict):
@@ -83,14 +86,15 @@ class _NodeRead(TypedDict):
 
 class _NodesRead(TypedDict):
     """A function's nodes as the server reads them (function_compiler.Function): the output node's type, the nodes in
-    getNodes()' order and the output node's index. samples and variables are left empty: same_function compares the
-    nodes alone."""
+    getNodes()' order, the output node's index, and the text it was built from when one is kept in it (kept_text.py).
+    samples and variables are left empty: same_function compares the nodes alone."""
 
     type: str
     nodes: list[_NodeRead]
     output: int
     samples: list[int]
     variables: list[str]
+    text: str | None
 
 
 class _FunctionRead(TypedDict):
@@ -126,8 +130,9 @@ class _FxNodeRead(TypedDict):
 
 class _FxMapRead(TypedDict):
     """What describe_function prints after FX_MAP_READ= for an FX-Map node (server_tools/discovery.py reads the same
-    keys): its graph's root, None for none, its nodes and the ids of each enum they list, by the int each sets; and the
-    graph's inputs and the package's function graphs, which set_fx_map compiles its functions with."""
+    keys): its graph's root, None for none, its nodes and the ids of each enum they list, by the int each sets; and what
+    set_fx_map compiles its functions with: the graph's inputs, by id, the FX-Map node's input values, by #name, and the
+    package's function graphs."""
 
     root: str | None
     nodes: dict[str, _FxNodeRead]
@@ -190,15 +195,19 @@ def _describe_fx_map(
     g: SDSBSCompGraph, node_id: str, fx_graph: SDGraph, node_ids: list[str] | None, limit: int
 ) -> None:
     """describe_function of the FX-Map node node_id, its graph fx_graph: a line with its graph's node count and root;
-    unless node_ids picks some of the nodes, FX_MAP_READ=<json> (_fx_map_read); then the nodes, only `node_ids`' when
-    given, `limit` at most, as describe_graph lists a graph's."""
+    a line for each of the node's input values that its functions read, and what feeds it (_input_values_read); unless
+    node_ids picks some of the nodes, FX_MAP_READ=<json> (_fx_map_read); then the nodes, only `node_ids`' when given,
+    `limit` at most, as describe_graph lists a graph's."""
     inner, root = _nodes(fx_graph), _fx_map_root(fx_graph)
     held = 'root %s' % root if root else 'no root'
+    node = _node(g, node_id)
     print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, g.getIdentifier(), _counted(len(inner), 'node'), held))
+    for line in sorted({line for n in inner for _, fg in _functions_of(n) for line in _input_values_read(fg, node)}):
+        print(line)
     if not node_ids:
         import json
 
-        print('FX_MAP_READ=' + json.dumps(_fx_map_read(g, inner, root)))
+        print('FX_MAP_READ=' + json.dumps(_fx_map_read(g, node, inner, root)))
     nodes = _focused(inner, node_ids)
     for n in nodes[:limit]:
         print(_node_head(n) + _links_text(n))
@@ -211,11 +220,11 @@ def _fx_map_root(fx_graph: SDGraph) -> str | None:
     return roots[0].getIdentifier() if roots else None
 
 
-def _fx_map_read(g: SDSBSCompGraph, inner: list[SDNode], root: str | None) -> _FxMapRead:
-    """The graph of an FX-Map of g, its nodes `inner` and its root's id `root`, as the server writes it as a node
-    list (_fx_node_read), with what its functions compile back with: g's inputs and the package's function graphs, as
-    set_function's read gives them (_target_of). When the function graphs can't be read, no function's nodes are, and
-    each says why."""
+def _fx_map_read(g: SDSBSCompGraph, node: SDNode, inner: list[SDNode], root: str | None) -> _FxMapRead:
+    """The graph of g's FX-Map `node`, its nodes `inner` and its root's id `root`, as the server writes it as a node
+    list (_fx_node_read), with what its functions compile back with: g's inputs, `node`'s input values and the package's
+    function graphs, as set_function's read gives them (_target_of). When the function graphs can't be read, no
+    function's nodes are, and each says why."""
     pkg = g.getPackage()
     why = None
     try:
@@ -227,7 +236,7 @@ def _fx_map_read(g: SDSBSCompGraph, inner: list[SDNode], root: str | None) -> _F
         'root': root,
         'nodes': {n.getIdentifier(): _fx_node_read(n, pkg, enums, why) for n in inner},
         'enums': enums,
-        'inputs': {p.getId(): _typed(p) for p in _graph_inputs(g)},
+        'inputs': {p.getId(): _typed(p) for p in [*_graph_inputs(g), *_input_values(node)[0]]},
         'functions': functions,
     }
 
@@ -375,7 +384,8 @@ def _function_read(
 
 
 def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead | None:
-    """`fg`'s `nodes` in the compiler's shape, its first output node the output; None without one."""
+    """`fg`'s `nodes` in the compiler's shape, its first output node the output, and the text kept in `fg`
+    (kept_text.py); None without an output node."""
     outputs = _output_nodes(fg)
     if not outputs:
         return None
@@ -395,7 +405,14 @@ def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead 
         for n in nodes
     ]
     output = place[outputs[0].getIdentifier()]
-    return {'type': read[output]['type'], 'nodes': read, 'output': output, 'samples': [], 'variables': []}
+    return {
+        'type': read[output]['type'],
+        'nodes': read,
+        'output': output,
+        'samples': [],
+        'variables': [],
+        'text': _kept_text(fg),
+    }
 
 
 def _constant_read(n: SDNode, pkg: SDPackage) -> Shown:
@@ -440,9 +457,9 @@ def _function_node_line(n: SDNode) -> str:
 
 
 def _input_values_read(fg: SDGraph, node: SDNode) -> list[str]:
-    """A line for each input value (#name) the get_* nodes of `node`'s function `fg` read, and what feeds it
-    (_input_values): so a function left reading a value of another type, or nothing, shows. Designer reads one fed
-    another type wrongly, raising nothing (GUIDE.md, Input values)."""
+    """A line for each input value (#name) the get_* nodes of `fg` read, a function of `node` or of a node inside the
+    FX-Map `node`, and what feeds it (_input_values): so a function left reading a value of another type, or nothing,
+    shows. Designer reads one fed another type wrongly, raising nothing (GUIDE.md, Input values)."""
     names = {name for name in _names_read(fg) if name.startswith('#')}
     if not names:
         return []
@@ -451,7 +468,7 @@ def _input_values_read(fg: SDGraph, node: SDNode) -> list[str]:
     lines = []
     for name in sorted(names):
         if name not in fed:
-            lines.append('reads %s: the node has no input value of that name' % name)
+            lines.append('reads %s: node %s has no input value of that name' % (name, node.getIdentifier()))
             continue
         own, source = types[name], fed[name]
         if source is None:

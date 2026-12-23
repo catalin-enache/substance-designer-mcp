@@ -34,6 +34,7 @@ from sd.api.sdconnection import SDConnection
 from sd.api.sddefinition import SDDefinition as SDDefinition
 from sd.api.sdgraph import SDGraph as SDGraph
 from sd.api.sdgraphobject import SDGraphObject as SDGraphObject
+from sd.api.sdgraphobjectcomment import SDGraphObjectComment as SDGraphObjectComment
 from sd.api.sdnode import SDNode as SDNode
 from sd.api.sdpackage import SDPackage as SDPackage
 from sd.api.sdpackagemgr import SDPackageMgr
@@ -154,6 +155,12 @@ def _shown_as(g: SDGraph | None) -> str:
     """The graph in the editor as a message names it. A Pixel Processor's own function, or an FX-Map's own graph, has no
     identifier (GUIDE.md, Designer UI)."""
     return 'none' if g is None else g.getIdentifier() or "a node's own"
+
+
+def _changed(what: str, asked: str, given: str) -> str:
+    """What a result adds when Designer made something with another `what`, its id or name, than the one asked, '' when
+    it didn't: later calls take the one given."""
+    return '' if given == asked else '; Designer changed the %s asked, %r' % (what, asked)
 
 
 def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph:
