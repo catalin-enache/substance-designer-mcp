@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import itertools
 import json
 import os
 import re
@@ -31,6 +32,7 @@ from project_constants import (  # `X as X` re-exports them
     PLUGIN_PACKAGE_DIR as PLUGIN_PACKAGE_DIR,
     QUIT_FORCED_IN_SHUTDOWN as QUIT_FORCED_IN_SHUTDOWN,
     QUIT_SAMPLED as QUIT_SAMPLED,
+    REPORT_FOLDERS as REPORT_FOLDERS,
     ROLLED_BACK as ROLLED_BACK,  # in a failed call's error once its step was taken back
     ROOT,
     SHORT_TEMP as SHORT_TEMP,  # where launch_designer makes the folders of a Designer it starts
@@ -485,10 +487,11 @@ def agent_folder(port: int) -> str:
 
 def crash_dumps(ports: Sequence[int] = (), run_port: bool = True) -> set[str]:
     """Designer's crash dumps (Crashpad's reports, done with their upload or waiting for it: completed/ and pending/,
-    REVIEW.md TST-351), as a set of paths, each report once; empty where none are found. Compare them with new_dumps: a
-    report moves to completed/ once its upload is done or skipped. On macOS also those in the homes of this run's
-    Designers (agent_folder(port)/home, where they write theirs): on PORT (unless run_port is False: the pool's parent
-    has no Designer there, REVIEW.md TST-280) and on `ports`, never another run's beside it (REVIEW.md TST-155)."""
+    REVIEW.md TST-351, and those launch_designer kept before a start), as a set of paths, each report once; empty where
+    none are found. Compare them with new_dumps: a report moves to completed/ once its upload is done or skipped, and a
+    start may leave only its kept copy. On macOS also those in the homes of this run's Designers (agent_folder(port)/home,
+    where they write theirs): on PORT (unless run_port is False: the pool's parent has no Designer there, REVIEW.md
+    TST-280) and on `ports`, never another run's beside it (REVIEW.md TST-155)."""
     if sys.platform == 'darwin':
         bases = [os.path.expanduser('~/Library/Application Support/Adobe/Adobe Substance 3D Designer')]
         homes = [os.path.join(agent_folder(port), 'home') for port in ((PORT,) if run_port else ()) + tuple(ports)]
@@ -498,21 +501,15 @@ def crash_dumps(ports: Sequence[int] = (), run_port: bool = True) -> set[str]:
         ]
     else:
         bases = [os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Adobe', 'Adobe Substance 3D Designer')]
-    dumps: dict[tuple[str, str], str] = {}
-    for base in bases:
-        # pending/ first: Crashpad moves a report from it to completed/, so one moving between the two listings is in
-        # both, kept once, rather than in neither (REVIEW.md TST-355)
-        for part in ('pending', 'completed'):
-            folder = os.path.join(base, 'Sentry-Crashpad', part)
-            if os.path.isdir(folder):
-                for f in os.listdir(folder):
-                    dumps.setdefault(_report(os.path.join(folder, f)), os.path.join(folder, f))
+    dumps: dict[str, str] = {}  # by file name, Crashpad's ID: one report, wherever it is
+    # pending/ first: Crashpad moves a report from it to completed/, so one moving between the two listings is in
+    # both, kept once, rather than in neither (REVIEW.md TST-355)
+    for base, database, part in itertools.product(bases, REPORT_FOLDERS, ('pending', 'completed')):
+        folder = os.path.join(base, database, part)
+        if os.path.isdir(folder):
+            for f in os.listdir(folder):
+                dumps.setdefault(f, os.path.join(folder, f))
     return set(dumps.values())
-
-
-def _report(dump: str) -> tuple[str, str]:
-    """A crash report, wherever it is in its database: the database's folder and its file name (Crashpad's ID)."""
-    return os.path.dirname(os.path.dirname(dump)), os.path.basename(dump)
 
 
 def crash_handlers() -> list[str] | None:
@@ -550,9 +547,9 @@ def dumps_may_come(ports: Sequence[int], before: set[str], run_port: bool = True
 
 
 def new_dumps(after: set[str], before: set[str]) -> set[str]:
-    """The dumps of `after` (crash_dumps) whose reports `before` didn't hold, in either folder (REVIEW.md TST-351)."""
-    held = {_report(d) for d in before}
-    return {d for d in after if _report(d) not in held}
+    """The dumps of `after` (crash_dumps) whose reports `before` didn't hold, in any folder (REVIEW.md TST-351)."""
+    held = {os.path.basename(d) for d in before}
+    return {d for d in after if os.path.basename(d) not in held}
 
 
 def new_crash_dumps(before: set[str], wait_s: float = 10, ports: Sequence[int] = ()) -> set[str]:
@@ -959,10 +956,15 @@ def refused(result: CallToolResult) -> bool:
     return True
 
 
+def snapshot_folder(graph: str) -> str:
+    """The folder snapshot_graph keeps the snapshots of `graph` in."""
+    root = os.environ.get('SD_SNAPSHOT_DIR') or os.path.join(os.path.expanduser('~'), '.sd_mcp', 'snapshots')
+    return os.path.join(root, graph)
+
+
 def remove_test_snapshots() -> None:
     """The self-test graph's snapshots (snapshot_graph's folder for TEST_GRAPH), none other."""
-    root = os.environ.get('SD_SNAPSHOT_DIR') or os.path.join(os.path.expanduser('~'), '.sd_mcp', 'snapshots')
-    shutil.rmtree(os.path.join(root, TEST_GRAPH), ignore_errors=True)
+    shutil.rmtree(snapshot_folder(TEST_GRAPH), ignore_errors=True)
 
 
 def refs(t: str) -> dict[str, str]:
@@ -1040,6 +1042,15 @@ async def editor_graph(c: Call) -> str:
     if m is None:
         check('self-test', 'reads the graph in the editor at the start', False, t)
     return m.group(1).strip() if m else ''
+
+
+async def opened_again(c: Call, path: str) -> str:
+    """Closes the package of the file `path` and opens it again: '', or a refused call's text. Refused, the close leaves
+    it open, and a load would find it as it was."""
+    if refused(r := await c('close_package', {'graph_or_path': path})):
+        return text(r)
+    load = 'import sd; sd.getContext().getSDApplication().getPackageMgr().loadUserPackage(%r)' % path
+    return text(r) if refused(r := await c('execute_designer_code', {'code': load})) else ''
 
 
 async def graph_in_editor(c: Call) -> str:

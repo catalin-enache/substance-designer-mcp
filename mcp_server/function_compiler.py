@@ -77,7 +77,7 @@ import math
 import operator
 import re
 import textwrap
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Literal, NamedTuple, ReadOnly, TypedDict, get_args
 
 
@@ -309,11 +309,13 @@ def compile_expression(
 ) -> Compiled:
     """The nodes `expression` compiles to, reading the graph inputs and the node's input values `inputs` ({id: type},
     such as 'float2' or 'int'; an input value's id is its `#name`) and calling the package's function graphs
-    `functions`, by identifier, every name and type checked. `defining` is the function graph whose expression this
-    is: then `inputs` are its own, and a call reaching it again is refused. `images` says the function has input images
-    to sample: a Pixel or Value Processor's, an FX-Map's, which samples the FX-Map node's, or a function graph's, which
-    samples its caller's. A parameter's function has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is refused
-    where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or for None.
+    `functions`, by identifier, every name and type checked. One that shares its identifier is there by its address
+    (shared_refusal). `defining` is the function graph whose expression this is: then `inputs` are its own, and a call
+    reaching it again is refused. `images` says the function has input images to sample: a Pixel or Value Processor's,
+    an FX-Map's, which samples the FX-Map node's, or a function graph's, which samples its caller's. A parameter's
+    function has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is
+    refused where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or
+    for None.
     What the result doesn't use is named (Compiled) and gets no nodes. Raises ExpressionError on the first mistake, in
     such a name's value too, naming its place."""
     given = expression, inputs, functions or {}, defining, images, kind
@@ -325,10 +327,19 @@ def compile_expression(
     return {**_Compiler(*given, whole.unneeded()).compiled(), 'unused': compiled['unused']}
 
 
+OWN_HASH = 8  # the characters of the hash that ends the name of a function's own variable
+
+
 def is_own_variable(name: str) -> bool:
     """Whether `name`, read by a function, is a variable of its own, which a loop's names are, and no input: Designer
     makes a `.` in an input's id a `_`."""
     return '.' in name
+
+
+def without_own_hash(name: str) -> str:
+    """The name of a function's own variable without the hash that ends it (_Compiler._kept), which a change of any
+    letter of the function's text changes. Any other name as it is."""
+    return re.sub(r'\.[0-9a-f]{%d}$' % OWN_HASH, '', name)
 
 
 def variable_refusal(name: str, kind: Kind | None) -> str | None:
@@ -361,6 +372,22 @@ def name_refusal(name: str, called: bool) -> str | None:
         what = 'a cast' if name in NUMBERS else 'a function'
         return '`%s` is %s of the grammar, which a call by that name would build' % (name, what)
     return None
+
+
+def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
+    """Why a call can't name the function graph `name`, its identifier or its address, when several of the package's
+    share that identifier, in different folders; None when one has it. `functions` are the names the read gives the
+    package's: the address of each that shares its identifier (designer_helpers/function_nodes.py, _package_functions).
+    designer_helpers/core.py's _refuse_a_shared_name says the same."""
+    identifier = name.rpartition('/')[2]
+    same = [f for f in functions if f.endswith('/' + identifier)]
+    if not same:
+        return None
+    return 'the package has %d function graphs named %s: %s. Ask the user to delete or rename one in Designer' % (
+        len(same),
+        identifier,
+        ', '.join(same),
+    )
 
 
 def getter_of(type_: str) -> str:
@@ -957,7 +984,7 @@ class _Compiler:
         - Functions of one text and one type do share a name. It is harmless: each sets it before it reads it, and none
           runs in the middle of another, as a function graph the text calls would then run itself, which is refused,
           unless it was renamed between the two builds."""
-        whose = hashlib.sha256(('%s %s' % (value.type, self.given)).encode()).hexdigest()[:8]
+        whose = hashlib.sha256(('%s %s' % (value.type, self.given)).encode()).hexdigest()[:OWN_HASH]
         variable = _Variable(value.type, '%s.%s' % (name, whose))
         self._set(variable, value)
         return variable
@@ -1344,6 +1371,8 @@ class _Compiler:
         if name not in FUNCTIONS and (name in self.functions or name == self.defining):
             return self._called(name, node)
         if name not in FUNCTIONS:
+            if refusal := shared_refusal(name, self.functions):
+                raise self._error(node, refusal)
             callable_ = sorted(f for f in self.functions if f != self.defining)  # not the one being defined
             package = '; the package has %s' % ', '.join(callable_) if callable_ else ''
             raise self._error(

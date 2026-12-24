@@ -63,10 +63,10 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
   `set_graph_size`.
 - **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
-  `describe_graph(function=...)`, edit the text it shows, and give it back to `set_function`. The tools keep the text
-  they build a function from in the file, as a comment in its own graph, which whoever opens it sees. The read shows it
-  whole. If it no longer compiles, a line says why: correct it. For a function without one, or changed by hand since,
-  which a line says, the text is written from the nodes, or they are listed when they hold a loop.
+  `describe_graph(function=...)`, then give `set_function` `changes` to its text, or that text edited. The tools
+  keep the text they build a function from in the file, as a comment in its own graph. The read shows it whole. If it
+  no longer compiles, a line says why: correct it. After a change by hand, which a line says, `changes` is refused. The
+  text is then written from the nodes, as for a function without one, or they are listed if they hold a loop.
   In a Pixel Processor, every pixel makes all N passes of a loop, which costs little on the GPU and far more on the CPU.
   A long list costs more at each read, unless an image holds it (the scripting part, Loops and lists).
 - **Build or change an FX-Map's graph:** `set_fx_map`. To change one, read it with
@@ -99,15 +99,14 @@ grouping and no `ARGS`.
 
 ## Splitting Designer work across agents
 
-For an agent that starts others. The rules above hold for each of them.
+For an agent that starts others. The rules above hold for each.
 
 - **Split only big work.** Each subagent reads the guide itself: about 6,000 tokens for this core, and 31,000 more if it
-  needs raw code. Designer runs their calls one at a time, so what runs in parallel is the thinking, such as two
-  functions worked out at once.
+  needs raw code. Designer runs their calls one at a time, so only the thinking runs in parallel.
 - **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
 - **Give each subagent targets of its own,** and name them in its brief: a graph, nodes of a graph, or function graphs.
-  Give each graph a name that no other open graph has. Of two with one name, a tool takes the one in the editor, and
-  refuses when neither is there.
+  Give each graph a name that no other open graph has. Of two with one name, a tool takes the one in the editor, else
+  refuses. If one package holds both, `diff_graph` and `set_link_display` refuse.
 - **Keep for yourself** what reaches the others' work: `cancel_designer_job` (it ends the job that runs and drops those
   that wait, theirs too), `set_link_display` (it reloads the package under them), `save_package`, `launch_designer` and
   `quit_designer`. Keep the last look at the result too.
@@ -117,8 +116,8 @@ For an agent that starts others. The rules above hold for each of them.
 
 ## Environment facts
 
-- Crash dumps: Designer's `Sentry-Crashpad/completed` (`pending` while its upload waits; for one an agent started on
-  macOS, under `/tmp/sd_mcp_<uid>_<port>/home`). How: `server_tools/lifecycle.py`.
+- Crash dumps: Designer's `Sentry-Crashpad/completed` (`pending` while uploading); an agent's on macOS under
+  `/tmp/sd_mcp_<uid>_<port>/home` (older: `Crashpad-kept`). How: `server_tools/lifecycle.py`.
 
 ## First sd pitfalls
 
@@ -422,19 +421,19 @@ Building a function graph, from The definitions on: "designer facts", the `funct
   | Nodes, no output node | stored value | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse, and say it drives nothing; `set_function` replaces it |
   | Nodes and an output node | the function | sets it, **deletes the graph and its nodes** | stored value stays reset | refuse; `set_function` replaces it |
 
-  `$` parameters differ: `deletePropertyGraph` switches any of them back to the node's default inheritance (relative to
-  input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the
-  inheritance back, then set the value, as `remove_graph_input` does. At Absolute, `$outputsize` with an empty function
-  or none reaching an output node follows its input or parent, not the stored value. Setting an int on an enum parameter
-  is accepted whatever it is, and a value beyond the enum's can't be read back (`get()` raises). Adding a function graph
-  resets the stored value to the default. **Never add one to a curve's `exposecurve`:** `newPropertyGraph` crashed
-  Designer 16.1 there (a probe, not a check), so the tools refuse it. `newPropertyGraph` on a parameter that has one
-  returns it, nodes kept. A graph has one output node: `setOutputNode(k, True)` moves it to `k`, leaving the old function
-  unused in the graph. A `get` node not feeding the output has no effect. An FX-Map's own graph (the section FX-Maps)
-  holds functions that read the graph's inputs too: its output follows such an input. A function on the graph's own
-  parameter drives it too (measured on `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those
-  from the package's file, as last saved. Removing an input that a connected `get` reads changes the output with no
-  error, so use `remove_graph_input`, which looks for such a `get` first.
+  `$` parameters differ: `deletePropertyGraph` switches them back to the node's default inheritance (relative to input
+  on a levels node, all six; relative to parent on an instance node, `$outputsize` measured), so put the inheritance
+  back, then set the value. At Absolute, `$outputsize` with an empty function or none reaching an output node follows
+  its input or parent, not the stored value. An enum parameter takes any int; for one beyond its values, `get()` raises.
+  Adding a function graph resets the stored value to the default. **Never add one to a curve's `exposecurve`:**
+  `newPropertyGraph` crashed Designer 16.1 there (a probe, not a check), so the tools refuse it. `newPropertyGraph` on a
+  parameter that has one returns it, nodes kept. A graph has one output node: `setOutputNode(k, True)` moves it to `k`,
+  leaving the old function unused. A `get` node not feeding the output has no effect. An FX-Map's functions (the section
+  FX-Maps) read the graph's inputs too, and drive the node's output. A function on the graph's own parameter drives it
+  too (measured on `$outputsize`), but `SDGraph` has no `getPropertyGraph`, so the tools read those from the package's
+  file, as last saved: `describe_graph` and `list_graph_inputs` name them. Any value set there but the one shown
+  replaces it: `set` and `set_graph_size` say so; a sweep refuses. Removing an input that a connected `get` reads
+  changes the output with no error: `remove_graph_input` looks for one first.
 - **The definitions:** `app.getModuleMgr().getModuleFromId('sbs::function').getDefinitions()` lists 85. Each has
   its inputs and one output, `unique_filter_output`. Read a property's types with `getTypes()`. `getType()` gives
   only the first: `int` for an unconnected `add`, which lists all eight number types. Every input but `__constant__`
@@ -465,7 +464,7 @@ Building a function graph, from The definitions on: "designer facts", the `funct
     and 1 at `square`. At each node's default inheritance it reads 1: relative to its parent on a Pixel or Value
     Processor, to its input on a blend;
   - `$normalformat`, with `get_integer1`, reads 0 with Designer's default settings, as `$notavariable`, a name
-    Designer doesn't have, does. Adobe's system-variables page says it has no effect in Designer.
+    Designer doesn't have, does. Adobe's page says it has no effect in Designer.
 - **Types:** an `add`'s first connection settles its inputs and output: a float2 into its `a`, or into its `b`, makes
   `a`, `b` and the output float2. **A connection of the wrong type is made anyway, raising nothing**, such
   as a float into that `add`'s `b`, or into `samplecol`'s float2 `pos`: the input then holds that one connection.
@@ -486,17 +485,17 @@ Building a function graph, from The definitions on: "designer facts", the `funct
 - **The text a function was built from** is kept in the function's own graph, as one comment below its nodes, in each
   kind of function (the `functions` check of the text):
   - `set_function` and `set_fx_map` write it: a line saying which tools built the nodes, then the expression, whole.
-    Building the function again replaces it, in the same undo step. A comment made by hand there stays. One on a node,
-    which the build replaces, becomes a free one at the same place, as the result says;
-  - it is saved in the `.sbs`, and is there once loaded again. The cooked `.sbsar` doesn't hold it (a probe, not a
-    check);
-  - `describe_graph` shows it while it compiles to the nodes that are there. Once it compiles to others, as after a
-    change by hand, a line says so, and what follows is written from the nodes, or lists them;
+    Building the function again replaces it, in the same undo step. A comment made by hand there stays, except in a
+    parameter's function without nodes. One on a node replaced becomes a free one at its place;
+  - it survives a save and a reload. The cooked `.sbsar` doesn't hold it (a probe, not a check);
+  - `describe_graph` shows it while it compiles to the nodes there. Once it compiles to others, as after a change by
+    hand, a line says so, then a text written from the nodes, or their list, but for a lost call (Input values and
+    function graphs);
   - a text the compiler refuses is shown too, to be corrected, under a line giving the reason: an input or a function
     graph it names is gone or takes other inputs, or a graph input took a name it binds. The nodes may have been changed
-    by hand as well: `list_nodes` lists them. An FX-Map's node list given back with such a text as it is leaves that
+    by hand too: `list_nodes` lists them. An FX-Map's node list given back with such a text as it is leaves that
     function as it is;
-  - `diff_graph` and `describe_graph` of the whole graph leave the text out;
+  - `diff_graph` shows its changes. `describe_graph` of the whole graph omits it;
   - it also holds the names the function's result doesn't use, which the tool's result lists. They have no nodes, nor
     has a loop giving only such names. A name read only for its own next value, as in `total = total + x`, is one.
 - **Vectors:** `vector3` and `vector4` put `componentsin` first. `vector3` takes a float or a float2 on each input,
@@ -725,12 +724,19 @@ The facts of this section: "designer facts", the `functions` checks.
     and followed the Value Processor;
   - one Undo of `apply_edits`' connect into a new `#x` removes the connection and `#x`, and Redo brings both back
     (the `undo` category).
+- **A graph input that drives nothing** (the `inputs` checks), as `apply_edits`' `add_input` makes, is one no parameter
+  is bound to: `graph.newProperty` alone makes it (Functions, Exposing a parameter). Functions read it by its id. Until
+  a value is set, `getPropertyValue` gives None for it, whatever its type. Designer changes some ids: `a b` becomes
+  `a_b`. A ColorRGBA one reads back as a float4. A `.sbsar` leaves out a graph input, an exposed one too, until a
+  node feeding an output reads it.
 - **Function graphs of the package** (the `resources` part of the `functions` checks):
   - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. **On one that a node calls,
     `setIdentifier` opens a modal dialog,** "Affected Path(s)", and the call waits until a person answers it (a probe, not
-    a check). On one nothing calls, no dialog opened. An identifier the package has already
-    gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph.
-    `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it returns;
+    a check). On one nothing calls, no dialog opened. An identifier its folder has already
+    gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph. Function
+    graphs in different folders can share one: the tools refuse that name, and `describe_graph` lists each by its
+    address, such as `pkg:///folder/paint`. `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it
+    returns;
   - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
     int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
     a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads
@@ -746,23 +752,39 @@ The facts of this section: "designer facts", the `functions` checks.
     type, in its order, and the output `unique_filter_output`. `getReferencedResource()` gives `fn`. It computes
     `fn` with the values connected in a Pixel Processor's `perpixel`, a Value Processor's `function`, a parameter's
     function (a blend's `opacitymult`) and another function graph. An input left unconnected reads 0, (0, 0, 0) for a
-    float3;
+    float3. **Never make one that calls itself:** `fn.newInstanceNode(fn)` is taken, but Designer 16.1.2 then crashed
+    as `fn` was deleted, as `set_function` replaced its nodes, or as its package was closed (probes, not checks);
   - replacing `fn`'s nodes the way a node's function is replaced (built beside, the output moved, the old nodes
     deleted) after a compute, a call computes the new function. The call follows `fn`'s inputs at once: one added
     shows on it, and one deleted, or deleted and made again of another type, goes with the call's connection into
     it. The connections into the others stay, one after an input deleted too. An input made again is listed last.
     After such a change, some of the call's inputs listed no types until a save and a reload. The call follows a
     change of `fn`'s output's type too;
-  - the call survives a save with `savePackageAs` and a reload, unless its function was made on a parameter holding
-    another value than its default. The call then computes until the package is closed (a probe, not a check). Opened
-    again, it gives another value, and `sbscooker` can refuse the file. The tools put the default back before
-    `newPropertyGraph`, which resets the value anyway. In a file already saved so, the function given again with
-    `set_function` computes, and is saved right. In an FX-Map, `describe_graph` lists it as `{"kept": true}`, which given
-    back to `set_fx_map` mends nothing: its expression does (a probe, not a check);
+  - **deleting an input of `fn` empties the name in each `get_*` node of its body that reads it,** and making the input
+    again doesn't give the name back: set the node's `__constant__` again, as `set_function` does. Deleting a
+    compositing graph's input does the same in a Pixel Processor's function that reads it (and in a parameter's and an
+    FX-Map's: a probe, not a check);
+  - the call survives a save with `savePackageAs` and a reload, unless its function was made on a parameter that wasn't
+    as a new node has it: one holding another value, or a `$` parameter made Absolute. The call then computes until the
+    package is closed (a probe, not a check). Opened again, it gives another value, and `sbscooker` can refuse the file.
+    So the tools make the function, delete it, which puts the parameter back, and make it again. They build in one made
+    by hand that holds nodes, so a call they give it there is lost too. An Undo, or a failed call's rollback, that gives
+    a graph's own parameter its function back loses its call at the next save. `save_package` names the calls lost. Those
+    made or brought back since the package was opened are kept while one call made right is there. So before the package
+    is closed, add a node, give it with `set_function` a function that calls the same function graph as one of them, and
+    save again. Once the file has been opened again, that node can go (the `save` check of a call the file loses). In a
+    file already saved so, `describe_graph` shows the function's text, which given again with `set_function` computes,
+    and is saved right. In an FX-Map, the list holds `{"kept": true}`, which given back to `set_fx_map` mends nothing.
+    The line before the list gives the text, which does (the check of a lost call's text);
   - one Undo of `set_function`'s `function` removes the function graph it made, and one Undo of a replacement brings
-    back its inputs and nodes before; Redo brings each back (the `undo` category).
+    back its inputs and nodes before; Redo brings each back (the `undo` category);
+  - **deleting `fn` while something calls it** (`delete()`; probes, not checks): the call's `getReferencedResource()`
+    then gives None. The caller keeps its pixels until it is computed again, then it is black. `sbscooker` reports no
+    error for a caller in the same package, and refuses one in another package. One Undo brings `fn` back and its
+    callers compute again, but the call can list its output's type as `void` until the file is opened again.
 
-  `set_function`'s `function` makes or replaces a function graph so.
+  `set_function`'s `function` makes or replaces a function graph so. `apply_edits`' `delete_function` deletes one, and
+  is refused while it finds a caller: the op's text says which it doesn't see.
 
 ## FX-Maps
 

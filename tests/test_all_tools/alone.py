@@ -150,12 +150,18 @@ async def _refusal(c: Call, port: int | None) -> tuple[str | None, bool]:
 
 
 async def _own_designer(c: Call, port: int | None = None) -> str | None:
-    """None once a Designer an agent started is running (started now if none was), else why not."""
+    """None once a Designer an agent started is running (started now if none was), else why not. What the launch says
+    before the start is printed: a crash report it kept is named there, once (REVIEW.md TST-1456)."""
     refusal, answering = await _refusal(c, port)
     if refusal or answering:
         return refusal
     t = text(await c('launch_designer', {'wait_s': 240}))
-    return None if 'Designer started in' in t and 'ERROR' not in t else 'launch_designer: ' + t.strip()
+    before, started, _ = t.partition('Designer started in')
+    if not started or 'ERROR' in t:
+        return 'launch_designer: ' + t.strip()
+    for line in before.splitlines():
+        print('alone: ' + line)
+    return None
 
 
 async def run_with(

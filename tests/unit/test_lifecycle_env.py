@@ -8,6 +8,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -825,11 +826,17 @@ _HOMES_OF_THEIR_OWN = pytest.mark.skipif(sys.platform == 'win32', reason='no hom
 CRASHPAD_SETTINGS = struct.pack('<IIIIq16s', 0x43506473, 1, 1, 0, 1794501016, b'client id 16 byt')  # uploads on
 
 
+def _report_folders(home: Path) -> tuple[Path, Path]:
+    """Crashpad's database of the Designer started with `home`, and the folder a launch keeps its reports in."""
+    data = Path(server._designer_data_dir(str(home)))
+    # Windows' data folder ignores the home: the user's real one, never written here (REVIEW.md TST-343)
+    assert data.is_relative_to(home), data
+    return data / 'Sentry-Crashpad', data / project_constants.KEPT_REPORTS
+
+
 def _crashpad_settings(home: Path, content: bytes | None = CRASHPAD_SETTINGS) -> Path:
     """The Crashpad settings of the Designer started with `home`, as Designer leaves them once started (uploads on)."""
-    path = Path(server._designer_data_dir(str(home))) / 'Sentry-Crashpad' / 'settings.dat'
-    # Windows' data folder ignores the home: the user's real one, never written here (REVIEW.md TST-343)
-    assert path.is_relative_to(home), path
+    path = _report_folders(home)[0] / 'settings.dat'
     path.parent.mkdir(parents=True)
     if content is not None:
         path.write_bytes(content)
@@ -1255,6 +1262,162 @@ def test_launch_turns_crash_uploads_off_before_ending_an_agents_not_answering(
     patch_server(monkeypatch, '_send', _answers_once_started(started))
     said = server.launch_designer(wait_s=30)
     assert 'Ended' in said and 'upload' not in said and at_the_end[:1] == [0], (said, at_the_end)
+
+
+# --- crash reports kept before a start, which deletes the large and the old ones (server_tools/lifecycle.py)
+
+LAST_LOG = b'the last line\n'  # Designer's log as it crashed
+CRASHED = 1798112550.25  # when each made report was written
+CRASHED_AT = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(CRASHED))
+
+
+def _crash_report(database: Path, name: str = 'a1b2', part: str = 'completed') -> Path:
+    """A report made in `database` as Designer's crash reporter leaves one: the dump, and its attachments."""
+    report, attached = database / part / (name + '.dmp'), database / 'attachments' / name
+    for folder in (report.parent, attached):
+        folder.mkdir(parents=True, exist_ok=True)
+    report.write_bytes(b'MDMP ' + name.encode())
+    (attached / 'log.txt').write_bytes(LAST_LOG)
+    (attached / '__sentry-event').write_text('email someone@example.com')
+    for path in (report, attached / 'log.txt'):
+        os.utime(path, (CRASHED, CRASHED))
+    return report
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    """Every file under `folder`, by its path there."""
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+
+
+@_HOMES_OF_THEIR_OWN
+@pytest.mark.parametrize('part', ['completed', 'pending'])
+def test_launch_keeps_the_crash_report_the_start_would_delete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None, part: str
+) -> None:
+    home = tmp_path / 'home'
+    _crashpad_settings(home)
+    database, kept = _report_folders(home)
+    report = _crash_report(database, part=part)
+    # as Designer deletes it: about 2 s after its process starts, with its attachments
+    said = _launch_with_home(monkeypatch, tmp_path, home, at_start=lambda: shutil.rmtree(database / part))
+    copy = kept / 'completed' / 'a1b2.dmp'
+    assert not report.exists()
+    # not the Sentry event attached beside it, which holds the user's Adobe account
+    assert _files(kept) == {'completed/a1b2.dmp': b'MDMP a1b2', 'attachments/a1b2/log.txt': LAST_LOG}
+    # the self-test gives a dump to the step it was written in, and read_crash_dump.py takes the newest: by their times
+    assert {p.stat().st_mtime for p in (copy, kept / 'attachments' / 'a1b2' / 'log.txt')} == {CRASHED}
+    first, then = said.split('\n', 1)
+    assert first == (
+        'A Designer that ran on port %d crashed at %s. Its crash report is kept: %s' % (server.PORT, CRASHED_AT, copy)
+    )
+    assert then.startswith('Designer started in'), then
+
+
+@_HOMES_OF_THEIR_OWN
+def test_a_crash_report_is_kept_and_told_at_one_launch_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None
+) -> None:
+    # an ordinary report outlives a start, and may move to completed/ meanwhile: the same one
+    home = tmp_path / 'home'
+    _crashpad_settings(home)
+    database, kept = _report_folders(home)
+    report = _crash_report(database, part='pending')
+    assert 'crashed' in _launch_with_home(monkeypatch, tmp_path, home)
+    (database / 'completed').mkdir()
+    report.rename(database / 'completed' / report.name)
+    before = {p: p.stat().st_ctime_ns for p in kept.rglob('*')}
+    said = _launch_with_home(monkeypatch, tmp_path, home)
+    assert said.startswith('Designer started in'), said
+    assert {p: p.stat().st_ctime_ns for p in kept.rglob('*')} == before, 'neither copied again nor touched'
+
+
+@_HOMES_OF_THEIR_OWN
+def test_each_of_several_crash_reports_is_told(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None) -> None:
+    home = tmp_path / 'home'
+    _crashpad_settings(home)
+    database, kept = _report_folders(home)
+    for name in ('a1b2', 'c3d4'):
+        _crash_report(database, name)
+    said = _launch_with_home(monkeypatch, tmp_path, home).splitlines()
+    assert said[:2] == [
+        'A Designer that ran on port %d crashed at %s. Its crash report is kept: %s'
+        % (server.PORT, CRASHED_AT, kept / 'completed' / (name + '.dmp'))
+        for name in ('a1b2', 'c3d4')
+    ]
+    assert said[2].startswith('Designer started in'), said
+
+
+def test_launch_without_a_home_of_its_own_keeps_no_crash_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None
+) -> None:
+    # the user's Designer's reports are Designer's and theirs: never copied, nor told
+    monkeypatch.setenv('HOME', str(tmp_path / 'user'))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'user'))
+    database = Path(server._designer_data_dir()) / 'Sentry-Crashpad'
+    assert database.is_relative_to(tmp_path), database
+    _crash_report(database)
+    before = _files(tmp_path / 'user')
+    said = _launch_with_home(monkeypatch, tmp_path, None)
+    assert said.startswith('Designer started in') and _files(tmp_path / 'user') == before, said
+
+
+@_HOMES_OF_THEIR_OWN
+@pytest.mark.parametrize('copied', [b'', b'MDMP'], ids=['gone meanwhile', 'the disk full'])
+def test_a_crash_report_that_cant_be_kept_doesnt_stop_the_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None, copied: bytes
+) -> None:
+    home = tmp_path / 'home'
+    _crashpad_settings(home)
+    database, kept = _report_folders(home)
+    report = _crash_report(database)
+    real = shutil.copy2
+
+    def fails(source: str, target: str) -> str:
+        if not source.endswith('.dmp'):
+            return real(source, target)
+        if copied:
+            Path(target).write_bytes(copied)
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        raise FileNotFoundError(errno.ENOENT, 'No such file or directory')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(shutil, 'copy2', fails)
+        said = _launch_with_home(monkeypatch, tmp_path, home).splitlines()
+    why = 'No space left on device' if copied else 'No such file or directory'
+    assert said[0] == (
+        'A Designer that ran on port %d crashed. Its crash report could not be kept (%s), and Designer may delete it as '
+        'it starts: %s' % (server.PORT, why, report)
+    )
+    assert said[1].startswith('Designer started in'), said
+    assert not list(kept.rglob('*.dmp')), 'no part of a copy left, which would read as the report kept'
+    # still there at the next launch: kept then, and told
+    assert 'Its crash report is kept: %s' % (kept / 'completed' / report.name) in _launch_with_home(
+        monkeypatch, tmp_path, home
+    )
+    assert (kept / 'completed' / report.name).read_bytes() == report.read_bytes()
+
+
+@_HOMES_OF_THEIR_OWN
+def test_a_launch_that_starts_none_still_names_the_crash_report_it_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_sleep: None, defaults: FakeDefaults
+) -> None:
+    # told at this launch or never: the next one finds it kept
+    home = tmp_path / 'home'
+    database, kept = _report_folders(home)
+    _crash_report(database)
+    _launch_fakes(monkeypatch, tmp_path)
+    patch_server(monkeypatch, '_send', _no_bridge)
+    patch_server(monkeypatch, '_own_home', lambda port: str(home))
+
+    def fails(cmd: list[str], **kw: Unpack[_PopenArgs]) -> NoReturn:
+        raise PermissionError(13, 'Permission denied')
+
+    monkeypatch.setattr(subprocess, 'Popen', fails)
+    with pytest.raises(server.ToolError) as raised:
+        server.launch_designer(wait_s=30)
+    first, then = str(raised.value).split('\n', 1)
+    assert first.endswith('Its crash report is kept: %s' % (kept / 'completed' / 'a1b2.dmp')), raised.value
+    assert 'Designer could not be started from' in then, raised.value
 
 
 # --- who started it

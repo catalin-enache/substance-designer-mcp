@@ -3,7 +3,7 @@
 - a Value Processor;
 - a uniform black colour through a levels node, its levelinhigh 0.9, to an output;
 - a blend of a uniform white colour over that black, to an output: its pixels are its opacity;
-- the graph input `tint`, a colour (0.4, 0.6, 0.8, 1), exposed from a uniform's colour that feeds nothing;
+- the graph input `tint`, a colour (0.4, 0.6, 0.8, 1), which drives nothing;
 - the graph's physical_size (40, 80, 120), which `$physicalsize` reads;
 - an image to sample, `ramp.png` as a bitmap: 4 px, its columns' R and its rows' G the bytes of RAMP, B 128;
 - a normal map: Designer's normal node on `bump.png`, a 16 px bitmap of a tiling bump, at intensity 100."""
@@ -59,8 +59,7 @@ async def prepare(ctx: Ctx) -> None:
         {'op': 'connect', 'from': 'black', 'to': 'blend', 'input': 'destination'},
         {'op': 'add', 'definition': 'output', 'ref': 'bout'},
         {'op': 'connect', 'from': 'blend', 'to': 'bout', 'input': 'inputNodeOutput'},
-        {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
-        {'op': 'expose', 'node': 'colour', 'param': 'outputcolor', 'input_id': 'tint', 'default': [0.4, 0.6, 0.8, 1]},
+        {'op': 'add_input', 'input_id': 'tint', 'type': 'ColorRGBA', 'default': [0.4, 0.6, 0.8, 1]},
         {'op': 'bitmap', 'path': ramp, 'ref': 'img'},
         {'op': 'bitmap', 'path': bump, 'ref': 'bump'},
         {'op': 'add', 'definition': 'normal', 'ref': 'nm', 'params': {'intensity': 100}},

@@ -10,16 +10,18 @@ import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from typing import Annotated, TypedDict, cast
 
+from function_diff import SavedFunction, changes, saved_function
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from function_compiler import is_own_variable
 from project_constants import Json
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool
+from .discovery import _graphs_in
 
 SNAPSHOT_DIR = os.environ.get('SD_SNAPSHOT_DIR') or os.path.join(os.path.expanduser('~'), '.sd_mcp', 'snapshots')
 
@@ -261,13 +263,18 @@ def _v(el: ET.Element, path: str) -> str:
 
 
 def _xml_graph(root: ET.Element, graph_id: str, where: str) -> ET.Element:
-    """The <graph> element with this identifier in a parsed .sbs."""
-    g = next(
-        (x for x in root.iter('graph') if x.find('identifier') is not None and _v(x, 'identifier') == graph_id), None
-    )
-    if g is None:
+    """The <graph> element with this identifier in a parsed .sbs, which a message calls `where`. Refused when several
+    have it, in different folders: nothing tells which one is meant (REVIEW.md SRV-440)."""
+    found = [(path, g) for path, g in _graphs_in(root) if path.rpartition('/')[2] == graph_id]
+    if not found:
         raise ToolError('graph %r not found in %s' % (graph_id, where))
-    return g
+    if len(found) > 1:
+        raise ToolError(
+            '%s has %d graphs named %s: %s. Ask the user to delete or rename one in Designer, then save the package; a '
+            'snapshot taken before keeps both'
+            % (where, len(found), graph_id, ', '.join('pkg:///' + path for path, _ in found))
+        )
+    return found[0][1]
 
 
 # How a .sbs stores a size parameter's inheritance (<relativeTo>). The file's numbers differ from
@@ -277,57 +284,55 @@ def _xml_graph(root: ET.Element, graph_id: str, where: str) -> ET.Element:
 _RELATIVE_TO: dict[str | None, str] = {'0': 'absolute', '1': 'relative to parent', '2': 'relative to input'}
 
 
+_Value = str | SavedFunction  # a parameter's
+
+
 class _NodeModel(TypedDict):
     kind: str
-    params: dict[str, str]
+    params: dict[str, _Value]
     links: set[tuple[str, str]]  # (input, source node[.output])
     display: dict[tuple[str, str], str]  # link -> 'portal' or 'wire'
     pos: str | None
 
 
 class _GraphModel(TypedDict):
+    """One graph, and the function graphs of its package. Inputs, presets and function graphs hold their values by name:
+    an input's settings, the value a preset gives each input, and a function graph's inputs, output and function."""
+
     nodes: dict[str, _NodeModel]
-    inputs: dict[str, str | None]
-    size: dict[str, str]
+    inputs: dict[str, dict[str, str]]
+    presets: dict[str, dict[str, str]]
+    size: dict[str, _Value]
+    functions: dict[str, dict[str, _Value]]
 
 
-def _function_value(function: ET.Element) -> str:
-    """A function graph on a parameter, comparable: 'function (reads 'a', 'b') <digest>' of what it computes, where its
-    nodes sit left out, and 'no output' in the brackets for one with no output node, which drives nothing (GUIDE.md).
-    The variables of its own aren't named: a loop's names are no input, and any change of the text renames them."""
-    root = function.find('rootnode')
-    parts = [root.get('v', '') if root is not None else '']
-    reads: set[str] = set()
-    for node in function.iter('paramNode'):
-        parts.extend(ET.canonicalize(ET.tostring(c), strip_text=True) for c in node if c.tag != 'GUILayout')
-        if node.find('function') is not None and _v(node, 'function').startswith('get_'):
-            names = (c.get('v', '') for c in node.iter('constantValueString'))
-            reads.update(name for name in names if not is_own_variable(name))
-    digest = hashlib.sha1('\n'.join(parts).encode('utf-8')).hexdigest()[:8]
-    notes = ([] if root is not None else ['no output']) + (
-        ['reads ' + ', '.join(map(repr, sorted(reads)))] if reads else []
-    )
-    return 'function %s%s' % ('(%s) ' % ', '.join(notes) if notes else '', digest)
+# The $ parameters, as the file names them. Their value means something else at another inheritance (REVIEW.md SRV-69)
+_DOLLAR_PARAMETERS = {'outputsize', 'format', 'pixelsize', 'pixelratio', 'tiling', 'randomseed'}
 
 
-# A node's parameters whose value means something else at another inheritance (REVIEW.md SRV-69)
-_INHERITING_PARAMETERS = {'outputsize', 'format', 'pixelsize', 'pixelratio', 'tiling', 'randomseed'}
+def _inheriting(value: _Value, rel: ET.Element | None) -> _Value:
+    """`value`, followed by how its parameter inherits, from its <relativeTo>."""
+    to = rel.get('v') if rel is not None else '?'
+    how = _RELATIVE_TO.get(to, 'relativeTo %s' % to)
+    return replace(value, inherits=' (%s)' % how) if isinstance(value, SavedFunction) else '%s (%s)' % (value, how)
 
 
-def _node_params(impl: ET.Element, value_of: Callable[[ET.Element], str]) -> dict[str, str]:
+def _node_params(impl: ET.Element, value_of: Callable[[ET.Element], _Value]) -> dict[str, _Value]:
     """A node's parameters by a key of their own: same-named ones of a gradient's or curve's keys, or of an FX-Map's
     inner nodes, mustn't overwrite each other. A key is 'name', 'array[index] name' or 'paramset <uid> name', the uid
-    being what describe_graph prints for the inner node. Arrays also give their number of cells, an FX-Map a digest of
-    its wiring."""
-    params: dict[str, str] = {}
+    being what describe_graph prints for the inner node. A $ parameter's name has its $, as the other tools give it,
+    also on an instance whose graph has an input of that name: Designer holds one value for the two, the $ parameter's.
+    Probes, not a check, measured it with int inputs, and with a float `tiling`, a float `randomseed` and a float2
+    `pixelratio`. Those three read as the $ parameter's value, and refused a value of their own type. The randomseed of
+    an FX-Map's inner node has none. Arrays also give their number of cells, an FX-Map a digest of its wiring."""
+    params: dict[str, _Value] = {}
 
     def read(element: ET.Element, prefix: str) -> None:
         for prm in element.findall('parameters/parameter'):
-            value = value_of(prm)
-            rel = prm.find('relativeTo')
-            if _v(prm, 'name') in _INHERITING_PARAMETERS and rel is not None:
-                value += ' (%s)' % _RELATIVE_TO.get(cast(str, rel.get('v')), 'relativeTo %s' % rel.get('v'))
-            params[prefix + _v(prm, 'name')] = value
+            name, value, rel = _v(prm, 'name'), value_of(prm), prm.find('relativeTo')
+            if name in _DOLLAR_PARAMETERS and rel is not None:
+                value = _inheriting(value, rel)
+            params[prefix + ('$' if name in _DOLLAR_PARAMETERS and not prefix else '') + name] = value
         for array in element.findall('paramsArrays/paramsArray'):
             name = prefix + _v(array, 'name')
             cells = array.findall('paramsArrayCells/paramsArrayCell')
@@ -374,18 +379,87 @@ def _output_tags(output: ET.Element | None) -> dict[str, str]:
     return tags
 
 
-def _graph_model(sbs_path: str, graph_id: str) -> _GraphModel:
-    """Parse one graph of a .sbs into comparable dicts."""
-    root = ET.parse(sbs_path).getroot()
-    g = _xml_graph(root, graph_id, sbs_path)
+# How a .sbs names the type of an input, and of a function graph's output (measured in Designer 16.1.2; the images' in its
+# library)
+_TYPES = {
+    '1': 'colour image',
+    '2': 'grey image',
+    '4': 'bool',
+    '16': 'int',
+    '32': 'int2',
+    '64': 'int3',
+    '128': 'int4',
+    '256': 'float',
+    '512': 'float2',
+    '1024': 'float3',
+    '2048': 'float4',
+    '16384': 'string',
+    '65536': 'none',
+}
 
-    def value_of(param: ET.Element) -> str:
+
+def _type(el: ET.Element) -> str:
+    return _TYPES.get(_v(el, 'type'), 'type ' + _v(el, 'type')) if el.find('type') is not None else 'none'
+
+
+def _constant(holder: ET.Element | None) -> str | None:
+    """The constant in a <defaultValue> or a <paramValue>, a text quoted; None for none."""
+    if holder is None or not len(holder):
+        return None
+    value = holder[0].get('v', '')
+    return repr(value) if holder[0].tag == 'constantValueString' else value
+
+
+def _input_settings(paraminput: ET.Element) -> dict[str, str]:
+    """An input's type, default value and settings, by the names the file gives them (label, group, visibleIf, min), its
+    texts quoted. A widget's own copies of the default value are left out: its option `default`, and the first of a
+    dropdown's `parameters`, whose others are its choices, each value with its label."""
+    settings = {'type': _type(paraminput)}
+    default = _constant(paraminput.find('defaultValue'))
+    if default is not None:
+        settings['default'] = default
+    for held in (*paraminput.iterfind('attributes/*'), *paraminput):
+        if held.get('v') is not None and held.tag not in ('identifier', 'uid', 'type'):
+            settings[held.tag] = repr(held.get('v'))
+    if paraminput.find('defaultWidget/name') is not None and _v(paraminput, 'defaultWidget/name'):
+        settings['widget'] = _v(paraminput, 'defaultWidget/name')
+    for option in paraminput.iterfind('defaultWidget/options/option'):
+        name, value = _v(option, 'name'), _v(option, 'value')
+        if name == 'parameters':
+            settings['choices'] = value.partition(';')[2]
+        elif name != 'default':
+            settings[name] = value
+    return settings
+
+
+def _function_graphs(root: ET.Element) -> dict[str, dict[str, _Value]]:
+    """The package's function graphs, by identifier, after its folders' for one in a folder. The function itself is
+    under the key ''."""
+    found: dict[str, dict[str, _Value]] = {}
+    for path, graph in _graphs_in(root, tag='function'):
+        inputs = {_v(i, 'identifier'): _input_settings(i) for i in graph.iterfind('paraminputs/paraminput')}
+        typed = ', '.join('%s %s' % (name, settings.pop('type')) for name, settings in inputs.items())
+        values: dict[str, _Value] = {'inputs': '(%s)' % typed, 'output': _type(graph)}
+        for name, settings in inputs.items():
+            values.update({'input %s: %s' % (name, key): value for key, value in settings.items()})
+        values[''] = saved_function(_found(graph, 'paramValue/dynamicValue'))
+        found[path] = values
+    return found
+
+
+def _graph_model(sbs_path: str, graph_id: str, where: str | None = None) -> _GraphModel:
+    """Parse one graph of a .sbs, and the package's function graphs, into comparable dicts. A refusal calls the file
+    `where`, its path by default."""
+    root = ET.parse(sbs_path).getroot()
+    g = _xml_graph(root, graph_id, where or sbs_path)
+
+    def value_of(param: ET.Element) -> _Value:
         pv = param.find('paramValue')
         if pv is None or not len(pv):
             return ''
         el = pv[0]
         if el.tag == 'dynamicValue':
-            return _function_value(el)
+            return saved_function(el)
         # a resource's path names the package's own id, which differs after a reload: no change to the graph
         return re.sub(r'\?dependency=\d+$', '', el.get('v') or '')
 
@@ -433,24 +507,62 @@ def _graph_model(sbs_path: str, graph_id: str) -> _GraphModel:
             'display': display,
             'pos': pos.get('v') if pos is not None else '0 0 0',  # Designer writes no <gpos> for a node at (0, 0)
         }
-    inputs: dict[str, str | None] = {}
-    for pi in g.iter('paraminput'):
-        dv = pi.find('defaultValue')
-        inputs[_v(pi, 'identifier')] = dv[0].get('v') if dv is not None and len(dv) else ''
-    size: dict[str, str] = {}
+    inputs = {_v(pi, 'identifier'): _input_settings(pi) for pi in g.iter('paraminput')}
+    presets = {
+        repr(_v(preset, 'label')): {
+            _v(given, 'identifier'): _constant(given.find('paramValue')) or ''
+            for given in preset.iterfind('presetinputs/presetinput')
+        }
+        for preset in g.iterfind('sbspresets/sbspreset')
+    }
+    size: dict[str, _Value] = {}
     for prm in _found(g, 'baseParameters') if g.find('baseParameters') is not None else []:
-        rel = prm.find('relativeTo')
-        size[_v(prm, 'name')] = '%s (%s)' % (
-            value_of(prm),
-            _RELATIVE_TO.get(
-                rel.get('v') if rel is not None else '', 'relativeTo %s' % (rel.get('v') if rel is not None else '?')
-            ),
-        )
-    size.setdefault('outputsize', '(default: relative to parent)')
+        size['$' + _v(prm, 'name')] = _inheriting(value_of(prm), prm.find('relativeTo'))
+    size.setdefault('$outputsize', '(default: relative to parent)')
     for opt in g.iter('option'):
         if opt.find('name') is not None and _v(opt, 'name') == 'defaultParentSize':
             size['defaultParentSize'] = _v(opt, 'value')
-    return {'nodes': nodes, 'inputs': inputs, 'size': size}
+    return {
+        'nodes': nodes,
+        'inputs': inputs,
+        'presets': presets,
+        'size': size,
+        'functions': _function_graphs(root),
+    }
+
+
+def _changed(name: str, old: _Value, new: _Value, shown: str = '%s %s -> %s') -> list[str]:
+    """The lines on the value `name`, which differs: `shown` with its name, old value and new. For a function that stays
+    one, what changed in it."""
+    plain = '~ ' + shown % (name, old, new)
+    if not (isinstance(old, SavedFunction) and isinstance(new, SavedFunction)):
+        return [plain]
+    lines = []
+    if replace(old, inherits=new.inherits) != new:
+        said, *listed = changes(old, new)
+        lines = ['~ %s: %s' % (name, said), *listed]
+    if old.inherits != new.inherits:
+        lines.append(plain)
+    return lines
+
+
+def _changed_items(
+    what: str, old: Mapping[str, Mapping[str, _Value]], new: Mapping[str, Mapping[str, _Value]]
+) -> list[str]:
+    """The lines on the items, each `what`, that were added or are gone, each with its values, and on the values changed
+    in the others."""
+    out = []
+    for name in sorted({*old, *new}):
+        a, b = old.get(name), new.get(name)
+        if a is None or b is None:
+            values = ['%s %s' % (key, value) for key, value in (a or b or {}).items() if isinstance(value, str)]
+            out.append('%s %s %s: %s' % ('+' if a is None else '-', what, name, ', '.join(values) or 'no values'))
+            continue
+        for key in {**a, **b}:
+            va, vb = a.get(key, '(not set)'), b.get(key, '(not set)')
+            if va != vb:
+                out.extend(_changed('%s %s: %s' % (what, name, key) if key else '%s %s' % (what, name), va, vb))
+    return out
 
 
 def _diff_models(old: _GraphModel, new: _GraphModel, show_positions: bool) -> tuple[str, list[str]]:
@@ -463,14 +575,12 @@ def _diff_models(old: _GraphModel, new: _GraphModel, show_positions: bool) -> tu
     for i in removed:
         out.append('- node %s %s' % (i, on[i]['kind']))
     moved = 0
-    va: str | None  # parameter values, then graph inputs (None: absent)
-    vb: str | None
     for i in (i for i in nn if i in on):
         a, b = on[i], nn[i]
         for name in sorted(set(a['params']) | set(b['params'])):
             va, vb = a['params'].get(name, '(default)'), b['params'].get(name, '(default)')
             if va != vb:
-                out.append('~ node %s %s: %s %s -> %s' % (i, b['kind'], name, va, vb))
+                out.extend(_changed('node %s %s: %s' % (i, b['kind'], name), va, vb))
         for port, src in sorted(b['links'] - a['links']):
             out.append('~ node %s %s: link %s <- %s added' % (i, b['kind'], port, src))
         for port, src in sorted(a['links'] - b['links']):
@@ -485,20 +595,17 @@ def _diff_models(old: _GraphModel, new: _GraphModel, show_positions: bool) -> tu
             moved += 1
             if show_positions:
                 out.append('~ node %s %s: moved %s -> %s' % (i, b['kind'], a['pos'], b['pos']))
-    for name in sorted(set(old['inputs']) | set(new['inputs'])):
-        va, vb = old['inputs'].get(name), new['inputs'].get(name)
-        if va is None:
-            out.append('+ graph input %s = %s' % (name, vb))
-        elif vb is None:
-            out.append('- graph input %s' % name)
-        elif va != vb:
-            out.append('~ graph input %s: %s -> %s' % (name, va, vb))
+    out.extend(_changed_items('graph input', old['inputs'], new['inputs']))
+    out.extend(_changed_items('preset', old['presets'], new['presets']))
     for name in sorted(set(old['size']) | set(new['size'])):
-        if old['size'].get(name) != new['size'].get(name):
-            out.append('~ graph %s: %s -> %s' % (name, old['size'].get(name), new['size'].get(name)))
+        va, vb = old['size'].get(name, 'None'), new['size'].get(name, 'None')
+        if va != vb:
+            out.extend(_changed('graph ' + name, va, vb, '%s: %s -> %s'))
+    out.extend(_changed_items('function graph', old['functions'], new['functions']))
+    # a line under another, on what changed in a function, starts with spaces
     summary = '%d added, %d removed, %d changed line(s), %d node(s) moved' % (
-        len(added),
-        len(removed),
+        len([l for l in out if l.startswith('+')]),
+        len([l for l in out if l.startswith('-')]),
         len([l for l in out if l.startswith('~') and ': moved ' not in l]),
         moved,
     )
@@ -521,11 +628,19 @@ def diff_graph(
     ] = False,
 ) -> str:
     """Show what changed in a graph: nodes added/removed, parameter changes, an output's identifier, label
-    and usage, links added/removed, exposed inputs and size. The live graph is read
-    without modifying it, so a package using a graph of a never-saved package is refused, as in save_package."""
+    and usage, links added/removed, graph inputs with their type, default and settings, presets and size. It also
+    shows the function graphs of the package that were added, are gone or changed, called by the graph or not.
+    A function shows the lines, removed and added, of the text that set_function or set_fx_map built it from. The same
+    text set again is no change. When the text is the same but the nodes aren't, or a side keeps no text, it says so and
+    lists the function's nodes that differ, each with its constant and what feeds it. Under the same text, nodes change
+    by hand, or as the text is built again. At most 60 lines are listed for a function, then how many are left out.
+    When the texts differ, it doesn't say whether the nodes were also changed by hand after the later one was set:
+    describe_graph shows that. The live graph is read without modifying it, so a package using a graph of a never-saved
+    package is refused, as in save_package."""
     tmp_dir = tempfile.mkdtemp(prefix='sd_diff_')
     try:
-        info = _copy_package(graph, os.path.join(tmp_dir, 'live.sbs'))
+        copy = os.path.join(tmp_dir, 'live.sbs')
+        info = _copy_package(graph, copy)
         gid = info['GRAPH']
         package = (info.get('PACKAGE'), info.get('PACKAGE_UID'))  # this package's snapshots only
         if against == 'saved':
@@ -558,7 +673,8 @@ def diff_graph(
             reference = _graph_model(ref, gid)
         except ET.ParseError as e:
             raise ToolError('%s is not a readable .sbs (%s)' % (ref, e)) from e
-        summary, lines = _diff_models(reference, _graph_model(os.path.join(tmp_dir, 'live.sbs'), gid), show_positions)
+        live = _graph_model(copy, gid, 'the open package')
+        summary, lines = _diff_models(reference, live, show_positions)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     head = '%s (live) vs %s: %s' % (gid, ref, summary)

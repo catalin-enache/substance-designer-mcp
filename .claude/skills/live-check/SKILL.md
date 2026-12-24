@@ -174,16 +174,17 @@ lead tells the user it must run again. Fixes only elsewhere (`tests/unit/`, `ins
 configs) need only the unit suite again.
 
 **When a Designer crashed or hung:** a crash leaves a dump in that Designer's `Sentry-Crashpad/completed` (`pending`
-while its upload waits; GUIDE.md, Environment facts). `mcp_server/venv/bin/python scripts/read_crash_dump.py [dump]` reads one (macOS
-arm64; with no dump, the newest of any Designer's): the crash handler's database the dump lies in (it names the
-Designer's home, and so its port), the exception, the messages Crashpad kept (often an abort's reason), the crashing
-thread's frames, its registers and the top of its stack as text (a string held there can name what was being changed),
-and Designer's log as it crashed. A crash can also open Adobe's crash window
-on the user's screen and keep the crashed process until the window closes (ROADMAP item 95): close it for a Designer
-an agent started. A Designer hung in its quit has its threads sampled before it is forced (macOS: `quit_designer`'s
-or `launch_designer`'s result names the file; ROADMAP item 70). `alone.close()` names any dump its quit left.
-On macOS, Designers an agent starts upload no crash reports from the moment `launch_designer` sees them answer
-(DECISIONS.md, Bridge and quitting).
+while its upload waits; GUIDE.md, Environment facts). The next start on that port may delete a large or an old one, so
+on macOS `launch_designer` first copies each report of an agent's Designer into `Crashpad-kept`, beside
+`Sentry-Crashpad`, and its result names the copies. `mcp_server/venv/bin/python scripts/read_crash_dump.py [dump]` reads
+one (macOS arm64; with no dump, the newest of any Designer's, the kept copies included): the crash handler's database
+the dump lies in (it names the Designer's home, and so its port), the exception, the messages Crashpad kept (often an
+abort's reason), the crashing thread's frames, its registers and the top of its stack as text (a string held there can
+name what was being changed), and Designer's log as it crashed. A crash can also open Adobe's crash window on the user's
+screen and keep the crashed process until the window closes (ROADMAP item 95): close it for a Designer an agent started.
+A Designer hung in its quit has its threads sampled before it is forced (macOS: `quit_designer`'s or `launch_designer`'s
+result names the file; ROADMAP item 70). `alone.close()` names any dump its quit left. On macOS, Designers an agent
+starts upload no crash reports from the moment `launch_designer` sees them answer (DECISIONS.md, Bridge and quitting).
 
 **The suites.** They run only when the user asks (AGENTS.md, Running the tests). Which command for what the user
 asks:

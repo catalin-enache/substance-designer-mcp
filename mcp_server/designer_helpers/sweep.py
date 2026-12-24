@@ -26,6 +26,7 @@ from .core import (
 from .describe import _output_to_read, _with_node_texture
 from .edits import _absolute_on_set, _make_value, _node, _target
 from .graph_inputs import (
+    _READ_FROM_THE_FILE,
     _REPLACE,
     _driving_graph,
     _offset_note,
@@ -34,6 +35,7 @@ from .graph_inputs import (
     _refuse_bad_size_on_input,
     _refuse_no_input,
     _refuse_no_output,
+    _saved_function_on,
 )
 
 
@@ -57,6 +59,11 @@ def _parameter_to_try(
     prop = target.getPropertyFromId(param, SDPropertyCategory.Input)
     if prop is None or prop.isConnectable():
         raise RuntimeError('%r is not a parameter of %s; see describe_node / list_graph_inputs' % (param, node_id))
+    if node_id == 'graph' and _saved_function_on(g, param):  # which _put_back couldn't bring back (REVIEW.md HLP-435)
+        raise RuntimeError(
+            'graph.%s holds a function, which a value tried would replace for good.%s'
+            % (param, _READ_FROM_THE_FILE % 'function')
+        )
     driven = _driving_graph(cast(SDNode, target), prop) if node_id != 'graph' else None
     if driven is not None:
         _refuse_a_function(cast(SDNode, target), prop, '%s.%s' % (node_id, param))

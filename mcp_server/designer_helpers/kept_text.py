@@ -3,9 +3,9 @@ _BUILT_FROM, then the expression set_function or set_fx_map was given, whole. A 
 names, comments, line breaks, loops and lists are nowhere in them.
 
 - _built_beside (functions.py) keeps it, within the call's undo step, in place of the one kept before.
-- _nodes_read (describe_functions.py) reads it. The server shows it when it compiles to the nodes that are there, and,
-  under a line that says so, when the compiler refuses it (function_shown.py). One that compiles to other nodes, as
-  after a change by hand, isn't shown.
+- _nodes_read (function_nodes.py) reads it. The server shows it when it compiles to the nodes that are there, and,
+  under a line that says so, when the compiler refuses it or a call among the nodes was lost (function_shown.py). One
+  that compiles to other nodes, as after a change by hand, isn't shown.
 
 The comment is the only place Designer gives: getMetadataDict() is None on a function's graph. Whoever opens the
 function sees it below the nodes. It is saved in the .sbs. A copy of the graph takes it along, and a cooked .sbsar

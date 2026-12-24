@@ -4,6 +4,7 @@
 what they compute: the params checks of the live self-test."""
 
 import json
+import os
 import re
 import types
 from types import SimpleNamespace
@@ -239,6 +240,7 @@ def _parameter_line(
     graph = mock.MagicMock()
     graph.getIdentifier.return_value = 'G'
     graph.getNodes.return_value = [node]
+    graph.getPackage.return_value.getFilePath.return_value = ''  # never saved
     vars(helpers).update(
         find_graph=lambda identifier: graph,
         _function_graphs_line=lambda package: '',
@@ -246,6 +248,8 @@ def _parameter_line(
         _fx_map_functions=lambda n: [],
     )
     helpers.describe_graph('G', node_ids, True)
+    # raises once closed: a package's path left a mock is opened as the file descriptor 1 (REVIEW.md TST-1457)
+    os.fstat(1)
     return next((line for line in capsys.readouterr().out.splitlines() if 'gradientrgba' in line), '')
 
 

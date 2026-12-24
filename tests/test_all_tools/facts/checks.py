@@ -3031,7 +3031,7 @@ async def run(ctx: Ctx) -> None:
     # what the comparison covers, or it would pass on a graph with nothing in it to change (REVIEW.md TST-231)
     levels = [n for n in one['nodes'].values() if n['params'].get('levelinhigh')]
     covers = (
-        'floor' in one['inputs'] and len(levels) == 1 and "reads 'floor'" in levels[0]['params'].get('leveloutlow', '')
+        'floor' in one['inputs'] and len(levels) == 1 and "reads 'floor'" in str(levels[0]['params'].get('leveloutlow'))
     )
     check(
         F,

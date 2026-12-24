@@ -77,6 +77,20 @@ start; they stayed off, and its crash's report was kept, never uploaded (Crashpa
 extended attributes). That crash also opened Adobe's crash window (`AdobeCrashReportWindow`, which the handler
 starts), and the crashed process stayed until the window was closed, so its quit was "could not be ended" (ROADMAP item
 95); the two crashes before quit within their wait. A check: lifecycle.check_launch_on_another_port.
+
+Crash reports deleted at a start (measured 2026-12-24, macOS). About 2 s after its process starts, before it answers,
+Designer deletes reports from Crashpad's database. It goes from the newest to the oldest, by the creation time in each
+file's `org.chromium.crashpad.database.creation_time` attribute. It deletes:
+- the report that takes the total too high (a total of 3.4 MB was kept, 10.4 MB wasn't), and every older one;
+- any report made before 00:00 UTC two days ago.
+An ordinary report is about 2 MB with its log, so it outlives a start. A stack overflow's is about 10 MB, so the next
+start deletes it. A folder beside the database is left alone. So before launch_designer starts a Designer with a home of
+its own, it copies each report there, with the copy of Designer's log Crashpad attached (_keep_crash_reports). The
+copies go into KEPT_REPORTS (project_constants.py), beside the database and laid out as it, all in completed/. The
+result names each once: a report already there isn't copied again. The copies go when the port's folder in /tmp is
+removed, or before: macOS deletes the files in /tmp not read, written or changed for more than 3 days (read in its
+clean-up script, /usr/libexec/tmp_cleaner, on macOS 27.3). Tests: test_lifecycle_env.py,
+lifecycle.check_launch_on_another_port.
 """
 
 import contextlib
@@ -86,6 +100,7 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
 import socket
 import stat
@@ -110,6 +125,7 @@ from project_constants import (  # on sys.path: the package's __init__ imports .
     QUIT_FORCED_IN_SHUTDOWN,
     QUIT_FORCED_NOT_CLOSED,
     QUIT_SAMPLED,
+    REPORT_FOLDERS,
     SHORT_TEMP,
     STARTUP_LIMIT,
     AgentRecord,
@@ -1066,9 +1082,12 @@ def launch_designer(
     next to a Designer the user opened, on another port. None is started on a
     port the plugin couldn't listen on (another program holds it; the result gives the error), nor where its record
     can't be written (unrecorded, it would count as the user's); a plugin of another bridge protocol (another version)
-    is reported at once. On macOS it saves Designer's preferences plist first (again if the user's own Designer ran
-    since the last copy), which quit_designer puts back; a line before the result or error says what it did with them:
-    a copy left behind put back or dropped, saved again, or not saved.
+    is reported at once. On macOS it first copies each crash report a Designer an agent started on that port left, as
+    Designer may delete it as it starts; a line before the result or error names each new copy
+    (scripts/read_crash_dump.py reads it), or says why it couldn't be kept. On macOS it also saves Designer's
+    preferences plist first (again if the user's own Designer ran since the last copy), which quit_designer puts back; a
+    line before the result or error says what it did with them: a copy left behind put back or dropped, saved again, or
+    not saved.
     Use it for tests and work on this project. For any other task that needs Designer while it is closed, ask the
     user to open it.
     Override the app location with SD_DESIGNER_APP (on macOS the .app, opened hidden; a binary there starts shown)."""
@@ -1090,12 +1109,14 @@ def launch_designer(
     ended_sample = _end_if_past_startup(port)
     note = '' if ended_sample is None else ended_note % ended_sample
     homes: list[str | None] = []  # of the Designers started here, the last one waited for
-    preferences: list[str] = []  # what their starts said of Designer's preferences (designer_preferences.py)
+    # what their starts said: the crash reports kept, then what was done with Designer's preferences
+    # (designer_preferences.py)
+    starts: list[str] = []
 
     def told() -> str:
-        """What comes before the result or any error once a start may have run: a Designer ended, what was done with
-        Designer's preferences (REVIEW.md SRV-129)."""
-        return note + ''.join(line + '\n' for line in preferences)
+        """What comes before the result or any error once a start may have run: a Designer ended, the crash reports
+        kept, what was done with Designer's preferences (REVIEW.md SRV-129)."""
+        return note + ''.join(line + '\n' for line in starts)
 
     def none_left() -> str:
         """told(), for an error that may leave none of this call's Designers running: Designer's preferences put back
@@ -1104,7 +1125,7 @@ def launch_designer(
         if note or homes:
             said = designer_preferences.put_back(_any_designer, ended=True)
             if said:
-                preferences.append(said)
+                starts.append(said)
         return told()
 
     def start() -> bool:
@@ -1125,10 +1146,11 @@ def launch_designer(
             if unwritable:  # unrecorded, it would count as the user's (REVIEW.md SRV-93)
                 raise _unrecorded(port, unwritable, none_left(), 'No Designer was started')
             try:
+                starts.extend(_keep_crash_reports(port, _own_home(port)))
                 pid, home, said, unrecorded = _start_designer(app, port, ended=bool(note))
             except _OpenedUnfound as e:  # opened, its process not found: it may run (REVIEW.md SRV-156)
                 if e.said:
-                    preferences.append(e.said)
+                    starts.append(e.said)
                 homes.append(e.home)
                 if e.ended:  # none of its own runs now: the copy put back
                     raise ToolError(
@@ -1146,14 +1168,14 @@ def launch_designer(
                 ) from e
             except ToolError as e:  # none started: its folder refused, one appeared, or it couldn't start (SRV-135)
                 if isinstance(e, _NotStarted) and e.said:  # before what none_left() says, as it came first (SRV-138)
-                    preferences.append(e.said)
+                    starts.append(e.said)
                 first = none_left()
                 if not first:
                     raise
                 raise ToolError(first + str(e)) from e
             homes.append(home)
             if said:
-                preferences.append(said)
+                starts.append(said)
             if unrecorded is not None:  # the folder filled, or its start can't be read: ended if it could be (SRV-97)
                 error, gone = unrecorded
                 if gone:  # none of its own runs now (REVIEW.md SRV-135)
@@ -1321,6 +1343,49 @@ def _crash_uploads_off(home: str | None) -> str:
     except OSError as e:
         why = str(e)
     return ' Its crash reports may still be uploaded to Adobe: %s.' % why
+
+
+def _keep_crash_reports(port: int, home: str | None) -> list[str]:
+    """Copies the crash reports in `home`, the home of the Designers started on `port`, into KEPT_REPORTS, before a start
+    that may delete them (the module's docstring: Crash reports). Returns a line for the result on each report no
+    earlier launch kept: where its copy is, or why it couldn't be kept, as a failing copy never stops the launch. None
+    without a home of its own: the user's reports are left alone."""
+    if not home:
+        return []
+    database, kept = (os.path.join(_designer_data_dir(home), folder) for folder in REPORT_FOLDERS)
+    # by file name, Crashpad's ID; completed/ last, for one moving there from pending/ meanwhile
+    found = {
+        os.path.basename(report): report
+        for part in ('pending', 'completed')
+        for report in sorted(glob.glob(os.path.join(database, part, '*.dmp')))
+    }
+    new = {name: report for name, report in found.items() if not os.path.exists(os.path.join(kept, 'completed', name))}
+    lines = []
+    for name, report in new.items():
+        copy = os.path.join(kept, 'completed', name)
+        unfinished = os.path.join(kept, name)  # until it is whole: beside completed/, where nothing reads it
+        # Designer's log alone: the Sentry event beside it holds the user's Adobe account
+        log = os.path.join('attachments', os.path.splitext(name)[0], 'log.txt')
+        try:
+            for path in (copy, os.path.join(kept, log)):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+            if os.path.isfile(os.path.join(database, log)):
+                shutil.copy2(os.path.join(database, log), os.path.join(kept, log))
+            shutil.copy2(report, unfinished)
+            os.replace(unfinished, copy)
+            crashed = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(os.path.getmtime(copy)))
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                os.remove(unfinished)
+            lines.append(
+                'A Designer that ran on port %d crashed. Its crash report could not be kept (%s), and Designer may '
+                'delete it as it starts: %s' % (port, e.strerror or e, report)
+            )
+        else:
+            lines.append(
+                'A Designer that ran on port %d crashed at %s. Its crash report is kept: %s' % (port, crashed, copy)
+            )
+    return lines
 
 
 SAMPLE = '/usr/bin/sample'  # macOS's: the stacks of a process's threads, the process left running

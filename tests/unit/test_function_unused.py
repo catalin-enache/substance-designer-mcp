@@ -141,7 +141,7 @@ def test_a_name_the_result_doesnt_use_is_named_and_gets_no_nodes(source: str, wi
     f = compile_expression(source, INPUTS)
     assert (f['unused'], nodes_unmarked(f)) == (unused, nodes_unmarked(compiled(dedent(without))))
     # the text holds them, and describe_graph shows it whole
-    assert shown(f, [], INPUTS, {}, 'perpixel', None, True) == Shown(source, '', None)
+    assert shown({'function': f, 'ids': [], 'why': None}, INPUTS, {}, 'perpixel') == Shown(source, '', None)
 
 
 @pytest.mark.parametrize(
@@ -193,4 +193,4 @@ def test_a_function_graphs_variables_keep_the_hash_of_the_text_given() -> None:
     source = 'd = x * 2\ny = x\nfor i in range(3):\n    y = y + 1\ny'
     f = compile_expression(source, {'x': 'float'}, {}, 'shade', True)
     assert f['unused'] == ['`d` (line 1, column 1)'] and f['text'] == source
-    assert shown(f, [], {'x': 'float'}, {}, None, 'shade', True) == Shown(source, '', None)
+    assert shown({'function': f, 'ids': [], 'why': None}, {'x': 'float'}, {}, None, 'shade') == Shown(source, '', None)

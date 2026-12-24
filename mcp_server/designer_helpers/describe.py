@@ -63,7 +63,7 @@ from .core import (
 from .describe_functions import _function_graphs_line
 from .edits import _node, atomic_definition_ids
 from .functions import _counted
-from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output
+from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output, _print_own_parameters
 from .layout import _frame_area, _inside, graph_objects_summary, object_lines
 
 
@@ -86,15 +86,16 @@ KEYS_SHOWN = 16  # the most keys a whole graph's listing shows of a parameter; n
 
 
 def _print_size(g: SDSBSCompGraph) -> None:
-    """The line of describe_graph and its summary giving the graph's $outputsize, unless it can't be read."""
+    """The line of describe_graph and its summary giving the graph's $outputsize, unless it can't be read, with what
+    _print_own_parameters says of the functions on the graph's own parameters."""
     from sd.api.sdvalueint2 import SDValueInt2
 
     try:
         # a None fails into the except below
         size = cast(SDValueInt2 | None, g.getInputPropertyValueFromId('$outputsize')).get()  # type: ignore[union-attr]
-        print('$outputsize (log2): %d x %d' % (size.x, size.y))
     except (Exception, APIException):
-        pass
+        return
+    _print_own_parameters(g, '$outputsize (log2): %d x %d' % (size.x, size.y))
 
 
 def describe_graph(

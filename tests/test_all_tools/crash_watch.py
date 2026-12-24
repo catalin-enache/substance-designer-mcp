@@ -75,7 +75,7 @@ class CrashWatch:
                 ports = sorted({port for step in self.steps for port in step.ports})
                 # the dumps there before the first step; for a port's home first looked at later, those there then
                 shared = self.find(())
-                before = self.steps[0].before | {d for step in self.steps for d in step.before if d not in shared}
+                before = self.steps[0].before.union(*(_common().new_dumps(step.before, shared) for step in self.steps))
                 deadline, poll_s = self.clock() + self.wait_s, _common().POLL_S
                 # the clock first: given no wait, it looks at nothing (REVIEW.md TST-458)
                 while self.clock() < deadline and self.coming(ports, before):

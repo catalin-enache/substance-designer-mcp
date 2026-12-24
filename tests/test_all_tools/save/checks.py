@@ -11,11 +11,16 @@ from test_all_tools.common import (
     GRAPH_OF,
     TEST_GRAPH,
     Ctx,
+    Ops,
     added_id,
     check,
+    designer_script,
     graph_in_editor,
     libs,
+    opened_again,
     positions,
+    refs,
+    refused,
     skip,
     text,
 )
@@ -114,6 +119,7 @@ async def run(ctx: Ctx) -> None:
     await check_undo_edits_takes_a_close_back(ctx)
     await check_close_package_refuses_a_library_package(ctx)
     await check_a_package_unloaded_while_in_use_stays_loaded(ctx)
+    await check_save_package_names_a_call_the_file_loses(ctx)
 
 
 def package_state(graph: str) -> str:
@@ -376,3 +382,59 @@ async def check_a_package_unloaded_while_in_use_stays_loaded(ctx: Ctx) -> None:
         not r_.is_error and 'LOADED=False' in t,
         text(r_)[-120:] + ' / ' + t.strip()[-60:],
     )
+
+
+async def check_save_package_names_a_call_the_file_loses(ctx: Ctx) -> None:
+    """A graph's own $outputsize calling a function graph, put back by the rollback of a failed call: it computes, and
+    the next save loses its call. save_package says so. Done as GUIDE.md says to keep it (Input values and function
+    graphs), the graph computes the same once the package is closed and opened again, without the node made for it too
+    (REVIEW.md HLP-439, HLP-442)."""
+    c, name = ctx.c, 'mcp_selftest_lost_call'
+    path, graph = os.path.join(ctx.scratch, name + '.sbs'), {'graph': name}
+    script = 'shared/graph_parameter_function'
+    if refused(await designer_script(c, script, identifier=name, path=path, called='size')):
+        return
+    ops: Ops = [
+        {'op': 'add', 'definition': 'uniform', 'ref': 'seen'},
+        {'op': 'add', 'definition': 'uniform', 'ref': 'kept'},
+    ]
+    added = await c('apply_edits', {'ops': ops, **graph})
+    if refused(added):
+        return
+    seen, kept = (refs(text(added))[ref] for ref in ('seen', 'kept'))
+
+    async def save_says() -> list[str]:
+        return text(await c('save_package', {'graph_or_path': path})).splitlines()
+
+    async def computes() -> str:
+        """The first line of node_stats on `seen`, once the package is closed and opened again, or why it wasn't."""
+        said = await opened_again(c, path)
+        return said or text(await c('node_stats', {'node_id': seen, **graph})).splitlines()[0]
+
+    good = await save_says()
+    check('save_package', 'a call saved right: only the file is said', good == ['saved ' + path], str(good))
+    fails: Ops = [
+        {'op': 'set', 'node': 'graph', 'params': {'$outputsize': [5, 5]}},
+        {'op': 'connect', 'from': seen, 'to': seen, 'input': 'nope'},
+    ]
+    r = await c('apply_edits', {'ops': fails, **graph})
+    lines = await save_says()
+    lost = 'WARNING: opened again, this file loses these calls of function graphs: %s.$outputsize calls size. ' % name
+    ok = r.is_error and len(lines) == 2 and lines[1].startswith(lost)
+    check('save_package', 'names a call the file loses, after a rollback', ok, '%s | %s' % (text(r), lines))
+    calls = {'node_id': kept, 'parameter': 'outputcolor', 'expression': 'float4(float2(size()) / 8, 0, 1)', **graph}
+    if refused(await c('set_function', calls)):
+        return
+    said, t = await save_says(), await computes()
+    ok = said == ['saved ' + path] and ' 8x8 ' in t
+    check(
+        'save_package',
+        'done as GUIDE.md says, the call is saved: opened again, the graph computes the same',
+        ok,
+        '%s | %s' % (said, t),
+    )
+    if refused(await c('apply_edits', {'ops': [{'op': 'delete', 'node': kept}], **graph})):
+        return
+    said, t = await save_says(), await computes()
+    ok = said == ['saved ' + path] and ' 8x8 ' in t
+    check('save_package', 'the node made for it deleted then, the call is still saved', ok, '%s | %s' % (said, t))

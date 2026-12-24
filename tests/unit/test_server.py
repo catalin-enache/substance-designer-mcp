@@ -160,7 +160,8 @@ HINTS: dict[str, Hints] = {
     'create_graph': (False, True, False, False),
     'set_graph_size': (False, True, True, False),
     'remove_graph_input': (False, True, True, False),
-    'set_function': (False, True, True, False),
+    # a change whose new holds its old is made again by the same call
+    'set_function': (False, True, False, False),
     # a list sent again sets a shared set's other node back (REVIEW.md SRV-323)
     'set_fx_map': (False, True, False, False),
     'execute_designer_code': (False, True, False, True),
@@ -267,20 +268,25 @@ def test_every_argument_passed_live_is_a_parameter() -> None:
     assert not unknown, 'arguments tests/test_all_tools/ passes that no parameter takes: %s' % unknown
 
 
-def _dispatched_ops() -> dict[str, set[str]]:
-    """apply_edits op -> the op fields it reads: those its branch of the helpers' dispatcher reads (the code that runs),
-    not the docstring's (REVIEW.md TST-6), and for an op naming a frame or a comment, the fields _check_batch matches
-    it by before any op runs (_NAME_FIELDS)."""
+def _op_branches() -> dict[str, str]:
+    """apply_edits op -> its branch of the helpers' dispatcher, the code that runs."""
     body = designer_helpers.source().split('def apply_edits(', 1)[1].split('\ndef ', 1)[0]
     parts = re.split(r'\n\s+else:[^\n]*\n\s+raise', body, maxsplit=1)
     # the dispatcher ends at its else branch; without it the last op would take in the rest of
     # apply_edits (REVIEW.md TST-83)
     assert len(parts) == 2, "apply_edits' dispatcher has no `else: raise` branch to end at"
     branches = re.split(r"\n\s+(?:el)?if kind == '(\w+)':", parts[0])
+    return dict(zip(branches[1::2], branches[2::2], strict=True))
+
+
+def _dispatched_ops() -> dict[str, set[str]]:
+    """apply_edits op -> the op fields it reads: those its branch of the helpers' dispatcher reads, not the docstring's
+    (REVIEW.md TST-6), and for an op naming a frame or a comment, the fields _check_batch matches it by before any op
+    runs (_NAME_FIELDS)."""
     named = _helpers_table('_NAME_FIELDS')
     return {
         kind: {a or b for a, b in re.findall(r"op(?:\['(\w+)'\]|\.get\('(\w+)')", code)} | set(named.get(kind, ()))
-        for kind, code in zip(branches[1::2], branches[2::2], strict=False)
+        for kind, code in _op_branches().items()
     }
 
 
@@ -521,6 +527,18 @@ def test_the_op_fields_are_the_ones_each_op_reads() -> None:
     assert {k: set(v) for k, v in _helpers_table('_OP_FIELDS').items()} == _dispatched_ops()
 
 
+def test_the_fields_an_op_needs_are_those_it_reads_with_no_default() -> None:
+    # REVIEW.md HLP-430: one read as op['...'] and not checked first fails as a KeyError, the ops before it run
+    needs, node_fields, named = (_helpers_table(t) for t in ('_NEEDS', '_NODE_FIELDS', '_NAME_FIELDS'))
+    read = {}
+    for kind, code in _op_branches().items():
+        guarded = re.findall(r"if op\.get\('(\w+)'\)", code)  # the ref, read only when the op gives one
+        always = {*re.findall(r"op\['(\w+)'\]", code), *named.get(kind, ())[:1]} - set(guarded)
+        # with a refusal of their own: the nodes, and a move's position
+        read[kind] = always - set(node_fields[kind]) - ({'position'} if kind == 'move' else set())
+    assert {k: set(v) for k, v in needs.items()} == {k: v for k, v in read.items() if v}
+
+
 def test_the_self_test_passes_no_field_an_op_doesnt_take() -> None:
     # how from_output went unnoticed (TST-113)
     allowed = _helpers_table('_OP_FIELDS')
@@ -635,6 +653,7 @@ _ANY_LENGTH = {
     ('open_graph', 'node_ids'),
     ('preview_maps', 'names'),
     ('render_sbs', 'outputs'),
+    ('set_function', 'changes'),
     ('set_link_display', 'from_nodes'),
     ('sweep_param', 'values'),
 }

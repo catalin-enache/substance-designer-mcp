@@ -1,14 +1,32 @@
 """set_link_display (server_tools/layout.py): the file-level edit, the copy of the saved file, the
 reload in separate calls, with no pause between them."""
 
+import functools
 import os
 import time
+import types
 from pathlib import Path
 from typing import cast
+from unittest import mock
 
 import pytest
 
-from conftest import fake_bridge, full_disk, patch_server, server
+from conftest import FakeGraph, fake_bridge, fake_package, full_disk, patch_server, server
+
+
+def test_a_name_that_two_graphs_of_the_package_have_is_refused_before_anything_is_written(
+    faked_helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the first call of set_link_display, which then looks for the graph in the file by its name (REVIEW.md SRV-440)
+    pkg = fake_package('/p/walls.sbs', 'wall')
+    pkg.getChildrenResources.return_value = [FakeGraph('wall', pkg, 'v2/'), wall := FakeGraph('wall', pkg)]
+    vars(faked_helpers).update(SDSBSCompGraph=FakeGraph, _PM=mock.MagicMock(), _is_library_package=lambda p: False)
+    with pytest.raises(RuntimeError) as raised:
+        faked_helpers.package_file_of(wall)
+    assert str(raised.value) == (
+        'the package has 2 graphs named wall: pkg:///v2/wall, pkg:///wall. Ask the user to delete or rename one in Designer'
+    )
+    assert capsys.readouterr().out == ''
 
 
 def test_reload_is_split_in_separate_calls_with_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,6 +243,24 @@ def test_set_link_display_edits_the_file_a_symlinked_sbs_points_to(
     assert sorted(p.name for p in real.iterdir()) == ['p.sbs'] and sorted(p.name for p in project.iterdir()) == [
         'p.sbs'
     ]
+
+
+def _answered(answers: dict[bool, str], code: str) -> str:
+    """The bridge's answer to `code`, by whether it saves the package."""
+    return answers['save=True' in code]
+
+
+def test_set_link_display_says_which_calls_its_reload_lost(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # the helpers' line, as save_package prints it (REVIEW.md SRV-446)
+    sbs = tmp_path / 'p.sbs'
+    line = 'WARNING: opened again, this file loses these calls: g.$outputsize calls size, g/7.opacitymult calls half.'
+    for lost, said in (('', []), ('\nLOST=' + line, [line])):
+        sbs.write_text(_ONE_LINK)
+        _link_display_setup(monkeypatch, tmp_path, sbs)
+        answer = 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs
+        answers = {False: answer, True: answer + lost}
+        fake_bridge(monkeypatch, functools.partial(_answered, answers))
+        assert server.set_link_display('g', from_nodes=['1']).splitlines()[1:] == said
 
 
 def test_set_link_display_in_a_folder_it_cant_write_reports_the_file_unchanged(

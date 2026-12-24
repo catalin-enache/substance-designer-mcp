@@ -13,11 +13,13 @@ from typing import TYPE_CHECKING, NoReturn, Unpack, cast
 import pytest
 
 from conftest import SELFTEST_DIR, RunOptions
+from project_constants import KEPT_REPORTS
 
 if TYPE_CHECKING:  # for the checker only: each test imports crash_watch.py afresh (_crash_watch())
     from test_all_tools.crash_watch import CrashWatch
 
 DUMPS = 'Library/Application Support/Adobe/Adobe Substance 3D Designer/Sentry-Crashpad/completed'
+KEPT_DUMPS = DUMPS.replace('Sentry-Crashpad', KEPT_REPORTS)  # those launch_designer kept before a start
 PENDING = DUMPS.replace('/completed', '/pending')  # Crashpad's reports waiting for their upload
 
 
@@ -48,16 +50,20 @@ def test_crash_dumps_include_those_of_the_runs_own_designers(monkeypatch: pytest
     # another run's, side by side (REVIEW.md TST-155): its crash isn't this run's, unless this run names its port
     beside = tmp_path / ('sd_mcp_%d_9902' % os.getuid()) / 'home' / DUMPS
     others = tmp_path / 'sd_mcp_0_9901' / 'home' / DUMPS  # another user's: not this run's
-    for folder in (users, runs, beside, others):
-        folder.mkdir(parents=True)
-        (folder / 'a.dmp').write_text('')
-    assert common.crash_dumps() == {str(users / 'a.dmp'), str(runs / 'a.dmp')}
-    assert common.crash_dumps(ports=[9902]) == {str(users / 'a.dmp'), str(runs / 'a.dmp'), str(beside / 'a.dmp')}
+    # each named as Crashpad names a report, by an ID of its own
+    user, mine, theirs, another = (
+        folder / (name + '.dmp') for folder, name in ((users, 'a'), (runs, 'b'), (beside, 'c'), (others, 'd'))
+    )
+    for dump in (user, mine, theirs, another):
+        dump.parent.mkdir(parents=True)
+        dump.write_text('')
+    assert common.crash_dumps() == {str(user), str(mine)}
+    assert common.crash_dumps(ports=[9902]) == {str(user), str(mine), str(theirs)}
     # the pool's parent has no Designer on PORT: another run's may be there (REVIEW.md TST-280)
-    assert common.crash_dumps(ports=[9902], run_port=False) == {str(users / 'a.dmp'), str(beside / 'a.dmp')}
-    (beside / 'b.dmp').write_text('')
+    assert common.crash_dumps(ports=[9902], run_port=False) == {str(user), str(theirs)}
+    (beside / 'e.dmp').write_text('')
     assert common.new_crash_dumps(common.crash_dumps(), wait_s=0) == set()
-    assert common.new_crash_dumps(set(), wait_s=0, ports=[9902]) >= {str(beside / 'b.dmp')}
+    assert common.new_crash_dumps(set(), wait_s=0, ports=[9902]) >= {str(beside / 'e.dmp')}
 
 
 def _users_folders(common: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
@@ -90,6 +96,27 @@ def test_a_report_uploaded_meanwhile_is_no_new_crash_dump(monkeypatch: pytest.Mo
     assert common.new_crash_dumps(before, wait_s=0) == set()
     (pending / 'b.dmp').write_text('')
     assert common.new_crash_dumps(before, wait_s=0) == {str(pending / 'b.dmp')}
+
+
+def test_a_report_a_launch_kept_counts_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # launch_designer copies the reports of the run's Designer beside Crashpad's database before a start, which may
+    # delete them there: the same report in both, then in the kept folder alone
+    common = _common()
+    _users_folders(common, monkeypatch, tmp_path)
+    dumps = Path(common.agent_folder(common.PORT), 'home', DUMPS)
+    kept = Path(common.agent_folder(common.PORT), 'home', KEPT_DUMPS)
+    for folder in (dumps, kept):
+        folder.mkdir(parents=True)
+    (dumps / 'a.dmp').write_text('')
+    before = common.crash_dumps()
+    (kept / 'a.dmp').write_text('')
+    assert common.crash_dumps() == before == {str(dumps / 'a.dmp')}
+    (dumps / 'a.dmp').unlink()
+    assert common.crash_dumps() == {str(kept / 'a.dmp')}
+    assert common.new_dumps(common.crash_dumps(), before) == set(), 'kept at a launch: no new crash'
+    # a crash between two launches, its report deleted by the second's start: seen where it was kept
+    (kept / 'b.dmp').write_text('')
+    assert common.new_dumps(common.crash_dumps(), before) == {str(kept / 'b.dmp')}
 
 
 class _Dumps:
@@ -234,6 +261,23 @@ def test_crash_watch_looks_with_the_dumps_known_before_every_step(monkeypatch: p
     dumps.handler_until = dumps.now + 0.05
     watch.settle()
     assert dumps.befores and dumps.befores[0] == {'/dumps/old.dmp', '/other/mid.dmp'}
+
+
+def test_crash_watch_takes_no_report_kept_meanwhile_for_one_known_before_every_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the first step's crash, its report kept and deleted by the second's launch: still new, so nothing to wait for
+    common, dumps = _common(), _Dumps()
+    _results(common, monkeypatch)
+    watch = dumps.watch(common)
+    watch.step()
+    dumps.write('/run/Sentry-Crashpad/completed/a.dmp', port=common.PORT)
+    watch.step()
+    del dumps.written['/run/Sentry-Crashpad/completed/a.dmp']
+    dumps.write('/run/%s/completed/a.dmp' % KEPT_REPORTS, port=common.PORT)
+    dumps.handler_until = dumps.now + 0.05
+    watch.settle()
+    assert dumps.befores == [set()]
 
 
 def test_crash_watch_gives_a_dump_only_to_steps_looking_at_its_folder(monkeypatch: pytest.MonkeyPatch) -> None:

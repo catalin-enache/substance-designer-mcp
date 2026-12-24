@@ -166,6 +166,11 @@ def agent_designer_ports() -> list[int]:
 # Where launch_designer makes the folders of a Designer it starts, one per port (server_tools/lifecycle.py): short, as
 # a socket path in its temp folder has at most 103 bytes. uninstall.py removes them.
 SHORT_TEMP = '/tmp'
+# Beside Crashpad's database (Sentry-Crashpad) in the data folder of a Designer an agent started, and laid out as it:
+# the crash reports launch_designer copied before a start, which may delete them (server_tools/lifecycle.py)
+KEPT_REPORTS = 'Crashpad-kept'
+# where Designer's crash reports are, in its data folder: Crashpad's database, then those kept
+REPORT_FOLDERS = ('Sentry-Crashpad', KEPT_REPORTS)
 # Designer's process as `pgrep -f` finds it on macOS: the server and uninstall.py look for it so
 DESIGNER_PROCESS = 'MacOS/Adobe Substance 3D Designer( |$)'
 

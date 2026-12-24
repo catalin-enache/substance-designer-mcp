@@ -22,6 +22,7 @@ from fx_map_list import (
     Plan,
     Value,
     ValueSet,
+    Written,
     planned,
     written,
 )
@@ -90,7 +91,7 @@ CURRENT: FxMap = {
 
 
 def plan_of(given: object) -> Plan:
-    return planned(given, CURRENT, TYPES_READ)
+    return planned(given, Written(CURRENT, [], [], {}), TYPES_READ)
 
 
 def edited(nodes: Mapping[str, Mapping[str, object] | None]) -> dict[str, object]:
@@ -206,7 +207,13 @@ def test_a_new_name_makes_a_node_with_its_values_functions_and_children() -> Non
     # a value at its default isn't set on a new node: it has it
     assert plan['values'] == [{'node': 'leaf', 'parameter': 'patterntype', 'value': 3}]
     assert plan['functions'] == [
-        {'node': 'leaf', 'definition': QUADRANT, 'parameter': 'opacity', 'expression': 'float4(1, 1, 1, $depth / 4)'}
+        {
+            'node': 'leaf',
+            'definition': QUADRANT,
+            'parameter': 'opacity',
+            'expression': 'float4(1, 1, 1, $depth / 4)',
+            'changed': [],
+        }
     ]
     assert plan['links'] == [
         {'node': '2', 'input': 'output1', 'child': 'leaf'},
@@ -242,7 +249,7 @@ def test_a_list_of_new_names_rebuilds_the_fx_map_from_its_root() -> None:
 def test_a_function_given_as_listed_is_kept_and_a_changed_one_is_built() -> None:
     given = edited({'2': {'type': 'switch', 'if_false': '3', 'if_true': '4', 'functions': {'switch': '$number > 2'}}})
     assert plan_of(given)['functions'] == [
-        {'node': '2', 'definition': SWITCH, 'parameter': 'switch', 'expression': '$number > 2'}
+        {'node': '2', 'definition': SWITCH, 'parameter': 'switch', 'expression': '$number > 2', 'changed': []}
     ]
 
 
@@ -251,14 +258,16 @@ def test_a_kept_function_is_kept_and_an_expression_may_replace_it() -> None:
     assert plan_of(kept) == NOTHING_CHANGED
     replaced = edited({'6': {'type': 'quadrant', 'functions': {'patternrotation': '$depth'}}})
     assert plan_of(replaced)['functions'] == [
-        {'node': '6', 'definition': QUADRANT, 'parameter': 'patternrotation', 'expression': '$depth'}
+        {'node': '6', 'definition': QUADRANT, 'parameter': 'patternrotation', 'expression': '$depth', 'changed': []}
     ]
 
 
 def test_a_function_left_out_is_deleted_then_its_value_set() -> None:
     given = edited({'4': {'type': 'quadrant', 'blendingmode': 'max', **FIVE, 'patternsize': [0.5, 0.5]}})
     plan = plan_of(given)
-    assert plan['functions'] == [{'node': '4', 'definition': QUADRANT, 'parameter': 'patternsize', 'expression': None}]
+    assert plan['functions'] == [
+        {'node': '4', 'definition': QUADRANT, 'parameter': 'patternsize', 'expression': None, 'changed': []}
+    ]
     assert plan['values'] == [{'node': '4', 'parameter': 'patternsize', 'value': [0.5, 0.5]}]
 
 
@@ -312,10 +321,10 @@ def test_a_name_type_or_node_of_another_form_is_refused_saying_what_it_takes(giv
 
 def test_the_list_describe_graph_writes_given_back_changes_nothing() -> None:
     # written's list, every kind of entry in it, read back by planned (REVIEW.md SRV-310)
-    current = written(READ, INPUTS, {}).fx_map
-    assert planned(json.loads(json.dumps(current)), current, TYPES_READ) == {
+    current = written(READ, INPUTS, {})
+    assert planned(json.loads(json.dumps(current.fx_map)), current, TYPES_READ) == {
         **NOTHING_CHANGED,
-        'kept': list(current['nodes']),
+        'kept': list(current.fx_map['nodes']),
     }
 
 
@@ -385,7 +394,8 @@ def test_a_value_that_isnt_its_parameters_type_is_refused(node: dict[str, object
 
 def test_a_function_is_an_expression_or_kept() -> None:
     assert refusal(edited({'6': {'type': 'quadrant', 'functions': {'patternrotation': 3}}})) == (
-        '6.patternrotation: a function is set_function\'s expression, a string, or {"kept": true}, not 3'
+        '6.patternrotation: a function is set_function\'s expression, a string, {"changes": [...]} or {"kept": true}, '
+        'not 3'
     )
     assert refusal(edited({'6': {'type': 'quadrant', 'functions': ['patternrotation']}})) == (
         "6: functions is {parameter: expression}, not ['patternrotation']"

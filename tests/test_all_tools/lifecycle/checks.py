@@ -52,7 +52,7 @@ from test_all_tools.common import (
     text,
 )
 from test_all_tools.crash_watch import watching_crashes
-from test_all_tools.lifecycle.crash_reports import uploads, uploads_off, uploads_on
+from test_all_tools.lifecycle.crash_reports import MADE_LOG, TOO_LARGE, made_report, uploads, uploads_off, uploads_on
 from test_all_tools.lifecycle.samples import TEARDOWN_LOGGED, in_shutdown, sampled
 
 if TYPE_CHECKING:  # for the checker: the part as the helpers hold it
@@ -146,8 +146,9 @@ async def check_launch_on_another_port(ctx: Ctx) -> None:
     own port from its own process, and quitting it leaves the first. Watched from the self-test's process as it
     starts, it never becomes the active app, and none of its windows is on screen at an opacity above 0: launch_designer
     opens it hidden (window_server.stayed_off_screen; REVIEW.md SRV-149, SRV-152). The crash wait sees its crash handler
-    while it runs, and not once it quit (common.dumps_may_come; REVIEW.md TST-436). It quits only the one it started,
-    so it runs in a scratch run too (the live-check skill)."""
+    while it runs, and not once it quit (common.dumps_may_come; REVIEW.md TST-436). A crash report made in its home
+    before it starts is kept by the launch, as its start deletes it. It quits only the one it started, so it runs in a
+    scratch run too (the live-check skill)."""
     c = ctx.c
     # a free port another run's Designer, still starting, doesn't hold: that one isn't this check's to quit
     # (REVIEW.md TST-154)
@@ -180,8 +181,8 @@ async def check_launch_on_another_port(ctx: Ctx) -> None:
     # as `open -a` started it: nothing in the server's folder (the repository) is in Designer's
     cwd = text(await c('execute_designer_code', {'code': 'import os; print(os.getcwd())'})).strip()
     check('launch_designer', 'starts Designer in /, not in the folder of the server', cwd == '/', cwd)
-    with watching_crashes(ctx) as watch:
-        step = watch.step(ports=[other])
+    with watching_crashes(ctx) as watch, made_report(other) as made:
+        step = watch.step(ports=[other])  # the made report there already: no crash of this step's
         log_before = users_log()
         users_settings = users_settings_file()
         settings_before = os.path.getmtime(users_settings) if users_settings else None
@@ -212,6 +213,31 @@ async def check_launch_on_another_port(ctx: Ctx) -> None:
             second = read_agent_record(record)['pid']
             if 'Designer started in' not in t:
                 return  # the check above failed, with why; the finally ends it
+            if made is not None:
+                kept_whole = os.path.isfile(made.kept_dump) and os.path.getsize(made.kept_dump) == TOO_LARGE
+                check(
+                    'launch_designer',
+                    'keeps the crash report a Designer on the port left, with its log, and names it',
+                    kept_whole
+                    and os.path.isfile(made.kept_log)
+                    and Path(made.kept_log).read_text(encoding='utf-8') == MADE_LOG
+                    and 'A Designer that ran on port %d crashed at ' % other in t
+                    and 'Its crash report is kept: %s\n' % made.kept_dump in t,
+                    'kept whole: %s; %s' % (kept_whole, t),
+                )
+                check(
+                    'designer facts',
+                    'Designer deletes a crash report of %d MB as it starts' % (TOO_LARGE >> 20),
+                    not os.path.exists(made.dump),
+                    made.dump,
+                )
+                dumps = crash_dumps([other], run_port=False)
+                check(
+                    'self-test',
+                    'sees a crash report a launch kept, and takes it for no new crash',
+                    made.kept_dump in dumps and made.kept_dump not in new_dumps(dumps, step.before),
+                    '%s; before: %s' % (sorted(dumps), sorted(step.before)),
+                )
             if sys.platform == 'darwin':
                 # opened hidden: none of its windows on screen (REVIEW.md SRV-152: from its binary, in front of the
                 # active app's window for up to 5 s)
@@ -321,19 +347,21 @@ async def check_launch_on_another_port(ctx: Ctx) -> None:
                 t,
             )
             watch.check(step, 'quit_designer', 'the second Designer leaves no crash dump', True)
-            # its home, fresh for this port: its settings and its crash-dump database are there, the user's settings are
-            # left as they were (server_tools/lifecycle.py; REVIEW.md TST-160)
+            # its home, fresh for this port but for the made report: its settings and its crash-dump database, with the
+            # settings Designer writes there, are there, the user's settings are left as they were
+            # (server_tools/lifecycle.py; REVIEW.md TST-160)
             data = os.path.join(theirs, 'Library', 'Application Support', 'Adobe', 'Adobe Substance 3D Designer')
             settings = glob.glob(os.path.join(data, '*', 'user_preferences.xml'))
+            database = uploads(theirs) in ('on', 'off')
             after = os.path.getmtime(users_settings) if users_settings else None
             check(
                 'launch_designer',
                 "the Designer it starts keeps its settings and crash dumps in its own home, not the user's",
-                bool(settings) and os.path.isdir(os.path.join(data, 'Sentry-Crashpad')) and after == settings_before,
+                bool(settings) and database and after == settings_before,
                 "%s; Sentry-Crashpad: %s; the user's settings %s: %s, then %s"
                 % (
                     settings,
-                    os.path.isdir(os.path.join(data, 'Sentry-Crashpad')),
+                    database,
                     users_settings,
                     settings_before,
                     after,

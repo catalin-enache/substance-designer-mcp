@@ -10,11 +10,13 @@ from textwrap import dedent
 from test_all_tools.common import (
     TEST_GRAPH,
     Ctx,
+    ToolArgs,
     _mean_png,
     check,
     designer_script,
     helpers_source,
     is_image,
+    refused,
     text,
 )
 
@@ -240,17 +242,7 @@ async def run(ctx: Ctx) -> None:
         not os.path.exists(os.path.splitext(sbs)[0] + '.sbsar'),
         '',
     )
-    import server as mcp_server_module  # for the sbscooker path only
-
-    cooked = os.path.join(scratch, 'cooked')
-    os.makedirs(cooked, exist_ok=True)  # sbscooker needs the folder to exist
-    # SBSCOOKER: server_tools.core's, re-exported by server.py at runtime
-    subprocess.run(
-        [mcp_server_module.SBSCOOKER, '--inputs', sbs, '--output-path', cooked],  # type: ignore[attr-defined]
-        capture_output=True,
-        timeout=300,
-    )
-    sbsar = os.path.join(cooked, TEST_GRAPH + '.sbsar')
+    sbsar = _cooked(sbs, os.path.join(scratch, 'cooked'))
     t = text(await c('sbsar_info', {'sbs_path': sbsar}))
     check('sbsar_info', 'reads a .sbsar', 'OUTPUT height' in t, t.splitlines()[0] if t else '')
     t = text(
@@ -474,9 +466,94 @@ async def run(ctx: Ctx) -> None:
     check('preview_maps', 'side by side', is_image(r_), '')
     r_ = await c('preview_maps', {'map_dir': render_dir, 'names': ['height'], 'crop': [0, 0, 128, 128]})
     check('preview_maps', 'crop', is_image(r_), '')
+    await check_a_graph_in_a_folder_is_rendered(ctx)
+    await check_a_graph_is_rendered_by_its_address(ctx)
     await check_preview_maps_compares_a_folder_with_a_copy(ctx)
     await check_preview_maps_passes_a_graph_computed_again(ctx)
     await check_preview_maps_finds_a_map_a_parameter_changed(ctx)
+
+
+def _cooked(sbs: str, folder: str) -> str:
+    """The .sbsar sbscooker makes of a .sbs in `folder`."""
+    import server as mcp_server_module  # for the sbscooker path only
+
+    os.makedirs(folder, exist_ok=True)  # sbscooker needs the folder to exist
+    # SBSCOOKER: server_tools.core's, re-exported by server.py at runtime
+    subprocess.run(
+        [mcp_server_module.SBSCOOKER, '--inputs', sbs, '--output-path', folder],  # type: ignore[attr-defined]
+        capture_output=True,
+        timeout=300,
+    )
+    return os.path.join(folder, os.path.splitext(os.path.basename(sbs))[0] + '.sbsar')
+
+
+# a saved package of two graphs of one identifier, a red one of 512 px at the root and a blue one of 128 px in a folder,
+# their sizes overridable
+TWO_WALLS = dedent("""
+    from sd.api.sdbasetypes import ColorRGBA
+    from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+    from sd.api.sdvaluestring import SDValueString
+    pkg = _PM.newUserPackage()
+    folder = SDResourceFolder.sNew(pkg)
+    folder.setIdentifier(%r)
+    for where, colour, log2 in ((pkg, (1, 0, 0, 1), 9), (folder, (0, 0, 1, 1), 7)):
+        g = SDSBSCompGraph.sNew(where)
+        g.setIdentifier(%r)
+        set_graph_size(g, log2)
+        uniform, out = (g.newNode('sbs::compositing::' + kind) for kind in ('uniform', 'output'))
+        uniform.setInputPropertyValueFromId('outputcolor', SDValueColorRGBA.sNew(ColorRGBA(*colour)))
+        out.setAnnotationPropertyValueFromId('identifier', SDValueString.sNew('out'))
+        uniform.newPropertyConnectionFromId('unique_filter_output', out, 'inputNodeOutput')
+    _PM.savePackageAs(pkg, %r)
+    _PM.unloadUserPackage(pkg)""")
+
+
+async def check_a_graph_in_a_folder_is_rendered(ctx: Ctx) -> None:
+    """Beside one at the root, and named by its path (REVIEW.md SRV-442, SRV-443)."""
+    from PIL import Image
+
+    c, name = ctx.c, 'mcp_selftest_wall'
+    sbs = os.path.join(ctx.scratch, 'two_walls.sbs')
+    if refused(await c('execute_designer_code', {'code': ctx.helper_source + TWO_WALLS % ('mats', name, sbs)})):
+        return
+    red, blue = (255, 0, 0), (0, 0, 255)
+    cases: list[tuple[str, ToolArgs, dict[str, tuple[int, int, int]]]] = [
+        ('every graph, one in a folder', {}, {name + '_out.png': red, 'mats/%s_out.png' % name: blue}),
+        ('one in a folder, by its path', {'graph': 'mats/' + name}, {'out.png': blue}),
+    ]
+    for k, (what, graph, files) in enumerate(cases):
+        out = os.path.join(ctx.scratch, 'two_walls_%d' % k)
+        for again in ('', ', over the files there'):
+            t = text(await c('render_sbs', {'sbs_path': sbs, 'output_dir': out, **graph}))
+            listed = re.findall(r'^(\S+\.png)  \d+x\d+$', t, re.M)
+            got = {f: Image.open(os.path.join(out, f)).convert('RGB').getpixel((0, 0)) for f in listed}
+            ok = got == files and 'Rendered %d file(s)' % len(files) in t
+            check('render_sbs', what + again, ok, '%s | %s' % (got, t[-400:]))
+
+
+async def check_a_graph_is_rendered_by_its_address(ctx: Ctx) -> None:
+    """Named by its path, by its address as sbsar_info prints it (pkg://) or as Designer and the other tools do
+    (pkg:///), the same graph renders, at the same default size, from a .sbs and from a .sbsar."""
+    from PIL import Image
+
+    name = 'mcp_selftest_wall'
+    sbs = os.path.join(ctx.scratch, 'addressed_walls.sbs')
+    if refused(await ctx.c('execute_designer_code', {'code': ctx.helper_source + TWO_WALLS % ('mats', name, sbs)})):
+        return
+    of_sbs, of_sbsar = "using the graph's default parent size, %d px", "the .sbsar's own default, %d px"
+    red, blue = (255, 0, 0), (0, 0, 255)
+    for file, note, sizes in ((sbs, of_sbs, (512, 128)), (_cooked(sbs, ctx.scratch), of_sbsar, (256, 256))):
+        kind = os.path.splitext(file)[1]
+        for path, colour, size in zip((name, 'mats/' + name), (red, blue), sizes, strict=True):
+            for k, start in enumerate(('', 'pkg://', 'pkg:///')):
+                out = os.path.join(ctx.scratch, 'addressed', kind, str(size), os.path.dirname(path), str(k))
+                r_ = await ctx.c('render_sbs', {'sbs_path': file, 'output_dir': out, 'graph': start + path})
+                t, got = text(r_), None
+                if not r_.is_error:
+                    image = Image.open(os.path.join(out, 'out.png')).convert('RGB')
+                    got = image.size, image.getpixel((0, 0))
+                ok = got == ((size, size), colour) and note % size in t
+                check('render_sbs', '%s, the graph given as %s' % (kind, start + path), ok, '%s | %s' % (got, t[-400:]))
 
 
 async def check_preview_maps_compares_a_folder_with_a_copy(ctx: Ctx) -> None:

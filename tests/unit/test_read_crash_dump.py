@@ -42,6 +42,7 @@ from minidumps import (
 )
 
 from conftest import ROOT
+from project_constants import KEPT_REPORTS
 
 SCRIPT = os.path.join(ROOT, 'scripts', 'read_crash_dump.py')
 
@@ -420,6 +421,14 @@ def user_ids(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tm
         monkeypatch.delattr(os, 'getuid', raising=False)
 
 
+def _folders(user: Path, agents: Path) -> list[str]:
+    """Where the dumps are looked for: in Crashpad's database in the user's home and an agent's Designer's, then among
+    the reports a launch kept beside the agent's (none is kept in the user's)."""
+    databases = [(user, 'Sentry-Crashpad'), (agents, 'Sentry-Crashpad'), (agents, KEPT_REPORTS)]
+    # joined as the reader does: on Windows with a backslash (REVIEW.md TST-352)
+    return [os.path.join(str(home), *DATA, name, part) for home, name in databases for part in ('pending', 'completed')]
+
+
 @pytest.mark.usefixtures('user_ids')
 def test_the_dumps_are_looked_for_in_each_designers_crashpad_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -431,12 +440,7 @@ def test_the_dumps_are_looked_for_in_each_designers_crashpad_folders(
     agents = tmp_path / 'sd_mcp_501_9902'
     agents.mkdir()  # the user's own (REVIEW.md INS-37)
     monkeypatch.setitem(vars(reader), 'agent_designer_folders', lambda: [str(agents)])
-    # joined as the reader does: on Windows with a backslash (REVIEW.md TST-352)
-    homes = [str(tmp_path / 'me'), os.path.join(str(agents), 'home')]
-    expected = [
-        os.path.join(home, *DATA, 'Sentry-Crashpad', part) for home in homes for part in ('pending', 'completed')
-    ]
-    assert reader.dump_folders() == expected
+    assert reader.dump_folders() == _folders(tmp_path / 'me', agents / 'home')
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason="no folders of agents' Designers there")
@@ -460,11 +464,7 @@ def test_a_folder_in_tmp_that_isnt_the_users_own_isnt_read(tmp_path: Path, monke
         return os.stat_result((*info[:4], os.getuid() + 1, *info[5:10]))  # another account's
 
     monkeypatch.setattr(os, 'lstat', lstat)
-    homes = [str(tmp_path / 'me'), str(own / 'home')]
-    expected = [
-        os.path.join(home, *DATA, 'Sentry-Crashpad', part) for home in homes for part in ('pending', 'completed')
-    ]
-    assert reader.dump_folders() == expected
+    assert reader.dump_folders() == _folders(tmp_path / 'me', own / 'home')
 
 
 @pytest.mark.usefixtures('user_ids')
@@ -485,6 +485,27 @@ def test_a_dump_waiting_for_its_upload_is_read_as_the_newest(
     os.utime(oldest, (time.time() - 120, time.time() - 120))
     assert reader.main([]) == 0
     assert capsys.readouterr().out.splitlines()[0] == str(new)
+
+
+@pytest.mark.usefixtures('user_ids')
+def test_a_report_kept_before_a_start_is_read_with_its_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # launch_designer copies an agent's Designer's reports beside Crashpad's database, in its layout, as the start may
+    # delete them there
+    reader = _reader()
+    _home_is(monkeypatch, tmp_path / 'me')
+    monkeypatch.setitem(vars(reader), 'agent_designer_folders', lambda: [str(tmp_path / 'agent')])
+    monkeypatch.setitem(vars(reader), '_atos', _no_names)
+    data = tmp_path.joinpath('agent', 'home', *DATA)
+    _dump(data)
+    kept = (data / 'Sentry-Crashpad').rename(data / KEPT_REPORTS)
+    (kept / 'attachments' / 'a1b2').mkdir(parents=True)
+    (kept / 'attachments' / 'a1b2' / 'log.txt').write_text('its last line\n')
+    assert reader.main([]) == 0
+    said = capsys.readouterr().out
+    assert said.splitlines()[0] == str(kept / 'completed' / 'a1b2.dmp') and 'its last line' in said, said
+    assert 'kept by launch_designer in: %s' % kept in said and "the crash handler's database" not in said, said
 
 
 @pytest.mark.parametrize('fat', [True, False], ids=['universal', 'arm64 only'])

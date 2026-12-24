@@ -338,3 +338,9 @@ def test_a_job_running_the_helpers_leaves_its_scope_to_be_freed(faked_helpers: t
     del scope
     gc.collect()
     assert kept() is None, 'the job ended, its scope still held'
+
+
+def test_a_text_the_server_needs_too_is_read_from_the_part_that_binds_it(faked_helpers: types.ModuleType) -> None:
+    assert designer_helpers.constant('kept_text', '_BUILT_FROM') == faked_helpers._BUILT_FROM
+    with pytest.raises(KeyError, match=r'engine\.py binds no literal text to _no_such_name'):
+        designer_helpers.constant('engine', '_no_such_name')

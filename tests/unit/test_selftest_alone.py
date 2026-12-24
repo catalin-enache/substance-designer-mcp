@@ -314,6 +314,28 @@ def test_a_launch_that_fails_runs_nothing(monkeypatch: pytest.MonkeyPatch) -> No
     assert ran == []
 
 
+@pytest.mark.parametrize(
+    'before',
+    [
+        [],
+        [
+            'Ended a Designer an agent started, which was not answering.',
+            'A Designer that ran on port 9901 crashed at 2026-12-24 13:49:20. Its crash report is kept: /tmp/kept.dmp',
+        ],
+    ],
+    ids=['nothing', 'one ended and a crash report kept'],
+)
+def test_what_a_launch_says_before_its_designer_started_is_printed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], before: list[str]
+) -> None:
+    # REVIEW.md TST-1456: a launch names a kept crash report once, and a scratch run dropped the line
+    alone = _alone()
+    monkeypatch.setitem(vars(alone), 'users_designer_running', lambda: False)
+    said = [*before, 'Designer started in 12s, on port 9901: idle', 'Started by an agent: disposable.']
+    assert asyncio.run(alone._own_designer(FakeDesigner(None, launch='\n'.join(said)))) is None
+    assert capsys.readouterr().out.splitlines() == ['alone: ' + line for line in before]
+
+
 def test_an_agents_designer_is_used_as_it_is() -> None:
     alone = _alone()
     c = FakeDesigner(AGENTS)

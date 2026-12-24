@@ -378,8 +378,9 @@ def fit_to_reference(
 ) -> list[str | Image]:
     """Search for the values of 1 to 4 parameters whose output comes closest to a reference image. It tries the current
     values first, then combinations spread over the ranges, then those it predicts to be closer, and puts every
-    parameter back. The result gives the best values, the apply_edits ops that set them, and an image: reference | now |
-    best. When nothing tried is closer than the current values, it says so, with no ops and no best image.
+    parameter back. A function put on the graph's own parameter since the last save is replaced, unseen. The result gives
+    the best values, the apply_edits ops that set them, and an image: reference | now | best. When nothing tried is
+    closer than the current values, it says so, with no ops and no best image.
     A try takes over a second: 40 take about a minute. Narrower ranges usually come closer in as many tries, while they
     hold the values wanted. For a coloured reference, start the saturation of an hsl node at about 0.4: its lowest
     values are plain grey, where a search can end.

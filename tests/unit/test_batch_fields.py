@@ -35,6 +35,8 @@ TYPOS: list[tuple[dict[str, Json], str]] = [
     ({'op': 'move', 'node': '1', 'position': [1, 2], 'x': 1}, 'x'),
     ({'op': 'delete', 'node': '1', 'nodes': ['1']}, 'nodes'),
     ({'op': 'expose', 'node': '1', 'param': 'p', 'minimum': 0}, 'minimum'),
+    ({'op': 'add_input', 'input_id': 'i', 'type': 'float', 'node': '1'}, 'node'),  # it drives none
+    ({'op': 'delete_function', 'function': 'f', 'node': '1'}, 'node'),
     ({'op': 'add_frame', 'title': 't', 'nodes': ['1'], 'ref': 'f'}, 'ref'),  # frames and comments take no refs
     ({'op': 'edit_frame', 'frame': 'F', 'node_ids': ['1']}, 'node_ids'),
     ({'op': 'delete_frame', 'frame': 'F', 'title': 'F'}, 'title'),
@@ -55,6 +57,31 @@ def test_a_field_the_op_doesnt_take_refuses_the_batch(
     assert message.endswith('; nothing was applied')
     for right in helpers._OP_FIELDS[op['op']]:  # says what it does take
         assert right in message
+
+
+@pytest.mark.parametrize(
+    ('op', 'needs'),
+    [
+        ({'op': 'add', 'ref': 'a'}, '"definition"'),
+        ({'op': 'bitmap'}, '"path"'),
+        ({'op': 'set', 'node': '1'}, '"params"'),
+        ({'op': 'connect', 'from': '1', 'to': '1'}, '"input"'),
+        ({'op': 'connect', 'from': '1', 'to': '1', 'input': None}, '"input"'),
+        ({'op': 'disconnect', 'node': '1'}, '"input"'),
+        ({'op': 'expose', 'node': '1', 'input_id': 'i'}, '"param"'),
+        ({'op': 'add_input', 'type': 'float'}, '"input_id"'),
+        ({'op': 'add_input', 'input_id': 'i'}, '"type"'),
+        ({'op': 'add_input'}, '"input_id" and "type"'),
+        ({'op': 'delete_function'}, '"function"'),
+    ],
+)
+def test_an_op_without_a_field_it_needs_refuses_the_batch(
+    helpers: types.ModuleType, op: dict[str, Json], needs: str
+) -> None:
+    # REVIEW.md HLP-430: read as the op ran, it failed with the field's bare name, once the ops before it had run
+    with pytest.raises(RuntimeError) as raised:
+        helpers._check_batch(graph(), [{'op': 'add', 'definition': 'blur'}, op])
+    assert str(raised.value) == 'op 1 (%s): needs %s; nothing was applied' % (op['op'], needs)
 
 
 @pytest.mark.parametrize(
@@ -79,6 +106,18 @@ def test_a_field_the_op_doesnt_take_refuses_the_batch(
             'step': 0.1,
             'group': 'g',
         },
+        {
+            'op': 'add_input',
+            'input_id': 'i',
+            'type': 'float',
+            'label': 'l',
+            'default': 1,
+            'min': 0,
+            'max': 1,
+            'step': 0.1,
+            'group': 'g',
+        },
+        {'op': 'delete_function', 'function': 'f'},
     ],
     ids=lambda op: op['op'],
 )

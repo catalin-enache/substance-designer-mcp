@@ -43,6 +43,7 @@ PARTS = (
     'editor',
     'graph_inputs',
     'kept_text',
+    'function_nodes',
     'functions',
     'describe_functions',
     'fx_maps',
@@ -76,6 +77,20 @@ def part_source(name: str) -> str:
         if is_part_import(node):
             drop.update(range(node.lineno - 1, node.end_lineno or node.lineno))
     return '\n'.join(line for i, line in enumerate(lines) if i not in drop)
+
+
+def constant(part: str, name: str) -> str:
+    """The text that the part `part` binds `name` to at its top level: a literal the server needs too, read from the one
+    place that holds it. Raises KeyError when the part binds no literal text to it."""
+    for node in ast.parse(_text(part)).body:
+        if (
+            isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            return node.value.value
+    raise KeyError('%s.py binds no literal text to %s' % (part, name))
 
 
 def source() -> str:

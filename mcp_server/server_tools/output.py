@@ -30,6 +30,7 @@ from .core import (
     _local_path,
     _tool,
 )
+from .discovery import _graphs_in
 from .image_reading import _integer_scale, _open_image
 from .map_comparison import _compared_maps
 from .measure import _crop_box, _fitted, _sheet
@@ -117,7 +118,11 @@ def render_sbs(
         ),
     ] = None,
     graph: Annotated[
-        str | None, Field(description='Graph identifier inside the package (default: every graph).')
+        str | None,
+        Field(
+            description='Graph identifier inside the package, after its folder if it is in one, such as mats/wall, or '
+            'its address, such as pkg:///mats/wall (default: every graph).'
+        ),
     ] = None,
     outputs: Annotated[list[str] | None, Field(description='Output identifiers to render (default: all).')] = None,
     params: Annotated[
@@ -127,7 +132,8 @@ def render_sbs(
     output_format: Annotated[str, Field(description='png, tga, exr, jpg, ...')] = 'png',
 ) -> str:
     """Cook a .sbs in a temporary folder (or take a .sbsar) and render outputs to files named after
-    the output nodes (graph_output when several graphs render, so same-named outputs don't collide).
+    the output nodes (graph_output when several graphs render, so same-named outputs don't collide, in a folder of
+    output_dir named as the graph's own if it is in one).
     Use sbsar_info to list graphs/inputs/outputs. PIL reads its 16-bit PNGs as export_outputs says."""
     if not (SBSCOOKER and SBSRENDER):
         raise ToolError(
@@ -150,10 +156,17 @@ def _render_sbsar(
 ) -> str:
     output_dir = os.path.abspath(os.path.expanduser(output_dir))
     os.makedirs(output_dir, exist_ok=True)
+    # its path alone: Designer's addresses start with pkg:///, sbsrender's with pkg://
+    graph = graph and graph.removeprefix('pkg://').removeprefix('/')
     exposed, graphs = _sbsar_contents(sbsar)
     # files are named after the outputs; with several graphs rendered, after the graph too, or two
     # graphs' outputs of the same name would write one file (REVIEW.md SRV-26)
-    name = '{inputGraphUrl}_{outputNodeName}' if not graph and len(graphs) > 1 else '{outputNodeName}'
+    several = not graph and len(graphs) > 1
+    name = '{inputGraphUrl}_{outputNodeName}' if several else '{outputNodeName}'
+    # a graph in a folder is mats/wall there, and sbsrender makes no folder: it fails, writing no file (REVIEW.md SRV-443)
+    folders = {os.path.dirname(url.split('://')[-1]) for url in graphs} if several else {''}
+    for folder in folders:
+        os.makedirs(os.path.join(output_dir, folder), exist_ok=True)
     cmd = [
         cast(str, SBSRENDER),  # render_sbs checked SBSRENDER
         'render',
@@ -168,7 +181,7 @@ def _render_sbsar(
     if output_format == 'png':
         cmd += ['--png-format-compression', 'best_speed']
     if graph:
-        cmd += ['--input-graph', graph if '://' in graph else 'pkg://' + graph]
+        cmd += ['--input-graph', 'pkg://' + graph]
     for name in outputs or []:
         cmd += ['--input-graph-output', name]
     values = dict(params or {})
@@ -208,11 +221,11 @@ def _render_sbsar(
     ]
     for key, value in values.items():
         cmd += ['--set-value', '%s@%s' % (key, _value_arg(value))]
-    before = _snapshot(output_dir)
+    before = _snapshot(output_dir, folders)
     render = _run_tool(cmd, 900)
     if render.returncode != 0:
         raise ToolError('sbsrender failed:\n' + render.stdout[-3000:] + render.stderr[-3000:])
-    after = _snapshot(output_dir)
+    after = _snapshot(output_dir, folders)
     files = sorted(f for f, stamp in after.items() if before.get(f) != stamp)
     if not files:
         raise ToolError(
@@ -222,8 +235,9 @@ def _render_sbsar(
     return '\n'.join(warnings + notes + ['Rendered %d file(s) to %s:' % (len(files), output_dir)] + lines)
 
 
-def _default_parent_sizes(sbs_path: str) -> dict[str | None, int]:
-    """{graph id: defaultParentSize as log2} from a .sbs ("9x9" = 512 px); {} if unreadable."""
+def _default_parent_sizes(sbs_path: str) -> dict[str, int]:
+    """{graph's path in the package: defaultParentSize as log2} from a .sbs ("9x9" = 512 px); {} if unreadable. The path
+    is what sbsrender takes: two graphs in different folders can share an identifier (REVIEW.md SRV-440)."""
     path = os.path.abspath(os.path.expanduser(sbs_path))
     if not path.endswith('.sbs') or not os.path.exists(path):
         return {}
@@ -231,15 +245,14 @@ def _default_parent_sizes(sbs_path: str) -> dict[str | None, int]:
         root = ET.parse(path).getroot()
     except ET.ParseError:
         return {}
-    sizes: dict[str | None, int] = {}
-    for g in root.iter('graph'):
-        ident = g.find('identifier')
+    sizes: dict[str, int] = {}
+    for graph, g in _graphs_in(root):
         for option in g.iter('option'):
             name = option.find('name')
-            if ident is not None and name is not None and name.get('v') == 'defaultParentSize':
+            if name is not None and name.get('v') == 'defaultParentSize':
                 width = _v(option, 'value').split('x')[0]
                 if width.isdigit():
-                    sizes[ident.get('v')] = int(width)
+                    sizes[graph] = int(width)
     return sizes
 
 
@@ -247,7 +260,7 @@ def _default_parent_log2(sbs_path: str, graph: str | None = None) -> int | None:
     """The default parent size (log2) of `graph`, or of every graph when they all agree; else None."""
     sizes = _default_parent_sizes(sbs_path)
     if graph:
-        return sizes.get(graph.split('://')[-1])
+        return sizes.get(graph)
     return next(iter(sizes.values())) if len(set(sizes.values())) == 1 else None
 
 
@@ -264,7 +277,6 @@ def _sbsar_default_log2(sbsar: str, graph: str | None = None) -> int | None:
         listing = subprocess.run([tar, '-tf', sbsar], capture_output=True, text=True, errors='replace', timeout=60)
     except subprocess.TimeoutExpired:
         return None
-    wanted = graph.split('://')[-1] if graph else None
     for member in [m for m in listing.stdout.splitlines() if m.endswith('.xml')] if listing.returncode == 0 else []:
         try:
             xml = subprocess.run([tar, '-xOf', sbsar, member], capture_output=True, timeout=60).stdout
@@ -275,7 +287,7 @@ def _sbsar_default_log2(sbsar: str, graph: str | None = None) -> int | None:
         except ET.ParseError:
             continue
         for g in root.iter('graph'):
-            if wanted and g.get('pkgurl', '').split('://')[-1] != wanted:
+            if graph and g.get('pkgurl', '').split('://')[-1] != graph:
                 continue
             for inp in g.iter('input'):
                 if inp.get('identifier') == '$outputsize':
@@ -313,9 +325,14 @@ def _image_size(path: str) -> str:
         return ''
 
 
-def _snapshot(folder: str) -> dict[str, tuple[int, int]]:
-    # name -> (mtime_ns, size), to tell which files a render wrote
-    return {f: (st.st_mtime_ns, st.st_size) for f in os.listdir(folder) for st in [os.stat(os.path.join(folder, f))]}
+def _snapshot(output_dir: str, folders: set[str]) -> dict[str, tuple[int, int]]:
+    # each file in these folders of output_dir -> (mtime_ns, size), to tell which files a render wrote
+    return {
+        os.path.join(folder, f.name): (f.stat().st_mtime_ns, f.stat().st_size)
+        for folder in folders
+        for f in os.scandir(os.path.join(output_dir, folder))
+        if f.is_file()
+    }
 
 
 @contextlib.contextmanager

@@ -170,6 +170,7 @@ from .core import (
     SDValue,
     Shown,
     TypedDict,
+    _as_sent,
     _definition_id,
     _graph_to_edit,
     _new_node,
@@ -180,6 +181,7 @@ from .core import (
 )
 from .describe_functions import _enum_ids, _fx_map_read, _fx_map_root, _FxMapRead
 from .edits import _make_value, _node, _parameter
+from .function_nodes import _package_functions
 from .functions import (
     _built_beside,
     _counted,
@@ -187,7 +189,6 @@ from .functions import (
     _freed_part,
     _Function,
     _input_values,
-    _package_functions,
     _Typed,
     _typed,
 )
@@ -299,13 +300,12 @@ def set_fx_map(identifier: str | SDSBSCompGraph | None, target: _FxMapTarget, pl
     """Applies `plan` to the FX-Map target['node'], which must be as fx_map_target gave it: nothing is changed
     otherwise. Prints what it kept, made and deleted, each node made with its id, and what it set (the module
     docstring)."""
-    import json
 
     from sd.api.sdbasetypes import float2
 
     g = _graph_to_edit(identifier)
     node_id = target['node']
-    if json.loads(json.dumps(_fx_map_target(g, node_id))) != target:  # as the JSON sent made tuples lists
+    if _as_sent(_fx_map_target(g, node_id)) != target:
         raise RuntimeError(
             'the FX-Map %s changed since set_fx_map read it; nothing was changed: read it again with describe_graph '
             'and give set_fx_map the list edited from that' % node_id

@@ -1,6 +1,7 @@
 """A function built from a compiled expression (ROADMAP item 9): a node parameter's, or a function graph stored in the
 package. function_target and function_resource_target are what set_function reads first; set_function and
 set_function_resource build (server_tools/functions.py compiles the expression between the read and the build).
+delete_function deletes a function graph that nothing calls.
 
 Both builds go through _built_beside: the new nodes are put beside the old ones, the output node moved to them, then
 the old ones deleted. That way keeps a node's connections and other parameters (GUIDE.md, Processors: Replacing a Pixel
@@ -16,15 +17,20 @@ A function graph of the package gets its inputs once the output node has moved: 
 id, and need none to be there. So a failure before it leaves the inputs as they were, and with them the connections
 calls make into them. An input is kept when it is the next one wanted, so that those connections stay. The others are
 deleted, and the rest made in the order given: Designer drops a call's connection into an input deleted, keeps the
-connections into the others, and lists an input made again last (GUIDE.md, Function graphs of the package). A failure
-while the inputs are set leaves an existing function graph with the new function and the inputs set so far, which its
-error says unless the call's rollback takes its step back (server_tools/core.py, _failure); a new function graph is
+connections into the others, and lists an input made again last (GUIDE.md, Function graphs of the package). It also
+empties the name in each get_* node that reads an input deleted, the new function's among them. Each is given its name
+back before the rest are made, and so reads the input made again (REVIEW.md HLP-425).
+
+A failure while the inputs are set leaves an existing function graph with the new function and the inputs set so far. It
+reads 0 for an input not set, and a call of it reads 0 for an input it lost (measured in Designer 16.1.2). Its error
+says so unless the call's rollback takes its step back (server_tools/core.py, _failure). A new function graph is
 deleted."""
 
 from .core import (
     _SIZE_UNIT,
     APIException,
     Callable,
+    Collection,
     Literal,
     NamedTuple,
     SDGraph,
@@ -35,36 +41,50 @@ from .core import (
     SDSBSCompGraph,
     SDSBSCompNode,
     SDSBSFunctionGraph,
-    SDType,
     TypedDict,
+    _address,
+    _as_sent,
     _definition_id,
     _graph_to_edit,
+    _graph_view_id,
     _new_instance,
     _new_node,
     _nodes,
     _other_end,
     _output_nodes,
     _package_name,
+    _refuse_a_shared_name,
     _refuse_bad_size,
     _type,
-    _type_ids,
     _value,
     cast,
     fmt,
     json,
 )
 from .edits import _image_inputs, _made_absolute, _make_value, _node, _parameter
+from .function_nodes import (
+    _INSTANCE,
+    _called,
+    _Held,
+    _held,
+    _output_types,
+    _package_functions,
+)
 from .graph_inputs import (
     _GETTERS,
     _PROGRAMS,
+    _READ_FROM_THE_FILE,
     _driving_graph,
     _function_type_id,
     _functions_of,
     _fx_map_functions,
     _graph_inputs,
+    _graph_parameter_callers,
+    _input_read,
     _is_processor_program,
     _names_read,
     _new_function_graph,
+    _new_type,
     _refuse_a_function,
     _take_back_function,
 )
@@ -143,9 +163,10 @@ class _Target(TypedDict):
     inputs: dict[str, _Typed]
     fed: dict[str, _End | None]  # what is connected into each input value, None for nothing
     drives: list[_End]  # the input values a Value Processor's output feeds, for its own function
-    functions: dict[str, _Resource]  # the package's function graphs, by identifier, which the expression can call
+    functions: dict[str, _Resource]  # the package's function graphs, by name (_package_functions)
     # a processor's input images, input, input:1... up to the last one connected: whether each is; None for a parameter
     images: list[bool] | None
+    held: _Held | None  # the function it has: None for none, and when the read isn't for `changes`
 
 
 class _Reach(TypedDict):
@@ -167,13 +188,14 @@ class _ResourceTarget(TypedDict):
     graph: str  # the identifier of the graph whose package holds it
     package: str  # that package, as _package_name says it
     function: str  # its identifier
-    functions: dict[str, _Resource]  # the package's function graphs, by identifier, this one too once it exists
-    callers: list[str]  # what calls it: function graphs by identifier, a node's function as graph/node.parameter
+    functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
+    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
+    graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file (_graph_parameter_callers)
     reaching: list[_Reach]  # each node's function calling it, directly or through others: what it samples reaches it
+    held: _Held | None  # as _Target's
 
 
-_INSTANCE = 'sbs::function::instance'
 _SAMPLERS = ('sbs::function::samplecol', 'sbs::function::samplelum')
 
 
@@ -187,10 +209,11 @@ def _end(other: SDNode, connector: SDProperty) -> _End:
 
 
 def _target_of(
-    g: SDSBSCompGraph, node_id: str | None, parameter: str | None
+    g: SDSBSCompGraph, node_id: str | None, parameter: str | None, held: bool = False
 ) -> tuple[SDSBSCompNode, SDProperty, _Target]:
-    """The node, its parameter (a processor's own function when none is named) and what set_function needs of them.
-    Raises if the parameter is missing, a connector (_function_parameter), or of a type no function gives."""
+    """The node, its parameter (a processor's own function when none is named) and what set_function needs of them, with
+    the function it has if `held`. Raises if the parameter is missing, a connector (_function_parameter), or of a type
+    no function gives."""
     node, prop, kind = _function_parameter(g, node_id, parameter)
     value = _typed(prop)
     # a parameter's: set_function's node is never one inside an FX-Map, whose kind, fxmap, is set_fx_map's (REVIEW.md
@@ -199,6 +222,7 @@ def _target_of(
         raise RuntimeError('parameters of type %s cannot take a function from this tool' % value['type'])
     values, fed = _input_values(node)
     outputs = node.getProperties(SDPropertyCategory.Output) if kind == 'function' else []  # what it may drive
+    fg = _driving_graph(node, prop, strict=True) if held else None
     colorswitch = None
     if kind == 'perpixel':
         shown = fmt(node.getInputPropertyValueFromId('colorswitch'))
@@ -222,6 +246,7 @@ def _target_of(
         ],
         'functions': _functions_read(g.getPackage()),
         'images': _images(node, prop),
+        'held': _held(fg, g.getPackage()) if fg else None,
     }
     return node, prop, target
 
@@ -272,23 +297,21 @@ def _images(node: SDNode, prop: SDProperty) -> list[bool] | None:
     return connected
 
 
-def function_target(identifier: str | SDSBSCompGraph | None, node_id: str | None, parameter: str | None) -> None:
+def function_target(
+    identifier: str | SDSBSCompGraph | None, node_id: str | None, parameter: str | None, held: bool
+) -> None:
     """Prints FUNCTION_TARGET=<json>, the target of a function as set_function builds it (_target_of). Refuses a
     parameter where no function works, one it has already included (_refuse_a_function)."""
-    node, prop, target = _target_of(_graph_to_edit(identifier), node_id, parameter)
+    node, prop, target = _target_of(_graph_to_edit(identifier), node_id, parameter, held)
     _refuse_a_function(node, prop, '%s.%s' % (target['node'], target['parameter']))
     print('FUNCTION_TARGET=' + json.dumps(target))
 
 
-def _package_functions(pkg: SDPackage) -> dict[str, SDSBSFunctionGraph]:
-    """The package's function graphs, in its folders too, by identifier: the one lookup the read and the builds use."""
-    return {r.getIdentifier(): r for r in pkg.getChildrenResources(True) if isinstance(r, SDSBSFunctionGraph)}
-
-
 def _function_graph(g: SDSBSCompGraph, name: str) -> SDSBSFunctionGraph:
-    """The function graph `name` of g's package, which describe_graph and open_graph read. Raises naming the ones it
-    has when it has none of that name."""
+    """The function graph `name` of g's package, which describe_graph and open_graph read. Raises when several have
+    that name (_refuse_a_shared_name), and naming the ones it has when it has none of that name."""
     functions = _package_functions(g.getPackage())
+    _refuse_a_shared_name(name, functions)
     if name not in functions:
         raise RuntimeError(
             'the package of graph %s has no function graph %r; its function graphs: %s'
@@ -297,21 +320,13 @@ def _function_graph(g: SDSBSCompGraph, name: str) -> SDSBSFunctionGraph:
     return functions[name]
 
 
-def _calls(fg: SDGraph, pkg: SDPackage) -> list[str]:
-    """The function graphs of `pkg` that `fg`'s instance nodes call, by identifier (_called)."""
-    return sorted({name for n in _nodes(fg) if _definition_id(n) == _INSTANCE and (name := _called(n, pkg))})
+def _calls(fg: SDGraph, pkg: SDPackage, functions: Collection[str]) -> list[str]:
+    """The function graphs of `pkg` that `fg`'s instance nodes call, by name, `functions` the names of them all
+    (_called)."""
+    return sorted({name for n in _nodes(fg) if _definition_id(n) == _INSTANCE and (name := _called(n, pkg, functions))})
 
 
-def _called(n: SDNode, pkg: SDPackage) -> str | None:
-    """The function graph of `pkg` the instance node n calls, by identifier. None for an instance of another package's
-    function graph, such as one of Designer's library."""
-    ref = n.getReferencedResource()
-    if isinstance(ref, SDSBSFunctionGraph) and _package_name(ref.getPackage()) == _package_name(pkg):
-        return ref.getIdentifier()
-    return None
-
-
-def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:
+def _resource(fn: SDGraph, pkg: SDPackage, functions: Collection[str]) -> _Resource:
     """What a call of the function graph `fn` needs: its inputs, its output's type, what it calls, the input images it
     samples, Designer's variables it reads, and whether it holds a loop, which is a while node, whoever made it. A
     function graph has no output of its own: a call gives its output node's type (GUIDE.md, Function graphs of the
@@ -321,16 +336,11 @@ def _resource(fn: SDGraph, pkg: SDPackage) -> _Resource:
     return {
         'inputs': {p.getId(): _typed(p) for p in _graph_inputs(fn)},
         'output': listed[0] if len(listed) == 1 else None,
-        'calls': _calls(fn, pkg),
+        'calls': _calls(fn, pkg, functions),
         'samples': _sampled(fn),
         'variables': _variables_read(fn),
         'loops': any(_definition_id(n) == 'sbs::function::while' for n in _nodes(fn)),
     }
-
-
-def _output_types(n: SDNode) -> list[str]:
-    """The types a function node's output lists, by id: one once its inputs settle it (GUIDE.md, Functions: Types)."""
-    return _type_ids(n.getPropertyFromId('unique_filter_output', SDPropertyCategory.Output))
 
 
 def _sampled(fn: SDGraph) -> list[int]:
@@ -353,11 +363,12 @@ def _variables_read(fn: SDGraph) -> list[str]:
 
 
 def _functions_read(pkg: SDPackage) -> dict[str, _Resource]:
-    return {name: _resource(fn, pkg) for name, fn in _package_functions(pkg).items()}
+    functions = _package_functions(pkg)
+    return {name: _resource(fn, pkg, functions) for name, fn in functions.items()}
 
 
 def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tuple[list[str], list[str], list[_Reach]]:
-    """What calls the function graph `name`: the package's function graphs, by identifier, then each function on a
+    """What calls the function graph `name`: the package's function graphs, by name, then each function on a
     node of its compositing graphs, as graph/node.parameter; and apart, each on an FX-Map's inner node, as
     graph/node/inner.parameter, which set_function can't reach (REVIEW.md HLP-239). Then both kinds of function, calling
     it directly or through others, each with its node's definition, and with a processor's input images, which what it
@@ -377,7 +388,7 @@ def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tupl
                     ('%s/%s' % (where, n.getIdentifier()), n, p, fg, inner) for n, p, fg in _fx_map_functions(node)
                 ]
                 for at, n, p, fg, direct in held:
-                    calls = _calls(fg, pkg)
+                    calls = _calls(fg, pkg, functions)
                     if name in calls:
                         direct.append('%s.%s' % (at, p.getId()))
                     if _reaches(calls, name, functions):
@@ -407,20 +418,23 @@ def _reaches(calls: list[str], name: str, functions: dict[str, _Resource]) -> bo
     return False
 
 
-def _resource_target(g: SDSBSCompGraph, name: str) -> _ResourceTarget:
-    """What set_function_resource needs of the function graph `name` of g's package. Raises if another resource of the
-    package has that identifier: Designer would give the function graph another one (GUIDE.md, Function graphs of the
-    package)."""
+def _resource_target(g: SDSBSCompGraph, name: str, held: bool = False) -> _ResourceTarget:
+    """What set_function_resource needs of the function graph `name` of g's package, with the function it has if `held`.
+    Raises if several have that identifier (_refuse_a_shared_name). Raises too, for one the package doesn't have yet, if a
+    graph or a folder at the package's root has it: made there, the function graph would get another, such as shade_1
+    for shade (GUIDE.md, Function graphs of the package)."""
     pkg = g.getPackage()
-    for r in pkg.getChildrenResources(True):
-        if r.getIdentifier() == name and not isinstance(r, SDSBSFunctionGraph):
+    functions = _functions_read(pkg)
+    _refuse_a_shared_name(name, functions)
+    for r in pkg.getChildrenResources(False) if name not in functions else ():
+        if r.getIdentifier() == name:
             kind = 'graph' if isinstance(r, SDSBSCompGraph) else 'resource'
             raise RuntimeError(
                 'the package holds a %s named %r already: give the function graph an identifier of its own'
                 % (kind, name)
             )
-    functions = _functions_read(pkg)
     callers, fx_map_callers, reaching = _callers(pkg, name, functions)
+    fg = _package_functions(pkg).get(name)
     return {
         'graph': g.getIdentifier(),
         'package': _package_name(pkg),
@@ -428,14 +442,16 @@ def _resource_target(g: SDSBSCompGraph, name: str) -> _ResourceTarget:
         'functions': functions,
         'callers': callers,
         'fx_map_callers': fx_map_callers,
+        'graph_callers': _graph_parameter_callers(pkg, _address(fg)) if fg else [],
         'reaching': reaching,
+        'held': _held(fg, pkg) if fg and held else None,
     }
 
 
-def function_resource_target(identifier: str | SDSBSCompGraph | None, name: str) -> None:
+def function_resource_target(identifier: str | SDSBSCompGraph | None, name: str, held: bool) -> None:
     """Prints FUNCTION_RESOURCE=<json>, the function graph `name` of the graph's package as set_function_resource
     builds it (_resource_target)."""
-    print('FUNCTION_RESOURCE=' + json.dumps(_resource_target(_graph_to_edit(identifier), name)))
+    print('FUNCTION_RESOURCE=' + json.dumps(_resource_target(_graph_to_edit(identifier), name, held)))
 
 
 _COLUMN, _ROW = 150.0, 100.0  # how far apart _laid_out puts the nodes' centres
@@ -529,15 +545,15 @@ def set_function(identifier: str | SDSBSCompGraph | None, target: _Target, funct
     it: nothing is built otherwise."""
     g = _graph_to_edit(identifier)
     where = '%s.%s' % (target['node'], target['parameter'])
-    node, prop, now = _target_of(g, target['node'], target['parameter'])
-    if now != target:
+    node, prop, now = _target_of(g, target['node'], target['parameter'], target['held'] is not None)
+    if _as_sent(now) != target:
         raise RuntimeError('%s changed since set_function read it; nothing was built: call set_function again' % where)
     # a tuple for a constant int2, None for a size computed from other nodes
     constant = function['nodes'][function['output']]['constant']
     if target['parameter'] == '$outputsize' and isinstance(constant, tuple):
         # Designer computes 8192 px from 15, refusing nothing
         _refuse_bad_size('$outputsize', [int(v) for v in constant], constant)
-    existing = _driving_graph(node, prop)  # None for an empty one too: newPropertyGraph returns it
+    existing = _driving_graph(node, prop)  # None for an empty one too: _new_function_graph sees to it
     old_value = _value(node, prop)  # a new function graph resets it
     counts = _built_beside(
         lambda: existing or _new_function_graph(node, prop, where),
@@ -551,34 +567,6 @@ def set_function(identifier: str | SDSBSCompGraph | None, target: _Target, funct
         print("%s is Absolute now, as apply_edits' set makes it%s" % (where, size))
 
 
-def _new_type(type_id: str) -> SDType:
-    """A new SDType of a function graph's input: bool, int to int4, float to float4, or string, by its id."""
-    from sd.api.sdtypebool import SDTypeBool
-    from sd.api.sdtypefloat import SDTypeFloat
-    from sd.api.sdtypefloat2 import SDTypeFloat2
-    from sd.api.sdtypefloat3 import SDTypeFloat3
-    from sd.api.sdtypefloat4 import SDTypeFloat4
-    from sd.api.sdtypeint import SDTypeInt
-    from sd.api.sdtypeint2 import SDTypeInt2
-    from sd.api.sdtypeint3 import SDTypeInt3
-    from sd.api.sdtypeint4 import SDTypeInt4
-    from sd.api.sdtypestring import SDTypeString
-
-    types: dict[str, Callable[[], SDType]] = {
-        'bool': SDTypeBool.sNew,
-        'int': SDTypeInt.sNew,
-        'int2': SDTypeInt2.sNew,
-        'int3': SDTypeInt3.sNew,
-        'int4': SDTypeInt4.sNew,
-        'float': SDTypeFloat.sNew,
-        'float2': SDTypeFloat2.sNew,
-        'float3': SDTypeFloat3.sNew,
-        'float4': SDTypeFloat4.sNew,
-        'string': SDTypeString.sNew,
-    }
-    return types[type_id]()
-
-
 def _input_of(p: SDProperty) -> tuple[str, str]:
     """A function graph's input as set_function_resource gives it: its id and its type's id."""
     return p.getId(), _type(p).getId()
@@ -586,15 +574,22 @@ def _input_of(p: SDProperty) -> tuple[str, str]:
 
 def _set_inputs(fn: SDGraph, inputs: list[tuple[str, str]]) -> None:
     """Gives the function graph `fn` the inputs `inputs` ([(id, type id)]), in that order: each it has is kept when it
-    is the next one wanted, and with it the connections calls make into it, and deleted otherwise; then the rest are
-    made (the module docstring). Raises if Designer then lists other inputs, as a renamed id would make (REVIEW.md
-    HLP-235)."""
-    kept = 0
+    is the next one wanted, and with it the connections calls make into it, and deleted otherwise. The get_* nodes that
+    read one deleted are given its name back, then the rest are made (the module docstring). Raises if Designer then
+    lists other inputs, as a renamed id would make (REVIEW.md HLP-235)."""
+    from sd.api.sdvaluestring import SDValueString
+
+    reads = [(n, _input_read(n)) for n in _nodes(fn) if '::get_' in _definition_id(n)]
+    kept, deleted = 0, set()
     for p in _graph_inputs(fn):
         if kept < len(inputs) and _input_of(p) == inputs[kept]:
             kept += 1
         else:
+            deleted.add(p.getId())
             fn.deleteProperty(p)
+    for n, name in reads:
+        if name in deleted:
+            n.setInputPropertyValueFromId('__constant__', SDValueString.sNew(name))
     for pid, type_id in inputs[kept:]:
         fn.newProperty(pid, _new_type(type_id), SDPropertyCategory.Input)
     made = [_input_of(p) for p in _graph_inputs(fn)]
@@ -622,10 +617,10 @@ def set_function_resource(
     functions calling it still find it. `target` must be as function_resource_target gave it: nothing is built
     otherwise. A failure deletes a function graph it made. On an existing one, a failure before the output node moves
     deletes the nodes it built and leaves the inputs as they were; one after leaves the new function, with the inputs
-    set so far, said on a KEPT= line (the module docstring)."""
+    set so far, said on a KEPT= line with what then reads 0 (the module docstring)."""
     g = _graph_to_edit(identifier)
     name = target['function']
-    if _resource_target(g, name) != target:
+    if _as_sent(_resource_target(g, name, target['held'] is not None)) != target:
         raise RuntimeError(
             'the function graph %s changed since set_function read it; nothing was built: call set_function again'
             % name
@@ -665,12 +660,48 @@ def set_function_resource(
             take_back([])
         else:  # the output node has moved: say what is left (REVIEW.md HLP-238), on a line of its own, which the server
             # shows only if the call's rollback didn't take it back (server_tools/core.py, _failure; REVIEW.md HLP-256)
-            print('KEPT=%s keeps its new function, and the inputs set so far' % name)
+            print(
+                'KEPT=%s keeps its new function, and the inputs set so far: it reads 0 for an input not set, and a '
+                'call of it reads 0 for an input it lost' % name
+            )
         raise
     where = '%s(%s)' % (name, _shown([_input_of(p) for p in _graph_inputs(made)] if inputs is None else inputs))
     if new:
         where += ', a new function graph of %s' % target['package']
     print(_built_line(where, function, counts))
+
+
+def delete_function(identifier: str | SDSBSCompGraph | None, name: str) -> None:
+    """Delete the function graph `name` of the package of the graph `identifier`. Raises, naming the callers, while
+    something calls it: _callers says where it looks, and _graph_parameter_callers reads the functions on the graphs' own
+    parameters. GUIDE.md says what a caller computes once it is gone (Input values and function graphs). Designer closes
+    the view of one shown in its editor, which Undo doesn't open again (measured in Designer 16.1.2)."""
+    g = _graph_to_edit(identifier)
+    pkg = g.getPackage()
+    fg = _function_graph(g, name)
+    direct, inside_fx_maps, _ = _callers(pkg, name, _functions_read(pkg))
+    callers = direct + inside_fx_maps
+    if name in callers:
+        raise RuntimeError(
+            'the function graph %s calls itself: deleting it, set_function on it and closing its package each crash '
+            'Designer. Leave it, and tell the user.' % name
+        )
+    saved = _graph_parameter_callers(pkg, _address(fg))
+    if callers or saved:
+        raise RuntimeError(
+            "the function graph %s isn't deleted, as it is still called by %s. set_function(function=%r) changes what "
+            'it does and keeps its callers. To use another function graph, change these callers first, then delete it.%s'
+            % (
+                name,
+                ', '.join(callers + saved),
+                name,
+                _READ_FROM_THE_FILE % ('call by ' + ', '.join(saved)) if saved else '',
+            )
+        )
+    shown = _graph_view_id(fg) is not None
+    fg.delete()
+    closed = "; Designer's editor showed it, so its view was closed: the editor shows no graph now" if shown else ''
+    print('deleted the function graph %s%s' % (name, closed))
 
 
 def _counted(n: int, what: str) -> str:

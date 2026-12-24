@@ -12,8 +12,8 @@ from fx_map_list import Read, listed, written
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from function_compiler import Function, Kind
-from function_shown import Shown, outdated_clause, shown
+from function_compiler import Kind
+from function_shown import Held, outdated_clause, shown
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
 from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _callable, _Resource, _Typed, _types
@@ -125,8 +125,8 @@ def describe_graph(
             "the nodes in none; the graphs instanced and their package; the package's function graphs, naming those "
             "no node's function calls, directly or through others; and the nodes feeding nothing, output nodes left "
             "out, up to limit. A function graph named so may still be used by a function on the graph's own "
-            "parameter, which isn't read. Not with node_ids, node_id, parameter, function, include_params, frame, "
-            'upstream_of or selected.'
+            "parameter, whose calls aren't looked at. Not with node_ids, node_id, parameter, function, include_params, "
+            'frame, upstream_of or selected.'
         ),
     ] = False,
 ) -> str:
@@ -136,9 +136,12 @@ def describe_graph(
     its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
     gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are written as JSON
     writes a string. Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
-    aren't listed. With node_id or function, it shows a function instead: its node count and output node, then the text
-    set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no longer compiles is
-    shown too, after a line giving the compiler's reason: correct it before giving it back. One that compiles to other
+    aren't listed. It says when a function computes the graph's size, shown as stored, or another of the graph's own
+    parameters, as last saved. With node_id or function, it shows a function instead: its node count and output node,
+    then the text set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no
+    longer compiles is
+    shown too, after a line giving the compiler's reason: correct it before giving it back. So is one whose call lost
+    its function graph, as a save can do: given back, it makes the call again. Another that compiles to other
     nodes, as after a change by hand, isn't shown, and a line says so. Then, or with none kept, a text is written from
     the nodes as set_function's expression, when that text compiles back to the same nodes. Set back, it builds one get
     node of each name and leaves out the nodes feeding nothing the output reads, and a line says so when that changes
@@ -215,15 +218,11 @@ def describe_graph(
     return _checked(_bridge(_helpers_call(call), timeout=60))
 
 
-class _FunctionRead(TypedDict):
+class _FunctionRead(Held):
     """What describe_function prints after FUNCTION_READ= (designer_helpers/describe_functions.py, which prints the
-    same keys): the function's nodes in the compiler's shape, None when set_function can't set it back, and `why` then;
-    each node's identifier; and the inputs, the package's function graphs and the kind compile_expression takes, as
-    set_function's own read gives them."""
+    same keys): the function, None when set_function can't set it back; and the inputs, the package's function graphs
+    and the kind compile_expression takes, as set_function's own read gives them."""
 
-    function: Function | None
-    ids: list[str]
-    why: str | None
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
     kind: Kind | None  # None for a function graph's
@@ -262,16 +261,8 @@ def _function_described(answer: str, defining: str | None, list_nodes: bool) -> 
         return answer
     read: _FunctionRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
-    function, kind = read['function'], read['kind']
-    # a parameter's function has no input images to sample, a processor's has, and a function graph samples its
-    # callers'. The node is never one inside an FX-Map: fx_map_list.written writes an FX-Map's functions (REVIEW.md
-    # TST-1188)
-    images = kind != 'parameter'
-    text, line, outdated = (
-        Shown(None, read['why'] or '', None)
-        if function is None
-        else shown(function, read['ids'], _types(read['inputs']), _callable(read['functions']), kind, defining, images)
-    )
+    inputs, functions = _types(read['inputs']), _callable(read['functions'])
+    text, line, outdated = shown(read, inputs, functions, read['kind'], defining)
     if outdated is not None:
         head += OUTDATED % outdated_clause(outdated, 'these nodes') + '\n'
     if text is None:
@@ -288,7 +279,7 @@ def _fx_map_described(answer: str, found: re.Match[str], list_nodes: bool) -> st
     text to be corrected."""
     read: _FxMapRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
-    fx_map, lines, kept_nodes = written(read, _types(read['inputs']), _callable(read['functions']))
+    fx_map, lines, kept_nodes, _ = written(read, _types(read['inputs']), _callable(read['functions']))
     nodes = '\n%s\n%s%s' % (LISTED, listing, ''.join(kept_nodes)) if list_nodes else ''
     return head + ''.join(line + '\n' for line in lines) + AS_LIST + '\n' + listed(fx_map) + nodes
 
@@ -342,16 +333,19 @@ class _LibraryIndex(TypedDict, total=False):
 _LIBRARY_CACHE: _LibraryIndex = {}
 
 
-def _graphs_in(element: ET.Element, groups: tuple[str, ...] = ()) -> Iterator[tuple[str, ET.Element]]:
-    """(the graph's path through its groups, the graph) for every graph under element."""
+def _graphs_in(
+    element: ET.Element, groups: tuple[str, ...] = (), tag: str = 'graph'
+) -> Iterator[tuple[str, ET.Element]]:
+    """(the graph's path through its groups, the graph) for every graph under element, or with `tag` 'function' for
+    every function graph."""
     for child in element:
         ident = child.find('identifier')
         name = cast(str, ident.get('v')) if ident is not None else None
-        if child.tag == 'graph':
+        if child.tag == tag:
             if name is not None:
                 yield '/'.join((*groups, name)), child
         else:
-            yield from _graphs_in(child, (*groups, name) if child.tag == 'group' and name else groups)
+            yield from _graphs_in(child, (*groups, name) if child.tag == 'group' and name else groups, tag)
 
 
 def _flat(description: str) -> str:

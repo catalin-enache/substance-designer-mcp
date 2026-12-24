@@ -66,6 +66,7 @@ from function_compiler import (
     Node,
     Resource,
     name_refusal,
+    shared_refusal,
     variable_refusal,
 )
 
@@ -446,7 +447,7 @@ class _Writer:
         name = self.constants[k]
         if not isinstance(name, str) or name not in self.functions:
             raise self._refused(k, "it calls `%s`, which isn't one of the package's function graphs" % (name,))
-        refusal = name_refusal(name, True)
+        refusal = shared_refusal(name, self.functions) or name_refusal(name, True)
         if refusal:
             raise self._refused(k, refusal)
         types = self.functions[name].inputs

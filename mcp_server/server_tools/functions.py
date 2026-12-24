@@ -1,7 +1,8 @@
 """Function graphs: set_function, on a node's function or on a function graph stored in the package. A read in Designer
 gives the target, the graph's inputs and the package's function graphs; the server compiles the expression
 (function_compiler.py) and checks its type against the target; then one undo step builds it
-(designer_helpers/functions.py)."""
+(designer_helpers/functions.py). With `changes`, the read gives the function the target has too, and the expression is
+its text with the changes made (function_changes.py)."""
 
 import json
 import re
@@ -10,6 +11,7 @@ from typing import Annotated, TypedDict
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from function_changes import Change, ChangeError, changed
 from function_compiler import (
     DEFINITIONS,
     NUMBERS,
@@ -28,6 +30,7 @@ from function_compiler import (
     variable_refusal,
     with_article,
 )
+from function_shown import Held, Shown, shown
 
 from .core import Graph, _bridge, _checked, _edit, _helpers_call, _sentence, _tool
 
@@ -74,6 +77,18 @@ default) or 'bilinear', wrap='repeat' (the default) or 'clamp'. index is a whole
 Every name and type is checked before anything is built, and a mistake names its column."""
 
 
+# What goes in set_function's changes, and in those of a function in set_fx_map's list
+CHANGES = """\
+Pieces of the function's text to replace, in place of expression, which gives it whole: [{"old": "k = 0.4", "new": \
+"k = 0.5"}]. They are made in order in the text the function was built from, which describe_graph shows, or for a \
+function that keeps none, in the one describe_graph writes from its nodes. The function is built again from what comes \
+out. Each old must be in the text exactly once, as the changes before it left the text. Refused where there is no such \
+text. Refused too where the text kept compiles to other nodes than the function's, as after a change by hand: \
+describe_graph may then show a text written from the nodes, so give expression, whole. A text the compiler refuses can \
+be corrected so, and one whose call lost its function graph changed, but a change by hand can't be told then, and is \
+lost. A change whose new holds its old is made again if sent again."""
+
+
 class _Typed(TypedDict):
     """A parameter or a graph input as the read gives it: Designer's type id, and the get_* reading it in a function
     (designer_helpers' _GETTERS), None where none does."""
@@ -118,9 +133,10 @@ class _Target(TypedDict):
     inputs: dict[str, _Typed]  # the graph's, by id, and the node's input values, by #name
     fed: dict[str, _End | None]  # what is connected into each input value, None for nothing
     drives: list[_End]  # the input values a Value Processor's output feeds, for its own function
-    functions: dict[str, _Resource]  # the package's function graphs, by identifier
+    functions: dict[str, _Resource]  # the package's function graphs, by name (the helpers' _package_functions)
     # a processor's input images, input, input:1... up to the last one connected: whether each is; None for a parameter
     images: list[bool] | None
+    held: Held | None  # the function it has: None for none, and when the read isn't for `changes`
 
 
 class _Reach(TypedDict):
@@ -142,16 +158,19 @@ class _ResourceTarget(TypedDict):
     graph: str  # the graph whose package holds it
     package: str
     function: str  # its identifier
-    functions: dict[str, _Resource]  # the package's function graphs, by identifier, this one too once it exists
-    callers: list[str]  # what calls it: function graphs by identifier, a node's function as graph/node.parameter
+    functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
+    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
+    graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file, as graph.$parameter
     reaching: list[_Reach]  # each node's function calling it, directly or through others: what it samples reaches it
+    held: Held | None  # as _Target's
 
 
 NOTHING = ' Nothing was built.'
 # how set_function and describe_graph refuse a function named both ways, and a parameter given for a function graph
 NODE_OR_FUNCTION = "Give node_id, for a node's function, or function, for a function graph of the package"
 NO_PARAMETER = "parameter is a node's: a function graph has none."
+EXPRESSION_OR_CHANGES = 'Give expression, for the whole function, or changes, for pieces of the text it has'
 
 # the results a Pixel Processor computes a value of: any other type computes black (GUIDE.md, Processors: perpixel)
 PIXEL = ('float', 'float4')
@@ -216,8 +235,9 @@ def _read(call: str, key: str) -> str:
     return found.group(1)
 
 
-def _read_target(graph: str | None, node_id: str | None, parameter: str | None) -> _Target:
-    target: _Target = json.loads(_read('function_target(%r, %r, %r)' % (graph, node_id, parameter), 'FUNCTION_TARGET'))
+def _read_target(graph: str | None, node_id: str | None, parameter: str | None, held: bool) -> _Target:
+    call = 'function_target(%r, %r, %r, %r)' % (graph, node_id, parameter, held)
+    target: _Target = json.loads(_read(call, 'FUNCTION_TARGET'))
     return target
 
 
@@ -239,6 +259,20 @@ def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
         )
         for name, r in functions.items()
     }
+
+
+def _given(
+    expression: str | None, changes: list[Change] | None, where: str, found: Shown | None
+) -> tuple[str, list[str]]:
+    """The expression to compile for the function on `where`, and the result's lines on what changed in its text:
+    `expression` and no line, or the text of the function it has, `found`, with `changes` made. Raises ToolError when
+    they can't be made."""
+    if expression is not None:
+        return expression, []
+    try:
+        return changed(where, found, changes or [])
+    except ChangeError as e:
+        raise ToolError(_sentence(str(e)) + NOTHING) from e
 
 
 def _refusal(target: _Target, function: Compiled) -> str | None:
@@ -460,19 +494,27 @@ def _resource_refusal(function: str, inputs: dict[str, str]) -> str | None:
     return None
 
 
-def _set_resource(expression: str, function: str, inputs: dict[str, str] | None, graph: str | None) -> str:
+def _set_resource(
+    expression: str | None,
+    changes: list[Change] | None,
+    function: str,
+    inputs: dict[str, str] | None,
+    graph: str | None,
+) -> str:
     """set_function's `function`: the function graph `function` of the graph's package, made or replaced."""
     inputs = inputs or {}  # as a client may send {} for a field left out
     refusal = _resource_refusal(function, inputs)
     if refusal:
         raise ToolError(_sentence(refusal) + NOTHING)
-    target: _ResourceTarget = json.loads(
-        _read('function_resource_target(%r, %r)' % (graph, function), 'FUNCTION_RESOURCE')
-    )
+    call = 'function_resource_target(%r, %r, %r)' % (graph, function, changes is not None)
+    target: _ResourceTarget = json.loads(_read(call, 'FUNCTION_RESOURCE'))
     resources = _callable(target['functions'])
     before = resources.get(function)
     kept = before.inputs if before else {}
     given = inputs or kept  # none given: the ones it has
+    held = target['held']  # its text reads the inputs it has
+    found = None if held is None else shown(held, kept, resources, None, function)
+    expression, lines = _given(expression, changes, function, found)
     try:
         compiled = compile_expression(expression, given, resources, function, images=True)
     except ExpressionError as e:
@@ -484,22 +526,29 @@ def _set_resource(expression: str, function: str, inputs: dict[str, str] | None,
         )
     # left out, None: the build leaves them as Designer has them, a colour read as a float4 too (REVIEW.md HLP-233)
     call = 'set_function_resource(%r, %r, %r, %r)' % (graph, target, list(inputs.items()) if inputs else None, compiled)
-    lines = [_edit(call, 'Claude: set function graph ' + function).rstrip()]
-    changed = before is not None and (list(given.items()) != list(kept.items()) or compiled['type'] != before.output)
-    callers, fx_map_callers = target['callers'], target['fx_map_callers']
-    if changed and callers:
+    lines = [_edit(call, 'Claude: set function graph ' + function).rstrip(), *lines]
+    differs = before is not None and (list(given.items()) != list(kept.items()) or compiled['type'] != before.output)
+    callers, fx_map_callers, graph_callers = target['callers'], target['fx_map_callers'], target['graph_callers']
+    if differs and callers:
         lines.append(
             "%s's inputs or output changed, and %s call%s it: give each its function again with set_function, as a "
             'call reads 0 for an input it lost, and gives the new output.'
             % (function, joined_with(callers, 'and'), 's' if len(callers) == 1 else '')
         )
     # an FX-Map's inner node, which set_fx_map reaches, building only a changed expression (REVIEW.md HLP-239, SRV-315)
-    if changed and fx_map_callers:
+    if differs and fx_map_callers:
         lines.append(
             "%s's inputs or output changed, and %s, in an FX-Map, call%s it: a call reads 0 for an input it lost, and "
             "gives the new output. Read each FX-Map with describe_graph, its node_id the id after the graph's, and "
             "give set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
             % (function, joined_with(fx_map_callers, 'and'), 's' if len(fx_map_callers) == 1 else '')
+        )
+    if differs and graph_callers:  # REVIEW.md SRV-441
+        lines.append(
+            "%s's inputs or output changed, and %s call%s it, in the package's file as last saved: a call reads 0 for an "
+            "input it lost, and gives the new output. No tool can give a graph's own parameter its function again, so "
+            'ask the user to look at it in Designer.'
+            % (function, joined_with(graph_callers, 'and'), 's' if len(graph_callers) == 1 else '')
         )
     lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])
     lines += _misread_by_callers(function, target['reaching'], compiled['variables'])
@@ -507,9 +556,10 @@ def _set_resource(expression: str, function: str, inputs: dict[str, str] | None,
     return '\n'.join(lines + _unused(function, compiled))
 
 
-@_tool(read_only=False, destructive=True, idempotent=True, open_world=False)
+# not idempotent: a change whose new holds its old is made again by the same call
+@_tool(read_only=False, destructive=True, idempotent=False, open_world=False)
 def set_function(
-    expression: Annotated[str, Field(description=EXPRESSION)],
+    expression: Annotated[str | None, Field(description=EXPRESSION)] = None,
     node_id: Annotated[
         str | None, Field(description='The node whose function is replaced. Give node_id or function.')
     ] = None,
@@ -537,22 +587,24 @@ def set_function(
             'another identifier.'
         ),
     ] = None,
+    changes: Annotated[list[Change] | None, Field(description=CHANGES)] = None,
     graph: Graph = None,
 ) -> str:
     """Replace a node's function with an expression, compiled into Designer's function nodes: a Pixel Processor's
     perpixel, a Value Processor's function, or any parameter's (such as a levels' leveloutlow from graph inputs). One
-    undo step. The result must be a float or a float4 for a Pixel Processor, as other types compute
-    black; any number or bool for a Value Processor, whose output takes its type, and one that drives input values
-    must give their type (give it its function before connecting it); the parameter's own type for a parameter. An
-    input value read must have a value of its type connected: a parameter's function refuses one with nothing, and a
-    processor's result says it has nothing (a float one reads 0). A sampled input image with nothing connected reads
-    (0, 0, 0, 0): the result says so, of each node calling a function graph too. A `$` parameter but $randomseed
-    is made Absolute, as apply_edits' set makes it: inherited, a function on $outputsize is an offset and one on
-    $format is ignored. On $outputsize the function gives log2 of the size, and a
-    constant above 13 is refused. A loop, a called function graph's too, and an input value are refused on the
-    parameters where they are lost, such as a blend's blendingmode. Nothing is built
-    when anything is wrong: a name, a type, the node or the parameter. A name the function's result doesn't use, or a
-    loop giving only such names, is no mistake: it gets no nodes, and a warning says which and where. The result says how
+    undo step. With `changes` instead of `expression`, the expression is the text the function has, with pieces of it
+    replaced: the function is built whole all the same, and the result gives the lines changed. The result must be a
+    float or a float4 for a Pixel Processor, as other types compute black; any number or bool for a Value Processor,
+    whose output takes its type, and one that drives input values must give their type (give it its function before
+    connecting it); the parameter's own type for a parameter. An input value read must have a value of its type
+    connected: a parameter's function refuses one with nothing, and a processor's result says it has nothing (a float
+    one reads 0). A sampled input image with nothing connected reads (0, 0, 0, 0): the result says so, of each node
+    calling a function graph too. A `$` parameter but $randomseed is made Absolute, as apply_edits' set makes it:
+    inherited, a function on $outputsize is an offset and one on $format is ignored. On $outputsize the function gives
+    log2 of the size, and a constant above 13 is refused. A loop, a called function graph's too, and an input value are
+    refused on the parameters where they are lost, such as a blend's blendingmode. Nothing is built when anything is
+    wrong: a name, a type, a change, the node or the parameter. A name the function's result doesn't use, or a loop
+    giving only such names, is no mistake: it gets no nodes, and a warning says which and where. The result says how
     many nodes were built and the output's type, and how a Pixel Processor's colorswitch shows it. The expression is
     kept in the file as given, its comments too, in a comment in the function's own graph: whoever opens the function
     sees it, and describe_graph shows it again.
@@ -565,32 +617,31 @@ def set_function(
     the error says so."""
     if bool(node_id) == bool(function):
         raise ToolError('%s%s.%s' % (NODE_OR_FUNCTION, ', not both' if node_id else '', NOTHING))
+    if (expression is None) == (changes is None):
+        raise ToolError('%s%s.%s' % (EXPRESSION_OR_CHANGES, ', not both' if changes is not None else '', NOTHING))
     if function:
         if parameter:
             raise ToolError(NO_PARAMETER + NOTHING)
-        return _set_resource(expression, function, inputs, graph)
+        return _set_resource(expression, changes, function, inputs, graph)
     if inputs:
         raise ToolError("inputs are a function graph's: a node's function reads its graph's inputs." + NOTHING)
-    target = _read_target(graph, node_id, parameter)
-    images = target['images']
+    target = _read_target(graph, node_id, parameter, changes is not None)
+    where, kind, images = '%s.%s' % (target['node'], target['parameter']), target['kind'], target['images']
+    types, functions, held = _types(target['inputs']), _callable(target['functions']), target['held']
+    found = None if held is None else shown(held, types, functions, kind)
+    expression, lines = _given(expression, changes, where, found)
     try:
-        compiled = compile_expression(
-            expression,
-            _types(target['inputs']),
-            _callable(target['functions']),
-            images=images is not None,
-            kind=target['kind'],
-        )
+        compiled = compile_expression(expression, types, functions, images=images is not None, kind=kind)
     except ExpressionError as e:
         raise ToolError(_sentence(str(e)) + NOTHING) from e
     refusal = _refusal(target, compiled) or _value_refusal(target, compiled)
     if refusal:
         raise ToolError(refusal + NOTHING)
-    where = '%s.%s' % (target['node'], target['parameter'])
-    lines = [_edit('set_function(%r, %r, %r)' % (graph, target, compiled), 'Claude: set function of ' + where).rstrip()]
-    if target['kind'] == 'perpixel':
+    call = 'set_function(%r, %r, %r)' % (graph, target, compiled)
+    lines = [_edit(call, 'Claude: set function of ' + where).rstrip(), *lines]
+    if kind == 'perpixel':
         lines.append(SHOWN[(bool(target['colorswitch']), compiled['type'])])
-    elif target['kind'] == 'function':
+    elif kind == 'function':
         lines.append("The Value Processor's output is %s now." % with_article(compiled['type']))
     sampled = _unsampled(target['node'], images or [], compiled['samples'])
     return '\n'.join(lines + _unconnected(target, compiled) + sampled + _unused(where, compiled))

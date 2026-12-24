@@ -20,6 +20,7 @@ from .core import (
     find_graph,
     os,
 )
+from .graph_inputs import _saved_package
 
 
 def _package_of(
@@ -49,6 +50,67 @@ def _package_of(
     return pkg, g
 
 
+# the elements of a package's file that name a function in them: the child holding each one's name, and what goes before
+_NAMED_BY = {
+    'graph': ('identifier', ''),
+    'function': ('identifier', ''),
+    'compNode': ('uid', '/'),
+    'paramsGraphData': ('uid', '/'),  # the parameter set of an FX-Map's inner node, which _lost_calls names
+    'parameter': ('name', '.'),
+}
+# the $ parameters, as the file names them. The randomseed of an FX-Map's inner node isn't one
+_DOLLAR_PARAMETERS = ('outputsize', 'format', 'pixelsize', 'pixelratio', 'tiling', 'randomseed')
+
+
+def _lost_calls(pkg: SDPackage) -> list[str]:
+    """'<caller> calls <function graph>' for each call in the package's file, as last saved, that is lost once the file is
+    opened again: its address names a dependency the file doesn't hold (REVIEW.md HLP-439). Designer writes the package
+    as a dependency of itself only while a call made right (_new_function_graph) is there, or when the file it opened
+    had it. None of the calls in Designer's own library, 549 files, reads as lost (a probe, not a check)."""
+    saved = _saved_package(pkg)
+    held = {uid.get('v') for uid in saved.iterfind('dependencies/dependency/uid')} | {''}  # '' for a text, no address
+    texts = saved.iter('constantValueString')
+    lost = [text for text in texts if text.get('v', '').partition('?dependency=')[2] not in held]
+    above = {child: parent for parent in saved.iter() for child in parent} if lost else {}
+    # the id of an FX-Map's inner node, by its parameter set's (one of the nodes sharing the set)
+    inner = saved.iter('paramsGraphNode')
+    node_of = {s.get('v'): uid.get('v') for n in inner for s in n.iterfind('data') for uid in n.iterfind('uid')}
+    said = []
+    for text in lost:
+        if above[above[text]].tag != 'funcData':
+            continue  # a bitmap's address, not a call
+        where, at = '', text
+        while at in above:
+            at = above[at]
+            if at.tag in _NAMED_BY:
+                child, before = _NAMED_BY[at.tag]
+                name = at.find(child)
+                value = name.get('v', '') if name is not None else ''
+                if at.tag == 'paramsGraphData':
+                    value = node_of.get(value) or value
+                elif (
+                    at.tag == 'parameter' and value in _DOLLAR_PARAMETERS and above[above[at]].tag != 'paramsGraphData'
+                ):
+                    before += '$'
+                where = before + value + where
+        said.append('%s calls %s' % (where, text.get('v', '').removeprefix('pkg:///').partition('?')[0]))
+    return said
+
+
+def _lost_calls_line(pkg: SDPackage) -> str:
+    """What a tool that saved the package says of _lost_calls, '' for none. It fits every call that _lost_calls can name,
+    so it gives no cause, and it holds too once the file has been opened again (REVIEW.md HLP-442, SRV-446). Its "then"
+    is for a call made since the file was opened, which set_function on its caller doesn't mend before (measured)."""
+    lost = _lost_calls(pkg)
+    if not lost:
+        return ''
+    return (
+        'WARNING: opened again, this file loses these calls of function graphs: %s. Give each caller its function again '
+        "then: its expression with set_function, or with set_fx_map in an FX-Map, and in Designer for a graph's own "
+        "parameter. Both tools call only the package's own function graphs." % ', '.join(lost)
+    )
+
+
 def save_package(identifier: str | None = None, path: str | None = None) -> None:
     """identifier: a graph identifier or a package file path (default: graph open in the UI)."""
     pkg, _ = _package_of(identifier)
@@ -63,6 +125,12 @@ def save_package(identifier: str | None = None, path: str | None = None) -> None
             raise RuntimeError('package was never saved; pass a path')
         _PM.savePackage(pkg)
         print('saved', pkg.getFilePath())
+    if line := _lost_calls_line(pkg):
+        print(
+            line
+            + " The guide's section Input values and function graphs says how to keep, before the package is closed, "
+            'a call made or brought back by an Undo since it was opened.'
+        )
 
 
 def _package_said(pkg: SDPackage) -> str:

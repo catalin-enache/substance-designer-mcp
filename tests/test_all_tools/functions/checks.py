@@ -2,6 +2,7 @@
 package closing it; then set_function on the graph the preparation builds (preparations.py), and the tools reading
 functions: describe_graph, describe_node, search_nodes and open_graph."""
 
+import json
 import os
 import re
 from textwrap import dedent
@@ -39,14 +40,29 @@ from test_all_tools.common import (
     refs,
     refused,
     said,
+    shown_by_output,
     text,
 )
 from test_all_tools.functions.cases import compute_what_python_does, maps_are_pythons
+from test_all_tools.functions.changed_texts import check_pieces_of_a_functions_text_are_changed
+from test_all_tools.functions.deleted_functions import (
+    check_a_function_graph_is_deleted_once_nothing_calls_it,
+    check_a_function_on_a_graphs_own_parameter_is_a_caller,
+    check_deleting_the_function_graph_in_the_editor,
+)
+from test_all_tools.functions.diffs import (
+    check_a_constant_set_back_is_no_difference,
+    check_a_diff_shows_what_changed_in_functions,
+)
 from test_all_tools.functions.kept_texts import (
     check_a_callers_text_is_shown_to_be_corrected,
     check_a_function_graph_renamed_shows_the_text_it_was_built_from,
     check_function_graphs_built_under_one_identifier_compute_apart,
     check_the_text_a_function_was_built_from_comes_back,
+    column_of,
+    functions_of,
+    node_list,
+    with_opacity,
 )
 from test_all_tools.functions.lists import LIST_CASES, nearest_end, written
 from test_all_tools.functions.loop_parameters import (
@@ -87,6 +103,11 @@ from test_all_tools.functions.results import (
     sampler,
     stored,
 )
+from test_all_tools.functions.same_identifier import (
+    check_a_call_to_the_one_in_a_folder,
+    check_a_function_graph_named_like_the_graph_in_the_editor,
+    check_two_function_graphs_of_one_identifier,
+)
 from test_all_tools.functions.saved_calls import (
     BLEND,
     FX_MAP,
@@ -95,7 +116,8 @@ from test_all_tools.functions.saved_calls import (
     STORED,
     a_call_in_an_fx_map,
     map_computed,
-    package_calling_half,
+    package_with,
+    saved_and_opened_again,
 )
 from test_all_tools.functions.shared_names import ALIKE, ALIKE_GRAPH, build_functions_alike
 from test_all_tools.functions.unused_names import check_a_name_the_result_doesnt_use
@@ -149,6 +171,7 @@ async def run(ctx: Ctx) -> None:
     await check_set_function_on_a_dollar_parameter(ctx)
     await check_set_function_builds_a_function_graph_a_pixel_processor_calls(ctx)
     await check_dropping_a_function_graphs_input_keeps_the_calls_connections_into_the_others(ctx)
+    await check_a_function_graph_reads_its_inputs_made_again(ctx)
     await check_function_graph_refusals_leave_the_package_unchanged(ctx)
     await check_a_function_graph_made_to_read_pos_names_a_value_processor_calling_it(ctx)
     await check_set_function_samples_with_each_filter_and_wrap(ctx)
@@ -161,11 +184,23 @@ async def run(ctx: Ctx) -> None:
     await check_a_long_list_as_an_image(ctx)
     await check_the_text_a_function_was_built_from_comes_back(ctx)
     await check_a_callers_text_is_shown_to_be_corrected(ctx)
+    await check_pieces_of_a_functions_text_are_changed(ctx)
+    await check_a_diff_shows_what_changed_in_functions(ctx)
+    await check_a_constant_set_back_is_no_difference(ctx)
     await check_a_function_graph_renamed_shows_the_text_it_was_built_from(ctx)
+    await check_a_function_graph_is_deleted_once_nothing_calls_it(ctx)
+    await check_a_function_on_a_graphs_own_parameter_is_a_caller(ctx)
+    await check_deleting_the_function_graph_in_the_editor(ctx)
+    await check_two_function_graphs_of_one_identifier(ctx)
+    await check_a_call_to_the_one_in_a_folder(ctx)
+    await check_a_function_graph_named_like_the_graph_in_the_editor(ctx)
     await check_function_graphs_built_under_one_identifier_compute_apart(ctx)
     await check_functions_that_run_together_compute_apart(ctx)
     await check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx)
     await check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ctx)
+    await check_the_text_of_a_lost_call_makes_it_again(ctx)
+    await check_a_call_on_an_inheritable_parameter_is_saved(ctx)
+    await check_a_processors_empty_function_keeps_its_comment(ctx)
     await check_where_a_loop_gives_no_value(ctx)
     await check_a_function_graph_given_a_loop_names_where_it_is_lost(ctx)
     await check_a_loop_made_by_hand_is_known(ctx)
@@ -670,8 +705,8 @@ async def check_function_resources(ctx: Ctx) -> None:
     one shows and computes in a Pixel Processor; what replacing its nodes, inputs and output does to an instance
     calling it; a save and a reload; delete(). Then more kinds of calls (REVIEW.md TST-733): int and bool inputs, bool
     and int outputs, the `$` variables read inside, a float3 input left unconnected, a Value Processor's and a
-    parameter's function calling one, an input deleted between two others, the ids newProperty keeps, and the inputs'
-    order after the reload."""
+    parameter's function calling one, an input deleted between two others and made again, the names of the nodes that
+    read it, a graph's input likewise, the ids newProperty keeps, and the inputs' order after the reload."""
     c = ctx.c
     t = text(await designer_script(c, 'functions/function_nodes', part='resources', getters=GETTERS))
     paint = 'definition sbs::function::instance | inputs uv float2, k float | outputs unique_filter_output float4'
@@ -768,6 +803,13 @@ async def check_function_resources(ctx: Ctx) -> None:
             'abc(a 0.2, b 0.4, c 0.6) = float4(a, b, c, 1)': '0.20 0.40 0.60 1.00',
             'abc without b: the call': 'inputs a float, c float | connected a 1, c 1',
             'abc without b, which its body still reads': '0.20 0.00 0.60 1.00',
+            # the nodes that read it lose its name, and don't get it back with the input (REVIEW.md HLP-425)
+            'abc without b: the names its get nodes read': "'', 'a', 'c'",
+            'abc given b again: the names its get nodes read': "'', 'a', 'c'",
+            'abc given b again, a call passing 0.4': '0.20 0.00 0.60 1.00',
+            'abc given b again, the name given back': '0.20 0.40 0.60 1.00',
+            "a graph's input amount read by a Pixel Processor's function": "'amount'",
+            'the input deleted, then made again': "'' | ''",
             # input ids newProperty is given and the ids it makes (REVIEW.md HLP-235): none starts with `$`, which the
             # helper's read of the variables a function graph reads relies on (_variables_read)
             # nor holds a `.`, which the compiler's names for a loop's variables rely on (is_own_variable)
@@ -1537,6 +1579,60 @@ async def check_dropping_a_function_graphs_input_keeps_the_calls_connections_int
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
 
 
+# remade's inputs, in a call's order, its expression, and a call, each giving REMADE
+MADE_AGAIN: list[tuple[str, dict[str, str], str, str]] = [
+    ('as made', {'a': 'float', 'b': 'float'}, 'float4(a, b, 0.6, 1)', 'remade(0.2, 0.4)'),
+    ('one of another type', {'a': 'float', 'b': 'int'}, 'float4(a, float(b) * 0.2, 0.6, 1)', 'remade(0.2, 2)'),
+    ('in another order', {'b': 'int', 'a': 'float'}, 'float4(a, float(b) * 0.2, 0.6, 1)', 'remade(2, 0.2)'),
+    (
+        'one put before the others',
+        {'c': 'float', 'b': 'int', 'a': 'float'},
+        'float4(a, float(b) * 0.2, c, 1)',
+        'remade(0.6, 2, 0.2)',
+    ),
+]
+REMADE = [0.2, 0.4, 0.6, 1.0]
+# set_function_resource failing once it has deleted and made inputs: Designer gives `$d` another id
+FAILING_INPUTS = dedent("""
+    g = find_graph(%r)
+    read = {'definition': 'get_float1', 'type': 'float', 'constant': 'b', 'inputs': {}}
+    function = {'type': 'float', 'nodes': [read], 'output': 0, 'samples': [], 'variables': [], 'text': 'b'}
+    target = _as_sent(_resource_target(g, 'remade', True))
+    set_function_resource(g, target, [('b', 'float'), ('$d', 'float')], function)""")
+
+
+async def check_a_function_graph_reads_its_inputs_made_again(ctx: Ctx) -> None:
+    """A function graph's inputs changed so that some are deleted and made again (MADE_AGAIN): the new function reads
+    each, as the pixels of a Pixel Processor calling it show (REVIEW.md HLP-425). Then the inputs' setting failing
+    midway: the call's rollback brings back the function graph, its inputs and what the call computes. The nodes are
+    deleted after it."""
+    c, G = ctx.c, ctx.G
+    added = await sampler(ctx, [], size_log2=3)
+    pp = added['pp']
+    remade: ToolArgs = {'function': 'remade', **G}
+    try:
+        for what, inputs, expression, call in MADE_AGAIN:
+            if refused(await c('set_function', {'expression': expression, 'inputs': inputs, **remade})):
+                return
+            if refused(await c('set_function', {'expression': call, 'node_id': pp, **G})):
+                return
+            got = await pixel_at(ctx, pp)
+            check(S, "a function graph's inputs, %s: each is read" % what, near(got, REMADE), str(got))
+        # sorted: Designer's Undo lists the nodes it brings back in another order
+        before = sorted(text(await c('describe_graph', {'list_nodes': True, **remade})).split('\n'))
+        failed = text(await c('execute_designer_code', {'code': ctx.helper_source + FAILING_INPUTS % TEST_GRAPH}))
+        after = sorted(text(await c('describe_graph', {'list_nodes': True, **remade})).split('\n'))
+        got = await pixel_at(ctx, pp)
+        check(
+            S,
+            "setting a function graph's inputs fails midway: the rollback brings it back whole",
+            'Designer gave the function graph remade the inputs' in failed and after == before and near(got, REMADE),
+            '%s | %s | %s' % (got, sorted({*after} ^ {*before}), failed[-300:]),
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': n} for n in added.values()], **G})
+
+
 async def check_function_graph_refusals_leave_the_package_unchanged(ctx: Ctx) -> None:
     """Each refusal of a function graph, or of a call of one, says what is wrong and leaves the package as it was: its
     function graphs read in Designer (FUNCTION_GRAPHS), and the pixels of a Pixel Processor calling wrap($pos.x), with
@@ -1975,9 +2071,8 @@ async def check_lists_compute_what_python_does(ctx: Ctx) -> None:
     if nodes is None:
         return
     ops: Ops = [
-        {'op': 'add', 'definition': 'blend', 'ref': 'blend'},
-        {'op': 'expose', 'node': 'blend', 'param': 'blendingmode', 'input_id': 'below', 'default': 0},
-        {'op': 'expose', 'node': 'blend', 'param': 'opacitymult', 'input_id': 'signed', 'default': 0},
+        {'op': 'add_input', 'input_id': 'below', 'type': 'int'},
+        {'op': 'add_input', 'input_id': 'signed', 'type': 'float'},
     ]
     if refused(await c('apply_edits', {'ops': ops, **graph})):
         return
@@ -2067,7 +2162,7 @@ async def check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx: Ctx) -> No
     Designer, cooked from the saved file and rendered, and in Designer once the package is closed and opened again.
     undo_edits took the first set_function back whole, the value stored before included."""
     c, graph = ctx.c, 'mcp_selftest_saved_blend'
-    nodes = await package_calling_half(ctx, graph, BLEND)
+    nodes = await package_with(ctx, graph, BLEND)
     if nodes:
         blend = nodes[ON_A_BLEND.name]
         call = {'expression': ON_A_BLEND.source, 'node_id': blend, 'parameter': 'opacitymult', 'graph': graph}
@@ -2079,7 +2174,7 @@ async def check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx: Ctx) -> No
             wrong = await map_computed(ctx, graph, 'opened', ON_A_BLEND, again=True)
             check(S, '%s: opened again, the same' % ON_A_BLEND.label, wrong == '', wrong)
     graph = 'mcp_selftest_saved_fx_map'
-    nodes = await package_calling_half(ctx, graph, FX_MAP)
+    nodes = await package_with(ctx, graph, FX_MAP)
     if nodes is None or not await a_call_in_an_fx_map(ctx, {'node_id': nodes[IN_AN_FX_MAP.name], 'graph': graph}):
         return
     if await maps_are_pythons(ctx, graph, [('set_fx_map', IN_AN_FX_MAP)]):
@@ -2087,12 +2182,68 @@ async def check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx: Ctx) -> No
         check('set_fx_map', '%s: opened again, the same' % IN_AN_FX_MAP.label, wrong == '', wrong)
 
 
+async def check_a_call_on_an_inheritable_parameter_is_saved(ctx: Ctx) -> None:
+    """A uniform's $outputsize and $format, each a call of a function graph, made with set_function on the parameter as a
+    new node has it, then on one that a set op gave a value and made Absolute: the image is of the size and the format
+    given once the package is saved, closed and opened again."""
+    c = ctx.c
+    size, sixteen_bits = 'int2(3, 3)', 'int(1)'
+    cases: list[tuple[str, str, Json, str, str]] = [
+        ('mcp_selftest_saved_size', '$outputsize', None, size, '8x8 RGBA8'),
+        ('mcp_selftest_saved_size_set', '$outputsize', [5, 5], size, '8x8 RGBA8'),
+        ('mcp_selftest_saved_format', '$format', None, sixteen_bits, '16x16 RGBA16'),
+        ('mcp_selftest_saved_format_set', '$format', 'hdr_high_precision', sixteen_bits, '16x16 RGBA16'),
+    ]
+    for name, parameter, held, expression, wanted in cases:
+        params: Json = {} if held is None else {parameter: held}
+        ops: Ops = [{'op': 'add', 'definition': 'uniform', 'ref': 'image', 'params': params}, *shown_by_output('image')]
+        nodes = await package_with(ctx, name, ops, {'function': 'given', 'expression': expression})
+        if nodes is None:
+            return
+        image: ToolArgs = {'node_id': nodes['image'], 'graph': name}
+        if refused(await c('set_function', {'parameter': parameter, 'expression': 'given()', **image})):
+            return
+        if await saved_and_opened_again(ctx, name):
+            return
+        t = text(await c('node_stats', image)).splitlines()[0]
+        on = '%s, %s' % (parameter, 'set before' if held else 'as new')
+        check(S, "a call on a uniform's %s: opened again, %s" % (on, wanted), t.endswith(wanted), t)
+
+
+async def check_a_processors_empty_function_keeps_its_comment(ctx: Ctx) -> None:
+    """A Pixel Processor's function holding no node, and a comment made by hand: set_function builds in it, the comment
+    stays, and the call it is given computes once the package is saved, closed and opened again (REVIEW.md HLP-441)."""
+    c, name = ctx.c, 'mcp_selftest_saved_pixels'
+    ops: Ops = [{'op': 'add', 'definition': 'pixelprocessor', 'ref': 'image'}, *shown_by_output('image')]
+    nodes = await package_with(ctx, name, ops)
+    if nodes is None:
+        return
+    image: ToolArgs = {'node_id': nodes['image'], 'graph': name}
+    function = ctx.helper_source + dedent("""
+        from sd.api.sdgraphobjectcomment import SDGraphObjectComment
+        node = _node(find_graph(%r), %r)
+        fg = node.newPropertyGraph(_parameter(node, '', 'perpixel'), 'SDSBSFunctionGraph')
+    """) % (name, nodes['image'])
+    note = 'my own note'
+    if refused(
+        await c('execute_designer_code', {'code': function + 'SDGraphObjectComment.sNew(fg).setDescription(%r)' % note})
+    ):
+        return
+    if refused(await c('set_function', {'expression': 'half()', **image})) or await saved_and_opened_again(ctx, name):
+        return
+    # newPropertyGraph gives the function that is there
+    listed = function + 'print([o.getDescription() for o in fg.getGraphObjects()])'
+    t, held = text(await c('node_stats', image)), text(await c('execute_designer_code', {'code': listed}))
+    ok = 'mean 0.50' in t and repr(note) in held
+    check(S, "in a Pixel Processor's empty function: its comment stays, its call is saved", ok, '%s | %s' % (t, held))
+
+
 async def check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ctx: Ctx) -> None:
     """A function made with Designer's newPropertyGraph on a parameter holding a value other than its default, calling a
     function graph of the package: the call computes in Designer, and no longer once the package is saved, closed and
     opened again. set_function on that parameter there mends it: it computes, saved and opened again too."""
     c, graph = ctx.c, 'mcp_selftest_saved_raw'
-    nodes = await package_calling_half(ctx, graph, BLEND)
+    nodes = await package_with(ctx, graph, BLEND)
     if nodes is None:
         return
     blend = nodes[ON_A_BLEND.name]
@@ -2108,6 +2259,14 @@ async def check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ct
         return
     wrong = await map_computed(ctx, graph, 'made', ON_A_BLEND)
     check(F, 'a call made on a stored value computes, unsaved', wrong == '', wrong)
+    path = os.path.join(ctx.scratch, graph + '.sbs')
+    t = text(await c('save_package', {'graph_or_path': graph, 'save_as': path}))
+    check(
+        'save_package',
+        "names a node's call the file loses",
+        ': %s/%s.opacitymult calls half. ' % (graph, blend) in t,
+        t,
+    )
     wrong = await map_computed(ctx, graph, 'opened', ON_A_BLEND, again=True)
     check(F, 'saved and opened again, it computes another value', 'pixels differ' in wrong, wrong)
     call = {'expression': ON_A_BLEND.source, 'node_id': blend, 'parameter': 'opacitymult', 'graph': graph}
@@ -2115,6 +2274,52 @@ async def check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ct
         return
     wrong = await map_computed(ctx, graph, 'mended', ON_A_BLEND, again=True)
     check(S, 'its function given again there, it computes once more opened again', wrong == '', wrong)
+
+
+async def check_the_text_of_a_lost_call_makes_it_again(ctx: Ctx) -> None:
+    """In a file that lost a function's call of a function graph, once opened, describe_graph shows the text the function
+    was built from, and why. A piece of it changed with set_function's `changes`, on a blend, and the text given to
+    set_fx_map in place of {"kept": true}, on a quadrant, each make the call again: the map is Python's, once saved and
+    opened again too (REVIEW.md SRV-447). A save before that names the quadrant's call by the quadrant's id in
+    describe_graph's list (HLP-443)."""
+    c, graph, fx_graph = ctx.c, 'mcp_selftest_lost_text', 'mcp_selftest_lost_text_fx'
+    lost = 'a call in them finds no function graph'
+    nodes = await package_with(ctx, graph, BLEND)
+    if nodes is None:
+        return
+    blend: ToolArgs = {'node_id': nodes[ON_A_BLEND.name], 'parameter': 'opacitymult', 'graph': graph}
+    if refused(await c('set_function', {'expression': ON_A_BLEND.source, **blend})):
+        return
+    if await saved_and_opened_again(ctx, graph, lost=True):
+        return
+    t, wrong = text(await c('describe_graph', blend)), await map_computed(ctx, graph, 'lost', ON_A_BLEND)
+    ok = 'pixels differ' in wrong and lost in t and expression_shown(t) == ON_A_BLEND.source
+    check('describe_graph', "a node's lost call: the text is shown, and why", ok, '%s | %s' % (wrong, t))
+    changes: Json = [{'old': 'half()', 'new': 'half() * 1.0'}]
+    if refused(await c('set_function', {'changes': changes, **blend})):
+        return
+    wrong = await map_computed(ctx, graph, 'changed', ON_A_BLEND, again=True)
+    check(S, 'changes to that text: the call computes, opened again', wrong == '', wrong)
+
+    nodes = await package_with(ctx, fx_graph, FX_MAP)
+    if nodes is None:
+        return
+    fx_map: ToolArgs = {'node_id': nodes[IN_AN_FX_MAP.name], 'graph': fx_graph}
+    if not await a_call_in_an_fx_map(ctx, fx_map) or await saved_and_opened_again(ctx, fx_graph, lost=True):
+        return
+    t, wrong = text(await c('describe_graph', fx_map)), await map_computed(ctx, fx_graph, 'lost', IN_AN_FX_MAP)
+    quadrant, found = column_of(t), re.search(r' instead of \{"kept": true\}: (".*")$', t, re.M)
+    given = json.loads(found[1]) if found else None
+    kept = functions_of(node_list(t), quadrant) == {'opacity': {'kept': True}}
+    ok = 'pixels differ' in wrong and lost in t and kept and given == IN_AN_FX_MAP.source
+    check('describe_graph', "an FX-Map's lost call: kept, its text before the list", ok, '%s | %s' % (wrong, t))
+    said = text(await c('save_package', {'graph_or_path': fx_graph}))
+    name = '%s/%s/%s.opacity calls half' % (fx_graph, fx_map['node_id'], quadrant)
+    check('save_package', "it names an FX-Map's lost call by the inner node's id", ': %s. ' % name in said, said)
+    if refused(await c('set_fx_map', {'fx_map': with_opacity(t, quadrant, given), **fx_map})):
+        return
+    wrong = await map_computed(ctx, fx_graph, 'given', IN_AN_FX_MAP, again=True)
+    check('set_fx_map', 'that text given there: the call computes, opened again', wrong == '', wrong)
 
 
 async def check_a_long_list_as_an_image(ctx: Ctx) -> None:

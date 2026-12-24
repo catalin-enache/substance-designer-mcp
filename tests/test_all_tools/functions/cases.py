@@ -126,8 +126,7 @@ async def compute_what_python_does(ctx: Ctx, cases: Cases) -> dict[str, str] | N
         return None
     precise: dict[str, Json] = {**GREY, '$format': 'hdr_high_precision'}
     ops: Ops = [
-        {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
-        {'op': 'expose', 'node': 'colour', 'param': 'outputcolor', 'input_id': 'tint', 'default': list(TINT)},
+        {'op': 'add_input', 'input_id': 'tint', 'type': 'ColorRGBA', 'default': list(TINT)},
         {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'image', 'params': precise},
         {'op': 'add', 'definition': 'fxmaps', 'ref': cases.in_fx_map.name, 'params': GREY},
         {'op': 'add', 'definition': 'uniform', 'ref': cases.parameter.name, 'params': GREY},

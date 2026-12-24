@@ -94,7 +94,9 @@ hemisphere), patternsize, frameoffset, branchoffset (float2), patternrotation, p
 randominherited. A switch's: switch, randomseed, randominherited. An iterate's: numberadded, randomseed, \
 randominherited;
 - "functions": {parameter: set_function's expression, its loops and lists too}, computing that parameter, whose value \
-is then left out; or {"kept": true} for one describe_graph lists so, kept as Designer holds it.
+is then left out; or {"changes": [{"old": ..., "new": ...}]}, set_function's changes; or \
+{"kept": true} for one describe_graph lists so, kept as Designer holds it. One that lost a call takes the text its line \
+gives instead, which makes the call again.
 A function reads, as measured on a quadrant's opacity, a switch's switch and an iterate's numberadded:
 - $depth: the quadrants above its node, 0 at the root; a switch and an iterate add none. $depthpow2: 1 / 2^$depth;
 - $number: the copy of the nearest iterate above, 0 to numberadded - 1, and 0 below none. An iterate's own function \
@@ -227,28 +229,30 @@ def set_fx_map(
     - a changed or new function the compiler refuses, one giving another type than its parameter takes, one reading an
       input value with nothing or another type connected, or a loop or an input value where it gives no value (fx_map
       lists those parameters);
-    - {"kept": true} where no function is held.
+    - {"kept": true} or {"changes": [...]} where no function is held, or a change set_function would refuse.
 
     The result counts the nodes kept, made and deleted, gives each new node's id, and says how many functions were
     built and how many deleted from the nodes that stay, with the comments made by hand in those and on the nodes
     deleted. A deleted node's functions aren't counted, as a node that stays may share them. It warns of each changed or
     new function reading $number, $depth, $depthpow2 or $pos on a parameter where that doesn't give each copy or node
     its own (fx_map lists them), naming the node, the parameter, the variable, what was measured and what to give
-    instead. It warns too of the names a function's result doesn't use, which get no nodes, as set_function does. A list
-    of new names given to an existing FX-Map rebuilds it: its result keeps none."""
+    instead. It gives the lines that `changes` changed in a function's text. It warns too of the names a function's
+    result doesn't use, which get no nodes, as set_function does. A list of new names given to an existing FX-Map
+    rebuilds it: its result keeps none."""
     target: _FxMapTarget = json.loads(_read('fx_map_target(%r, %r)' % (graph, node_id), 'FX_MAP_TARGET'))
     inputs, functions = _types(target['inputs']), _callable(target['functions'])
     try:
-        plan: Plan = planned(fx_map, written(target, inputs, functions).fx_map, target['types'])
+        plan: Plan = planned(fx_map, written(target, inputs, functions), target['types'])
     except ListError as e:
         raise _refused(str(e)) from e
     compiled: list[_FunctionBuilt] = []
-    warnings: list[str] = []
+    lines: list[str] = []
     for change in plan['functions']:
         function = _compiled(change, target, inputs, functions)
         compiled.append({'node': change['node'], 'parameter': change['parameter'], 'function': function})
+        lines += change['changed']
         if function is not None:
-            warnings += _warnings(change, function)
+            lines += _warnings(change, function)
     built: _FxPlan = {**plan, 'functions': compiled}
     done = _edit('set_fx_map(%r, %r, %r)' % (graph, target, built), 'Claude: set FX-Map %s' % node_id).rstrip()
-    return '\n'.join([done, *warnings])
+    return '\n'.join([done, *lines])

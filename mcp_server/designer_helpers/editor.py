@@ -197,7 +197,7 @@ def _fit_view_to(
     """Fit the graph view to part of g, zooming only with wheel notches (see _wheel_zoom): the
     largest zoom, at most FIT_MAX_ZOOM, at which the area fits; then pan to its centre. The
     view found is whichever graph view is visible, so first make sure the editor's current
-    graph is g (same identifier and package)."""
+    graph is g (_same_graph)."""
     from PySide6.QtCore import QRectF
     from PySide6.QtWidgets import QApplication
 

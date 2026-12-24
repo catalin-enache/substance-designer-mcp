@@ -1,18 +1,23 @@
-"""Exposed parameters: expose_param, list_graph_inputs, remove_graph_input, set_graph_size."""
+"""Graph inputs: expose_param, add_input, list_graph_inputs, remove_graph_input, set_graph_size."""
 
 from .core import (
     APIException,
+    Callable,
     ElementTree,
+    Iterator,
     Json,
     SDGraph,
     SDNode,
+    SDPackage,
     SDProperty,
     SDPropertyCategory,
     SDSBSCompGraph,
     SDSBSCompNode,
+    SDType,
     SDTypeEnum,
     SDValue,
     Sequence,
+    _address,
     _changed,
     _definition_id,
     _feeding,
@@ -28,7 +33,7 @@ from .core import (
     find_graph,
     fmt,
 )
-from .edits import _make_value, _node, _parameter
+from .edits import _make_value, _node, _parameter, _plain_value
 
 _GETTERS = {
     'float': 'get_float1',
@@ -45,6 +50,36 @@ _GETTERS = {
 }
 
 
+def _new_type(type_id: str) -> SDType:
+    """A new SDType for a graph input, by id: a type of _GETTERS. A function graph's input takes all but ColorRGBA."""
+    from sd.api.sdtypebool import SDTypeBool
+    from sd.api.sdtypecolorrgba import SDTypeColorRGBA
+    from sd.api.sdtypefloat import SDTypeFloat
+    from sd.api.sdtypefloat2 import SDTypeFloat2
+    from sd.api.sdtypefloat3 import SDTypeFloat3
+    from sd.api.sdtypefloat4 import SDTypeFloat4
+    from sd.api.sdtypeint import SDTypeInt
+    from sd.api.sdtypeint2 import SDTypeInt2
+    from sd.api.sdtypeint3 import SDTypeInt3
+    from sd.api.sdtypeint4 import SDTypeInt4
+    from sd.api.sdtypestring import SDTypeString
+
+    types: dict[str, Callable[[], SDType]] = {
+        'bool': SDTypeBool.sNew,
+        'int': SDTypeInt.sNew,
+        'int2': SDTypeInt2.sNew,
+        'int3': SDTypeInt3.sNew,
+        'int4': SDTypeInt4.sNew,
+        'float': SDTypeFloat.sNew,
+        'float2': SDTypeFloat2.sNew,
+        'float3': SDTypeFloat3.sNew,
+        'float4': SDTypeFloat4.sNew,
+        'ColorRGBA': SDTypeColorRGBA.sNew,
+        'string': SDTypeString.sNew,
+    }
+    return types[type_id]()
+
+
 def _function_type_id(prop: SDProperty) -> str:
     """The type id _GETTERS reads a parameter or graph input with: its type's own, or int for an enum."""
     ptype = _type(prop)
@@ -52,8 +87,8 @@ def _function_type_id(prop: SDProperty) -> str:
 
 
 def _graph_inputs(g: SDGraph) -> list[SDProperty]:
-    """A graph's inputs, but its `$` parameters: a compositing graph's exposed ones, a function graph's in the order
-    Designer lists them, which is the order a call gives them."""
+    """A graph's inputs, but its `$` parameters: a function graph's in the order Designer lists them, which is the order
+    a call gives them."""
     return [p for p in g.getProperties(SDPropertyCategory.Input) if not p.getId().startswith('$')]
 
 
@@ -81,6 +116,41 @@ def _set_annotation(g: SDSBSCompGraph, prop: SDProperty, key: str, value: bool |
     g.setPropertyAnnotationValueFromId(prop, key, v)
 
 
+def _refuse_a_taken_id(g: SDSBSCompGraph, input_id: str) -> None:
+    if g.getPropertyFromId(input_id, SDPropertyCategory.Input) is not None:
+        raise RuntimeError('graph already has an input %r; pick another input_id' % input_id)
+
+
+def _new_input(
+    g: SDSBSCompGraph,
+    input_id: str,
+    of: SDType,
+    value: SDValue,
+    label: str | None,
+    minimum: float | None,
+    maximum: float | None,
+    step: float | None,
+    group: str | None,
+) -> SDProperty:
+    """A new graph input of the type `of`, holding `value`, with its label and the settings given. Designer may give it
+    another id: it makes total.1 total_1, or total_2 where total_1 is taken (REVIEW.md HLP-412). When a setting is
+    refused, no input is left. A bool and a string input take no range: Designer refused each of min, max and step on
+    them with SDApiError.InvalidValue."""
+    if of.getId() in ('bool', 'string') and (minimum, maximum, step) != (None, None, None):
+        raise RuntimeError('a %s input takes no min, max or step' % of.getId())
+    inp = cast(SDProperty, g.newProperty(input_id, of, SDPropertyCategory.Input))
+    try:
+        g.setPropertyValue(inp, value)
+        _set_annotation(g, inp, 'label', label or input_id.replace('_', ' ').capitalize())
+        for key, val in (('min', minimum), ('max', maximum), ('step', step), ('group', group)):
+            if val is not None:
+                _set_annotation(g, inp, key, val)
+    except (Exception, APIException):
+        g.deleteProperty(inp)
+        raise
+    return inp
+
+
 def expose_param(
     identifier: str | SDSBSCompGraph | None,
     node_id: str | None,
@@ -94,7 +164,6 @@ def expose_param(
     group: str | None = None,
 ) -> None:
     """Create a graph input with the parameter's own type and drive the parameter from it."""
-    from sd.api.sdtypeint import SDTypeInt
     from sd.api.sdvaluestring import SDValueString
 
     g = _graph_to_edit(identifier)
@@ -108,8 +177,7 @@ def expose_param(
     if getter is None:
         raise RuntimeError('parameters of type %s cannot be exposed by this tool' % type_id)
     input_id = input_id or param
-    if g.getPropertyFromId(input_id, SDPropertyCategory.Input) is not None:
-        raise RuntimeError('graph already has an input %r; pick another input_id' % input_id)
+    _refuse_a_taken_id(g, input_id)
     try:
         existing = node.getPropertyGraph(prop)  # an empty one is reused below
     except (Exception, APIException):
@@ -132,16 +200,12 @@ def expose_param(
     value = _make_value(prop, default, inherited) if default is not None else _value(node, prop)
     if is_enum:
         value = SDValueInt.sNew(int(cast(SDValueEnum, value).get()))
-    inp = cast(SDProperty, g.newProperty(input_id, SDTypeInt.sNew() if is_enum else ptype, SDPropertyCategory.Input))
-    made = inp.getId()  # Designer makes total.1 total_1, or total_2 where total_1 is taken (REVIEW.md HLP-412)
+    of = _new_type('int') if is_enum else ptype
+    inp = _new_input(g, input_id, of, value, label, minimum, maximum, step, group)
+    made = inp.getId()
     get: SDNode | None = None
     old_value = _value(node, prop)  # adding a function graph resets it to the default
     try:
-        g.setPropertyValue(inp, value)
-        _set_annotation(g, inp, 'label', label or input_id.replace('_', ' ').capitalize())
-        for key, val in (('min', minimum), ('max', maximum), ('step', step), ('group', group)):
-            if val is not None:
-                _set_annotation(g, inp, key, val)
         fg = existing or _new_function_graph(node, prop, '%s.%s' % (node_id, param))
         get = _new_node(fg, 'sbs::function::' + getter)
         get.setInputPropertyValueFromId('__constant__', SDValueString.sNew(made))
@@ -155,6 +219,35 @@ def expose_param(
     print(
         'exposed %s.%s as graph input %r (%s, default %r)%s'
         % (node_id, param, made, type_id, fmt(g.getPropertyValue(inp)), _changed('id', input_id, made))
+    )
+
+
+def add_input(
+    identifier: str | SDSBSCompGraph | None,
+    input_id: str,
+    type_id: str,
+    label: str | None = None,
+    default: Json = None,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    step: float | None = None,
+    group: str | None = None,
+) -> None:
+    """Create a graph input of a type of _GETTERS that drives nothing, for a function to read by its id. With no default
+    it holds zero, false or an empty text: Designer gives a new input no value at all (measured for each type)."""
+    g = _graph_to_edit(identifier)
+    if type_id not in _GETTERS:
+        raise RuntimeError('no graph input is of type %r: give one of %s' % (type_id, ', '.join(_GETTERS)))
+    _refuse_a_taken_id(g, input_id)
+    if default is None:
+        size = 4 if type_id == 'ColorRGBA' else int(type_id[-1]) if type_id[-1].isdigit() else 0
+        default = [0] * size if size else '' if type_id == 'string' else 0
+    value = _plain_value(input_id, type_id, default)
+    inp = _new_input(g, input_id, _new_type(type_id), value, label, minimum, maximum, step, group)
+    made = inp.getId()
+    print(
+        'added graph input %r (%s, default %r)%s; a .sbsar leaves it out until a node feeding an output reads it'
+        % (made, type_id, fmt(g.getPropertyValue(inp)), _changed('id', input_id, made))
     )
 
 
@@ -186,28 +279,39 @@ def _new_function_graph(node: SDNode, prop: SDProperty, where: str) -> SDGraph:
     Designer makes none: sd types newPropertyGraph's result as optional, and a curve's or a gradient's parameters gave
     None (REVIEW.md HLP-244, HLP-249).
 
-    The parameter's default is put back first, which newPropertyGraph does too. Made on another value, a function calling
-    a function graph of the package computed in Designer, but the saved file didn't say which package holds that function
-    graph: cooked, or opened again, the call was lost (REVIEW.md HLP-416). A processor's own function takes no value,
-    and kept its calls. A curve's or a gradient's arrays have no default."""
+    It is made, deleted and made again, as deleting it puts the parameter back as a new node has it, its value and its
+    inheritance. Made on any other, a function calling a function graph of the package computed in Designer, but the
+    saved file didn't say which package holds that function graph: cooked, or opened again, the call was lost (REVIEW.md
+    HLP-416). Writing the default back doesn't do: a $outputsize's is (8, 8), and a new node's holds (0, 0), inherited. A
+    $ parameter then gets the inheritance it had, which keeps the call. A processor's own function holds no value, and
+    keeps its calls as first made, so an empty one there stays, with the comments in it (REVIEW.md HLP-441)."""
     _refuse_a_function(node, prop, where)
-    default = None if prop.isFunctionOnly() else prop.getDefaultValue()
-    if default is not None:
-        node.setPropertyValue(prop, default)
+    method = None
+    if prop.getId().startswith('$'):  # which only a compositing node has
+        method = cast(SDSBSCompNode, node).getPropertyInheritanceMethod(prop)
     fg = node.newPropertyGraph(prop, 'SDSBSFunctionGraph')
     if fg is None:
         raise RuntimeError("%s takes no function: Designer's newPropertyGraph made none" % where)
+    if _is_processor_program(node, prop):
+        return fg
+    node.deletePropertyGraph(prop)
+    fg = cast(SDGraph, node.newPropertyGraph(prop, 'SDSBSFunctionGraph'))
+    if method is not None:
+        cast(SDSBSCompNode, node).setPropertyInheritanceMethod(prop, method)
     return fg
 
 
-def _driving_graph(node: SDNode, prop: SDProperty) -> SDGraph | None:
+def _driving_graph(node: SDNode, prop: SDProperty, strict: bool = False) -> SDGraph | None:
     """The function graph on a parameter that the tools must not overwrite, or None. An empty one
     (no nodes) drives nothing and holds nothing, so the stored value counts ($outputsize differs: GUIDE.md). One with nodes but no
     output node drives nothing either (_has_output), but setting the value would delete its nodes,
-    so it is returned too. The states are measured: GUIDE.md, Functions: Exposing a parameter."""
+    so it is returned too. The states are measured: GUIDE.md, Functions: Exposing a parameter. One that can't be read is
+    None too, or raises when `strict`, for a caller that would take None for no function (REVIEW.md HLP-424)."""
     try:
         fg: SDGraph | None = node.getPropertyGraph(prop)
     except (Exception, APIException):
+        if strict:
+            raise
         return None
     if fg is None or not len(fg.getNodes()):
         return None
@@ -258,7 +362,7 @@ _REPLACE = 'replace the function with set_function'
 def _replacing(*refs: str) -> str:
     """_REPLACE when set_function reaches the function of each of `refs` ('<node>.<param>', as _input_users gives
     them), else '': it doesn't reach an FX-Map's inner function ('<node> (FX-Map) <inner>.<param>') or one on the
-    graph's own parameter ('graph.<param>'), and refuses one on the parameters of _refuse_a_function (REVIEW.md
+    graph's own parameter ('graph.$<param>'), and refuses one on the parameters of _refuse_a_function (REVIEW.md
     HLP-422)."""
     refused = ('.colorswitch', '.' + _CRASHING[1])
     unreached = any(' (FX-Map) ' in ref or ref.startswith('graph.') or ref.endswith(refused) for ref in refs)
@@ -371,43 +475,121 @@ def _is_processor_program(node: SDNode, prop: SDProperty) -> bool:
     return _PROGRAMS.get(_definition_id(node)) == prop.getId()
 
 
-def _graph_parameter_reads(g: SDSBSCompGraph, connected_only: bool, plain_only: bool = False) -> dict[str, list[str]]:
-    """input id -> ['graph.<parameter>'] for functions on the graph's own parameters. SDGraph has no getPropertyGraph,
-    so they are read from the package's file, as last saved; a package never saved has none to read. plain_only, with
-    connected_only: only functions that are nothing but that read."""
+def _saved_package(pkg: SDPackage) -> ElementTree.Element:
+    """The package's file, as last saved. An empty element for a package never saved, or a file that can't be read."""
     try:
-        root = ElementTree.parse(g.getPackage().getFilePath()).getroot()
+        return ElementTree.parse(pkg.getFilePath()).getroot()
     except (OSError, ElementTree.ParseError):
+        return ElementTree.Element('package')
+
+
+def _graph_parameter_functions(
+    saved: ElementTree.Element, folder: str = 'pkg:///'
+) -> Iterator[tuple[str, str, ElementTree.Element]]:
+    """(graph's _address, parameter, function) of each function on a compositing graph's own parameters, in a package's
+    file (`saved`, or the part of it that holds `folder`). SDGraph has no getPropertyGraph, so only the file has them,
+    each parameter named without its $, which this puts back."""
+    for child in saved:
+        identifier = child.find('identifier')
+        address = folder + (identifier.get('v', '') if identifier is not None else '')
+        if child.tag == 'graph':
+            for prm in child.iterfind('baseParameters/*'):
+                name, function = prm.find('name'), prm.find('paramValue/dynamicValue')
+                if name is not None and function is not None:
+                    yield address, '$' + name.get('v', ''), function
+        elif child.tag in ('content', 'group'):
+            yield from _graph_parameter_functions(child, address + '/' if child.tag == 'group' else folder)
+
+
+# What a value set on a graph's own parameter does to its function, measured on $outputsize, $randomseed and $format, at
+# each inheritance: the value the parameter shows leaves it there, whatever the function computes, and any other replaces
+# it. An Undo brings it back, but the next save can lose its call of a function graph (_lost_calls).
+
+# what a refusal over such functions adds, its %s naming them
+_READ_FROM_THE_FILE = (
+    " The %s is read from the package's file, as last saved: save the package once it is gone. A value other than the one "
+    'shown replaces such a function: apply_edits\' set op on "graph", in a call naming that graph. set_graph_size '
+    "replaces one on the graph's size, which that op refuses while the size follows the graph's parent."
+)
+# what ends the line of a value set there
+_REPLACED = '; this replaces the function last saved there, if it is still there'
+_NOT_REPLACED = '; this value, the one shown, leaves the function last saved there, if it is still there'
+
+
+def _own_functions(g: SDSBSCompGraph) -> dict[str, ElementTree.Element]:
+    """The functions on the graph's own parameters in its package's file, as last saved, by the parameter. A file with
+    none, on any graph, isn't parsed: describe_graph asks each time, and in Designer the parse of 3.8 MB took 70 to 410
+    ms, and this look at its text 2 to 10 (a probe, not a check)."""
+    pkg, address = g.getPackage(), _address(g)
+    try:
+        with open(pkg.getFilePath(), 'rb') as f:
+            parts = f.read().split(b'<baseParameters>')[1:]
+    except OSError:  # never saved, or gone
         return {}
+    if not any(b'<dynamicValue' in part.partition(b'</baseParameters>')[0] for part in parts):
+        return {}
+    functions = _graph_parameter_functions(_saved_package(pkg))
+    return {name: function for graph, name, function in functions if graph == address}
+
+
+def _saved_function_on(g: SDSBSCompGraph, parameter: str) -> bool:
+    """Whether the graph's own `parameter` holds a function, in the package's file as last saved. Only a $ parameter can,
+    not a graph input."""
+    return parameter.startswith('$') and parameter in _own_functions(g)
+
+
+def _print_own_parameters(g: SDSBSCompGraph, size: str) -> None:
+    """Print `size`, a tool's line of the graph's size, saying when a function computes it, then a line naming the
+    graph's other own parameters that one computes: the values the graph shows of them aren't those computed. From the
+    package's file, as last saved, so a function made or replaced since doesn't show as such. One with no output node
+    has no <rootnode> there, and computes nothing (measured on $outputsize, a probe, not a check)."""
+    computed = {name for name, function in _own_functions(g).items() if function.find('rootnode') is not None}
+    print(size + ('; a function computes it, as last saved' if '$outputsize' in computed else ''))
+    others = sorted(computed - {'$outputsize'})
+    if others:
+        print("the graph's own parameters that a function computes, as last saved: " + ', '.join(others))
+
+
+def _graph_parameter_callers(pkg: SDPackage, address: str) -> list[str]:
+    """'<graph>.$<parameter>' of each function on a compositing graph's own parameter that calls the function graph at
+    `address` (_address) in this package, from its file as last saved. The file names a called function graph by its
+    address and the package's number there, the one of the dependency '?himself'."""
+    saved = _saved_package(pkg)
+    own = saved.find('dependencies/dependency/filename[@v="?himself"]/../uid')
+    if own is None:
+        return []
+    called = '%s?dependency=%s' % (address, own.get('v'))
+    return [
+        '%s.%s' % (graph.rpartition('/')[2], parameter)
+        for graph, parameter, function in _graph_parameter_functions(saved)
+        if any(text.get('v') == called for text in function.iter('constantValueString'))
+    ]
+
+
+def _graph_parameter_reads(g: SDSBSCompGraph, connected_only: bool, plain_only: bool = False) -> dict[str, list[str]]:
+    """input id -> ['graph.$<parameter>'] for functions on the graph's own parameters, read from the package's file, as
+    last saved: a package never saved has none to read. plain_only, with connected_only: only functions that are nothing
+    but that read."""
     reads: dict[str, list[str]] = {}
-    for graph in root.iter('graph'):
-        identifier = graph.find('identifier')
-        base = graph.find('baseParameters')
-        if identifier is None or identifier.get('v') != g.getIdentifier() or base is None:
+    for name, function in _own_functions(g).items():
+        nodes = {cast(ElementTree.Element, n.find('uid')).get('v'): n for n in function.iter('paramNode')}
+        if connected_only:
+            wired: dict[str | None, ElementTree.Element] = {}
+            rootnode = function.find('rootnode')
+            todo = [rootnode.get('v')] if rootnode is not None else []
+            while todo:
+                uid = todo.pop()
+                if uid in nodes and uid not in wired:
+                    wired[uid] = nodes[uid]
+                    todo.extend(c.get('v') for c in nodes[uid].findall('connections/connection/connRef'))
+            nodes = wired
+        if plain_only and len(nodes) != 1:
             continue
-        for prm in base:
-            function = prm.find('paramValue/dynamicValue')
-            name = prm.find('name')
-            if function is None or name is None:
-                continue
-            nodes = {cast(ElementTree.Element, n.find('uid')).get('v'): n for n in function.iter('paramNode')}
-            if connected_only:
-                wired: dict[str | None, ElementTree.Element] = {}
-                rootnode = function.find('rootnode')
-                todo = [rootnode.get('v')] if rootnode is not None else []
-                while todo:
-                    uid = todo.pop()
-                    if uid in nodes and uid not in wired:
-                        wired[uid] = nodes[uid]
-                        todo.extend(c.get('v') for c in nodes[uid].findall('connections/connection/connRef'))
-                nodes = wired
-            if plain_only and len(nodes) != 1:
-                continue
-            for node in nodes.values():
-                kind = node.find('function')
-                if kind is not None and kind.get('v', '').startswith('get_'):
-                    for read in node.iter('constantValueString'):
-                        reads.setdefault(read.get('v', ''), []).append('graph.%s' % name.get('v'))
+        for node in nodes.values():
+            kind = node.find('function')
+            if kind is not None and kind.get('v', '').startswith('get_'):
+                for read in node.iter('constantValueString'):
+                    reads.setdefault(read.get('v', ''), []).append('graph.%s' % name)
     return reads
 
 
@@ -492,7 +674,7 @@ def _refuse_bad_size_on_input(target: SDSBSCompNode | SDSBSCompGraph, prop: SDPr
         for ref in _input_users(graph, plain_only=True).get(input_id, [])
         if ref.endswith('.$outputsize')
     ]
-    if 'graph.outputsize' in _graph_parameter_reads(graph, True, plain_only=True).get(input_id, []):
+    if 'graph.$outputsize' in _graph_parameter_reads(graph, True, plain_only=True).get(input_id, []):
         owners.append(
             (
                 graph,
@@ -515,13 +697,14 @@ def list_graph_inputs(identifier: str | SDSBSCompGraph | None = None) -> None:
     size_prop = _size_property(g)
     method = g.getPropertyInheritanceMethod(size_prop)
     if method == method.__class__.RelativeToParent:
-        print('size: overridable, default %d px' % g.getDefaultParentSize().x)
+        size = 'overridable, default %d px' % g.getDefaultParentSize().x
     else:
-        print('size: fixed, log2 %s' % (fmt(g.getPropertyValue(size_prop)),))
+        size = 'fixed, log2 %s' % (fmt(g.getPropertyValue(size_prop)),)
+    _print_own_parameters(g, 'size: ' + size)
     users = _input_users(g, connected_only=True)
     inputs = _graph_inputs(g)
     if not inputs:
-        print('no exposed inputs')
+        print('no graph inputs')
     for inp in inputs:
         notes = []
         for key in ('label', 'min', 'max', 'step', 'group'):
@@ -550,15 +733,16 @@ def remove_graph_input(identifier: str | SDSBSCompGraph | None, input_id: str) -
     g = _graph_to_edit(identifier)
     inp = g.getPropertyFromId(input_id, SDPropertyCategory.Input)
     if inp is None or input_id.startswith('$'):
-        raise RuntimeError('graph has no exposed input %r' % input_id)
+        raise RuntimeError('graph has no input %r' % input_id)
     plain = _input_users(g, plain_only=True).get(input_id, [])
     other = [ref for ref in _input_users(g).get(input_id, []) if ref not in plain]
     if other:
         reading = _input_users(g, connected_only=True).get(input_id, [])
         idle = [ref for ref in other if ref not in reading]
         offer = _replacing(*other)
+        own = ', '.join(ref for ref in other if ref.startswith('graph.'))
         raise RuntimeError(
-            'input %r is read inside the functions of %s; edit those by hand first%s (nothing was changed)%s'
+            'input %r is read inside the functions of %s; edit those by hand first%s (nothing was changed)%s%s'
             % (
                 input_id,
                 ', '.join(other),
@@ -566,6 +750,7 @@ def remove_graph_input(identifier: str | SDSBSCompGraph | None, input_id: str) -
                 '. %s: no effect on the output today, but a later edit could connect it' % ', '.join(idle)
                 if idle
                 else '',
+                '.' + _READ_FROM_THE_FILE % ('function of ' + own) if own else '',
             )
         )
     value = _value(g, inp)
@@ -597,7 +782,7 @@ def remove_graph_input(identifier: str | SDSBSCompGraph | None, input_id: str) -
 
 def set_graph_size(identifier: str | SDSBSCompGraph | None, size_log2: int, overridable: bool = True) -> None:
     """overridable: size follows the parent (render_sbs size_log2 / $outputsize can change it),
-    with 2^size_log2 as default. Otherwise the size is fixed."""
+    with 2^size_log2 as default. Otherwise the size is fixed. Either way a function on the size is replaced."""
     from sd.api.sdbasetypes import int2
     from sd.api.sdproperty import SDPropertyInheritanceMethod
     from sd.api.sdvalueint2 import SDValueInt2
@@ -605,12 +790,14 @@ def set_graph_size(identifier: str | SDSBSCompGraph | None, size_log2: int, over
     _refuse_bad_size('size_log2', [size_log2], size_log2)
     g = _graph_to_edit(identifier)
     prop = _size_property(g)
+    replaced = _REPLACED if _saved_function_on(g, '$outputsize') else ''
+    g.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
+    for log2 in (0, 1, size_log2):  # one of 0 and 1 isn't the value shown, which leaves a function there
+        g.setPropertyValue(prop, SDValueInt2.sNew(int2(log2, log2)))
     if overridable:
         g.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.RelativeToParent)
         g.setDefaultParentSize(int2(2**size_log2, 2**size_log2))
         g.setPropertyValue(prop, SDValueInt2.sNew(int2(0, 0)))
-        print('size: overridable, default %d px' % g.getDefaultParentSize().x)
+        print('size: overridable, default %d px%s' % (g.getDefaultParentSize().x, replaced))
     else:
-        g.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
-        g.setPropertyValue(prop, SDValueInt2.sNew(int2(size_log2, size_log2)))
-        print('size: fixed %d px' % 2**size_log2)
+        print('size: fixed %d px%s' % (2**size_log2, replaced))

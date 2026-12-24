@@ -74,6 +74,7 @@ from test_all_tools.categories import CATEGORIES, CLIPBOARD, SOLO, category_name
 from test_all_tools.common import (
     QUIT_FORCED_IN_SHUTDOWN,
     QUIT_SAMPLED,
+    REPORT_FOLDERS,
     SCRATCH_PREFIX,
     NoListing,
     agent_folder,
@@ -316,7 +317,7 @@ def _holds_a_crash_dump(folder: str) -> bool:
     return any(
         files
         and os.path.basename(here) in ('completed', 'pending')  # waiting for its upload too (REVIEW.md TST-351)
-        and os.path.basename(os.path.dirname(here)) == 'Sentry-Crashpad'
+        and os.path.basename(os.path.dirname(here)) in REPORT_FOLDERS
         for here, _, files in os.walk(folder)
     )
 

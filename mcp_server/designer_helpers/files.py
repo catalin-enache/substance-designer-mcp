@@ -5,14 +5,17 @@ from .core import (
     _PM,
     SDPackage,
     SDSBSCompGraph,
+    _address,
     _is_library_package,
     _library_refusal,
+    _refuse_a_shared_name,
     _refuse_unsaved_dependencies,
     _same_graph,
     _ui,
     find_graph,
     os,
 )
+from .save_export import _lost_calls_line
 
 
 def save_package_copy(identifier: str | SDSBSCompGraph | None, path: str) -> None:
@@ -49,7 +52,8 @@ def graph_in_file(path: str, identifier: str) -> SDSBSCompGraph:
 
 
 def package_file_of(identifier: str | SDSBSCompGraph | None, save: bool = False) -> None:
-    """Report the graph's package file (for edits the API can't make); with save, save it first."""
+    """Report the graph's package file (for edits the API can't make); with save, save it first. Refused when another
+    graph of the package has the graph's identifier, by which the edit finds the graph in the file (REVIEW.md SRV-440)."""
     g = find_graph(identifier)
     pkg = g.getPackage()
     if _is_library_package(pkg):
@@ -59,9 +63,13 @@ def package_file_of(identifier: str | SDSBSCompGraph | None, save: bool = False)
     path = pkg.getFilePath()
     if not path:
         raise RuntimeError('the package has never been saved; save it first (the save_package tool, save_as=...)')
+    graphs = [_address(r) for r in pkg.getChildrenResources(True) if isinstance(r, SDSBSCompGraph)]
+    _refuse_a_shared_name(g.getIdentifier(), graphs, 'graphs')
     _refuse_unsaved_dependencies(pkg)
     if save:
         _PM.savePackage(pkg)
+        if line := _lost_calls_line(pkg):
+            print('LOST=' + line)
     current = _ui().getCurrentGraph()
     print('FILE=' + path)
     print('GRAPH=' + g.getIdentifier())

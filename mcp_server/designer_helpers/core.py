@@ -10,7 +10,7 @@ import math as math
 import os as os
 import re as re
 import sys as sys
-from collections.abc import Callable as Callable, Iterator as Iterator, Sequence as Sequence
+from collections.abc import Callable as Callable, Collection as Collection, Iterator as Iterator, Sequence as Sequence
 from typing import (
     Literal as Literal,
     NamedTuple as NamedTuple,
@@ -118,11 +118,31 @@ def _library_refusal(reason: str) -> RuntimeError:
 
 
 def _same_graph(a: SDGraph | None, b: SDGraph | None) -> bool:
-    """True when a and b are the same graph: the same identifier in the same package (two open
-    packages can each have a graph with one name, _same_package)."""
-    if a is None or b is None or a.getIdentifier() != b.getIdentifier():
+    """True when a and b are the same graph: the same address in the same package. Two open packages can each have a
+    graph with one identifier (_same_package), and so can two folders of a package: two compositing graphs (REVIEW.md
+    SRV-440), or one and a function graph (HLP-429)."""
+    if a is None or b is None or _address(a) != _address(b):
         return False
     return _same_package(a.getPackage(), b.getPackage())
+
+
+def _address(resource: SDResource) -> str:
+    """The resource's address in its package, such as pkg:///folder/helper. A node's own function has none ('',
+    measured)."""
+    return resource.getUrl().partition('?')[0]
+
+
+def _refuse_a_shared_name(name: str, names: Collection[str], what: str = 'function graphs') -> None:
+    """Raises when `name`, an identifier or an address, fits several of a package's `what`, `names` theirs: addresses, or
+    for the function graphs, those of _package_functions. The server refuses a call to one of several function graphs in
+    the same words (function_compiler.shared_refusal)."""
+    identifier = name.rpartition('/')[2]
+    same = [n for n in names if n.endswith('/' + identifier)]
+    if len(same) > 1:
+        raise RuntimeError(
+            'the package has %d %s named %s: %s. Ask the user to delete or rename one in Designer'
+            % (len(same), what, identifier, ', '.join(same))
+        )
 
 
 def _same_package(pa: SDPackage, pb: SDPackage) -> bool:
@@ -202,9 +222,16 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
     for g in matches:
         if _same_graph(g, current):
             return g
+    packages = [_package_name(g.getPackage()) for g in matches]
     raise RuntimeError(
-        '%d open graphs are named %r (packages: %s); open the one you mean in Designer '
-        'or close the others.' % (len(matches), identifier, ', '.join(_package_name(g.getPackage()) for g in matches))
+        '%d open graphs are named %r: %s. Open the one you mean in Designer%s.'
+        % (
+            len(matches),
+            identifier,
+            ', '.join('%s in %s' % (_address(g), p) for g, p in zip(matches, packages, strict=True)),
+            # closing the package of two closes both (REVIEW.md HLP-433)
+            ' or close the others' if len(set(packages)) == len(matches) else '',
+        )
     )
 
 
@@ -333,6 +360,12 @@ def _position(value: Json | Shown | Sequence[float], what: str = 'position') -> 
                 return xy
     shown = list(value) if isinstance(value, tuple) else value  # as the agent sent it (REVIEW.md HLP-188)
     raise RuntimeError('%s must be [x, y], two numbers, not %r' % (what, shown))
+
+
+def _as_sent(read: object) -> object:
+    """`read`, which a tool printed as JSON, as the tool sends it back to be compared: its tuples lists."""
+    sent: object = json.loads(json.dumps(read))
+    return sent
 
 
 def fmt(value: SDValue | None, raw: bool = False) -> Shown:

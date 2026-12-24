@@ -33,7 +33,7 @@ OTHER_DEFAULTS = {'list_snapshots', 'render_sbs', 'screenshot_designer'}
 NO_DESIGNER = {'analyze_reference', 'list_snapshots', 'preview_maps', 'render_sbs', 'sbsar_info'}
 # The parameters a call needs to get to Designer, beside those its tool requires
 NEEDED: dict[str, dict[str, Json]] = {
-    'set_function': {'node_id': '1'},
+    'set_function': {'node_id': '1', 'expression': '1'},
     'set_link_display': {'fanout_at_least': 4},
     'sweep_param': {'values': [1]},
 }

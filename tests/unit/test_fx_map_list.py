@@ -18,6 +18,7 @@ from fx_map_list import (
     planned,
     written,
 )
+from test_function_shown import HALF, lost
 from test_function_text import function, node
 
 from conftest import fake_bridge, server
@@ -171,7 +172,7 @@ CHANGED_LINE = (
 
 
 def test_each_node_is_written_with_its_type_parameters_children_and_functions() -> None:
-    fx_map, lines, kept_nodes = written(READ, INPUTS, {})
+    fx_map, lines, kept_nodes = written(READ, INPUTS, {})[:3]
     assert fx_map == LISTED
     # a line for each function kept, and for each whose nodes would change, built again from its expression (REVIEW.md
     # SRV-303)
@@ -198,7 +199,7 @@ def test_a_child_under_several_inputs_of_its_parent_is_written_once() -> None:
         },
         'enums': {},
     }
-    fx_map, lines, _ = written(read, INPUTS, {})
+    fx_map, lines, _ = written(read, INPUTS, {})[:3]
     assert list(fx_map['nodes']) == ['1', '2']
     assert lines == ['2.opacity: the nodes of its function are kept as Designer holds them, as it has no output node.']
 
@@ -208,7 +209,7 @@ def test_a_function_sampling_the_fx_maps_input_image_is_written_as_its_expressio
     # written compiles its text back with them; without them it would be kept (REVIEW.md TST-1188)
     sampled = compile_expression('sample(0, $pos)', {}, {}, images=True, kind='fxmap')
     read: Read = {'root': '1', 'nodes': {'1': fx_node(QUADRANT, functions={'opacity': read_of(sampled)})}, 'enums': {}}
-    fx_map, lines, _ = written(read, INPUTS, {})
+    fx_map, lines, _ = written(read, INPUTS, {})[:3]
     assert fx_map['nodes']['1'].get('functions') == {'opacity': 'sample(0, $pos)'}
     assert lines == []
 
@@ -272,7 +273,7 @@ def test_a_float_is_written_with_the_fewest_digits_giving_back_its_32_bits() -> 
 def test_a_function_with_no_output_node_is_kept_with_the_line_saying_why() -> None:
     no_output: FunctionRead = {'function': None, 'ids': ['10'], 'why': 'it has no output node', 'lines': []}
     read: Read = {'root': '1', 'nodes': {'1': fx_node(QUADRANT, functions={'opacity': no_output})}, 'enums': {}}
-    fx_map, lines, _ = written(read, INPUTS, {})
+    fx_map, lines, _ = written(read, INPUTS, {})[:3]
     assert fx_map['nodes']['1'] == {'type': 'quadrant', 'functions': {'opacity': KEPT}}
     assert lines == ['1.opacity: the nodes of its function are kept as Designer holds them, as it has no output node.']
 
@@ -358,22 +359,27 @@ def with_text(function: Function) -> Read:
     }
 
 
+# with_text's one parameter, by its node's type, as planned takes it
+ROTATION: dict[str, dict[str, ParameterRead]] = {
+    QUADRANT: {'patternrotation': {'type': 'float', 'getter': 'get_float1', 'default': 0.0, 'enum': None}}
+}
+
+
 def test_the_text_kept_in_a_function_is_listed_and_given_back_keeps_it() -> None:
-    fx_map, lines, kept_nodes = written(with_text(compile_expression(AUTHORED, INPUTS, kind='fxmap')), INPUTS, {})
+    listing = written(with_text(compile_expression(AUTHORED, INPUTS, kind='fxmap')), INPUTS, {})
+    fx_map, lines, kept_nodes = listing[:3]
     assert fx_map['nodes']['1']['functions'] == {'patternrotation': AUTHORED} and (lines, kept_nodes) == ([], [])
     assert json.loads(listed(fx_map)) == fx_map
-    rotation: ParameterRead = {'type': 'float', 'getter': 'get_float1', 'default': 0.0, 'enum': None}
-    types = {'sbs::fxmap::paramset': {'patternrotation': rotation}}
-    assert planned(fx_map, fx_map, types)['functions'] == []
+    assert planned(fx_map, listing, ROTATION)['functions'] == []
     # a comment changed alone is a function to build: the text given is the one kept
     renamed = json.loads(listed(fx_map).replace('none yet', 'from nothing'))
-    [build] = planned(renamed, fx_map, types)['functions']
+    [build] = planned(renamed, listing, ROTATION)['functions']
     assert build['expression'] == AUTHORED.replace('none yet', 'from nothing')
 
 
 def test_a_kept_text_that_no_longer_gives_a_functions_nodes_isnt_listed() -> None:
     changed: Function = compile_expression('$number * f', INPUTS, kind='fxmap')
-    fx_map, lines, _ = written(with_text({**changed, 'text': AUTHORED}), INPUTS, {})
+    fx_map, lines, _ = written(with_text({**changed, 'text': AUTHORED}), INPUTS, {})[:3]
     assert fx_map['nodes']['1']['functions'] == {'patternrotation': '$number * f'}
     assert lines == [
         "1.patternrotation: the text its function was built from no longer compiles to its nodes, so it isn't shown."
@@ -385,7 +391,7 @@ def test_a_kept_text_the_compiler_refuses_is_listed_to_be_corrected() -> None:
     # compiler's reason; its nodes, which no other call lists, come with list_nodes (REVIEW.md SRV-403, SRV-411)
     text = 'spin = $number * f\nspin'
     built = compile_expression(text, INPUTS, kind='fxmap')
-    fx_map, lines, kept_nodes = written(with_text(built), {**INPUTS, 'spin': 'float'}, {})
+    fx_map, lines, kept_nodes = written(with_text(built), {**INPUTS, 'spin': 'float'}, {})[:3]
     assert fx_map['nodes']['1']['functions'] == {'patternrotation': text}
     assert lines == [
         '1.patternrotation: the text its function was built from no longer compiles: line 1, column 1: `spin` is a '
@@ -394,6 +400,28 @@ def test_a_kept_text_the_compiler_refuses_is_listed_to_be_corrected() -> None:
     ]
     [nodes] = kept_nodes
     assert nodes.startswith("The nodes of 1.patternrotation's function, as Designer holds them:\n")
+
+
+def test_a_lost_calls_text_is_given_before_the_list_which_keeps_its_function() -> None:
+    # so that a list given back as it is builds nothing, and one given that text makes the call again (REVIEW.md SRV-447)
+    text = 'part = half()\npart * f'
+    listing = written(with_text(lost(text, 'fxmap')), INPUTS, HALF)
+    fx_map, [line], [nodes] = listing[:3]
+    assert fx_map['nodes']['1']['functions'] == {'patternrotation': KEPT}
+    before, _, given = line.partition(' instead of {"kept": true}: ')
+    assert before == (
+        '1.patternrotation: the text its function was built from no longer gives its nodes: a call in them finds no '
+        'function graph, as after a save that lost it. Given back, the text makes the call again. A change made to the '
+        "nodes by hand since, which can't be told, is then lost. The list below keeps the function as Designer holds it. "
+        'Give it this text'
+    )
+    assert json.loads(given) == text and nodes.startswith("The nodes of 1.patternrotation's function, as Designer")
+    assert planned(fx_map, listing, ROTATION)['functions'] == []
+    change = {'changes': [{'old': 'part * f', 'new': 'part'}]}
+    for given_there, built in ((text, text), (change, 'part = half()\npart')):
+        node_given = {'type': 'quadrant', 'functions': {'patternrotation': given_there}}
+        [build] = planned({'root': '1', 'nodes': {'1': node_given}}, listing, ROTATION)['functions']
+        assert build['expression'] == built
 
 
 def test_describe_graph_compiles_an_fx_maps_function_with_the_reads_inputs_and_function_graphs(

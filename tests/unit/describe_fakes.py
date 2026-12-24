@@ -1,7 +1,7 @@
 """A compositing graph as describe_graph, describe_frame, describe_upstream, describe_summary and describe_selected read
 it, for test_describe_parts.py, test_describe_summary.py, test_describe_objects.py and test_describe_selected.py: its
 nodes, their kinds, centres, connections and functions, its frames, comments and pins, and its package with its graphs
-and function graphs."""
+and function graphs. test_delete_function.py and test_same_identifier.py read its function graphs by name."""
 
 import sys
 from collections.abc import Sequence
@@ -96,6 +96,29 @@ class Function(Body):
 def calling(*functions: Function) -> list['Node']:
     """A function's nodes calling `functions`: an instance node of each."""
     return [Node('call_%s' % f.getIdentifier(), kind='function::instance', resource=f) for f in functions]
+
+
+class InFolder(Function):
+    """Stands for a function graph of a package, in its folder `folder` ('fold/') or in none (''), with no input and no
+    output node. delete() takes it out of the package."""
+
+    def __init__(
+        self, identifier: str, package: Package, calls: list[Function] | None = None, folder: str = ''
+    ) -> None:
+        super().__init__(identifier, package, calls)
+        self.folder = folder
+
+    def getUrl(self) -> str:
+        return 'pkg:///%s%s?dependency=1' % (self.folder, self.identifier)
+
+    def getProperties(self, category: object) -> list[Input]:
+        return []
+
+    def getOutputNodes(self) -> list['Node']:
+        return []
+
+    def delete(self) -> None:
+        self.package.resources.remove(self)
 
 
 class Resource:
@@ -225,9 +248,9 @@ def fake_graph_objects(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class Graph:
     """Stands for a compositing graph: its nodes, in the graph's order, its frames, comments and pins in theirs, its
-    package, which lists it (a package of its own unless given), and its $outputsize, log2 of each side. Without a
-    size, describe_graph and the summary skip its line. The summary's fixture sets the helpers' SDSBSCompGraph to this
-    class."""
+    package, which lists it (a package of its own unless given), its $outputsize, log2 of each side, and its folder in
+    the package ('fold/') or none (''). Without a size, describe_graph and the summary skip its line. The summary's
+    fixture sets the helpers' SDSBSCompGraph to this class."""
 
     def __init__(
         self,
@@ -236,10 +259,15 @@ class Graph:
         identifier: str = 'G',
         package: Package | None = None,
         size: tuple[int, int] | None = None,
+        folder: str = '',
     ) -> None:
         self.nodes, self.objects, self.identifier, self.size = nodes, list(objects), identifier, size
+        self.folder = folder
         self.package = package or Package()
         self.package.resources.append(self)
+
+    def getUrl(self) -> str:
+        return 'pkg:///%s%s?dependency=1' % (self.folder, self.identifier)
 
     def getInputPropertyValueFromId(self, identifier: str) -> SimpleNamespace | None:
         if self.size is None:  # $outputsize, the one describe_graph and the summary read

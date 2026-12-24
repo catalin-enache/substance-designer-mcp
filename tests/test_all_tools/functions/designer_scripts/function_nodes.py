@@ -599,6 +599,16 @@ def get(fg: SDGraph, getter: str, name: str) -> SDNode:
     return node(fg, getter, SDValueString.sNew(name))
 
 
+def names_read(fg: SDGraph) -> str:
+    """The names the get_* nodes of `fg` read, sorted: "'k', 'uv'"."""
+    held = [
+        cast(SDValueString, n.getInputPropertyValueFromId('__constant__')).get()
+        for n in fg.getNodes()
+        if '::get_' in cast(SDDefinition, n.getDefinition()).getId()
+    ]
+    return ', '.join(repr(name) for name in sorted(held))
+
+
 def variable(fg: SDGraph, name: str) -> SDNode:
     """A get_* node reading the variable `name`, its definition the check's (ARGS['getters'])."""
     return get(fg, ARGS['getters'][name], name)
@@ -1350,8 +1360,9 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     default, then made Absolute at stretch; $size, $sizelog2, $tiling and $pixelratio read in function graphs a Value
     Processor's function and a blend's opacitymult call (REVIEW.md SRV-293); a float3 input left unconnected; a
     Value Processor's function and a blend's opacitymult calling one; two inputs of one type, in an order that isn't
-    their names'; an input deleted between two others (REVIEW.md HLP-233); the ids newProperty makes of a few names
-    (REVIEW.md HLP-235). Returns the id of the Pixel Processor calling `two`, read again after the reload."""
+    their names'; an input deleted between two others (REVIEW.md HLP-233), then made again, and the names of the
+    nodes that read it, as of a graph's input's (REVIEW.md HLP-425); the ids newProperty makes of a few names (REVIEW.md
+    HLP-235). Returns the id of the Pixel Processor calling `two`, read again after the reload."""
     float1 = SDTypeFloat.sNew()
     ib = resource(g, 'ib', ('i', SDTypeInt.sNew()), ('b', SDTypeBool.sNew()))
     quarter = binary(ib, 'div', as_floats(ib, get(ib, 'get_integer1', 'i'), 1), constant(ib, 4.0))
@@ -1448,7 +1459,8 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     link(constant(fg, 0.6), call, 'x')
     cells.append(('two(y 0.2, x 0.6) = float4(y, x, 0, 1)', pp_two))
     abc = resource(g, 'abc', ('a', float1), ('b', float1), ('c', float1))
-    ab = joined(abc, 'vector2', get(abc, 'get_float1', 'a'), get(abc, 'get_float1', 'b'))
+    reads_b = get(abc, 'get_float1', 'b')
+    ab = joined(abc, 'vector2', get(abc, 'get_float1', 'a'), reads_b)
     abc.setOutputNode(
         joined(abc, 'vector4', joined(abc, 'vector3', ab, get(abc, 'get_float1', 'c')), constant(abc, 1)), True
     )
@@ -1464,6 +1476,22 @@ def measure_more_calls(g: SDSBSCompGraph) -> str:
     abc.deleteProperty(prop(abc, 'b'))
     print('abc without b: the call | inputs %s | connected %s' % (connectors(call_abc, IN), links(call_abc)))
     computed(g, [('abc without b, which its body still reads', pp_abc)])
+    print('abc without b: the names its get nodes read | %s' % names_read(abc))
+    abc.newProperty('b', float1, IN)
+    link(constant(fg, 0.4), call_abc, 'b')
+    print('abc given b again: the names its get nodes read | %s' % names_read(abc))
+    computed(g, [('abc given b again, a call passing 0.4', pp_abc)])
+    reads_b.setInputPropertyValueFromId('__constant__', SDValueString.sNew('b'))
+    computed(g, [('abc given b again, the name given back', pp_abc)])
+    g.newProperty('amount', float1, IN)
+    _, by_name = cell(g)
+    get(by_name, 'get_float1', 'amount')
+    print("a graph's input amount read by a Pixel Processor's function | %s" % names_read(by_name))
+    g.deleteProperty(prop(g, 'amount'))
+    deleted = names_read(by_name)
+    g.newProperty('amount', float1, IN)
+    print('the input deleted, then made again | %s | %s' % (deleted, names_read(by_name)))
+    g.deleteProperty(prop(g, 'amount'))
     ids = resource(g, 'ids')
     for pid in ('Uv', '_k', 'k_', 'a1', 'x_2', '$x', 'y.1'):
         ids.newProperty(pid, float1, IN)

@@ -56,6 +56,7 @@ def target(kind: Kind, parameter: str, value: _Typed, colorswitch: bool | None =
         'drives': [],
         'functions': {},
         'images': None if kind == 'parameter' else [],
+        'held': None,
     }
 
 
@@ -110,7 +111,7 @@ def arguments(call: str) -> list[object]:
 def test_the_expression_is_read_compiled_and_built_in_one_undo_step(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = faked(monkeypatch, LEVELS)
     said = server.set_function('tint * 0.5', '7', 'leveloutlow', graph='G')
-    assert fake.reads == ["function_target('G', '7', 'leveloutlow')"]
+    assert fake.reads == ["function_target('G', '7', 'leveloutlow', False)"]
     [(call, label)] = fake.edits
     assert call.startswith('set_function(') and label == 'Claude: set function of 7.leveloutlow'
     # the target read is passed back, for the build to check it again, with the nodes compiled from the graph's inputs
@@ -195,7 +196,7 @@ def test_a_value_processor_refuses_a_result_unlike_an_input_value_it_drives(monk
 def test_no_parameter_reads_the_nodes_own_function(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = faked(monkeypatch, PIXEL)
     server.set_function('0.5', '7')
-    assert fake.reads == ["function_target(None, '7', None)"]
+    assert fake.reads == ["function_target(None, '7', None, False)"]
 
 
 @pytest.mark.parametrize(
@@ -649,7 +650,7 @@ def helpers(faked_helpers: types.ModuleType) -> types.ModuleType:
     prop.getId.return_value = 'perpixel'
     fg.getNodes.return_value = [mock.MagicMock(name='old')]
     vars(module)['_graph_to_edit'] = lambda identifier: mock.MagicMock()
-    vars(module)['_target_of'] = lambda g, node_id, parameter: (node, prop, PIXEL)
+    vars(module)['_target_of'] = lambda g, node_id, parameter, held: (node, prop, PIXEL)
     vars(module)['_driving_graph'] = lambda n, p: fg
     vars(module)['_make_value'] = lambda p, v: v
     vars(module).update(node=node, prop=prop, fg=fg)  # for the tests to read
@@ -1021,14 +1022,11 @@ def taken_back(helpers: types.ModuleType) -> list[object]:
     vars(helpers)['_driving_graph'] = lambda n, p: None
     vars(helpers)['_delete_function'] = lambda n, p: deleted.append((n, p))
     vars(helpers)['_value'] = lambda n, p: 'the value before'
-    helpers.prop.isFunctionOnly.return_value = False  # as a parameter's, which holds a value too
-    helpers.prop.getDefaultValue.return_value = 'its default'
     return deleted
 
 
 def values_set(helpers: types.ModuleType) -> list[object]:
-    """What the parameter was set to, in order: its default for its function graph to be made on (REVIEW.md HLP-416),
-    then, once the build failed, the value it held."""
+    """What the parameter was set to, in order."""
     calls = helpers.node.setPropertyValue.call_args_list
     assert all(c.args[0] is helpers.prop for c in calls)
     return [c.args[1] for c in calls]
@@ -1041,27 +1039,27 @@ def test_a_failure_reading_the_old_nodes_takes_the_new_function_back(helpers: ty
     with pytest.raises(RuntimeError, match='getNodes failed'):
         helpers.set_function('G', PIXEL, FUNCTION)
     assert deleted == [(helpers.node, helpers.prop)]
-    assert values_set(helpers) == ['its default', 'the value before']
+    assert values_set(helpers) == ['the value before']
 
 
-@pytest.mark.parametrize(
-    ('default', 'function_only'),
-    [('its default', False), (None, False), ('its default', True)],
-    ids=['a default', "none, a curve's points", "a processor's own function, which takes no value"],
-)
-def test_a_function_graph_is_made_on_the_parameters_default(
-    helpers: types.ModuleType, default: str | None, function_only: bool
+@pytest.mark.parametrize('parameter', ['opacitymult', '$outputsize', 'perpixel'])
+def test_a_function_graph_is_made_on_the_parameter_as_a_new_node_has_it(
+    faked_helpers: types.ModuleType, parameter: str
 ) -> None:
-    # made on another value, a call in it found no function graph once the package was saved and opened again
-    # (REVIEW.md HLP-416)
-    taken_back(helpers)
-    helpers.prop.getDefaultValue.return_value = default
-    helpers.prop.isFunctionOnly.return_value = function_only
-    helpers.set_function('G', PIXEL, FUNCTION)
-    done = [c for c in helpers.node.method_calls if c[0] in ('setPropertyValue', 'newPropertyGraph')]
-    made = mock.call.newPropertyGraph(helpers.prop, 'SDSBSFunctionGraph')
-    before = [mock.call.setPropertyValue(helpers.prop, default)] if default and not function_only else []
-    assert done == [*before, made]
+    # made on another value (REVIEW.md HLP-416) or inheritance, a call in it found no function graph once the package was
+    # saved and opened again. Deleting a function puts both back; a $ parameter then gets the inheritance it had. A
+    # processor's own holds no value: deleting an empty one there would only take the comments in it (HLP-441)
+    node, prop = mock.MagicMock(), mock.MagicMock()
+    node.getDefinition.return_value.getId.return_value = 'sbs::compositing::pixelprocessor'
+    prop.getId.return_value = parameter
+    fg = faked_helpers._new_function_graph(node, prop, '7.' + parameter)
+    made = mock.call.newPropertyGraph(prop, 'SDSBSFunctionGraph')
+    done = [made] if parameter == 'perpixel' else [made, mock.call.deletePropertyGraph(prop), made]
+    if parameter == '$outputsize':
+        held = node.getPropertyInheritanceMethod.return_value
+        done = [mock.call.getPropertyInheritanceMethod(prop), *done, mock.call.setPropertyInheritanceMethod(prop, held)]
+    assert [c for c in node.method_calls if c[0] != 'getDefinition'] == done
+    assert fg is node.newPropertyGraph.return_value
 
 
 def test_a_parameter_newpropertygraph_makes_no_function_on_is_refused_naming_it(helpers: types.ModuleType) -> None:
@@ -1128,11 +1126,11 @@ def test_a_function_a_file_holds_where_none_works_is_refused_and_kept(
     # `set` says to replace it with set_function, which built another one Designer ignores. The read refuses it, before
     # the expression's type is checked
     read: _Target = {**PIXEL, 'parameter': parameter}
-    vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, read)
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, read)
     helpers.prop.getId.return_value = parameter
     helpers.node.getDefinition.return_value.getId.return_value = definition
     with pytest.raises(RuntimeError, match='^%s$' % re.escape(why)):
-        helpers.function_target('G', '7', parameter)
+        helpers.function_target('G', '7', parameter, False)
     assert not helpers.fg.method_calls  # the function it has, as it was
 
 
@@ -1155,9 +1153,9 @@ def test_set_function_is_offered_only_for_a_function_it_replaces(
 
 
 def test_every_function_on_a_parameter_is_made_by_one_helper() -> None:
-    # which refuses where Designer crashes, and puts the default back first (REVIEW.md HLP-416)
+    # which refuses where Designer crashes, and makes it twice (REVIEW.md HLP-416)
     made = re.findall(r'\.newPropertyGraph\w*\(', designer_helpers.source() + server_source())
-    assert made == ['.newPropertyGraph(']
+    assert made == ['.newPropertyGraph('] * 2
 
 
 def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_helpers: types.ModuleType) -> None:
@@ -1172,7 +1170,6 @@ def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_
         _graph_to_edit=lambda identifier: g,
         _node=lambda g, node_id: node,
         _parameter=lambda n, node_id, pid: prop,
-        SDTypeEnum=type('SDTypeEnum', (), {}),  # the parameter's type is none
     )
     with pytest.raises(
         RuntimeError, match=r"^7\.opacitymult takes no function: Designer's newPropertyGraph made none$"
@@ -1196,7 +1193,6 @@ def test_expose_refuses_a_colorswitch_that_has_a_function(faked_helpers: types.M
         _node=lambda g, node_id: node,
         _parameter=lambda n, node_id, pid: prop,
         _driving_graph=lambda n, p: fg if has_output else None,
-        SDTypeEnum=type('SDTypeEnum', (), {}),  # the parameter's type is none
     )
     delete = DELETE if has_output else ''
     with pytest.raises(RuntimeError, match='^%s$' % re.escape(IGNORED % ('colorswitch', delete))):
@@ -1265,7 +1261,7 @@ def test_a_dollar_parameter_is_made_absolute_once_its_function_is_built(
 ) -> None:
     # inherited, a function on $format is ignored, and one on $outputsize is an offset (GUIDE.md, Functions: A function
     # on a `$` parameter; REVIEW.md HLP-225)
-    vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, read)
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, read)
     helpers.prop.getId.return_value = read['parameter']
     order: list[str] = []
     helpers.fg.setOutputNode.side_effect = lambda n, on: order.append('output')
@@ -1279,7 +1275,7 @@ def test_a_dollar_parameter_is_made_absolute_once_its_function_is_built(
 
 def test_a_seed_keeps_its_inheritance(helpers: types.ModuleType) -> None:
     # inherited, a seed counts too: added to its parent's, it follows the graph's seed (GUIDE.md, Graph size)
-    vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, INT)
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, INT)
     helpers.prop.getId.return_value = '$randomseed'
     helpers.set_function('G', INT, compile_expression('int(3)', {}))
     helpers.node.setPropertyInheritanceMethod.assert_not_called()
@@ -1287,7 +1283,7 @@ def test_a_seed_keeps_its_inheritance(helpers: types.ModuleType) -> None:
 
 def test_a_constant_size_above_13_is_refused_as_set_refuses_it(helpers: types.ModuleType) -> None:
     # Designer computes 8192 px from 15, refusing nothing (REVIEW.md HLP-225)
-    vars(helpers)['_target_of'] = lambda g, node_id, parameter: (helpers.node, helpers.prop, SIZE)
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, SIZE)
     vars(helpers)['_driving_graph'] = lambda n, p: None
     with pytest.raises(RuntimeError) as raised:
         helpers.set_function('G', SIZE, compile_expression('int2(15, 15)', {}))
@@ -1306,7 +1302,7 @@ def test_a_failed_build_on_a_new_function_deletes_it_and_puts_the_value_back(hel
     with pytest.raises(RuntimeError, match='newNode failed'):
         helpers.set_function('G', PIXEL, FUNCTION)
     assert deleted == [(helpers.node, helpers.prop)]
-    assert values_set(helpers) == ['its default', 'the value before']
+    assert values_set(helpers) == ['the value before']
 
 
 def plain(annotation: object) -> object:
@@ -1341,8 +1337,9 @@ def test_the_build_reads_the_compilers_function_and_the_reads_target_as_they_are
 
     assert fields(helpers._Function, 'text') == fields(Function, 'text')
     assert typing.get_type_hints(helpers._Function)['text'] is str  # one built was compiled, so it has its text
-    assert plain(helpers._Target) == plain(functions._Target)
-    assert plain(helpers._ResourceTarget) == plain(functions._ResourceTarget)
+    # the function held apart: its nodes' constants come as Designer holds them (test_function_changes.py)
+    assert fields(helpers._Target, 'held') == fields(functions._Target, 'held')
+    assert fields(helpers._ResourceTarget, 'held') == fields(functions._ResourceTarget, 'held')
 
 
 def test_the_server_uses_only_the_compilers_public_names() -> None:
@@ -1377,6 +1374,7 @@ def resource_target(
     callers: list[str] | None = None,
     fx_map_callers: list[str] | None = None,
     reaching: list[_Reach] | None = None,
+    graph_callers: list[str] | None = None,
 ) -> _ResourceTarget:
     """What the read prints for the function graph paint of G's package."""
     return {
@@ -1386,7 +1384,9 @@ def resource_target(
         'functions': functions,
         'callers': callers or [],
         'fx_map_callers': fx_map_callers or [],
+        'graph_callers': graph_callers or [],
         'reaching': reaching or [],
+        'held': None,
     }
 
 
@@ -1406,7 +1406,7 @@ def test_a_function_graph_is_read_compiled_with_its_inputs_and_built_in_one_undo
     read = resource_target({'wrap': WRAP})
     fake = faked_resource(monkeypatch, read)
     said = server.set_function('float4(uv, k, 1)', function='paint', inputs={'uv': 'float2', 'k': 'float'}, graph='G')
-    assert fake.reads == ["function_resource_target('G', 'paint')"]
+    assert fake.reads == ["function_resource_target('G', 'paint', False)"]
     [(call, label)] = fake.edits
     assert call.startswith('set_function_resource(') and label == 'Claude: set function graph paint'
     # the read passed back, for the build to check it again; the inputs in their order; the nodes compiled from them
@@ -1646,8 +1646,21 @@ def test_a_call_from_an_fx_map_is_named_to_set_again_with_set_fx_map(
     assert lines[1:] == said
 
 
+def test_a_call_from_a_graphs_own_parameter_is_named_to_look_at_in_designer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # no tool gives such a parameter a function (REVIEW.md SRV-441)
+    faked_resource(monkeypatch, resource_target({'paint': PAINT}, graph_callers=['wall.$outputsize', 'wall.$format']))
+    lines = server.set_function('float4(uv, 0, 1)', function='paint', inputs={'uv': 'float2'}).splitlines()
+    assert lines[1:] == [
+        "paint's inputs or output changed, and wall.$outputsize and wall.$format call it, in the package's file as last "
+        "saved: a call reads 0 for an input it lost, and gives the new output. No tool can give a graph's own parameter "
+        'its function again, so ask the user to look at it in Designer.'
+    ]
+
+
 def test_a_function_graph_whose_inputs_and_output_stay_adds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    faked_resource(monkeypatch, CALLED)
+    faked_resource(
+        monkeypatch, resource_target({'paint': PAINT}, ['G/7.perpixel'], ['G/9/3.opacity'], [], ['G.$format'])
+    )
     said = server.set_function('float4(uv.yx, k * 0.5, 1)', function='paint')
     assert said == '7.perpixel: built 3 function nodes, its output a float4'
 
@@ -1793,6 +1806,9 @@ class FakeFunction:
     def setIdentifier(self, identifier: str) -> None:
         self.identifier = identifier
 
+    def getUrl(self) -> str:
+        return 'pkg:///%s?dependency=1' % self.identifier
+
     def getPackage(self) -> mock.MagicMock:
         return self.package
 
@@ -1861,11 +1877,10 @@ def package(faked_helpers: types.ModuleType) -> types.ModuleType:
     """The helpers with the package of G holding the resources a test puts in PACKAGE's list, sd's types faked."""
     h = faked_helpers
     FakeFunction.made = []
-    PACKAGE.getChildrenResources.return_value = []
+    PACKAGE.getChildrenResources.return_value, PACKAGE.getChildrenResources.side_effect = [], None
     vars(h).update(
         SDSBSFunctionGraph=FakeFunction,
         SDSBSCompGraph=FakeGraph,
-        SDTypeEnum=type('SDTypeEnum', (), {}),  # none is: the helpers' own _typed gives each its getter (TST-734)
         _new_type=lambda type_id: mock.MagicMock(**{'getId.return_value': type_id}),
         _type=lambda p: p.getType(),
         _make_value=lambda p, v: v,
@@ -1951,10 +1966,12 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
         },
         'callers': ['wrap', 'G/7.perpixel'],
         'fx_map_callers': ['G/9/3.opacity'],
+        'graph_callers': [],
         'reaching': [
             reach('G/7', 'perpixel', 'perpixel', [True]),
             reach('G/9/3', 'opacity', 'fxmap', None, quadrant),
         ],
+        'held': None,  # read for `changes` alone
     }
 
 
@@ -2095,6 +2112,19 @@ def test_the_read_refuses_an_identifier_another_resource_of_the_package_has(pack
         package._resource_target(g, 'G')
 
 
+def test_a_function_graph_there_already_is_read_whatever_else_has_its_name(package: types.ModuleType) -> None:
+    # in a folder, it keeps the name of the graph at the root, and nothing is named again (REVIEW.md HLP-431)
+    g = holding(FakeFunction('G', output='float'))
+    assert package._resource_target(g, 'G')['functions']['G']['output'] == 'float'
+
+
+def test_a_name_only_a_resource_in_a_folder_has_is_free(package: types.ModuleType) -> None:
+    # Designer gives a new function graph, made at the root, that name as asked
+    g = holding()
+    PACKAGE.getChildrenResources.side_effect = lambda recursive: [g, FakeGraph('tone', PACKAGE)] if recursive else [g]
+    assert package._resource_target(g, 'tone')['function'] == 'tone'
+
+
 PAINT_FUNCTION = compile_expression('float4(uv, k, 1)', {'uv': 'float2', 'k': 'float'}, {}, 'paint')
 
 
@@ -2141,6 +2171,54 @@ def test_the_build_keeps_each_input_that_is_the_next_one_wanted(
     built_resource(package, paint, wanted)
     assert [(p.getId(), p.type_id) for p in paint.inputs] == wanted
     assert [p.getId() for p in paint.inputs if had.get(p.getId()) is p] == kept
+
+
+def as_designer_holds(paint: FakeFunction) -> None:
+    """`paint` listing the nodes made in it, each holding its constant, and emptying the name in each get_* node that
+    reads an input deleted, as Designer does (GUIDE.md, Function graphs of the package)."""
+
+    def made(definition: str) -> mock.MagicMock:
+        n = mock.MagicMock(constant=None, **{'getDefinition.return_value.getId.return_value': definition})
+        n.setPropertyValue.side_effect = lambda _, value: setattr(n, 'constant', value)
+        n.setInputPropertyValueFromId.side_effect = lambda _, value: setattr(n, 'constant', value.get())
+        n.getInputPropertyValueFromId.side_effect = lambda _: mock.MagicMock(**{'get.return_value': n.constant})
+        paint.nodes.append(n)
+        return n
+
+    def delete(p: mock.MagicMock) -> None:
+        paint.inputs.remove(p)
+        for n in paint.nodes:
+            if n.constant == p.getId():
+                n.constant = ''
+
+    texts = sys.modules['sd.api.sdvaluestring'].SDValueString
+    texts.sNew.side_effect = lambda held: mock.MagicMock(**{'get.return_value': held})
+    paint.nodes = []
+    paint.newNode.side_effect = made
+    vars(paint)['deleteProperty'] = delete
+
+
+def names_read(paint: FakeFunction) -> list[str]:
+    """What the get_* nodes of `paint` read, in the order they were made."""
+    return [n.constant for n in paint.nodes if '::get_' in n.getDefinition().getId()]
+
+
+@pytest.mark.parametrize(
+    'had',
+    [
+        [('uv', 'float2'), ('k', 'int')],
+        [('k', 'float'), ('uv', 'float2')],
+        [('k', 'float')],
+    ],
+    ids=['another type', 'another order', 'one put before it'],
+)
+def test_an_input_made_again_is_read_by_the_new_function(package: types.ModuleType, had: list[tuple[str, str]]) -> None:
+    # REVIEW.md HLP-425
+    paint = FakeFunction('paint', tuple(had), 'float4')
+    as_designer_holds(paint)
+    built_resource(package, paint, [('uv', 'float2'), ('k', 'float')])
+    assert [p.getId() for p in paint.inputs] == ['uv', 'k']
+    assert names_read(paint) == ['uv', 'k']
 
 
 def test_inputs_left_out_are_left_as_designer_has_them(
@@ -2257,7 +2335,25 @@ def test_an_input_not_made_leaves_an_existing_function_graph_with_its_new_functi
     assert [p.getId() for p in paint.inputs] == ['uv']
     # said (REVIEW.md HLP-238) on a line of its own, which the server shows unless the call's rollback took the step
     # back (REVIEW.md HLP-256)
-    assert server.KEPT_LINE + 'paint keeps its new function, and the inputs set so far' in capsys.readouterr().out
+    assert (
+        server.KEPT_LINE
+        + (
+            'paint keeps its new function, and the inputs set so far: it reads 0 for an input not set, and a call of it '
+            'reads 0 for an input it lost\n'
+        )
+        in capsys.readouterr().out
+    )
+
+
+def test_an_input_deleted_and_not_made_again_is_still_named_by_the_new_function(package: types.ModuleType) -> None:
+    # so it is read once it is there (REVIEW.md HLP-425)
+    paint = FakeFunction('paint', (('k', 'float'), ('uv', 'float2')), 'float4')
+    as_designer_holds(paint)
+    failing_input(paint)
+    with pytest.raises(RuntimeError, match=r'^newProperty failed$'):
+        built_resource(package, paint, [('uv', 'float2'), ('k', 'float')])
+    assert [p.getId() for p in paint.inputs] == ['uv']
+    assert names_read(paint) == ['uv', 'k']
 
 
 def test_an_existing_function_graph_whose_input_designer_renames_is_refused(package: types.ModuleType) -> None:

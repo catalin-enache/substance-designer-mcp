@@ -110,7 +110,7 @@ def set_link_display(
             '0 of %d selected link(s) changed to %s in %s (of %d links in the graph); nothing to do, '
             'package not saved or reloaded.' % (selected, mode, gid, total)
         )
-    _checked(_bridge(_helpers_call('package_file_of(%r, save=True)' % gid), timeout=120))
+    saved = _checked(_bridge(_helpers_call('package_file_of(%r, save=True)' % gid), timeout=120))
     tree = ET.parse(path)
     picked, selected, total = _select_links(
         _xml_graph(tree.getroot(), gid, path), mode, from_nodes, fanout_at_least, longer_than, links
@@ -133,10 +133,10 @@ def set_link_display(
             _checked(_bridge(_helpers_call('open_graph(graph_in_file(%r, %r))' % (path, gid)), timeout=60))
         except ToolError as e:
             reopen = ' WARNING: could not reopen %s: %s' % (gid, _sentence(str(e)))  # its own stop (REVIEW.md SRV-117)
-
+    lost = re.search(r'^LOST=(.*)$', saved, re.M)
     return (
         '%d of %d selected link(s) changed to %s in %s (of %d links in the graph); package saved and '
-        'reloaded.%s %s' % (len(picked), selected, mode, gid, total, reopen, snap)
+        'reloaded.%s %s%s' % (len(picked), selected, mode, gid, total, reopen, snap, '\n' + lost[1] if lost else '')
     )
 
 

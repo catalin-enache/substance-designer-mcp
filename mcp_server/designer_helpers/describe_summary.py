@@ -10,9 +10,11 @@ non-connectable inputs 0.17 to 0.19 s in all (measured by probes, not checked; m
 - **Function graphs:** the package's, then those no node's function calls, directly or through other function graphs.
   A node's function is a parameter's, a Pixel or Value Processor's own, or an FX-Map inner node's, on any compositing
   graph of the package. A function graph that only uncalled ones call is uncalled too (the functions check of
-  describe_graph's summary). The line says "called by no node's function", not "unused", as two callers aren't read:
-  - a function on the graph's own parameter: SDGraph has no getPropertyGraph, and the package's file, which
-    graph_inputs.py reads for them, is as last saved, or missing for a package never saved;
+  describe_graph's summary). The line says "called by no node's function", not "unused", as the calls of two callers
+  aren't looked at:
+  - a function on the graph's own parameter. The summary says when there is one (_print_own_parameters), not what it
+    calls: SDGraph has no getPropertyGraph, and the package's file, which graph_inputs.py reads for them, is as last
+    saved, or missing for a package never saved;
   - a function of another package, which may call a function graph of this one.
 - **Nodes feeding nothing:** no input of another node reads them, output nodes left out. A node feeding only a Dot
   that feeds nothing isn't listed, as the Dot's input reads it: the Dot is listed ("designer facts", the facts check of
@@ -20,6 +22,7 @@ non-connectable inputs 0.17 to 0.19 s in all (measured by probes, not checked; m
 
 from .core import (
     _RAISE_LIMIT,
+    Collection,
     SDNode,
     SDPackage,
     SDProperty,
@@ -38,7 +41,8 @@ from .core import (
     node_kind,
 )
 from .describe import _print_size
-from .functions import _calls, _counted, _package_functions
+from .function_nodes import _package_functions
+from .functions import _calls, _counted
 from .graph_inputs import _functions_of, _fx_map_functions
 from .layout import _frame_rects, _inside
 
@@ -67,26 +71,28 @@ def _summary_reads(g: SDSBSCompGraph, nodes: list[SDNode]) -> tuple[set[str], se
     reads, and the function graphs of g's package that a node's function calls directly, on any compositing graph of
     the package. A package with no function graph has no function read, in g or its other graphs."""
     pkg = g.getPackage()
-    calls = bool(_package_functions(pkg))
+    functions = _package_functions(pkg)
     read: set[str] = set()
     called: set[str] = set()
     for n in nodes:
         inputs = list(n.getProperties(SDPropertyCategory.Input))
         read.update(other.getIdentifier() for other in _feeding(n, inputs))
-        if calls:
-            called |= _called_by(n, pkg, inputs)
-    for other in pkg.getChildrenResources(True) if calls else []:
+        if functions:
+            called |= _called_by(n, pkg, functions, inputs)
+    for other in pkg.getChildrenResources(True) if functions else []:
         if isinstance(other, SDSBSCompGraph) and not _same_graph(other, g):
             for n in _nodes(other):
-                called |= _called_by(n, pkg)
+                called |= _called_by(n, pkg, functions)
     return read, called
 
 
-def _called_by(node: SDNode, pkg: SDPackage, inputs: list[SDProperty] | None = None) -> set[str]:
+def _called_by(
+    node: SDNode, pkg: SDPackage, functions: Collection[str], inputs: list[SDProperty] | None = None
+) -> set[str]:
     """The function graphs of `pkg` that `node`'s functions call directly: its parameters', a processor's own, and an
-    FX-Map's inner nodes'. `inputs`: the node's input properties, when the caller has read them already."""
-    functions = [fg for _, fg in _functions_of(node, inputs)] + [fg for _, _, fg in _fx_map_functions(node)]
-    return {name for fg in functions for name in _calls(fg, pkg)}
+    FX-Map's inner nodes'. `functions`: the names of the package's (_package_functions). `inputs`: the node's input properties, when the caller has read them already."""
+    own = [fg for _, fg in _functions_of(node, inputs)] + [fg for _, _, fg in _fx_map_functions(node)]
+    return {name for fg in own for name in _calls(fg, pkg, functions)}
 
 
 def _listed(name: str, items: list[str], separator: str = ', ', limit: int | None = None) -> str:
@@ -161,7 +167,7 @@ def _uncalled_line(pkg: SDPackage, called: set[str]) -> str:
         name = waiting.pop()
         if name in functions and name not in reached:
             reached.add(name)
-            waiting += _calls(functions[name], pkg)
+            waiting += _calls(functions[name], pkg, functions)
     uncalled = ', '.join(sorted(set(functions) - reached)) or 'none'
     return "function graphs (%d), called by no node's function: %s" % (len(functions), uncalled)
 

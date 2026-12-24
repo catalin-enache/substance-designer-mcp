@@ -7,6 +7,7 @@ ROADMAP item 117); and the line saying that the $ parameter holding a node's fun
 also on parameters the live self-test doesn't give it."""
 
 import enum
+import os
 import sys
 import types
 import typing
@@ -149,8 +150,11 @@ def _describe(helpers: types.ModuleType, listed: object, node_ids: list[str] | N
     graph = mock.MagicMock()
     graph.getIdentifier.return_value = 'G'
     graph.getNodes.return_value = []
+    graph.getPackage.return_value.getFilePath.return_value = ''  # never saved
     vars(helpers).update(find_graph=lambda identifier: graph, _function_graphs_line=listed)
     helpers.describe_graph('G', node_ids)
+    # raises once closed: a package's path left a mock is opened as the file descriptor 1 (REVIEW.md TST-1457)
+    os.fstat(1)
 
 
 def test_a_function_graphs_line_that_fails_says_so(
@@ -338,6 +342,7 @@ def reading(faked_helpers: types.ModuleType) -> types.ModuleType:
         _output_types=lambda n: n.types,
         _other_end=lambda connection: connection,
         _package_name=lambda pkg: pkg,
+        _package_functions=lambda pkg: {'paint': _FunctionGraph('paint', pkg)},
         _functions_read=lambda pkg: {'paint': paint},
     )
     return faked_helpers
@@ -521,7 +526,7 @@ def test_an_fx_maps_functions_whose_package_cant_be_read_say_why(reading: types.
         _functions_read=unread,
         _graph_inputs=lambda g: [k_input],
         _typed=lambda prop: 'type of ' + prop.getId(),
-        _driving_graph=lambda n, prop: fg,
+        _driving_graph=lambda n, prop, strict: fg,
         _function_node_line=lambda n: 'line of %s' % n.getIdentifier(),
     )
     read = reading._fx_map_read(g, fx_map, [inner], '5')

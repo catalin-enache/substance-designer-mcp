@@ -81,7 +81,9 @@ CATEGORIES: list[Step] = [
     # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Parameters panel,
     # the selection getters and parentItem
     editor_open_and_zoom.run,
-    inputs.run,  # 15 s: set_graph_size, expose ops, list_graph_inputs, remove_graph_input
+    # 15 s: set_graph_size, expose ops, list_graph_inputs, remove_graph_input, diff_graph on inputs, presets
+    # and $ parameters
+    inputs.run,
     # 15 s (2026-12-11, two scratch runs, each in a Designer just started, its preparation, checks and clean-up: 15.3 s,
     # 15.2 s): snapshot_graph, list_snapshots, diff_graph, arrange_graph, frame and comment ops
     layout.run,

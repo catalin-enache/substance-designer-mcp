@@ -47,8 +47,10 @@ from .core import (
 )
 from .describe import _library_graph
 from .graph_inputs import (
+    _NOT_REPLACED,
     _PROGRAMS,
     _REPLACE,
+    _REPLACED,
     _driver_text,
     _driving_graph,
     _offset_note,
@@ -57,6 +59,7 @@ from .graph_inputs import (
     _refuse_bad_size_on_input,
     _refuse_no_input,
     _refuse_no_output,
+    _saved_function_on,
 )
 
 
@@ -118,23 +121,8 @@ def _make_value(prop: SDProperty, value: Json | Shown, inherited: bool = False) 
     """Build the SDValue matching the property's type from a plain Python value. inherited: for a $outputsize, whether
     it stays inherited, which makes the value an offset (_refuse_bad_size).
 
-    value is parsed JSON, or a value as fmt() shows it. A builder refuses a value it can't convert: as_bool and
-    as_int with RuntimeError, float() and int() with TypeError or ValueError. A string parameter takes any value, as
-    str() gives it (REVIEW.md HLP-183). A bool parameter takes a value that isn't a string by its truth: [false] gives
-    True (REVIEW.md HLP-185)."""
-    from sd.api.sdbasetypes import ColorRGBA, float2, float3, float4, int2, int3, int4
-    from sd.api.sdvaluebool import SDValueBool
-    from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+    value is parsed JSON, or a value as fmt() shows it."""
     from sd.api.sdvalueenum import SDValueEnum
-    from sd.api.sdvaluefloat import SDValueFloat
-    from sd.api.sdvaluefloat2 import SDValueFloat2
-    from sd.api.sdvaluefloat3 import SDValueFloat3
-    from sd.api.sdvaluefloat4 import SDValueFloat4
-    from sd.api.sdvalueint import SDValueInt
-    from sd.api.sdvalueint2 import SDValueInt2
-    from sd.api.sdvalueint3 import SDValueInt3
-    from sd.api.sdvalueint4 import SDValueInt4
-    from sd.api.sdvaluestring import SDValueString
 
     ptype = _type(prop)
     if isinstance(ptype, SDTypeArray):
@@ -154,20 +142,42 @@ def _make_value(prop: SDProperty, value: Json | Shown, inherited: bool = False) 
             '%s: %r is not one of %s'
             % (prop.getId(), value, ', '.join('%s=%s' % (eid, ev.get()) for eid, ev in options))
         )
-    tid = ptype.getId()
+    return _plain_value(prop.getId(), ptype.getId(), value, inherited)
+
+
+def _plain_value(pid: str, tid: str, value: Json | Shown, inherited: bool = False) -> SDValue:
+    """_make_value for a type that isn't an array or an enum, given by its id `tid`: the value of the parameter or graph
+    input `pid`, which the refusals name.
+
+    A builder refuses a value it can't convert: as_bool and as_int with RuntimeError, float() and int() with TypeError
+    or ValueError. A string parameter takes any value, as str() gives it (REVIEW.md HLP-183). A bool parameter takes a
+    value that isn't a string by its truth: [false] gives True (REVIEW.md HLP-185)."""
+    from sd.api.sdbasetypes import ColorRGBA, float2, float3, float4, int2, int3, int4
+    from sd.api.sdvaluebool import SDValueBool
+    from sd.api.sdvaluecolorrgba import SDValueColorRGBA
+    from sd.api.sdvaluefloat import SDValueFloat
+    from sd.api.sdvaluefloat2 import SDValueFloat2
+    from sd.api.sdvaluefloat3 import SDValueFloat3
+    from sd.api.sdvaluefloat4 import SDValueFloat4
+    from sd.api.sdvalueint import SDValueInt
+    from sd.api.sdvalueint2 import SDValueInt2
+    from sd.api.sdvalueint3 import SDValueInt3
+    from sd.api.sdvalueint4 import SDValueInt4
+    from sd.api.sdvaluestring import SDValueString
+
     # the items of a list, none for another value. The cast: their type is what the builders convert (the docstring)
     seq = cast(list[str | float], list(value)) if isinstance(value, (list, tuple)) else []
 
     def as_bool(v: Json | Shown) -> bool:
         if isinstance(v, str):
             if v.strip().lower() not in ('true', 'false', '1', '0', 'yes', 'no', 'on', 'off'):
-                raise RuntimeError('%s expects true or false, got %r' % (prop.getId(), v))
+                raise RuntimeError('%s expects true or false, got %r' % (pid, v))
             return v.strip().lower() in ('true', '1', 'yes', 'on')
         return bool(v)
 
     def as_int(v: str | float) -> int:
         if isinstance(v, float) and not v.is_integer():
-            raise RuntimeError('%s is an integer parameter; %r is not a whole number' % (prop.getId(), v))
+            raise RuntimeError('%s is an integer parameter; %r is not a whole number' % (pid, v))
         return int(v)
 
     # the casts: these conversions take a number, a bool or a string (the docstring)
@@ -185,12 +195,12 @@ def _make_value(prop: SDProperty, value: Json | Shown, inherited: bool = False) 
         'ColorRGBA': lambda: SDValueColorRGBA.sNew(ColorRGBA(*map(float, ([*seq, 1.0])[:4]))),
     }
     if tid not in builders:
-        raise RuntimeError('%s: unsupported parameter type %s' % (prop.getId(), tid))
+        raise RuntimeError('%s: unsupported parameter type %s' % (pid, tid))
     if tid[-1].isdigit() and len(seq) != int(tid[-1]):
-        raise RuntimeError('%s expects %s values' % (prop.getId(), tid[-1]))
+        raise RuntimeError('%s expects %s values' % (pid, tid[-1]))
     if tid == 'ColorRGBA' and len(seq) not in (3, 4):
-        raise RuntimeError('%s expects a colour [r, g, b] or [r, g, b, a]' % prop.getId())
-    if prop.getId() == '$outputsize' and seq:  # as the builder converts them, so numbers sent as strings count
+        raise RuntimeError('%s expects a colour [r, g, b] or [r, g, b, a]' % pid)
+    if pid == '$outputsize' and seq:  # as the builder converts them, so numbers sent as strings count
         _refuse_bad_size('$outputsize', [as_int(v) for v in seq], value, inherited)
     return builders[tid]()
 
@@ -354,8 +364,11 @@ def set_params(graph_id: str | SDSBSCompGraph | None, node_id: str | None, param
     for pid, prop, new_value in checked:
         before = fmt(target.getPropertyValue(prop))
         _made_absolute(target, prop)  # the graph's $outputsize gets here only when already Absolute (REVIEW.md HLP-22)
+        said = ''
+        if is_graph and _saved_function_on(g, pid):
+            said = _NOT_REPLACED if fmt(target.getPropertyValue(prop)) == fmt(new_value) else _REPLACED
         target.setPropertyValue(prop, new_value)
-        print('%s.%s: %r -> %r' % (node_id or 'graph', pid, before, fmt(target.getPropertyValue(prop))))
+        print('%s.%s: %r -> %r%s' % (node_id or 'graph', pid, before, fmt(target.getPropertyValue(prop)), said))
 
 
 def atomic_definition_ids(g: SDSBSCompGraph) -> set[str]:

@@ -18,6 +18,7 @@ from test_all_tools.common import (
     designer_script,
     helpers_source,
     skip,
+    snapshot_folder,
     text,
 )
 
@@ -617,9 +618,7 @@ async def run(ctx: Ctx) -> None:
         for tool, arguments in calls:
             r_ = await c(tool, arguments)
             check(tool, 'refuses a dependency never saved', r_.is_error and 'never saved' in text(r_), text(r_)[-250:])
-        folder = os.path.join(
-            os.environ.get('SD_SNAPSHOT_DIR') or os.path.expanduser('~/.sd_mcp/snapshots'), 'mcp_selftest_host'
-        )
+        folder = snapshot_folder('mcp_selftest_host')
         if os.path.isdir(folder) and not os.listdir(folder):
             os.rmdir(folder)
         # and what the refusal says to do works

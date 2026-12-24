@@ -12,6 +12,7 @@ from typing import Literal
 from mcp.client.session import ClientSession
 from mcp.client.stdio import stdio_client
 
+from project_constants import Json
 from test_all_tools import common
 from test_all_tools.batch.agents import (
     AGENT_SAID,
@@ -238,6 +239,7 @@ async def run(ctx: Ctx) -> None:
         r_.is_error and "unknown field 'postion'" in text(r_) and 'position' in text(r_) and after == before,
         text(r_)[-200:],
     )
+    await check_a_field_an_op_needs_is_asked_for_before_any_runs(ctx)
     await check_a_step_after_a_calls_own_is_left_alone(ctx)
     await check_one_history_for_every_package_each_step_shown_as_it_commits(ctx)
     await check_a_rollback_leaves_a_saved_package_marked_modified(ctx)
@@ -346,6 +348,20 @@ async def check_nothing_is_undone_when_nothing_changed(ctx: Ctx) -> None:
             )
     finally:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': sentinel}], **G})
+
+
+async def check_a_field_an_op_needs_is_asked_for_before_any_runs(ctx: Ctx) -> None:
+    """An op without a field it needs refuses the batch, naming the field, before the op ahead of it runs (REVIEW.md
+    HLP-430). Every op's fields: tests/unit/test_batch_fields.py."""
+    cases: list[tuple[dict[str, Json], str]] = [
+        ({'op': 'connect', 'from': ctx.lv, 'to': ctx.lv}, '"input"'),
+        ({'op': 'add_input'}, '"input_id" and "type"'),
+    ]
+    for op, needs in cases:
+        r = await ctx.c('apply_edits', {'ops': [{'op': 'add', 'definition': 'blur'}, op], **ctx.G})
+        says = 'op 1 (%s): needs %s; nothing was applied' % (op['op'], needs)
+        name = '%s without a field it needs: refused before any op runs' % op['op']
+        check('apply_edits', name, r.is_error and text(r).endswith(says), text(r))
 
 
 async def check_a_ref_used_after_its_call_is_said_to_be_one(ctx: Ctx) -> None:

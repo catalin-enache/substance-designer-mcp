@@ -1,5 +1,5 @@
-"""Exposed inputs and graph size: set_graph_size, apply_edits' expose op, list_graph_inputs,
-remove_graph_input, and parameters driven by functions."""
+"""Exposed inputs and graph size: set_graph_size, apply_edits' expose and add_input ops (added_inputs.py),
+list_graph_inputs, remove_graph_input, and parameters driven by functions."""
 
 import os
 import re
@@ -23,6 +23,16 @@ from test_all_tools.common import (
     refused,
     text,
 )
+from test_all_tools.inputs.added_inputs import (
+    check_a_pixel_processor_reads_an_input_added,
+    check_add_input_makes_an_input_of_each_type,
+    check_what_add_input_refuses_changes_nothing,
+    check_what_designer_gives_a_new_input,
+)
+from test_all_tools.inputs.own_parameters import (
+    check_a_diff_names_a_dollar_parameter_with_its_dollar,
+    check_the_tools_say_when_a_function_computes_a_graphs_own_parameter,
+)
 
 # how a refusal offers set_function, where it reaches the function (designer_helpers/graph_inputs.py, REPLACE)
 REPLACE = 'replace the function with set_function'
@@ -33,16 +43,8 @@ async def run(ctx: Ctx) -> None:
     # --- exposed inputs and graph size
     t = text(await c('set_graph_size', {'size_log2': 9, 'overridable': True, **G}))
     check('set_graph_size', 'overridable 512', 'overridable, default 512 px' in t, t)
-    await c('snapshot_graph', {'label': 'overridable size', **G})
     t = text(await c('set_graph_size', {'size_log2': 9, 'overridable': False, **G}))
     check('set_graph_size', 'fixed 512', 'size: fixed' in t, t)
-    t = text(await c('diff_graph', {'against': 'overridable size', **G}))
-    check(
-        'diff_graph',
-        'size labels (fixed is absolute)',
-        '~ graph outputsize: (default: relative to parent) -> 9 9 (absolute)' in t,
-        t,
-    )
     t = text(
         await c(
             'apply_edits',
@@ -581,15 +583,16 @@ async def run(ctx: Ctx) -> None:
         check(
             'list_graph_inputs',
             "drives: a function on the graph's own parameter counts",
-            'graph.outputsize' in line,
+            'graph.$outputsize' in line,
             line,
         )
         r_ = await c('remove_graph_input', {'input_id': 'size_in', **B})
         still = 'size_in' in text(await c('list_graph_inputs', B))
+        read = "The function of graph.$outputsize is read from the package's file, as last saved: "
         check(
             'remove_graph_input',
-            "refuses while a function on the graph's own parameter reads it, and keeps it, naming no set_function",
-            r_.is_error and 'graph.outputsize' in text(r_) and 'set_function' not in text(r_) and still,
+            "refuses while a function on the graph's own parameter reads it, and keeps it, saying what replaces it",
+            r_.is_error and read in text(r_) and 'set_function' not in text(r_) and still,
             text(r_),
         )
     finally:
@@ -633,6 +636,96 @@ async def run(ctx: Ctx) -> None:
     check('remove_graph_input', 'unbinds + keeps value', 'kept value 16' in t and 'removed graph input' in t, t)
     await check_an_int_input_takes_a_range_of_whole_numbers(ctx)
     await check_expose_reads_the_input_by_the_id_designer_gives_it(ctx)
+    await check_a_diff_shows_inputs_settings_and_presets(ctx)
+    await check_add_input_makes_an_input_of_each_type(ctx)
+    await check_a_pixel_processor_reads_an_input_added(ctx)
+    await check_what_add_input_refuses_changes_nothing(ctx)
+    await check_what_designer_gives_a_new_input(ctx)
+    await check_the_tools_say_when_a_function_computes_a_graphs_own_parameter(ctx)
+    await check_a_diff_names_a_dollar_parameter_with_its_dollar(ctx)
+
+
+async def check_a_diff_shows_inputs_settings_and_presets(ctx: Ctx) -> None:
+    """diff_graph against the package as saved: each setting of an input changed, another input's type, the name a bool
+    gives to true, a bool and two images added, and a preset changed, one added and one deleted."""
+    c, name = ctx.c, 'mcp_selftest_settings'
+    graph = {'graph': name}
+    if refused(await c('create_graph', {'name': name, 'size_log2': 4})):
+        return
+    slider: dict[str, Json] = {'label': 'Amount', 'min': 0, 'max': 1, 'step': 0.125, 'group': 'Wear'}
+    ops: Ops = [
+        {'op': 'add_input', 'input_id': 'amount', 'type': 'float', 'default': 0.25, **slider},
+        {'op': 'add_input', 'input_id': 'mode', 'type': 'int'},
+        {'op': 'add_input', 'input_id': 'on', 'type': 'bool'},
+    ]
+    before: dict[str, Json] = {
+        'settings': {
+            'amount': {'description': 'How much', 'editor': 'slider', 'clamp': True, 'visible_if': 'input["on"]'},
+            'on': {'editor': 'buttons', 'label_true': 'Yes', 'label_false': 'No'},
+        },
+        'presets': {'Old "stone"': {'amount': 0.75}, 'Gone': {'amount': 0.5}},
+    }
+    after: dict[str, Json] = {
+        'settings': {
+            'amount': {
+                'label': 'Strength',
+                'description': 'How much\nof it',
+                'group': 'Edges',
+                'editor': 'angle',
+                'clamp': False,
+                'visible_if': '',
+                'min': -1.0,
+                'max': 2.0,
+                'step': 0.25,
+            },
+            'on': {'label_true': 'On'},
+        },
+        'presets': {'Old "stone"': {'amount': 0.5}, 'Gone': None, 'New': {'amount': 0.125}},
+    }
+    if refused(await c('apply_edits', {'ops': ops, **graph})):
+        return
+    if refused(await designer_script(c, 'inputs/settings_and_presets', **graph, **before)):
+        return
+    if refused(await c('save_package', {'graph_or_path': name, 'save_as': os.path.join(ctx.scratch, name + '.sbs')})):
+        return
+    t = text(await c('diff_graph', {'against': 'saved', **graph}))
+    check('diff_graph', "inputs' settings and presets as saved: no differences", 'No differences.' in t, t)
+    default: Ops = [
+        {'op': 'set', 'node': 'graph', 'params': {'amount': 0.5}},
+        {'op': 'add', 'definition': 'input_color', 'ref': 'colour'},
+        {'op': 'add', 'definition': 'input_grayscale', 'ref': 'grey'},
+        {'op': 'add_input', 'input_id': 'mode', 'type': 'float'},
+        {'op': 'add_input', 'input_id': 'flag', 'type': 'bool'},
+    ]
+    if refused(await c('remove_graph_input', {'input_id': 'mode', **graph})):
+        return
+    if refused(await c('apply_edits', {'ops': default, **graph})):
+        return
+    if refused(await designer_script(c, 'inputs/settings_and_presets', **graph, **after)):
+        return
+    t = text(await c('diff_graph', {'against': 'saved', **graph}))
+    expected = {
+        '~ graph input amount: default 0.25 -> 0.5',
+        "~ graph input amount: label 'Amount' -> 'Strength'",
+        "~ graph input amount: description 'How much' -> 'How much\\nof it'",
+        "~ graph input amount: group 'Wear' -> 'Edges'",
+        '~ graph input amount: visibleIf \'input["on"]\' -> (not set)',
+        '~ graph input amount: widget slider -> angle',
+        '~ graph input amount: clamp True -> False',
+        '~ graph input amount: min 0 -> -1',
+        '~ graph input amount: max 1 -> 2',
+        '~ graph input amount: step 0.125 -> 0.25',
+        '~ graph input mode: type int -> float',
+        '~ graph input on: label1 Yes -> On',
+        "+ graph input flag: type bool, default 0, label 'Flag'",
+        "+ graph input input: type colour image, default 0 0 0 0, isConnectable '1'",
+        "+ graph input input_1: type grey image, default 0, isConnectable '1'",
+        """~ preset 'Old "stone"': amount 0.75 -> 0.5""",
+        "+ preset 'New': amount 0.125",
+        "- preset 'Gone': amount 0.5",
+    }
+    differ = {line for line in t.strip().split('\n')[1:] if not line.startswith('+ node')} ^ expected
+    check('diff_graph', "each setting of an input, an input's type, and presets", not differ, '%s | %s' % (differ, t))
 
 
 async def check_expose_reads_the_input_by_the_id_designer_gives_it(ctx: Ctx) -> None:

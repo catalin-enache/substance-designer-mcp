@@ -52,69 +52,37 @@ from .core import (
     node_kind,
 )
 from .edits import _absolute_on_set, _node
+from .function_nodes import _Held, _held, _output_types
 from .functions import (
-    _INSTANCE,
-    _called,
     _counted,
     _function_graph,
     _function_parameter,
     _functions_read,
     _input_values,
     _Kind,
-    _output_types,
     _Resource,
-    _resource,
     _shown,
     _target_of,
     _Typed,
     _typed,
 )
 from .graph_inputs import _driving_graph, _functions_of, _fx_map_graph, _graph_inputs, _has_output, _names_read
-from .kept_text import _kept_text
 
 
-class _NodeRead(TypedDict):
-    """A function's node as the server reads it (function_compiler.Node): its definition without `sbs::function::`;
-    its output's types, joined by commas; its __constant__ as Designer holds it (fmt's raw), an instance's the function
-    graph it calls (_constant_read); the index of the node feeding each connected input."""
+class _FunctionRead(_Held):
+    """What describe_function prints after FUNCTION_READ= (server_tools/discovery.py reads the same keys): the function,
+    None when set_function can't set it back."""
 
-    definition: str
-    type: str
-    constant: Shown
-    inputs: dict[str, int]
-
-
-class _NodesRead(TypedDict):
-    """A function's nodes as the server reads them (function_compiler.Function): the output node's type, the nodes in
-    getNodes()' order, the output node's index, and the text it was built from when one is kept in it (kept_text.py).
-    samples and variables are left empty: same_function compares the nodes alone."""
-
-    type: str
-    nodes: list[_NodeRead]
-    output: int
-    samples: list[int]
-    variables: list[str]
-    text: str | None
-
-
-class _FunctionRead(TypedDict):
-    """What describe_function prints after FUNCTION_READ= (server_tools/discovery.py reads the same keys)."""
-
-    function: _NodesRead | None  # None when set_function can't set it back, `why` then saying why
-    ids: list[str]  # each node's identifier
-    why: str | None
     # what compile_expression takes, as set_function's own read gives it (_target_of, _resource_target)
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
     kind: _Kind | None  # None for a function graph's
 
 
-class _FxFunctionRead(TypedDict):
-    """A function on a parameter of a node inside an FX-Map, as the server reads it (fx_map_list.FunctionRead)."""
+class _FxFunctionRead(_Held):
+    """A function on a parameter of a node inside an FX-Map, as the server reads it (fx_map_list.FunctionRead): the
+    function, None when the server can't write it back."""
 
-    function: _NodesRead | None  # None when the server can't write it back, `why` then saying why
-    ids: list[str]  # each node's identifier
-    why: str | None
     lines: list[str]  # each node, as describe_graph lists a function's (_function_node_line)
 
 
@@ -244,7 +212,8 @@ def _fx_map_read(g: SDSBSCompGraph, node: SDNode, inner: list[SDNode], root: str
 def _fx_node_read(n: SDNode, pkg: SDPackage, enums: dict[str, dict[str, int]], why: str | None) -> _FxNodeRead:
     """A node inside an FX-Map as the server reads it: the node connected into each of its inputs; each function on a
     parameter (_fx_function_read); and each parameter whose value counts, away from its default, as Designer holds
-    it, an enum's ids added to `enums`. A parameter's value counts unless a function with an output node computes it."""
+    it, an enum's ids added to `enums`. A parameter's value counts unless a function with an output node computes it.
+    Raises when a function can't be read: the list would show a value in its place."""
     read: _FxNodeRead = {'definition': _definition_id(n), 'parameters': {}, 'children': {}, 'functions': {}}
     for prop in n.getProperties(SDPropertyCategory.Input):
         pid = prop.getId()
@@ -252,7 +221,7 @@ def _fx_node_read(n: SDNode, pkg: SDPackage, enums: dict[str, dict[str, int]], w
             for c in n.getPropertyConnections(prop):
                 read['children'][pid] = _other_end(c)[0].getIdentifier()
             continue
-        driven = _driving_graph(n, prop)
+        driven = _driving_graph(n, prop, strict=True)
         if driven is not None:
             read['functions'][pid] = _fx_function_read(driven, pkg, why)
             if _has_output(driven):
@@ -277,16 +246,12 @@ def _enum_ids(ptype: SDType) -> dict[str, int] | None:
 
 def _fx_function_read(fg: SDGraph, pkg: SDPackage, why: str | None) -> _FxFunctionRead:
     """The function fg on a parameter of a node inside an FX-Map, as the server writes it back: its nodes in the
-    compiler's shape (_nodes_read), their identifiers and their lines (_function_node_line); with `why`, or without an
+    compiler's shape (_held), their identifiers and their lines (_function_node_line); with `why`, or without an
     output node, no nodes in the compiler's shape, and why."""
-    nodes = _nodes(fg)
-    function = None if why else _nodes_read(fg, nodes, pkg)
-    return {
-        'function': function,
-        'ids': [k.getIdentifier() for k in nodes],
-        'why': why or (None if function else 'it has no output node'),
-        'lines': [_function_node_line(k) for k in nodes],
-    }
+    read = _held(fg, pkg)
+    if why:
+        read = {**read, 'function': None, 'why': why}
+    return {**read, 'lines': [_function_node_line(k) for k in _nodes(fg)]}
 
 
 def _function_graph_read(g: SDSBSCompGraph, function: str) -> SDGraph:
@@ -295,7 +260,7 @@ def _function_graph_read(g: SDSBSCompGraph, function: str) -> SDGraph:
     pkg = g.getPackage()
     fg: SDGraph = _function_graph(g, function)
     print('function graph %s of %s: %s' % (function, _package_name(pkg), _contents(fg)))
-    print('inputs: %s' % (_inputs_shown(_resource(fg, pkg)['inputs']) or 'none'))
+    print('inputs: %s' % (_inputs_shown({p.getId(): _typed(p) for p in _graph_inputs(fg)}) or 'none'))
     return fg
 
 
@@ -352,22 +317,13 @@ def _function_read(
     g: SDSBSCompGraph, fg: SDGraph, node_id: str | None, parameter: str | None, function: str | None
 ) -> _FunctionRead:
     """The function `fg` as the server writes it as set_function's expression and compiles it back: its nodes
-    (_nodes_read) and their identifiers; and the inputs, the package's function graphs and the kind set_function
+    and their identifiers (_held); and the inputs, the package's function graphs and the kind set_function
     compiles with, for the function graph `function` of g's package, or node node_id's function on `parameter`.
     Without an output node, on a parameter set_function refuses, or when what it compiles with can't be read, no nodes,
     and why."""
     pkg = g.getPackage()
-    nodes = _nodes(fg)
-    read: _FunctionRead = {
-        'function': _nodes_read(fg, nodes, pkg),
-        'ids': [n.getIdentifier() for n in nodes],
-        'why': None,
-        'inputs': {},
-        'functions': {},
-        'kind': None,
-    }
+    read: _FunctionRead = {**_held(fg, pkg), 'inputs': {}, 'functions': {}, 'kind': None}
     if read['function'] is None:
-        read['why'] = 'it has no output node'
         return read
     try:
         if function:
@@ -381,49 +337,6 @@ def _function_read(
     except (Exception, APIException) as e:  # a function graph of the package that can't be read (REVIEW.md HLP-362)
         read['function'], read['why'] = None, "what set_function compiles it with couldn't be read (%s)" % e
     return read
-
-
-def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead | None:
-    """`fg`'s `nodes` in the compiler's shape, its first output node the output, and the text kept in `fg`
-    (kept_text.py); None without an output node."""
-    outputs = _output_nodes(fg)
-    if not outputs:
-        return None
-    place = {n.getIdentifier(): k for k, n in enumerate(nodes)}
-    read: list[_NodeRead] = [
-        {
-            'definition': _definition_id(n).removeprefix('sbs::function::'),
-            'type': ','.join(_output_types(n)),
-            'constant': _constant_read(n, pkg),
-            'inputs': {
-                p.getId(): place[other.getIdentifier()]
-                for p in n.getProperties(SDPropertyCategory.Input)
-                if p.isConnectable()
-                for other, _ in map(_other_end, n.getPropertyConnections(p))
-            },
-        }
-        for n in nodes
-    ]
-    output = place[outputs[0].getIdentifier()]
-    return {
-        'type': read[output]['type'],
-        'nodes': read,
-        'output': output,
-        'samples': [],
-        'variables': [],
-        'text': _kept_text(fg),
-    }
-
-
-def _constant_read(n: SDNode, pkg: SDPackage) -> Shown:
-    """Node n's __constant__, its floats as Designer holds them in 32 bits (GUIDE.md, Functions: Reading one
-    back); an instance's, which has none, the identifier of the function graph of `pkg` it calls, or the
-    URL of another package's, which names none of `pkg`'s; None for a node with neither."""
-    if _definition_id(n) == _INSTANCE:
-        ref = n.getReferencedResource()
-        return _called(n, pkg) or (ref.getUrl() if ref is not None else None)
-    held = n.getPropertyFromId('__constant__', SDPropertyCategory.Input)
-    return fmt(n.getPropertyValue(held), raw=True) if held is not None else None
 
 
 def _contents(fg: SDGraph) -> str:

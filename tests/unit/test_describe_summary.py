@@ -153,10 +153,12 @@ def test_the_feeding_nothing_line_leaves_the_outputs_out_and_keeps_to_the_limit(
 def test_one_pass_reads_each_nodes_inputs_once_and_the_calls_of_every_graph_of_the_package(
     helpers: types.ModuleType,
 ) -> None:
-    # the calls of a parameter's function, a processor's, an FX-Map inner node's, and a node's of another compositing
-    # graph of the package. A node's inputs are the pass's costliest read (describe_summary.py's docstring)
+    # the calls of a parameter's function, a processor's, an FX-Map inner node's, and a node's of the package's other
+    # compositing graphs, one with g's identifier in a folder (REVIEW.md SRV-440). A node's inputs are the pass's
+    # costliest read (describe_summary.py's docstring)
     pkg = Package()
-    f_param, f_pp, f_fx, f_other = (Function(name, pkg) for name in ('f_param', 'f_pp', 'f_fx', 'f_other'))
+    names = ('f_param', 'f_pp', 'f_fx', 'f_other', 'f_namesake')
+    f_param, f_pp, f_fx, f_other, f_namesake = (Function(name, pkg) for name in names)
     Function('f_never', pkg)
     a = Node('a', kind='uniform')
     b = Node('b', {'input1': a}, kind='levels', functions={'leveloutlow': Body(calling(f_param))})
@@ -166,9 +168,10 @@ def test_one_pass_reads_each_nodes_inputs_once_and_the_calls_of_every_graph_of_t
     out = Node('out', {'inputNodeOutput': pp}, kind='output', output=('o', ()))
     g = Graph([a, b, pp, fx, out], package=pkg)
     Graph([Node('x', functions={'opacitymult': Body(calling(f_other))})], identifier='other', package=pkg)
+    Graph([Node('y', functions={'opacitymult': Body(calling(f_namesake))})], package=pkg, folder='v2/')
     read, called = helpers._summary_reads(g, g.getNodes())
     assert read == {'a', 'b', 'pp'}
-    assert called == {'f_param', 'f_pp', 'f_fx', 'f_other'}
+    assert called == {*names}
     assert [n.properties_read for n in g.getNodes()] == [1, 1, 1, 1, 1]
 
 

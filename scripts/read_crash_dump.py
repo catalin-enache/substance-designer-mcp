@@ -1,14 +1,16 @@
 """What a crash dump of Designer's says, read without a minidump parser: none at hand reads macOS arm64 dumps (the
 `minidump` package refuses their system info). Designer's crash reporter (Sentry, through Crashpad) keeps one in
 `Sentry-Crashpad/completed/` in Designer's data folder (in `pending/` while its upload waits; Crashpad's database): the
-user's, or the home of a Designer an agent started (`/tmp/sd_mcp_<user ID>_<port>/home/...`).
+user's, or the home of a Designer an agent started (`/tmp/sd_mcp_<user ID>_<port>/home/...`). There, `Crashpad-kept/`
+beside it holds the reports launch_designer copied before a start, which may delete them.
 
 Usage, with the venv's Python, which the installer makes:
     mcp_server/venv/bin/python scripts/read_crash_dump.py [DUMP]   the newest dump of any of them when DUMP is omitted
 
 It prints:
-- the crash handler's database, taken from the dump's path while the dump lies in its `pending/` or `completed/`
-  folder. It names the Designer's home, and so the port of a Designer an agent started;
+- the crash handler's database, or the folder of the reports launch_designer kept, taken from the dump's path while the
+  dump lies in its `pending/` or `completed/` folder. It names the Designer's home, and so the port of a Designer an
+  agent started;
 - the exception (an abort says its signal), and the messages Crashpad kept per module (an abort's reason, often);
 - the crashing thread's frames, newest first, through its frame pointers (the first two are the program counter and the
   link register: for a crash in a function that calls others, the second may be a stale return address within it), each
@@ -50,7 +52,7 @@ from collections.abc import Callable
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from project_constants import agent_designer_folders  # noqa: E402
+from project_constants import KEPT_REPORTS, REPORT_FOLDERS, agent_designer_folders  # noqa: E402
 
 DATA = ('Library', 'Application Support', 'Adobe', 'Adobe Substance 3D Designer')
 REPORTS = ('pending', 'completed')  # the folders of Crashpad's database holding the dumps: waiting for upload, done
@@ -401,8 +403,8 @@ def _stack_top(dump: _Dump, sp: int) -> list[str]:
 
 def _database(path: str) -> str | None:
     """The crash handler's database the dump at `path` lies in, the folder holding pending/, completed/ and
-    attachments/; None when the dump's folder isn't one of REPORTS, as for a dump moved elsewhere (REVIEW.md INS-48). A
-    bare file name counts from the current folder (REVIEW.md INS-32)."""
+    attachments/, or KEPT_REPORTS, laid out as it; None when the dump's folder isn't one of REPORTS, as for a dump moved
+    elsewhere (REVIEW.md INS-48). A bare file name counts from the current folder (REVIEW.md INS-32)."""
     folder = os.path.dirname(os.path.abspath(path))
     return os.path.dirname(folder) if os.path.basename(folder) in REPORTS else None
 
@@ -446,7 +448,8 @@ def describe(
     lines = [path, '  written %s' % written]
     database = _database(path)
     if database is not None:
-        lines.append("  the crash handler's database: %s" % database)
+        kept = os.path.basename(database) == KEPT_REPORTS
+        lines.append('  %s: %s' % ('kept by launch_designer in' if kept else "the crash handler's database", database))
     lines.append('exception: %s' % _exception(code, params))
     if messages:
         lines += ['messages Crashpad kept:'] + ['  ' + m for m in messages]
@@ -478,11 +481,12 @@ def _own_folder(folder: str) -> bool:
 
 def dump_folders() -> list[str]:
     """Where Designers keep their crash dumps: the user's, then those of the Designers agents started (macOS), their
-    folders this user's own (_own_folder); in each, the reports waiting for their upload, then those done with it
-    (REVIEW.md INS-29)."""
-    agents = [folder for folder in agent_designer_folders() if _own_folder(folder)]
-    homes = [os.path.expanduser('~')] + [os.path.join(folder, 'home') for folder in agents]
-    return [os.path.join(home, *DATA, 'Sentry-Crashpad', part) for home in homes for part in REPORTS]
+    folders this user's own (_own_folder); after each of these, the reports launch_designer kept before a start. In
+    each, the reports waiting for their upload, then those done with it (REVIEW.md INS-29)."""
+    agents = [os.path.join(folder, 'home') for folder in agent_designer_folders() if _own_folder(folder)]
+    databases = [(os.path.expanduser('~'), REPORT_FOLDERS[0])]  # none of the user's own are kept
+    databases += [(home, name) for home in agents for name in REPORT_FOLDERS]
+    return [os.path.join(home, *DATA, name, part) for home, name in databases for part in REPORTS]
 
 
 def _newest(paths: list[str]) -> str | None:

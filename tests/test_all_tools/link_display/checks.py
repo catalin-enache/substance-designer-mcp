@@ -7,7 +7,17 @@ import xml.etree.ElementTree as ET
 from textwrap import dedent
 from typing import cast
 
-from test_all_tools.common import TEST_GRAPH, Ctx, added_id, check, designer_script, graph_in_editor, text
+from test_all_tools.common import (
+    TEST_GRAPH,
+    Ctx,
+    added_id,
+    check,
+    designer_script,
+    graph_in_editor,
+    snapshot_folder,
+    text,
+)
+from test_all_tools.link_display.same_name import check_two_graphs_of_one_name
 
 # every widget of Designer's watched for its destruction, then the package at PATH unloaded (the helpers'
 # unload_package_file, as set_link_display's reload does): how many went within the call (IN_CALL)
@@ -109,9 +119,7 @@ async def run(ctx: Ctx) -> None:
         and max(abs(a - b) for a, b in zip(nums(stats_after), nums(stats_before), strict=False)) < 0.002,
         stats_after,
     )
-    snap_dir = os.path.join(
-        os.environ.get('SD_SNAPSHOT_DIR') or os.path.join(os.path.expanduser('~'), '.sd_mcp', 'snapshots'), TEST_GRAPH
-    )
+    snap_dir = snapshot_folder(TEST_GRAPH)
     check(
         'set_link_display',
         'copies the saved file before saving over it',
@@ -179,6 +187,7 @@ async def run(ctx: Ctx) -> None:
     await c('apply_edits', {'ops': [{'op': 'delete', 'node': tb}], **G})
     await check_a_reload_clears_no_step_of_the_undo_history(ctx)
     await check_undo_edits_names_a_reloads_steps_as_designers_own(ctx)
+    await check_two_graphs_of_one_name(ctx)
 
 
 async def check_undo_edits_names_a_reloads_steps_as_designers_own(ctx: Ctx) -> None:

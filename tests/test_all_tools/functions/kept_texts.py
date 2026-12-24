@@ -17,7 +17,19 @@ from typing import TypedDict, cast
 from fx_map_list import FxMap
 
 from project_constants import Json
-from test_all_tools.common import Ctx, Ops, ToolArgs, check, designer_script, near, pixel_values, refs, refused, text
+from test_all_tools.common import (
+    Ctx,
+    Ops,
+    ToolArgs,
+    check,
+    designer_script,
+    near,
+    opened_again,
+    pixel_values,
+    refs,
+    refused,
+    text,
+)
 from test_all_tools.functions.cases import (
     COLUMNS,
     GREY,
@@ -122,7 +134,6 @@ NOTE = 'a note made by hand\non two lines'
 ON_NODE = 'a note made by hand on a node'
 KEPT_ONE = '; kept 1 comment of nodes it replaced, on no node now'  # what a build's result says of it
 AS_LIST = "its graph as set_fx_map's node list:\n"  # the line before an FX-Map's node list
-LOAD = 'import sd; sd.getContext().getSDApplication().getPackageMgr().loadUserPackage(%r)'
 
 
 type Comment = tuple[str, float, float, bool]  # its text, its left, its top, and whether it is a node's
@@ -196,7 +207,7 @@ async def check_the_text_a_function_was_built_from_comes_back(ctx: Ctx) -> None:
                 ok = re.search('^' + OUTDATED % lost + NODES_LISTED, t, re.M) is not None and given not in t
             check('describe_graph', '%s %s' % (label, 'still shows it' if label == but else when), ok, t)
         t, now = await fx_list()
-        opacity = _functions_of(now, column).get('opacity')
+        opacity = functions_of(now, column).get('opacity')
         if lost is None:
             ok = opacity == OPACITY and 'no longer' not in t
         else:
@@ -224,7 +235,7 @@ async def check_the_text_a_function_was_built_from_comes_back(ctx: Ctx) -> None:
                 return False
             said[label] = text(built)
         _, now = await fx_list()
-        _functions_of(now, column)['opacity'] = change + OPACITY
+        functions_of(now, column)['opacity'] = change + OPACITY
         built = await c('set_fx_map', {**fx_map, 'fx_map': cast(Json, now)})
         if refused(built):
             return False
@@ -251,9 +262,7 @@ async def check_the_text_a_function_was_built_from_comes_back(ctx: Ctx) -> None:
     whole = text(await c('describe_graph', graph))
     check('describe_graph', "a graph's own listing leaves the kept texts out", 'comment' not in whole, whole)
     sbs = os.path.join(ctx.scratch, TEXT_CASES.graph + '.sbs')
-    if refused(await c('close_package', {'graph_or_path': TEXT_CASES.graph})):
-        return  # still open, the load would find it as it was
-    if refused(await c('execute_designer_code', {'code': LOAD % sbs})):
+    if await opened_again(c, sbs):
         return
     await shows('comes back as given, its package saved, closed and loaded again')
     own = await comments(note=NOTE, on_node=ON_NODE)
@@ -261,10 +270,7 @@ async def check_the_text_a_function_was_built_from_comes_back(ctx: Ctx) -> None:
     check('set_function', "each function holds the tools' one comment, and the two added", three, str(own))
     t = text(await c('diff_graph', {**graph, 'against': 'saved'}))
     check('diff_graph', 'a comment in a function is no difference', 'No differences.' in t, t)
-    ops: Ops = [
-        {'op': 'add', 'definition': 'blend', 'ref': 'blend'},
-        {'op': 'expose', 'node': 'blend', 'param': 'opacitymult', 'input_id': 'total', 'default': 0},
-    ]
+    ops: Ops = [{'op': 'add_input', 'input_id': 'total', 'type': 'float'}]
     if refused(await c('apply_edits', {'ops': ops, **graph})):
         return
     await shows('shown to be corrected once a graph input takes a name it binds', REFUSED, but=PIXELS[1].label)
@@ -357,14 +363,14 @@ async def check_a_callers_text_is_shown_to_be_corrected(ctx: Ctx) -> None:
         return
     t = text(await c('describe_graph', in_fx_map))
     listed = node_list(t)
-    column = next((name for name, node in listed['nodes'].items() if 'functions' in node), '')
+    column = column_of(t)
     said = text(changed)
     named = [
         '%s/%s.perpixel calls it' % (graph['graph'], nodes[CALLING.name]),
         '%s/%s/%s.opacity, in an FX-Map, calls it' % (graph['graph'], nodes[CALLING_INSIDE.name], column),
     ]
     check('set_function', "a function graph's new input: its callers named", all(n in said for n in named), said)
-    functions = _functions_of(listed, column)
+    functions = functions_of(listed, column)
     ok = functions.get('opacity') == opacity
     ok = ok and re.search('^' + OUTDATED_INSIDE % (column, CORRECT % FEWER), t, re.M) is not None
     check('describe_graph', '%s calling it: the text and what to correct' % CALLING_INSIDE.label, ok, t)
@@ -469,7 +475,22 @@ def node_list(t: str) -> FxMap:
     return listed
 
 
-def _functions_of(listed: FxMap, node: str) -> dict[str, str | dict[str, bool]]:
+def functions_of(listed: FxMap, node: str) -> dict[str, str | dict[str, bool]]:
     """The functions of `node` in the node list, none when it lists none."""
     functions = listed['nodes'].get(node, {}).get('functions')
     return functions if isinstance(functions, dict) else {}
+
+
+def column_of(t: str) -> str:
+    """The first node with a function in the node list describe_graph's text `t` shows, '' for none."""
+    listed = node_list(t)
+    return next((node for node in listed['nodes'] if functions_of(listed, node)), '')
+
+
+def with_opacity(t: str, column: str, opacity: Json) -> Json:
+    """The node list describe_graph's text `t` shows, `opacity` in place of the function on the opacity of its node
+    `column`."""
+    listed = node_list(t)
+    given = {**functions_of(listed, column), 'opacity': opacity}
+    nodes_given = {**listed['nodes'], column: {**listed['nodes'].get(column, {}), 'functions': given}}
+    return cast(Json, {**listed, 'nodes': nodes_given})

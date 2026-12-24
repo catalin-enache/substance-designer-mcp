@@ -1532,14 +1532,15 @@ def test_a_kept_folder_holding_a_crash_dump_names_its_category(
     assert "kept, render's folder holds a crash dump: %s" % (tmp_path / ('agent_%d' % ports['render'])) in out, out
 
 
+@pytest.mark.parametrize('database', ['Sentry-Crashpad', project_constants.KEPT_REPORTS])
 @pytest.mark.parametrize('waiting', [False, True], ids=['completed', 'pending'])
-def test_a_workers_folder_holding_a_crash_dump_is_told(tmp_path: Path, waiting: bool) -> None:
-    # kept to be read; a report waiting for its upload is one too (REVIEW.md TST-351)
+def test_a_workers_folder_holding_a_crash_dump_is_told(tmp_path: Path, waiting: bool, database: str) -> None:
+    # kept to be read; a report waiting for its upload is one too (REVIEW.md TST-351), and one a launch kept
     workers = fresh('workers')
     crashpad = tmp_path.joinpath(
         'agent', 'home', 'Library', 'Application Support', 'Adobe', 'Adobe Substance 3D Designer'
     )
-    folder = crashpad / 'Sentry-Crashpad' / ('pending' if waiting else 'completed')
+    folder = crashpad / database / ('pending' if waiting else 'completed')
     folder.mkdir(parents=True)
     assert not workers._holds_a_crash_dump(str(tmp_path / 'agent'))
     (folder / 'x.dmp').write_text('')

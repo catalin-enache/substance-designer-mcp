@@ -129,10 +129,11 @@ def sweep_param(
     """Try several values of one parameter and see them side by side: returns a labelled image
     strip plus per-value channel ranges, then restores the original value. A value too long for its
     tile's label, such as keys, is labelled by its place in values (#1, #2...). node_id='graph' with
-    param=<input id> sweeps an exposed graph input (then view_node is required). Values are converted as in apply_edits' set op, but a $ parameter is made Absolute for the sweep
+    param=<input id> sweeps a graph input (then view_node is required). Values are converted as in apply_edits' set op, but a $ parameter is made Absolute for the sweep
     even where a set op refuses it or leaves it inherited (an overridable graph's $outputsize, the
     graph's $randomseed), so its values are absolute ones. The parameter ends where it started,
-    inheritance included, but the sweep is an undo step and marks the package as modified. If the sweep fails after it
+    inheritance included, but the sweep is an undo step and marks the package as modified. A function put on the
+    graph's own parameter since the last save is replaced, unseen. If the sweep fails after it
     set a value, Designer's Undo takes that step back while it is the newest, and the error says so.
     With reference_path, the strip starts with the reference, read as compare_to_reference reads it, each value's line
     ends with its tone difference, and a last line names the closest value and how close it is. Several are named when

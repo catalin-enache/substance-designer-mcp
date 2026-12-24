@@ -384,8 +384,9 @@ def selftest_check_sources() -> dict[str, str]:
 def faked_helpers(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     """The helpers as Designer runs them (designer_helpers.source(), one script) in a module of their own, every sd and
     PySide6 module they import faked by one MagicMock, and sd's APIException a BaseException, as in Designer. fmt,
-    describe_graph and _make_value tell an array apart by its class (SDValueArray, SDTypeArray, SDValueStruct), which a
-    MagicMock can't stand for in isinstance: here each is a class no fake value belongs to. A test file's `helpers` fixture takes it and adds what its tests need."""
+    describe_graph and _make_value tell an array or an enum apart by its class (SDValueArray, SDTypeArray,
+    SDValueStruct, SDTypeEnum), which a MagicMock can't stand for in isinstance: here each is a class no fake value
+    belongs to. A test file's `helpers` fixture takes it and adds what its tests need."""
     fake = mock.MagicMock()
     imported = re.findall(r'^\s*(?:from|import) ((?:sd|PySide6)(?:\.\w+)*)', designer_helpers.source(), re.M)
     for name in sorted({'.'.join(m.split('.')[:i]) for m in imported for i in range(1, m.count('.') + 2)}):
@@ -393,19 +394,24 @@ def faked_helpers(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module = types.ModuleType('helpers_under_test')
     exec(compile(designer_helpers.source(), 'designer_helpers', 'exec'), module.__dict__)
     vars(module)['APIException'] = type('APIException', (BaseException,), {})
-    vars(module).update({name: type(name, (), {}) for name in ('SDTypeArray', 'SDValueArray', 'SDValueStruct')})
+    classes = ('SDTypeArray', 'SDTypeEnum', 'SDValueArray', 'SDValueStruct')
+    vars(module).update({name: type(name, (), {}) for name in classes})
     return module
 
 
 class FakeGraph:
-    """Stands for a compositing graph, with its identifier and its package. A test sets the helpers' SDSBSCompGraph to
-    this class, so that their isinstance checks take a FakeGraph for a compositing graph."""
+    """Stands for a compositing graph, with its identifier, its package and its folder there ('v2/'), if any. A test sets
+    the helpers' SDSBSCompGraph to this class, so that their isinstance checks take a FakeGraph for a compositing
+    graph."""
 
-    def __init__(self, identifier: str, package: mock.MagicMock) -> None:
-        self.identifier, self.package = identifier, package
+    def __init__(self, identifier: str, package: mock.MagicMock, folder: str = '') -> None:
+        self.identifier, self.package, self.folder = identifier, package, folder
 
     def getIdentifier(self) -> str:
         return self.identifier
+
+    def getUrl(self) -> str:
+        return 'pkg:///%s%s?dependency=1' % (self.folder, self.identifier)
 
     def getPackage(self) -> mock.MagicMock:
         return self.package
@@ -423,6 +429,16 @@ def fake_package(file: str, graph: str, *uses: mock.MagicMock, modified: bool = 
         types.SimpleNamespace(getFilePath=lambda d=d: d.getFilePath(), getPackage=lambda d=d: d) for d in uses
     ]
     return p
+
+
+def two_graphs(tmp_path: Path, first: str, second: str) -> str:
+    """A .sbs holding the graph `wall` in the folder v2, then `wall` at its root, each with the elements given."""
+    path = tmp_path / 'walls.sbs'
+    path.write_text(
+        '<package><content><group><identifier v="v2"/><content><graph><identifier v="wall"/>%s</graph></content></group>'
+        '<graph><identifier v="wall"/>%s</graph></content></package>' % (first, second)
+    )
+    return str(path)
 
 
 class FakeOutput:

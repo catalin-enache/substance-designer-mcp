@@ -17,9 +17,11 @@ graph has none. A node holds:
   same, to be corrected: the line gives the refusal, and list_nodes its nodes. Given back as listed, it is a function
   given unchanged, so it stays as Designer holds it (REVIEW.md SRV-411). A parameter with a function lists no value: the
   function computes it. A function no expression writes is KEPT, kept as Designer holds it: a line says why, and its
-  nodes are listed with list_nodes (REVIEW.md SRV-304). A function with no output node drives nothing, so its
-  parameter lists its value too. A function whose nodes would change, built again from its expression, gets a line
-  saying how, as describe_graph says it of a node's function (REVIEW.md SRV-303, SRV-319).
+  nodes are listed with list_nodes (REVIEW.md SRV-304). So is one with a lost call (function_shown.LOST_CALL), whose
+  line gives the text that makes the call again: the list given back as it is still builds nothing (SRV-447). A function
+  with no output node drives nothing, so its parameter lists its value too. A function whose nodes would change, built
+  again from its expression, gets a line saying how, as describe_graph says it of a node's function (REVIEW.md SRV-303,
+  SRV-319).
 
 The nodes are listed from the root down, each child after the node above it in its inputs' order, then the nodes the
 root doesn't reach, in Designer's order.
@@ -32,7 +34,8 @@ read it, before any change, so that the build only applies those differences:
   default unless the list gives it a function. Two nodes sharing one parameter set are listed with the same value: an
   agent changing one leaves the other's old value in the list, which, set too, would undo the change;
 - a function given as listed is kept, as is one given KEPT, and only a changed or new one is compiled (by the tool,
-  server_tools/fx_maps.py). A function the list leaves out is deleted, and its parameter then set. Setting a
+  server_tools/fx_maps.py). One given `{"changes": [{"old": ..., "new": ...}]}` is its text with these changes made
+  (function_changes.py). A function the list leaves out is deleted, and its parameter then set. Setting a
   parameter's value deletes its function in Designer (GUIDE.md, Functions: Exposing a parameter), so a parameter keeping
   its function takes no other value;
 - each input whose child differs is set, and so is the root."""
@@ -43,8 +46,11 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple, TypedDict
 
-from function_compiler import Function, Resource, joined_with
-from function_shown import Shown, outdated_clause, shown
+from pydantic import TypeAdapter, ValidationError
+
+from function_changes import Change, ChangeError, changed
+from function_compiler import Resource, joined_with
+from function_shown import LOST_CALL, Held, Shown, outdated_clause, shown
 from function_text import float_text
 
 # each node's type in the list, by its definition (the fx_maps checks: Designer 16 lists these four)
@@ -70,6 +76,9 @@ KEPT = {'kept': True}  # a function kept as Designer holds it, which set_functio
 KEPT_LINE = '%s.%s: the nodes of its function are kept as Designer holds them, as %s.'
 OUTDATED_LINE = '%s.%s: the text its function was built from %s'  # and function_shown.outdated_clause
 LEFT = ' Given back as listed, the function is left as it is.'  # after it, for a text listed to be corrected
+LOST_LINE = (  # after it, for a lost call, %s its text as the list would hold it
+    ' The list below keeps the function as Designer holds it. Give it this text instead of {"kept": true}: %s'
+)
 CHANGED_LINE = '%s.%s: built from its expression, as set_fx_map builds a changed one, it %s.'
 KEPT_NODES = "The nodes of %s.%s's function, as Designer holds them:"
 
@@ -77,14 +86,10 @@ type Value = bool | int | float | str | list[Value]  # a parameter's value, as t
 type Entry = Value | dict[str, str | dict[str, bool]]  # a node's type, a parameter, a child, or its functions
 
 
-class FunctionRead(TypedDict):
-    """A function on a node's parameter, as the helpers read it: its nodes in the compiler's shape, None when they
-    can't be read back, `why` then; each node's Designer id; and each node's line, as describe_graph lists a
+class FunctionRead(Held):
+    """A function on a node's parameter, as the helpers read it, and each of its nodes' line, as describe_graph lists a
     function's."""
 
-    function: Function | None
-    ids: list[str]
-    why: str | None
     lines: list[str]
 
 
@@ -145,13 +150,14 @@ class ValueSet(TypedDict):
 
 
 class FunctionSet(TypedDict):
-    """A function made, replaced or deleted: its node, the node's definition, the parameter, and set_function's
-    expression of it, None to delete it."""
+    """A function made, replaced or deleted: its node, the node's definition, the parameter, set_function's expression
+    of it, None to delete it, and the result's lines on what `changes` changed in its text, [] when none were given."""
 
     node: str
     definition: str
     parameter: str
     expression: str | None
+    changed: list[str]
 
 
 class LinkSet(TypedDict):
@@ -189,12 +195,14 @@ SPACING = 160.0  # between two nodes the list makes, in graph units: a node is 9
 
 class Written(NamedTuple):
     """The node list written; the lines before it, one for each function it keeps, saying why, one for each whose nodes
-    would change, built again from its expression, and one for each whose own text no longer compiles to its nodes; and
-    the nodes of each function kept, or listed as a text to be corrected, after a line naming it."""
+    would change, built again from its expression, and one for each whose own text no longer compiles to its nodes; the
+    nodes of each function kept, or listed as a text to be corrected, after a line naming it; and how each function is
+    shown, by `<node>.<parameter>`."""
 
     fx_map: FxMap
     lines: list[str]
     kept_nodes: list[str]
+    functions: dict[str, Shown]
 
 
 def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resource]) -> Written:
@@ -204,6 +212,7 @@ def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resou
     input images (the fx_maps checks, check_what_an_fx_map_draws)."""
     lines: list[str] = []
     kept_nodes: list[str] = []
+    found: dict[str, Shown] = {}
     nodes: dict[str, dict[str, Entry]] = {}
     for node_id in _walked(read):
         node = read['nodes'][node_id]
@@ -216,15 +225,11 @@ def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resou
             entry[names.get(input_id, input_id)] = child
         texts: dict[str, str | dict[str, bool]] = {}
         for pid, fn in node['functions'].items():
-            text, line, outdated = (
-                Shown(None, fn['why'] or '', None)
-                if fn['function'] is None
-                else shown(fn['function'], fn['ids'], inputs, functions, 'fxmap', None, True)
-            )
+            text, line, outdated = found['%s.%s' % (node_id, pid)] = shown(fn, inputs, functions, 'fxmap')
             if outdated is not None:
-                left = LEFT if outdated else ''
+                left = LOST_LINE % json.dumps(text) if outdated == LOST_CALL else LEFT if outdated else ''
                 lines.append(OUTDATED_LINE % (node_id, pid, outdated_clause(outdated, 'its nodes')) + left)
-            texts[pid] = KEPT if text is None else text
+            texts[pid] = KEPT if text is None or outdated == LOST_CALL else text
             if text is None:
                 lines.append(KEPT_LINE % (node_id, pid, line))
             elif line:
@@ -234,7 +239,7 @@ def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resou
         if texts:
             entry['functions'] = texts
         nodes[node_id] = entry
-    return Written({'root': read['root'], 'nodes': nodes}, lines, kept_nodes)
+    return Written({'root': read['root'], 'nodes': nodes}, lines, kept_nodes, found)
 
 
 def listed(fx_map: FxMap) -> str:
@@ -245,12 +250,13 @@ def listed(fx_map: FxMap) -> str:
     return '{"root": %s,\n "nodes": {\n%s\n }}' % (json.dumps(fx_map['root']), nodes)
 
 
-def planned(given: object, current: FxMap, types: Mapping[str, Mapping[str, ParameterRead]]) -> Plan:
-    """What set_fx_map changes to make the FX-Map's graph match the node list `given`: the differences from `current`,
-    the list written of the graph as read (written), each type's parameters `types` by its definition (the module
-    docstring). Raises ListError, naming what is wrong, on a list that isn't one, an unknown type, parameter or child, a
-    child naming no node, a cycle, no root, or a value or function of another form."""
+def planned(given: object, listing: Written, types: Mapping[str, Mapping[str, ParameterRead]]) -> Plan:
+    """What set_fx_map changes to make the FX-Map's graph match the node list `given`: the differences from the list
+    written of the graph as read, `listing`, each type's parameters `types` by its definition (the module docstring).
+    Raises ListError, naming what is wrong, on a list that isn't one, an unknown type, parameter or child, a child
+    naming no node, a cycle, no root, or a value or function of another form, or one whose changes can't be made."""
     root, nodes = _shaped(given)
+    current = listing.fx_map
     children = {
         name: _children_checked(name, entry, current['nodes'].get(name), nodes, types) for name, entry in nodes.items()
     }
@@ -274,7 +280,7 @@ def planned(given: object, current: FxMap, types: Mapping[str, Mapping[str, Para
         definition = DEFINITIONS[type_]
         if now is None:
             plan['made'].append({'name': name, 'definition': definition, 'position': places[name]})
-        _parameters_planned(plan, name, entry, before, definition, types[definition])
+        _parameters_planned(plan, name, entry, before, definition, types[definition], listing.functions)
         for input_id, child_name in CHILDREN[type_].items():
             child = children[name].get(input_id)
             if child != before.get(child_name):
@@ -392,9 +398,11 @@ def _parameters_planned(
     now: Mapping[str, Entry],
     definition: str,
     params: Mapping[str, ParameterRead],
+    found: Mapping[str, Shown],
 ) -> None:
     """Adds to `plan` the values and functions to set on the list's node `name`, its `entry`, to match it: `now` is its
-    entry as listed, {} for a node it makes, and `params` its type's parameters (the module docstring)."""
+    entry as listed, {} for a node it makes, `params` its type's parameters (the module docstring), and `found` how each
+    function of the FX-Map is shown (Written.functions)."""
     given_functions = entry.get('functions', {})
     if not isinstance(given_functions, dict):
         raise ListError('%s: functions is {parameter: expression}, not %r' % (name, given_functions))
@@ -407,19 +415,25 @@ def _parameters_planned(
                 '%s.%s: a %s has no such parameter. Its parameters: %s'
                 % (name, pid, entry['type'], ', '.join(params) or 'none')
             )
-        if not isinstance(fn, str) and fn != KEPT:
+        if not isinstance(fn, str) and fn != KEPT and not (isinstance(fn, dict) and set(fn) == {'changes'}):
             raise ListError(
-                '%s.%s: a function is set_function\'s expression, a string, or {"kept": true}, not %r' % (name, pid, fn)
+                '%s.%s: a function is set_function\'s expression, a string, {"changes": [...]} or {"kept": true}, not %r'
+                % (name, pid, fn)
             )
     for pid, param in params.items():
         where = '%s.%s' % (name, pid)
         fn, had = functions.get(pid), held.get(pid)
+        lines: list[str] = []
+        if isinstance(fn, dict) and fn != KEPT:
+            fn, lines = _changed(where, found.get(where), fn['changes'])
         if fn == KEPT and had is None:
             raise ListError(
                 '{"kept": true} keeps a function Designer holds, and %s has none: give an expression' % where
             )
         if (isinstance(fn, str) and fn != had) or (fn is None and had is not None):
-            plan['functions'].append({'node': name, 'definition': definition, 'parameter': pid, 'expression': fn})
+            plan['functions'].append(
+                {'node': name, 'definition': definition, 'parameter': pid, 'expression': fn, 'changed': lines}
+            )
         enums = {pid: param['enum'] or {}}
         default = _constant(pid, param['default'], enums)
         listed_now = now.get(pid, default)
@@ -436,6 +450,17 @@ def _parameters_planned(
         if had is not None or given != listed_now:  # a function deleted leaves its parameter to be set
             value = None if pid not in entry else _set(where, pid, param, given)
             plan['values'].append({'node': name, 'parameter': pid, 'value': value})
+
+
+def _changed(where: str, found: Shown | None, given: object) -> tuple[str, list[str]]:
+    """The text of the function on `where`, shown as `found`, with the changes `given` made, and the result's lines on
+    them (function_changes.changed). Raises ListError on changes of another form, or that can't be made."""
+    try:
+        return changed(where, found, TypeAdapter(list[Change]).validate_python(given))
+    except ValidationError as e:
+        raise ListError('%s: changes is a list of {"old": <text>, "new": <text>}, not %r' % (where, given)) from e
+    except ChangeError as e:
+        raise ListError(str(e)) from e
 
 
 def _value(where: str, pid: str, param: ParameterRead, value: object) -> Value:

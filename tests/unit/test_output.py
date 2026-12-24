@@ -3,6 +3,7 @@ sbsar_info, preview_maps."""
 
 import os
 import subprocess
+import tempfile
 import types
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
@@ -12,7 +13,7 @@ import pytest
 from mcp.server.mcpserver import Image as MCPImage
 from PIL import Image
 
-from conftest import patch_server, server
+from conftest import patch_server, server, two_graphs
 from server_tools.output import _Value
 
 
@@ -77,7 +78,7 @@ def _render_with(
 
     from conftest import FIXTURES
 
-    sbs = tmp_path / sbs_name
+    sbs = tmp_path / os.path.basename(sbs_name)
     shutil.copy(os.path.join(FIXTURES, sbs_name), sbs)
     seen: dict[str, list[str]] = {}
     patch_server(monkeypatch, 'SBSCOOKER', 'sbscooker')
@@ -105,7 +106,8 @@ def _render_with(
         return subprocess.CompletedProcess(cmd, 0, '', '')
 
     patch_server(monkeypatch, '_run_tool', fake_render)
-    text = server.render_sbs(str(sbs), str(tmp_path / 'out'), **kw)
+    # a folder of its own: a file rendered again counts as written only once its time or size changed
+    text = server.render_sbs(str(sbs), tempfile.mkdtemp(dir=tmp_path), **kw)
     return text, seen['cmd']
 
 
@@ -113,6 +115,23 @@ def test_render_uses_the_graphs_default_size(monkeypatch: pytest.MonkeyPatch, tm
     text, cmd = _render_with(monkeypatch, tmp_path, {'$outputsize'}, graph='alpha')
     assert '$outputsize@9,9' in cmd and '--input-graph' in cmd and 'pkg://alpha' in cmd
     assert 'default parent size, 512 px' in text
+
+
+@pytest.mark.parametrize('start', ['', 'pkg://', 'pkg:///'])
+def test_a_graph_is_rendered_by_its_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, start: str) -> None:
+    # sbsar_info prints pkg://, Designer and the other tools pkg:///, and sbsrender takes pkg:// alone
+    size = '<options><option><name v="defaultParentSize"/><value v="%s"/></option></options>'
+    (tmp_path / 'made').mkdir()
+    walls = two_graphs(tmp_path / 'made', size % '9x9', size % '11x11')
+    for path, log2 in (('v2/wall', 9), ('wall', 11)):
+        text, cmd = _render_with(monkeypatch, tmp_path, {'$outputsize'}, walls, graph=start + path)
+        assert cmd[cmd.index('--input-graph') + 1] == 'pkg://' + path
+        assert '$outputsize@%d,%d' % (log2, log2) in cmd and 'default parent size, %d px' % 2**log2 in text
+    text, cmd = _render_with(
+        monkeypatch, tmp_path, {'$outputsize'}, 'overridable_512.sbsar', graph=start + 'probe_size'
+    )
+    assert cmd[cmd.index('--input-graph') + 1] == 'pkg://probe_size'
+    assert "the .sbsar's own default, 256 px" in text
 
 
 def test_render_with_disagreeing_graphs_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

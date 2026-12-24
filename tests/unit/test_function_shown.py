@@ -9,7 +9,7 @@ from test_function_text import V2, F, G, function, node
 
 from conftest import fake_bridge, server
 from function_compiler import ONLY_PROCESSORS, Function, Kind, Resource, compile_expression
-from function_shown import Shown, normalized, shown
+from function_shown import LOST_CALL, Held, Shown, normalized, shown
 from function_text import NO_FORM
 from server_tools.discovery import _FunctionRead
 from server_tools.functions import _Resource, _Typed
@@ -47,17 +47,22 @@ def kept(function: Function, text: str) -> Function:
     return {**function, 'text': text}
 
 
+def held(function: Function, ids: list[str] = IDS) -> Held:
+    """`function` as the read gives it, its nodes' Designer ids `ids`."""
+    return {'function': function, 'ids': ids, 'why': None}
+
+
 def test_a_function_shows_the_text_it_was_built_from() -> None:
     # as given, whole: function_text writes neither its loop (LOOP_NODES) nor its names
     read = compile_expression(AUTHORED, INPUTS)
     assert read['text'] == AUTHORED
-    assert shown(read, [], INPUTS, {}, 'perpixel', None, True) == Shown(AUTHORED, '', None)
+    assert shown(held(read, []), INPUTS, {}, 'perpixel') == Shown(AUTHORED, '', None)
 
 
 def test_a_kept_text_that_gives_other_nodes_isnt_shown() -> None:
     # f * 2, where the nodes give f + g: a node changed by hand
     read = kept(function(2, F, G, node('add', 'float', a=0, b=1)), 'twice = f * 2\ntwice')
-    assert shown(read, IDS, INPUTS, {}, 'perpixel', None, True) == Shown('f + g', '', '')
+    assert shown(held(read), INPUTS, {}, 'perpixel') == Shown('f + g', '', '')
 
 
 @pytest.mark.parametrize(
@@ -85,8 +90,31 @@ def test_a_kept_text_the_compiler_refuses_is_shown_with_its_refusal(text: str, r
     # to be corrected, though the nodes would write another text (the user, 2026-12-23; REVIEW.md SRV-403, SRV-411)
     read = kept(function(2, F, G, node('add', 'float', a=0, b=1)), text)
     paint = Resource({'x': 'float', 'k': 'float'}, 'float', ())
-    given, line, outdated = shown(read, IDS, INPUTS, {'paint': paint}, 'perpixel', None, True)
+    given, line, outdated = shown(held(read), INPUTS, {'paint': paint}, 'perpixel')
     assert (given, line) == (text, '') and outdated is not None and refusal in outdated
+
+
+HALF = {'half': Resource({}, 'float', ())}
+
+
+def lost(text: str, kind: Kind | None = None) -> Function:
+    """The function `text` gives, read from a file that lost its calls: each instance points at no function graph."""
+    read = compile_expression(text, INPUTS, HALF, kind=kind)
+    for n in read['nodes']:
+        if n['definition'] == 'instance':
+            n['constant'] = None
+    return read
+
+
+def test_a_kept_text_whose_call_was_lost_is_shown_with_the_reason() -> None:
+    # it compiles, to nodes that differ at least by that call: no other tool gives the text back (REVIEW.md SRV-447)
+    text = 'part = half()\npart * f'
+    assert shown(held(lost(text)), INPUTS, HALF, 'parameter') == Shown(text, '', LOST_CALL)
+    # with a node changed by hand as well, which can't be told
+    by_hand = kept(lost('half() + f'), text)
+    assert shown(held(by_hand), INPUTS, HALF, 'parameter') == Shown(text, '', LOST_CALL)
+    # its function graph gone too, the text can't be given back as it is
+    assert 'unknown function `half`' in (shown(held(lost(text)), INPUTS, {}, 'parameter').outdated or '')
 
 
 def test_the_text_of_a_function_graph_holding_a_loop_shows_under_another_identifier() -> None:
@@ -94,13 +122,13 @@ def test_the_text_of_a_function_graph_holding_a_loop_shows_under_another_identif
     calling = 'total = 0.0\nfor i in range(2):\n    total = total + paint(f)\ntotal'
     functions = {'paint': Resource({'k': 'float'}, 'float', ())}
     read = compile_expression(calling, INPUTS, functions, 'blend', True)
-    assert shown(read, IDS, INPUTS, functions, None, 'fade', True) == Shown(calling, '', None)
+    assert shown(held(read), INPUTS, functions, None, 'fade') == Shown(calling, '', None)
 
 
 def test_a_kept_text_isnt_shown_beside_a_node_added_by_hand() -> None:
     # raw nodes: G feeds nothing, which the text doesn't build
     read = kept(function(1, F, node('neg', 'float', a=0), G), 'minus = -f\nminus')
-    given = shown(read, IDS, INPUTS, {}, 'perpixel', None, True)
+    given = shown(held(read), INPUTS, {}, 'perpixel')
     assert given == Shown('-f', 'drops 1 node that feeds nothing the output reads', '')
 
 
@@ -135,15 +163,10 @@ def test_a_function_compiled_is_its_own_normal_form() -> None:
     assert normalized(read) == (read, [0, 1, 2], 0, 0)
 
 
-def shown_of(
-    read: Function,
-    ids: list[str] | None = None,
-    kind: Kind | None = 'perpixel',
-    images: bool = True,
-) -> tuple[str | None, str]:
+def shown_of(read: Function, ids: list[str] = IDS, kind: Kind | None = 'perpixel') -> tuple[str | None, str]:
     """shown()'s text and line of `read`, which keeps no text, its nodes' Designer ids 10, 11... unless given, reading
     INPUTS."""
-    text, line, outdated = shown(read, ids or IDS, INPUTS, {}, kind, None, images)
+    text, line, outdated = shown(held(read, ids), INPUTS, {}, kind)
     assert outdated is None
     return text, line
 
@@ -199,7 +222,7 @@ def test_a_text_compiling_to_other_nodes_shows_the_nodes() -> None:
 
 def test_a_text_that_doesnt_compile_back_shows_the_nodes_with_the_error() -> None:
     # a parameter's function has no input image to sample, which function_text doesn't know
-    text, why = shown_of(SAMPLED, kind='parameter', images=False)
+    text, why = shown_of(SAMPLED, kind='parameter')
     assert text is None
     assert why.startswith("the expression written for them doesn't compile back: ")
     assert ONLY_PROCESSORS in why and not why.endswith('.')
@@ -285,6 +308,16 @@ def test_describe_graph_shows_a_kept_text_the_compiler_refuses_to_be_corrected(m
     assert described(monkeypatch, kept(TWICE, text)) == refused + text
     listed = described(monkeypatch, kept(TWICE, text), list_nodes=True)
     assert listed == refused + text + '\nIts nodes, as Designer holds them:\n' + LISTING
+
+
+def test_describe_graph_shows_the_text_that_makes_a_lost_call_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    half: _Resource = {'inputs': {}, 'output': 'float', 'calls': [], 'samples': [], 'variables': [], 'loops': False}
+    text = 'part = half()\npart * f'
+    assert described(monkeypatch, lost(text), functions={'half': half}) == HEAD + (
+        'The text it was built from is kept in it, but no longer gives these nodes: a call in them finds no function '
+        'graph, as after a save that lost it. Given back, the text makes the call again. A change made to the nodes by '
+        "hand since, which can't be told, is then lost.\nas set_function's expression:\n" + text
+    )
 
 
 def test_describe_graph_shows_the_statements_on_lines_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -27,7 +27,8 @@ from .edits import (
     set_output_tags,
     set_params,
 )
-from .graph_inputs import expose_param
+from .functions import delete_function
+from .graph_inputs import add_input, expose_param
 from .layout import (
     _named,
     _node_of,
@@ -51,6 +52,8 @@ _NODE_FIELDS: dict[str, tuple[str, ...]] = {
     'move': ('node',),
     'delete': ('node',),
     'expose': ('node',),
+    'add_input': (),
+    'delete_function': (),
     'add_frame': ('nodes',),
     'edit_frame': ('nodes',),
     'delete_frame': (),
@@ -72,14 +75,24 @@ _NAME_FIELDS: dict[str, tuple[Noun, *tuple[str, ...]]] = {
 # a frame or comment an op names, its copy's number among the identical ones it is one of, and their count
 # (_match_named)
 _Named = tuple[SDGraphObject, int, int]
-# the field each frame or comment op can't do without
-_NEEDS = {
-    'add_frame': 'title',
-    'edit_frame': 'frame',
-    'delete_frame': 'frame',
-    'add_comment': 'text',
-    'edit_comment': 'comment',
-    'delete_comment': 'comment',
+# the fields each op kind can't do without, which _check_batch asks for before any op runs (REVIEW.md HLP-430). Left out:
+# those with a refusal of their own, the nodes (_NODE_FIELDS) and a move's position. A set op giving an output node's
+# identifier, label or usage needs no params. test_server.py compares this with what the ops below read as op['...']
+_NEEDS: dict[str, tuple[str, ...]] = {
+    'add': ('definition',),
+    'bitmap': ('path',),
+    'set': ('params',),
+    'connect': ('input',),
+    'disconnect': ('input',),
+    'expose': ('param',),
+    'add_input': ('input_id', 'type'),
+    'delete_function': ('function',),
+    'add_frame': ('title',),
+    'edit_frame': ('frame',),
+    'delete_frame': ('frame',),
+    'add_comment': ('text',),
+    'edit_comment': ('comment',),
+    'delete_comment': ('comment',),
 }
 # the fields an edit op changes: it gives one at least
 _CHANGES: dict[str, tuple[str, ...]] = {
@@ -97,6 +110,8 @@ _OP_FIELDS: dict[str, tuple[str, ...]] = {
     'move': ('node', 'position'),
     'delete': ('node',),
     'expose': ('node', 'param', 'input_id', 'label', 'default', 'min', 'max', 'step', 'group'),
+    'add_input': ('input_id', 'type', 'label', 'default', 'min', 'max', 'step', 'group'),
+    'delete_function': ('function',),
     'add_frame': ('title', 'nodes', 'position', 'size', 'color', 'description'),
     'edit_frame': ('frame', 'at', 'title', 'nodes', 'position', 'size', 'color', 'description'),
     'delete_frame': ('frame', 'at'),
@@ -106,13 +121,13 @@ _OP_FIELDS: dict[str, tuple[str, ...]] = {
 }
 # An apply_edits op as the description of its ops documents it (OPS, server_tools/edits.py): every field an op may
 # have, with its type. The ops arrive as parsed JSON, so these are the types the agent was told to send, not checked ones:
-# - _check_batch checks the fields' names, the nodes, the refs, the positions, an output's tags, and a frame's or a
-#   comment's fields and name before any op runs.
+# - _check_batch checks the fields' names, those an op needs, the nodes, the refs, the positions, an output's tags, and
+#   a frame's or a comment's fields and name before any op runs.
 # - A value of another type is converted when its op runs, and fails if it can't be: a node id, a position's numbers,
 #   a parameter's value (_make_value).
-# - An exposed input's label, min, max, step and group are set as SDValues built from them: a bool as a bool, a
+# - A graph input's label, min, max, step and group are set as SDValues built from them: a bool as a bool, a
 #   number as an int on an int input and as a float on any other, anything else as text (_set_annotation; REVIEW.md
-#   HLP-183). An empty, zero, false or null label takes the default made from the input id (expose_param; REVIEW.md
+#   HLP-183). An empty, zero, false or null label takes the default made from the input id (_new_input; REVIEW.md
 #   HLP-185).
 # The functional form, since one key ('from') is a Python keyword.
 EditOp = TypedDict(
@@ -136,11 +151,13 @@ EditOp = TypedDict(
         'output': str,
         'param': str,
         'input_id': str,
+        'type': str,
         'default': Json,
         'min': float,
         'max': float,
         'step': float,
         'group': str,
+        'function': str,
         'title': str,
         'nodes': list[str],
         'size': list[float],
@@ -179,9 +196,9 @@ def _check_output_fields(i: int, kind: str, op: dict[str, Json], is_output: bool
 
 
 def _check_object_fields(i: int, kind: str, op: dict[str, Json]) -> None:
-    """A frame or comment op's own fields: those it needs, and at least one to change on an edit; text where text goes;
-    a list of nodes; positions, sizes and colours as numbers."""
-    needs, changes, nodes = _NEEDS[kind], _CHANGES.get(kind, ()), op.get('nodes')
+    """A frame or comment op's own fields: where it goes, and at least one to change on an edit; text where text goes; a
+    list of nodes; positions, sizes and colours as numbers."""
+    changes, nodes = _CHANGES.get(kind, ()), op.get('nodes')
     not_text = next(
         (
             f
@@ -191,9 +208,7 @@ def _check_object_fields(i: int, kind: str, op: dict[str, Json]) -> None:
         None,
     )
     problem = None
-    if op.get(needs) is None:
-        problem = 'needs "%s"' % needs
-    elif not_text:
+    if not_text:
         problem = '%s must be text, not %r' % (not_text, op[not_text])
     elif kind == 'add_frame' and nodes is None and (op.get('position') is None or op.get('size') is None):
         problem = 'needs "nodes", or both "position" and "size"'
@@ -278,13 +293,13 @@ def _match_named(
 
 
 def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Named]:
-    """Refuse the batch before any op runs when an op's kind or a field is unknown, a ref isn't text, or a node
-    it names is neither a ref defined by an earlier add/bitmap op, 'graph' (set only), nor a node of
-    g; a node an earlier delete op removes counts as gone; or an output's fields are wrong (_check_output_fields); or
-    a frame's or comment's fields are (_check_object_fields). Matches the frame or comment each op names against g as
-    the call found it (_match_named): one matched, or one of several identical ones, or the batch is refused, as it is
-    for one an earlier op deletes, a comment going with its node too. Returns them, by the op naming them, each with
-    its copy's number and the count of identical ones it is one of."""
+    """Refuse the batch before any op runs when an op's kind or a field is unknown, a field it needs is missing
+    (_NEEDS), a ref isn't text, or a node it names is neither a ref defined by an earlier add/bitmap op, 'graph' (set
+    only), nor a node of g; a node an earlier delete op removes counts as gone; or an output's fields are wrong
+    (_check_output_fields); or a frame's or comment's fields are (_check_object_fields). Matches the frame or comment
+    each op names against g as the call found it (_match_named): one matched, or one of several identical ones, or the
+    batch is refused, as it is for one an earlier op deletes, a comment going with its node too. Returns them, by the op
+    naming them, each with its copy's number and the count of identical ones it is one of."""
     refs: dict[str, str] = {}  # ref -> what it stands for while checking ('ref:<name>', unique)
     deleted: dict[str, int] = {}  # node id, 'ref:<name>' or 'object:<id()>' (_match_named) -> the op that deletes it
     taken: dict[str, int] = {}  # 'object:<id()>' of one of identical frames or comments -> the op that took it
@@ -301,7 +316,11 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
                     'op %d (%s): unknown field %r (this op takes: %s); nothing was applied'
                     % (i, kind, field, ', '.join(_OP_FIELDS[kind]))
                 )
-        if kind in _NEEDS:
+        tagged = any(op.get(field) is not None for field in ('identifier', 'label', 'usage'))
+        missing = ['"%s"' % field for field in _NEEDS.get(kind, ()) if op.get(field) is None]
+        if missing and not (kind == 'set' and tagged):
+            raise RuntimeError('op %d (%s): needs %s; nothing was applied' % (i, kind, ' and '.join(missing)))
+        if kind.endswith(('_frame', '_comment')):
             _check_object_fields(i, kind, op)
         for field in _NODE_FIELDS[kind]:
             given = op.get(field)
@@ -332,7 +351,7 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
             except RuntimeError as e:
                 raise RuntimeError('op %d (%s): %s; nothing was applied' % (i, kind, e)) from e
         adds_output = kind == 'add' and op.get('definition') in ('output', _OUTPUT_DEFINITION)
-        if kind == 'set' and any(op.get(field) is not None for field in ('identifier', 'label', 'usage')):
+        if kind == 'set' and tagged:
             target = op.get('node')
             if isinstance(target, str) and target in refs:
                 is_output = refs[target] in output_refs
@@ -426,6 +445,20 @@ def apply_edits(identifier: str | SDSBSCompGraph | None, ops: list[dict[str, Jso
                     op.get('step'),
                     op.get('group'),
                 )
+            elif kind == 'add_input':
+                add_input(
+                    gid,
+                    op['input_id'],
+                    op['type'],
+                    op.get('label'),
+                    op.get('default'),
+                    op.get('min'),
+                    op.get('max'),
+                    op.get('step'),
+                    op.get('group'),
+                )
+            elif kind == 'delete_function':
+                delete_function(gid, op['function'])
             elif kind == 'add_frame':
                 new_frame(
                     g,

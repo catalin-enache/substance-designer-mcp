@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from function_diff import SavedFunction
 
-from conftest import server
+from conftest import server, two_graphs
 from server_tools import snapshots
 from server_tools.snapshots import _GraphModel
 
@@ -16,14 +17,37 @@ def test_graph_model(sbs_path: str) -> None:
     assert n['200']['kind'] == 'instance:gradient_linear_1'
     assert n['200']['params'] == {'rotation': '0.25'}
     assert n['201']['kind'] == 'blend'
-    assert n['201']['params'] == {'blendingmode': '6', 'opacitymult': 'function 22e2d023'}
+    assert {name: str(value) for name, value in n['201']['params'].items()} == {
+        'blendingmode': '6',
+        'opacitymult': 'function',
+    }
     assert n['201']['links'] == {('source', '200')}
     assert n['201']['display'] == {('source', '200'): 'wire'}
     assert n['202']['kind'] == 'output'
     assert n['202']['display'] == {('inputNodeOutput', '201'): 'portal'}
     assert n['202']['pos'] == '200 0 0'
-    assert m['inputs'] == {'roughness': '0.5'}
-    assert m['size'] == {'outputsize': '0 0 (relative to parent)', 'defaultParentSize': '9x9'}
+    assert m['inputs'] == {'roughness': {'type': 'float', 'default': '0.5'}}
+    assert m['presets'] == {} and m['functions'] == {}
+    assert m['size'] == {'$outputsize': '0 0 (relative to parent)', 'defaultParentSize': '9x9'}
+
+
+def test_a_name_that_two_graphs_of_the_file_have_is_refused(tmp_path: Path) -> None:
+    # REVIEW.md SRV-440: the first was taken, whichever was meant
+    path = two_graphs(tmp_path, '', '')
+    for where, named in ((None, path), ('the open package', 'the open package')):
+        with pytest.raises(server.ToolError) as raised:
+            server._graph_model(path, 'wall', where)
+        assert str(raised.value) == (
+            '%s has 2 graphs named wall: pkg:///v2/wall, pkg:///wall. Ask the user to delete or rename one in Designer, '
+            'then save the package; a snapshot taken before keeps both' % named
+        )
+
+
+def test_a_graph_is_rendered_at_its_own_default_size_not_its_namesakes(tmp_path: Path) -> None:
+    # sbsrender takes a graph by its address, folder included (SRV-440)
+    size = '<options><option><name v="defaultParentSize"/><value v="%dx%d"/></option></options>'
+    path = two_graphs(tmp_path, size % (9, 9), size % (11, 11))
+    assert [server._default_parent_log2(path, g) for g in ('wall', 'v2/wall')] == [11, 9]
 
 
 def test_graph_model_unknown_graph(sbs_path: str) -> None:
@@ -48,11 +72,11 @@ def test_diff_every_kind_of_change(sbs_path: str) -> None:
     n['202']['display'][('inputNodeOutput', '201')] = 'wire'  # portal -> wire
     n['202']['pos'] = '300 0 0'  # moved
     n['999'] = {'kind': 'levels', 'params': {}, 'links': set(), 'display': {}, 'pos': ''}
-    new['inputs'] = {'roughness': '0.7', 'metal': '1'}
+    new['inputs'] = {'roughness': {'type': 'float', 'default': '0.7'}, 'metal': {'type': 'int', 'default': '1'}}
     new['size']['defaultParentSize'] = '11x11'
     del n['200']
     summary, lines = server._diff_models(old, new, show_positions=False)
-    assert summary == '1 added, 1 removed, 7 changed line(s), 1 node(s) moved'
+    assert summary == '2 added, 1 removed, 7 changed line(s), 1 node(s) moved'
     assert lines == [
         '+ node 999 levels',
         '- node 200 instance:gradient_linear_1',
@@ -61,8 +85,8 @@ def test_diff_every_kind_of_change(sbs_path: str) -> None:
         '~ node 201 blend: link destination <- 200 added',
         '~ node 201 blend: link source <- 200 removed',
         '~ node 202 output: link inputNodeOutput <- 201 shown as wire (was portal)',
-        '+ graph input metal = 1',
-        '~ graph input roughness: 0.5 -> 0.7',
+        '+ graph input metal: type int, default 1',
+        '~ graph input roughness: default 0.5 -> 0.7',
         '~ graph defaultParentSize: 9x9 -> 11x11',
     ]
     _, with_pos = server._diff_models(old, new, show_positions=True)
@@ -75,7 +99,10 @@ def test_diff_param_back_to_default(sbs_path: str) -> None:
     del new['nodes']['200']['params']['rotation']
     del new['inputs']['roughness']
     _, lines = server._diff_models(old, new, False)
-    assert lines == ['~ node 200 instance:gradient_linear_1: rotation 0.25 -> (default)', '- graph input roughness']
+    assert lines == [
+        '~ node 200 instance:gradient_linear_1: rotation 0.25 -> (default)',
+        '- graph input roughness: type float, default 0.5',
+    ]
 
 
 @pytest.mark.parametrize(
@@ -83,7 +110,6 @@ def test_diff_param_back_to_default(sbs_path: str) -> None:
     [
         ('alpha', 9),
         ('beta', 11),
-        ('pkg://beta', 11),
         (None, None),  # the two graphs disagree: no single size
         ('missing', None),
     ],
@@ -112,7 +138,7 @@ def test_sbsar_default_size(sbs_path: str) -> None:
     # size: the .sbsar keeps 256 px (8), not 512
     sbsar = sbs_path.replace('two_graphs.sbs', 'overridable_512.sbsar')
     assert server._sbsar_default_log2(sbsar) == 8
-    assert server._sbsar_default_log2(sbsar, 'pkg://probe_size') == 8
+    assert server._sbsar_default_log2(sbsar, 'probe_size') == 8
     assert server._sbsar_default_log2(sbsar, 'other') is None
     assert server._sbsar_default_log2(sbs_path) is None  # not an archive
 
@@ -121,14 +147,14 @@ def test_sbsar_default_size(sbs_path: str) -> None:
 def test_size_inheritance_labels(tmp_path: Path, sbs_path: str) -> None:
     # measured in Designer 16: 0 absolute, 1 relative to parent, 2 relative to input; a graph's
     # default (relative to parent) isn't stored
-    assert server._graph_model(sbs_path, 'beta')['size']['outputsize'] == '(default: relative to parent)'
+    assert server._graph_model(sbs_path, 'beta')['size']['$outputsize'] == '(default: relative to parent)'
     for code, label in (('0', 'absolute'), ('2', 'relative to input')):
         tree = ET.parse(sbs_path)
         g = server._xml_graph(tree.getroot(), 'alpha', sbs_path)
         g.find('baseParameters/parameter/relativeTo').set('v', code)
         path = tmp_path / ('size_%s.sbs' % code)
         tree.write(path)
-        assert server._graph_model(str(path), 'alpha')['size']['outputsize'] == '0 0 (%s)' % label
+        assert server._graph_model(str(path), 'alpha')['size']['$outputsize'] == '0 0 (%s)' % label
 
 
 def test_diff_sees_a_link_moving_to_another_output(tmp_path: Path, sbs_path: str) -> None:
@@ -210,7 +236,7 @@ def test_a_diff_names_the_output_of_a_link(tmp_path: Path) -> None:
     assert any('<- 11.777 added' in line for line in lines), lines
 
 
-def _levels_with(tmp_path: Path, name: str, value_xml: str) -> str:
+def _levels_with(tmp_path: Path, name: str, value_xml: str) -> str | SavedFunction:
     """What _graph_model reads as a levels node's levelinlow, stored as this XML."""
     sbs = tmp_path / name
     sbs.write_text(
@@ -224,7 +250,8 @@ def _levels_with(tmp_path: Path, name: str, value_xml: str) -> str:
 def _function(root: str = '<rootnode v="7"/>', get: str = 'a', x: str = '0') -> str:
     return (
         '<dynamicValue>%s<paramNodes><paramNode><uid v="7"/><GUILayout><gpos v="%s 0 0"/></GUILayout>'
-        '<function v="get_float4"/><funcDatas><funcData><constantValueString v="%s"/></funcData></funcDatas>'
+        '<function v="get_float4"/><funcDatas><funcData><constantValue><constantValueString v="%s"/></constantValue>'
+        '</funcData></funcDatas>'
         '</paramNode></paramNodes></dynamicValue>'
     ) % (root, x, get)
 
@@ -232,10 +259,10 @@ def _function(root: str = '<rootnode v="7"/>', get: str = 'a', x: str = '0') -> 
 def test_diff_values_tell_functions_apart(tmp_path: Path) -> None:
     """REVIEW.md SRV-63: every function used to read 'function', so no change inside one showed."""
     base = _levels_with(tmp_path, 'a.sbs', _function())
-    assert base.startswith('function')
+    assert str(base).startswith('function')
     assert _levels_with(tmp_path, 'b.sbs', _function(get='b')) != base  # retargeted
     no_output = _levels_with(tmp_path, 'c.sbs', _function(root=''))
-    assert no_output != base and 'no output' in no_output
+    assert no_output != base and 'no output' in str(no_output)
 
 
 def test_moving_a_function_node_is_no_change(tmp_path: Path) -> None:
@@ -243,15 +270,16 @@ def test_moving_a_function_node_is_no_change(tmp_path: Path) -> None:
 
 
 def test_a_diff_value_says_what_a_function_reads(tmp_path: Path) -> None:
-    assert "reads 'a'" in _levels_with(tmp_path, 'a.sbs', _function())
-    assert "reads 'b'" in _levels_with(tmp_path, 'b.sbs', _function(get='b'))
+    assert "reads 'a'" in str(_levels_with(tmp_path, 'a.sbs', _function()))
+    assert "reads 'b'" in str(_levels_with(tmp_path, 'b.sbs', _function(get='b')))
 
 
 def test_a_diff_value_leaves_out_a_functions_own_variables(tmp_path: Path) -> None:
-    # a loop's names, which the change of any letter of the text renames (REVIEW.md SRV-412)
+    # a loop's names, which the change of any letter of the text renames (REVIEW.md SRV-412): no change by itself
     own = _levels_with(tmp_path, 'a.sbs', _function(get='total.1.3fa9c1b2'))
-    assert 'reads' not in own
-    assert _levels_with(tmp_path, 'b.sbs', _function(get='total.1.0b2c4d6e')) != own  # still a change
+    assert 'reads' not in str(own)
+    assert _levels_with(tmp_path, 'b.sbs', _function(get='total.1.0b2c4d6e')) == own
+    assert _levels_with(tmp_path, 'c.sbs', _function(get='total.2.3fa9c1b2')) != own  # another variable
 
 
 def test_each_paramset_of_an_fx_map_keeps_its_own_parameters(tmp_path: Path) -> None:
@@ -276,7 +304,7 @@ def test_each_paramset_of_an_fx_map_keeps_its_own_parameters(tmp_path: Path) -> 
     assert params['paramset 7 opacity'] == '0.25' and params['paramset 8 opacity'] == '0.75'
 
 
-def _filter_node(tmp_path: Path, name: str, body: str) -> dict[str, str]:
+def _filter_node(tmp_path: Path, name: str, body: str) -> dict[str, str | SavedFunction]:
     sbs = tmp_path / name
     sbs.write_text(
         '<package><content><graph><identifier v="g"/><compNodes><compNode><uid v="1"/><compImplementation><compFilter>'
@@ -338,9 +366,25 @@ def test_a_node_size_parameters_inheritance_shows(tmp_path: Path) -> None:
             '</parameter></parameters>' % relative
         )
 
-    absolute = _filter_node(tmp_path, 'a.sbs', size('<relativeTo v="0"/>'))['outputsize']
-    relative = _filter_node(tmp_path, 'b.sbs', size(''))['outputsize']
-    assert absolute != relative and 'absolute' in absolute
+    absolute = _filter_node(tmp_path, 'a.sbs', size('<relativeTo v="0"/>'))['$outputsize']
+    relative = _filter_node(tmp_path, 'b.sbs', size(''))['$outputsize']
+    assert absolute != relative and 'absolute' in str(absolute)
+
+
+def test_designers_own_parameters_have_their_dollar_and_an_fx_maps_inner_seed_none(tmp_path: Path) -> None:
+    # as describe_graph shows them and apply_edits takes them: copied from a diff without it, a name was refused
+    names = ('outputsize', 'format', 'pixelsize', 'pixelratio', 'tiling', 'randomseed')
+    seed = '<parameter><name v="randomseed"/><relativeTo v="0"/><paramValue><constantValueInt32 v="7"/></paramValue></parameter>'
+    own = ''.join(seed.replace('randomseed', name) for name in (*names, 'intensity'))
+    inner = _fx_graph().replace('<parameters>', '<parameters>' + seed)
+    params = _filter_node(tmp_path, 'a.sbs', '<parameters>%s</parameters>%s' % (own, inner))
+    assert params.pop('FX-Map wiring')
+    assert params == {
+        **{'$' + name: '7 (absolute)' for name in names},
+        'intensity': '7',
+        'paramset 10 randomseed': '7 (absolute)',
+        'paramset 10 opacity': '0.5',
+    }
 
 
 def test_a_float_parameters_relative_to_is_no_noise(tmp_path: Path) -> None:

@@ -1,17 +1,19 @@
 """A function read back from Designer, shown as set_function's expression (describe_graph; ROADMAP items 117 and 154):
 pure Python, run on the server.
 
-shown(function, ids, inputs, functions, kind, defining, images) gives the text the function was built from, kept in it
-(designer_helpers/kept_text.py), when compile_expression, given the inputs, function graphs, kind, function graph
+shown(held, inputs, functions, kind, defining) gives the text the function was built from, kept in
+it (designer_helpers/kept_text.py), when compile_expression, given the inputs, function graphs, kind, function graph
 defined and input images set_function gives it, compiles that text to the very nodes read. The text doesn't compile to
 them once a node was changed by hand, an input or a function graph it names is gone, or changed so that the text gives
-other nodes or none, or an input takes a name it binds. Shown.outdated then says which: the compiler's refusal, or other
-nodes. A text the compiler refuses is given all the same, to be corrected (the user, 2026-12-23; REVIEW.md SRV-411): a
-loop's nodes have no other text, and set_function asks for the text again just when a function graph it calls changed.
-Nothing then says that the nodes are those the text gave.
+other nodes or none, an input takes a name it binds, or the compiler itself changed. Shown.outdated then says which:
+the compiler's refusal, or other nodes. A text the compiler refuses is given all the same, to be corrected (the user,
+2026-12-23; REVIEW.md SRV-411): a loop's nodes have no other text, and set_function asks for the text again just when a
+function graph it calls changed. A text that compiles is given too when a call among the nodes finds no function graph
+(LOST_CALL), as in a file whose save lost it: given back, the text makes the call again (REVIEW.md SRV-447). In neither
+case does anything say that the nodes are those the text gave.
 
-With a text that gives other nodes, or none kept, it gives one written from the nodes, only when that one compiles back
-to the same nodes:
+With any other text that gives other nodes, or none kept, it gives one written from the nodes, only when that one
+compiles back to the same nodes:
 - normalized() first makes one get node of each name and getter, and drops the nodes no path from the output reaches.
   Neither changes what the function computes, and an expression can write neither the duplicates nor the strays
   (function_text.py);
@@ -19,16 +21,29 @@ to the same nodes:
 - compile_expression() compiles the text back;
 - same_function() compares the result with the normalized function.
 
-Otherwise it gives why the text isn't shown: the node function_text can't write, by its Designer identifier, the
-compiler's error, or that the text compiles to other nodes. describe_graph then lists the nodes instead
-(server_tools/discovery.py), and an FX-Map's node list keeps the function as Designer holds it (fx_map_list.py).
+Otherwise it gives why the text isn't shown: the read's `why` for a function it gave as None, the node function_text
+can't write, by its Designer identifier, the compiler's error, or that the text compiles to other nodes. describe_graph
+then lists the nodes instead (server_tools/discovery.py), and an FX-Map's node list keeps the function as Designer holds
+it (fx_map_list.py).
 """
 
-from collections.abc import Mapping, Sequence
-from typing import NamedTuple
+from collections.abc import Mapping
+from typing import NamedTuple, TypedDict
 
 from function_compiler import ExpressionError, Function, Kind, Node, Resource, compile_expression
 from function_text import FunctionTextError, function_text, same_function
+
+# Shown.outdated's reason for a text that still compiles, when an instance among the nodes read points at nothing
+LOST_CALL = 'a call in them finds no function graph, as after a save that lost it'
+
+
+class Held(TypedDict):
+    """A function as the read gives it (designer_helpers/function_nodes.py, which gives the same keys): its nodes and the
+    text kept in it, in the compiler's shape, or None and `why`; and each node's Designer id."""
+
+    function: Function | None
+    ids: list[str]
+    why: str | None
 
 
 class Normalized(NamedTuple):
@@ -45,8 +60,8 @@ class Shown(NamedTuple):
     """How describe_graph shows a function: `text`, set_function's expression, or None for its nodes. `line` is a
     clause that ends the caller's sentence: with a text, what setting it back changes ('' for nothing); without one,
     why. `outdated` is for a function keeping a text that no longer compiles to its nodes: what the compiler refuses in
-    it, `text` then being that text, to be corrected; or '' when it compiles, to other nodes. None for any other
-    function."""
+    it, `text` then being that text, to be corrected; LOST_CALL, `text` then being that text, to be given back; or ''
+    when it compiles, to other nodes. None for any other function."""
 
     text: str | None
     line: str
@@ -56,6 +71,11 @@ class Shown(NamedTuple):
 def outdated_clause(refusal: str, nodes: str) -> str:
     """How the callers' line on a kept text that no longer compiles to the function's nodes ends, from Shown.outdated's
     `refusal`; `nodes` is how the line names them."""
+    if refusal == LOST_CALL:
+        return (
+            'no longer gives %s: %s. Given back, the text makes the call again. A change made to the nodes by hand since, '
+            "which can't be told, is then lost." % (nodes, LOST_CALL)
+        )
     if refusal:
         return (
             'no longer compiles: %s. Correct the text shown before giving it back. Whether the nodes were changed by hand '
@@ -92,18 +112,23 @@ def normalized(function: Function) -> Normalized:
 
 
 def shown(
-    function: Function,
-    ids: Sequence[str],
+    held: Held,
     inputs: Mapping[str, str],
     functions: Mapping[str, Resource],
     kind: Kind | None,
-    defining: str | None,
-    images: bool,
+    defining: str | None = None,
 ) -> Shown:
-    """How describe_graph shows `function`, read from Designer, its nodes' identifiers `ids`: the text kept in it when
-    compile_expression, given `inputs`, `functions`, `defining`, `images` and `kind`, compiles that text to its nodes,
-    or refuses it; else the text of its normal form when that one compiles back to the same nodes, with what setting it
-    back changes; else None and why, as a clause."""
+    """How describe_graph shows the function `held`, of a node, its function's `kind` given, or the function graph
+    `defining`, None its kind: the text kept in it when compile_expression, given `inputs`, `functions`, `defining` and
+    `kind`, compiles that text to its nodes, or refuses it, or when a call among its nodes finds no function graph; else
+    the text of its normal form when that one compiles back to the same nodes, with what setting it back changes; else
+    None and why, as a clause: the read's own `why` for a function it gave as None."""
+    function = held['function']
+    if function is None:
+        return Shown(None, held['why'] or '', None)
+    # a parameter's function has no input images to sample, a processor's and an FX-Map's have, and a function graph
+    # samples its callers' (REVIEW.md TST-1188)
+    images = kind != 'parameter'
     kept, outdated = function['text'], None
     if kept is not None:
         try:
@@ -111,12 +136,14 @@ def shown(
                 return Shown(kept, '', None)
         except ExpressionError as e:
             return Shown(kept, '', str(e).rstrip('.'))
+        if any(n['definition'] == 'instance' and n['constant'] is None for n in function['nodes']):
+            return Shown(kept, '', LOST_CALL)
         outdated = ''
     normal = normalized(function)
     try:
         text = function_text(normal.function, inputs, functions, kind, defining)
     except FunctionTextError as e:
-        node = ids[normal.places[e.index]]
+        node = held['ids'][normal.places[e.index]]
         return Shown(
             None, "set_function's expression can't write node %s (%s): %s" % (node, e.definition, e.reason), outdated
         )

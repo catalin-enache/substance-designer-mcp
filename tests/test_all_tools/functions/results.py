@@ -95,7 +95,7 @@ async def pixel_at(ctx: Ctx, node: str) -> list[float] | None:
     return (await pixels(ctx, node)).get((0, 0))
 
 
-# forget_the_text's, of the graph, `function`, `node` and `parameter` (designer_helpers/kept_text.py)
+# forget_the_text's, of `graph`, `function`, `node` and `parameter` (designer_helpers/kept_text.py)
 FORGET_THE_TEXT = dedent("""
     g = find_graph(%r)
     function, node_id, parameter = %r, %r, %r
@@ -105,11 +105,15 @@ FORGET_THE_TEXT = dedent("""
 
 
 async def forget_the_text(
-    ctx: Ctx, function: str | None = None, node: str | None = None, parameter: str | None = None
+    ctx: Ctx,
+    function: str | None = None,
+    node: str | None = None,
+    parameter: str | None = None,
+    graph: str | None = None,
 ) -> CallToolResult:
     """Deletes the text kept in the function graph `function`, or in `node`'s function on `parameter`, a processor's own
-    when None. describe_graph then writes the text from the nodes, as for a function made by hand (REVIEW.md TST-1432)."""
-    code = ctx.helper_source + FORGET_THE_TEXT % (ctx.G['graph'], function, node, parameter)
+    when None, in `graph`, the category's when None. describe_graph then writes the text from the nodes, as for a function made by hand (REVIEW.md TST-1432)."""
+    code = ctx.helper_source + FORGET_THE_TEXT % (graph or ctx.G['graph'], function, node, parameter)
     return await ctx.c('execute_designer_code', {'code': code})
 
 
