@@ -30,11 +30,13 @@ from .core import (
     SDSBSCompGraph,
     _annotation_text,
     _feeding,
+    _graph_name,
     _is_library_package,
     _nodes,
     _output_nodes,
     _package_name,
     _same_graph,
+    _shared_by_instances,
     _usage_names,
     _xy,
     find_graph,
@@ -53,15 +55,16 @@ def describe_summary(identifier: str | None, limit: int = 400) -> None:
     g = find_graph(identifier)
     nodes = _nodes(g)
     read, called = _summary_reads(g, nodes)
-    print('graph %s: %d nodes' % (g.getIdentifier(), len(nodes)))
+    print('graph %s: %d nodes' % (_graph_name(g), len(nodes)))
     _print_size(g)
+    shared = _shared_by_instances(nodes)
     for line in (
         _outputs_line(_output_nodes(g)),
-        _kinds_line(nodes),
+        _kinds_line(nodes, shared),
         _frames_line(g, nodes),
-        _dependencies_line(nodes),
+        _dependencies_line(nodes, shared),
         _uncalled_line(g.getPackage(), called),
-        _feeding_nothing_line(nodes, read, limit),
+        _feeding_nothing_line(nodes, shared, read, limit),
     ):
         print(line)
 
@@ -115,11 +118,11 @@ def _outputs_line(outputs: list[SDNode]) -> str:
     return _listed('outputs', shown, '; ')
 
 
-def _kinds_line(nodes: list[SDNode]) -> str:
-    """How many nodes of each kind (node_kind), the most first, a tie by name."""
+def _kinds_line(nodes: list[SDNode], shared: Collection[str]) -> str:
+    """How many nodes of each kind (node_kind, given `shared`), the most first, a tie by name."""
     counts: dict[str, int] = {}
     for n in nodes:
-        kind = node_kind(n)
+        kind = node_kind(n, shared)
         counts[kind] = counts.get(kind, 0) + 1
     return _listed('node types', ['%d %s' % (c, k) for k, c in sorted(counts.items(), key=lambda kc: (-kc[1], kc[0]))])
 
@@ -135,15 +138,16 @@ def _frames_line(g: SDSBSCompGraph, nodes: list[SDNode]) -> str:
     return '%s; in no frame: %s' % (_listed('frames', held), _counted(in_none, 'node'))
 
 
-def _dependencies_line(nodes: list[SDNode]) -> str:
-    """Each compositing graph the nodes instance, how many times, and its package: Designer's library or its file. The
-    most instanced first, a tie by name."""
+def _dependencies_line(nodes: list[SDNode], shared: Collection[str]) -> str:
+    """Each compositing graph the nodes instance (_graph_name, given `shared`), how many times, and its package: Designer's
+    library or its file. The most instanced first, a tie by name."""
     counts: dict[tuple[str, str], int] = {}
     for n in nodes:
         graph = n.getReferencedResource()
         if isinstance(graph, SDSBSCompGraph):
             pkg = graph.getPackage()
-            key = (graph.getIdentifier(), "Designer's library" if _is_library_package(pkg) else _package_name(pkg))
+            where = "Designer's library" if _is_library_package(pkg) else _package_name(pkg)
+            key = (_graph_name(graph, shared), where)
             counts[key] = counts.get(key, 0) + 1
     return _listed(
         'dependency graphs',
@@ -172,12 +176,13 @@ def _uncalled_line(pkg: SDPackage, called: set[str]) -> str:
     return "function graphs (%d), called by no node's function: %s" % (len(functions), uncalled)
 
 
-def _feeding_nothing_line(nodes: list[SDNode], read: set[str], limit: int) -> str:
-    """The nodes no input of another reads, output nodes left out, as '<id> <kind>', `limit` of them at most."""
+def _feeding_nothing_line(nodes: list[SDNode], shared: Collection[str], read: set[str], limit: int) -> str:
+    """The nodes no input of another reads, output nodes left out, as '<id> <kind>' (node_kind, given `shared`), `limit` of
+    them at most."""
     idle = []
     for n in nodes:
         if n.getIdentifier() not in read:
-            kind = node_kind(n)
+            kind = node_kind(n, shared)
             if kind != 'output':
                 idle.append('%s %s' % (n.getIdentifier(), kind))
     return _listed('nodes feeding nothing', idle, limit=limit)

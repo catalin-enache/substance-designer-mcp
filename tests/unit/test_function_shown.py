@@ -247,9 +247,11 @@ def described(
     kind: Kind | None = 'perpixel',
     list_nodes: bool = False,
     listing: str = LISTING,
+    given: str | None = None,
 ) -> str:
-    """describe_graph's result of node 7's function of `kind`, or of the function graph `defining`, with `list_nodes`,
-    the helper answering HEAD, the FUNCTION_READ line of `read` (or none, unless printed) and `listing`."""
+    """describe_graph's result of node 7's function of `kind`, or of the function graph `defining`, given as `given` or
+    by that name, with `list_nodes`, the helper answering HEAD, the FUNCTION_READ line of `read` (or none, unless
+    printed) and `listing`."""
     answer: _FunctionRead = {
         'function': read,
         'ids': [str(10 + k) for k in range(len(read['nodes']) if read else 0)],
@@ -257,11 +259,12 @@ def described(
         'inputs': READ_INPUTS,
         'functions': functions or {},
         'kind': kind,
+        'defining': defining,
     }
     line = 'FUNCTION_READ=%s\n' % json.dumps(answer) if printed else ''
     fake_bridge(monkeypatch, lambda code: HEAD + line + listing)
     result: str = server.describe_graph(
-        'G', node_id=None if defining else '7', function=defining, list_nodes=list_nodes
+        'G', node_id=None if defining else '7', function=given or defining, list_nodes=list_nodes
     )
     return result
 
@@ -454,8 +457,9 @@ def test_describe_graph_shows_a_sample_where_input_images_are(
     assert t.endswith("as set_function's expression:\nsample(0, v2)")
 
 
-def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytest.MonkeyPatch) -> None:
-    # the function graph's identifier reaches the compiler, which refuses the call (REVIEW.md TST-1143)
+@pytest.mark.parametrize('given', ['loop', 'lib/loop'])
+def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytest.MonkeyPatch, given: str) -> None:
+    # its name, as the read gives it, reaches the compiler, which refuses the call (REVIEW.md TST-1143)
     loop: _Resource = {
         'inputs': {'f': READ_INPUTS['f']},
         'output': 'float',
@@ -466,7 +470,7 @@ def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytes
     }
     read = function(1, F, node('instance', 'float', 'loop', f=0))
     assert (
-        described(monkeypatch, read, functions={'loop': loop}, defining='loop', kind=None)
+        described(monkeypatch, read, functions={'loop': loop}, defining='loop', kind=None, given=given)
         == HEAD
         + (
             "Its nodes follow, as the expression written for them doesn't compile back: column 1: `loop(f)` calls loop "

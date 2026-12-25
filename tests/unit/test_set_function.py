@@ -43,7 +43,7 @@ DEFINITION: dict[Kind, str] = {
 def target(kind: Kind, parameter: str, value: _Typed, colorswitch: bool | None = None) -> _Target:
     """What the read prints: a Pixel Processor's perpixel, a Value Processor's function, or a parameter."""
     return {
-        'graph': 'G',
+        'graph': 'pkg:///G',
         'package': '/p/mine.sbs',
         'node': '7',
         'definition': DEFINITION[kind],
@@ -678,16 +678,17 @@ def test_the_target_names_its_graph_and_its_package(faked_helpers: types.ModuleT
         _graph_inputs=lambda g: [],
     )
 
-    def graph(path: str) -> FakeGraph:
+    def graph(path: str, folder: str = '') -> FakeGraph:
         package = mock.MagicMock()
         package.getFilePath.return_value = path
-        return FakeGraph('G', package)
+        return FakeGraph('G', package, folder)
 
     read = h._target_of(graph('/p/a.sbs'), '7', None)[2]
-    assert (read['graph'], read['package']) == ('G', '/p/a.sbs')
-    vars(h)['_graph_to_edit'] = lambda identifier: graph('/p/copy.sbs')
-    with pytest.raises(RuntimeError, match='changed since set_function read it; nothing was built'):
-        h.set_function(None, read, FUNCTION)
+    assert (read['graph'], read['package']) == ('pkg:///G', '/p/a.sbs')
+    for another in (graph('/p/copy.sbs'), graph('/p/a.sbs', 'v2/')):
+        vars(h)['_graph_to_edit'] = lambda identifier, another=another: another
+        with pytest.raises(RuntimeError, match='changed since set_function read it; nothing was built'):
+            h.set_function(None, read, FUNCTION)
     node.newPropertyGraph.assert_not_called()
 
 
@@ -1375,12 +1376,13 @@ def resource_target(
     fx_map_callers: list[str] | None = None,
     reaching: list[_Reach] | None = None,
     graph_callers: list[str] | None = None,
+    function: str = 'paint',
 ) -> _ResourceTarget:
-    """What the read prints for the function graph paint of G's package."""
+    """What the read prints for the function graph `function` of G's package."""
     return {
-        'graph': 'G',
+        'graph': 'pkg:///G',
         'package': '/p/mine.sbs',
-        'function': 'paint',
+        'function': function,
         'functions': functions,
         'callers': callers or [],
         'fx_map_callers': fx_map_callers or [],
@@ -1484,22 +1486,60 @@ def test_a_nodes_expression_calls_the_packages_function_graphs(monkeypatch: pyte
 
 
 def resource_refused(
-    monkeypatch: pytest.MonkeyPatch, read: _ResourceTarget, expression: str, inputs: dict[str, str] | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    read: _ResourceTarget,
+    expression: str,
+    inputs: dict[str, str] | None = None,
+    given: str = 'paint',
 ) -> str:
-    """set_function's refusal of `expression` as paint's function, with `inputs`; nothing built."""
+    """set_function's refusal of `expression` as the function of the function graph read, `given` its name, with
+    `inputs`; nothing built."""
     fake = faked_resource(monkeypatch, read)
     with pytest.raises(server.ToolError) as raised:
-        server.set_function(expression, function='paint', inputs=inputs)
+        server.set_function(expression, function=given, inputs=inputs)
     assert fake.edits == []
     return str(raised.value)
 
 
-def test_a_function_graph_calling_itself_through_another_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    said = resource_refused(monkeypatch, resource_target({'paint': PAINT, 'wrap': WRAP}), 'wrap(uv)')
-    assert said == (
+@pytest.mark.parametrize('given', ['paint', 'lib/paint'])
+def test_a_function_graph_calling_itself_is_refused(monkeypatch: pytest.MonkeyPatch, given: str) -> None:
+    # by its address too: Designer crashes on one (GUIDE.md, Function graphs of the package)
+    read = resource_target({'paint': PAINT, 'wrap': WRAP})
+    assert resource_refused(monkeypatch, read, 'paint(uv, k)', given=given) == (
+        "column 1: `paint(uv, k)` calls paint itself: a function can't call itself. Nothing was built."
+    )
+    assert resource_refused(monkeypatch, read, 'wrap(uv)', given=given) == (
         "column 1: `wrap(uv)` calls wrap, which calls paint: a function can't call itself, through others either. "
         'Nothing was built.'
     )
+
+
+def test_one_of_two_function_graphs_of_a_name_calling_itself_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # as the read names each and what wrap calls, by their addresses. The other one may call wrap
+    addresses = 'pkg:///lib/paint', 'pkg:///paint'
+    functions: dict[str, _Resource] = {**dict.fromkeys(addresses, PAINT), 'wrap': {**WRAP, 'calls': [addresses[0]]}}
+    in_lib, at_the_root = (resource_target(functions, function=address) for address in addresses)
+    assert resource_refused(monkeypatch, in_lib, 'wrap(uv)', given='lib/paint') == (
+        "column 1: `wrap(uv)` calls wrap, which calls pkg:///lib/paint: a function can't call itself, through others "
+        'either. Nothing was built.'
+    )
+    fake = faked_resource(monkeypatch, at_the_root)
+    server.set_function('wrap(uv)', function='pkg:///paint')
+    [(call, label)] = fake.edits
+    assert arguments(call)[1] == at_the_root and label == 'Claude: set function graph pkg:///paint'
+
+
+def test_a_function_graph_given_by_its_address_is_built_as_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the read gives its name, which every later step uses: the inputs it keeps, the build, the undo step, the result
+    read = resource_target({'paint': PAINT}, callers=['wrap'])
+    said = {}
+    for given in ('paint', 'lib/paint'):
+        fake = faked_resource(monkeypatch, read)
+        result = server.set_function('uv.x * k', function=given, graph='G')
+        said[given] = result, fake.edits
+        assert fake.reads == ["function_resource_target('G', %r, False)" % given]
+    assert said['lib/paint'] == said['paint']
+    assert "paint's inputs or output changed, and wrap calls it: " in said['paint'][0]
 
 
 def test_a_function_graph_reads_only_its_own_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1572,6 +1612,18 @@ def test_a_function_graph_an_expression_could_not_call_is_refused_before_the_rea
         server.set_function('0.5', function=function, inputs=inputs)
     assert str(raised.value) == said + '. Nothing was built.'
     assert fake.reads == [] and fake.edits == []
+
+
+def test_a_function_graph_an_expression_could_not_call_is_changed_by_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # an address makes none: it is there already, made by hand
+    fake = faked_resource(monkeypatch, resource_target({'clamp': PAINT}, function='clamp'))
+    server.set_function('uv.x * k', function='lib/clamp')
+    [(call, label)] = fake.edits
+    assert arguments(call)[1] == resource_target({'clamp': PAINT}, function='clamp')
+    assert fake.reads == ["function_resource_target(None, 'lib/clamp', False)"]
+    assert label == 'Claude: set function graph clamp'
 
 
 def test_a_function_graph_gives_a_value(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1939,7 +1991,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     )
     read = package._resource_target(g, 'paint')
     assert read == {
-        'graph': 'G',
+        'graph': 'pkg:///G',
         'package': '/p/mine.sbs',
         'function': 'paint',
         'functions': {

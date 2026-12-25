@@ -31,16 +31,16 @@ def test_graph_model(sbs_path: str) -> None:
     assert m['size'] == {'$outputsize': '0 0 (relative to parent)', 'defaultParentSize': '9x9'}
 
 
-def test_a_name_that_two_graphs_of_the_file_have_is_refused(tmp_path: Path) -> None:
+def test_each_of_two_graphs_of_a_name_is_read_at_its_address(tmp_path: Path) -> None:
     # REVIEW.md SRV-440: the first was taken, whichever was meant
-    path = two_graphs(tmp_path, '', '')
+    nodes = '<compNodes><compNode><uid v="%d"/></compNode></compNodes>'
+    path = two_graphs(tmp_path, nodes % 1, nodes % 2)
+    for address, uid in (('pkg:///v2/wall', '1'), ('pkg:///wall', '2')):
+        assert list(server._graph_model(path, address)['nodes']) == [uid]
     for where, named in ((None, path), ('the open package', 'the open package')):
         with pytest.raises(server.ToolError) as raised:
-            server._graph_model(path, 'wall', where)
-        assert str(raised.value) == (
-            '%s has 2 graphs named wall: pkg:///v2/wall, pkg:///wall. Ask the user to delete or rename one in Designer, '
-            'then save the package; a snapshot taken before keeps both' % named
-        )
+            server._graph_model(path, 'pkg:///v3/wall', where)
+        assert str(raised.value) == "graph 'pkg:///v3/wall' not found in %s" % named
 
 
 def test_a_graph_is_rendered_at_its_own_default_size_not_its_namesakes(tmp_path: Path) -> None:

@@ -35,6 +35,25 @@ from test_all_tools.common import (
 )
 
 
+def visible(t: str) -> tuple[int | None, list[int] | None]:
+    """The zoom, in whole %, and the visible area that open_graph's result `t` gives."""
+    m = re.search(r'zoom (\d+)%, visible (-?\d+),(-?\d+) to (-?\d+),(-?\d+)', t)
+    return (int(m.group(1)), [int(v) for v in m.groups()[1:]]) if m else (None, None)
+
+
+def contains(box: list[int] | None, points: Sequence[tuple[float, float]]) -> bool:
+    return box is not None and bool(points) and all(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in points)
+
+
+async def check_a_small_rect_is_fitted_near_100(ctx: Ctx) -> None:
+    """The fit zooms in Designer's wheel steps of 1.2 and stops at the last one that stays within 100 %, so above
+    83.33 %. open_graph prints a whole number."""
+    t = text(await ctx.c('open_graph', {'graph': TEST_GRAPH, 'rect': [0, 0, 10, 10]}))
+    zoom, box = visible(t)
+    ok = zoom is not None and round(100 / 1.2) <= zoom <= 100 and contains(box, [(0, 0), (10, 10)])
+    check('open_graph', 'rect, zoom capped at 100%', ok, t)
+
+
 async def run(ctx: Ctx) -> None:
     """open_graph targets and zoom, the graph screenshot with crops, describe_graph of the editor's selection, and
     add_comment's spot below a node's body, with the Designer facts of the graph views, the Parameters panel,
@@ -45,15 +64,6 @@ async def run(ctx: Ctx) -> None:
     check('open_graph', 'open + focus', 'focused node' in t, t)
     r_ = await c('open_graph', {'graph': 'no_such_graph'})
     check('open_graph', 'error on unknown graph', r_.is_error and 'not found' in text(r_), '')
-
-    def visible(t: str) -> tuple[int | None, list[int] | None]:
-        m = re.search(r'zoom (\d+)%, visible (-?\d+),(-?\d+) to (-?\d+),(-?\d+)', t)
-        return (int(m.group(1)), [int(v) for v in m.groups()[1:]]) if m else (None, None)
-
-    def contains(box: list[int] | None, points: Sequence[tuple[float, float]]) -> bool:
-        return (
-            box is not None and bool(points) and all(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in points)
-        )
 
     t = text(await designer_script(c, 'editor_open_and_zoom/frame_bounds', graph=TEST_GRAPH))
     # no match raises AttributeError, which the run's except reports (REVIEW.md TST-63)
@@ -86,14 +96,7 @@ async def run(ctx: Ctx) -> None:
     # REVIEW.md SRV-180: '' for frame is not given, as for every optional name (SRV-147); it looked for a frame titled ''
     t = text(await c('open_graph', {'graph': TEST_GRAPH, 'node_ids': shape_nodes, 'frame': ''}))
     check('open_graph', 'an empty frame is not given: node_ids fit', 'fitted 2 node(s)' in t, t)
-    t = text(await c('open_graph', {'graph': TEST_GRAPH, 'rect': [0, 0, 10, 10]}))
-    zoom, box = visible(t)
-    check(
-        'open_graph',
-        'rect, zoom capped at 100%',
-        zoom is not None and 100 / 1.2 <= zoom <= 100 and contains(box, [(0, 0), (10, 10)]),
-        t,
-    )
+    await check_a_small_rect_is_fitted_near_100(ctx)
     # the fit zooms through Designer's own wheel handling, so the user's next wheel step
     # continues from the fitted zoom (setting the view's transform directly made it jump)
     t = text(await designer_script(c, 'editor_open_and_zoom/wheel_step'))

@@ -149,12 +149,12 @@ add_input: a graph input that drives nothing, for functions to read by its id. t
   text unless default is given (a list for a vector or a colour). label, min, max, step and group are as in expose. An
   id the graph's inputs have is refused, and Designer changes some ids ("a b" to a_b): the result gives the one to use.
   A .sbsar leaves the input out until a node feeding an output reads it.
-delete_function: a function graph of the graph's package, by the identifier set_function's function takes. While a
-  node's function, one inside an FX-Map, one on a graph's own parameter or another function graph of the package calls
-  it, it is refused, naming each caller. It doesn't see a caller in another package. The op looks for callers when it
-  runs, so earlier ops of the call can delete them, but it reads the functions on graphs' own parameters from the
-  package's file, as last saved. Undo, or a failed call, brings the function graph back, but its view in the editor
-  stays closed.
+delete_function: a function graph of the graph's package, by its identifier or address, as set_function's function
+  takes it. While a node's function, one inside an FX-Map, one on a graph's own parameter or another function graph of
+  the package calls it, it is refused, naming each caller. It doesn't see a caller in another package. The op looks
+  for callers when it runs, so earlier ops of the call can delete them, but it reads the functions on graphs' own
+  parameters from the package's file, as last saved. Undo, or a failed call, brings the function graph back, but its
+  view in the editor stays closed.
 Frames and comments: positions are the graph's, a frame's or comment's top-left corner, as describe_graph lists them.
   An op names a frame by its exact title, a comment by its exact text, each as describe_graph prints it (a JSON string);
   on narrows a comment to that node's, at to the one listed at [x, y], rounded as the listing rounds. Every name is

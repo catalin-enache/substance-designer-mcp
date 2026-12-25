@@ -444,7 +444,7 @@ def test_a_kept_functions_value_is_given_as_listed_or_left_out() -> None:
 
 LEAF_ID = '6'
 TARGET: _FxMapTarget = {
-    'graph': 'G',
+    'graph': 'pkg:///G',
     'node': '9',
     'root': '6',
     'nodes': {LEAF_ID: {'definition': QUADRANT, 'parameters': {}, 'children': {}, 'functions': {}}},

@@ -10,11 +10,12 @@ import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Callable, Container, Iterator, Mapping
 from dataclasses import replace
-from typing import Annotated, TypedDict, cast
+from typing import Annotated, NamedTuple, TypedDict, cast
 
-from function_diff import SavedFunction, changes, saved_function
+from function_diff import SavedFunction, changes, instanced, saved_function
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
@@ -32,7 +33,7 @@ def _safe_name(text: str) -> str:
 
 def _copy_package(graph: str | None, path: str) -> dict[str, str]:
     text = _bridge(_helpers_call('save_package_copy(%r, %r)' % (graph, path)), timeout=120)
-    found: dict[str, str] = dict(re.findall(r'^(COPY|PACKAGE|PACKAGE_UID|GRAPH)=(.*)$', text, re.M))
+    found: dict[str, str] = dict(re.findall(r'^(COPY|PACKAGE|PACKAGE_UID|GRAPH|ADDRESS)=(.*)$', text, re.M))
     if 'COPY' not in found or not os.path.exists(path):
         raise ToolError(text.strip().splitlines()[-1] if text.strip() else 'could not copy package')
     return found
@@ -49,8 +50,8 @@ def snapshot_graph(
     change the open package, its file or its saved state. Compare later with diff_graph; the
     snapshot .sbs can also be opened in Designer to recover anything. Bitmaps aren't copied: the
     snapshot points to the files the package uses (its .resources folder, linked images). Snapshots live in
-    ~/.sd_mcp/snapshots/<graph>/ (override with SD_SNAPSHOT_DIR), each with a note of the package it
-    came from, so two packages' graphs of one name don't share them. A snapshot of an unsaved package
+    ~/.sd_mcp/snapshots/<graph>/ (override with SD_SNAPSHOT_DIR), each with a note of the graph and the
+    package it came from, which tells graphs of one name apart. A snapshot of an unsaved package
     also gets a UID of its own, so opened to recover it is a package of its own wherever it is saved;
     a saved package's snapshot is Designer's exact copy. A package using a graph of a never-saved package
     is refused, as in save_package."""
@@ -63,7 +64,7 @@ def snapshot_graph(
         info = _copy_package(graph, path)
         if not info.get('PACKAGE'):  # unsaved: the notes tell it apart by UID only
             _fresh_uid(path)
-        _note_package(path, info.get('PACKAGE'), info.get('PACKAGE_UID'))
+        _note_package(path, info['ADDRESS'], info.get('PACKAGE'), info.get('PACKAGE_UID'))
     return 'snapshot of %s saved: %s' % (info['GRAPH'], path)
 
 
@@ -107,23 +108,27 @@ def _fresh_uid(snapshot: str) -> None:
 
 
 class _Note(TypedDict, total=False):
-    """A snapshot's note (<snapshot>.json): the package's file ('' for an unsaved package) and UID ('' when not given),
-    and the snapshot's size and modification time as written. _note_package writes all four. The readers allow any of
-    them to be missing: a note taken before the size and time were kept has neither."""
+    """A snapshot's note (<snapshot>.json): the address of the graph it was taken for, the package's file ('' for an
+    unsaved package) and UID ('' when not given), and the snapshot's size and modification time as written.
+    _note_package writes all five. The readers allow any of them to be missing, as older notes lack the address, and
+    some the size and time."""
 
+    graph: str
     package: str
     uid: str
     size: int
     mtime_ns: int
 
 
-def _note_package(snapshot: str, file_path: str | None, uid: str | None = None) -> None:
-    """Next to a snapshot, the package it came from: its file (when saved) and its UID (what tells
-    two unsaved packages apart). Graphs are found by identifier, and every new graph is
-    "New_Graph" (REVIEW.md SRV-34)."""
+def _note_package(snapshot: str, address: str, file_path: str | None, uid: str | None = None) -> None:
+    """Next to a snapshot, the address of the graph it was taken for and the package it came from: its file (when
+    saved) and its UID (what tells two unsaved packages apart). The snapshot's folder says neither: it is named by the
+    graph's identifier, which two graphs of a package can share, and every new graph is "New_Graph" (REVIEW.md SRV-34,
+    SRV-440)."""
     st = os.stat(snapshot)  # as written: a snapshot saved over since no longer matches (REVIEW.md SRV-47)
     with open(snapshot + '.json', 'w', encoding='utf-8') as f:
         note: _Note = {
+            'graph': address,
             'package': os.path.abspath(file_path) if file_path else '',
             'uid': uid or '',
             'size': st.st_size,
@@ -180,10 +185,15 @@ def _from_package(snapshot: str, file_path: str | None, uid: str | None) -> bool
 _SNAPSHOT_NAME = re.compile(r'^\d{8}-\d{6}(?:_\d+)?(?:-(.*))?\.sbs$')
 
 
-def _new_snapshot_path(graph_id: str, label: str | None = None) -> str:
-    """<SNAPSHOT_DIR>/<graph>/<YYYYmmdd-HHMMSS>[_n][-label].sbs, never overwriting one taken in
+def _folder_name(graph: str) -> str:
+    """The name of the folder that keeps a graph's snapshots, from its address or its identifier, the address's end."""
+    return _safe_name(graph.rpartition('/')[2])
+
+
+def _new_snapshot_path(graph: str, label: str | None = None) -> str:
+    """<SNAPSHOT_DIR>/<graph's identifier>/<YYYYmmdd-HHMMSS>[_n][-label].sbs, never overwriting one taken in
     the same second."""
-    folder = os.path.join(SNAPSHOT_DIR, _safe_name(graph_id))
+    folder = os.path.join(SNAPSHOT_DIR, _folder_name(graph))
     os.makedirs(folder, exist_ok=True)
     stamp, tail = time.strftime('%Y%m%d-%H%M%S'), ('-' + _safe_name(label) if label else '') + '.sbs'
     path, n = os.path.join(folder, stamp + tail), 1
@@ -193,22 +203,23 @@ def _new_snapshot_path(graph_id: str, label: str | None = None) -> str:
     return path
 
 
-def _others(graph_id: str, package: tuple[str | None, str | None]) -> str:
+def _others(graph: str, package: tuple[str | None, str | None]) -> str:
     """For a refusal: whether this graph has snapshots from other packages (another file, a Save As
     since, a copy), which diff_graph takes by path (REVIEW.md SRV-39)."""
-    every = _snapshots(graph_id)
+    every = _snapshots(graph)
     saved_over = [p for p in every if _from_package(p, *package) and _changed_since(p)]  # its own (SRV-50)
-    others = len(every) - len(_snapshots(graph_id, package)) - len(saved_over)  # not its own (SRV-41)
+    others = len(every) - len(_snapshots(graph, package)) - len(saved_over)  # not its own (SRV-41)
     parts = (['%d from other packages, e.g. before a Save As' % others] if others else []) + (
         ["%d of this package's own, saved over since taken" % len(saved_over)] if saved_over else []
     )
     return ' (%s: list_snapshots shows them; diff against one by its path)' % '; '.join(parts) if parts else ''
 
 
-def _snapshots(graph_id: str, package: tuple[str | None, str | None] | None = None) -> list[str]:
-    """A graph's snapshots, oldest first; with package (file path, UID), that package's only, leaving
-    out one saved over since it was taken (REVIEW.md SRV-47: it is no longer a snapshot of it)."""
-    folder = os.path.join(SNAPSHOT_DIR, _safe_name(graph_id))
+def _snapshots(graph: str, package: tuple[str | None, str | None] | None = None) -> list[str]:
+    """The snapshots of the graphs with this graph's identifier, oldest first; with package (file path, UID), that
+    package's only, leaving out one saved over since it was taken (REVIEW.md SRV-47: it is no longer a snapshot of
+    it)."""
+    folder = os.path.join(SNAPSHOT_DIR, _folder_name(graph))
     if not os.path.isdir(folder):
         return []
     # oldest first by when the content was written: names alone misorder two snapshots taken in
@@ -223,21 +234,42 @@ def _snapshots(graph_id: str, package: tuple[str | None, str | None] | None = No
     return sorted(paths, key=written)
 
 
+def _noted_graph(snapshot: str) -> str:
+    """The address of the graph a snapshot was taken for, or '' when its note doesn't say (an older one, or none)."""
+    try:
+        return _read_note(snapshot).get('graph') or ''
+    except (OSError, ValueError):
+        return ''
+
+
+def _newest(snapshots: list[str], address: str) -> str:
+    """The newest of a package's `snapshots`, given oldest first, taken for the graph at this address. When none was,
+    the newest of them all: an older note names no graph, and a graph moved to another folder has another address."""
+    return next((path for path in reversed(snapshots) if _noted_graph(path) == address), snapshots[-1])
+
+
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def list_snapshots(
-    graph: Annotated[str | None, Field(description='Graph identifier (default: all graphs).')] = None,
+    graph: Annotated[
+        str | None,
+        Field(description='Graph identifier, or an address, for every graph of that name (default: all graphs).'),
+    ] = None,
 ) -> str:
     """List saved snapshots, newest last (by when their content was written; set_link_display's
-    copy of the saved file counts from when that file was saved), each with the package it came
-    from. A snapshot opened in Designer and saved in place since is marked as changed (one whose note records
+    copy of the saved file counts from when that file was saved), each with the graph it was taken for and the package
+    it came from. A snapshot opened in Designer and saved in place since is marked as changed (one whose note records
     its size and time: taken by this version); diff_graph's
     'latest' and labels skip it (diff against it by its path)."""
-    graphs = [_safe_name(graph)] if graph else (sorted(os.listdir(SNAPSHOT_DIR)) if os.path.isdir(SNAPSHOT_DIR) else [])
+    graphs = (
+        [_folder_name(graph)] if graph else (sorted(os.listdir(SNAPSHOT_DIR)) if os.path.isdir(SNAPSHOT_DIR) else [])
+    )
     lines: list[str] = []
     for gid in graphs:
         for path in _snapshots(gid):
+            taken_for = gid
             try:
                 note = _read_note(path)
+                taken_for = note.get('graph') or gid
                 # unsaved packages told apart by their UID (REVIEW.md SRV-37)
                 package = note.get('package') or '(an unsaved package, UID %s)' % (note.get('uid') or '?')
             except (OSError, ValueError):
@@ -247,7 +279,7 @@ def list_snapshots(
                 if _changed_since(path)
                 else ''
             )
-            lines.append('%s  %s  from %s%s' % (gid, path, package, changed))
+            lines.append('%s  %s  from %s%s' % (taken_for, path, package, changed))
     return '\n'.join(lines) if lines else 'No snapshots%s.' % (' for ' + graph if graph else '')
 
 
@@ -262,19 +294,36 @@ def _v(el: ET.Element, path: str) -> str:
     return cast(str, _found(el, path).get('v'))
 
 
-def _xml_graph(root: ET.Element, graph_id: str, where: str) -> ET.Element:
-    """The <graph> element with this identifier in a parsed .sbs, which a message calls `where`. Refused when several
-    have it, in different folders: nothing tells which one is meant (REVIEW.md SRV-440)."""
-    found = [(path, g) for path, g in _graphs_in(root) if path.rpartition('/')[2] == graph_id]
-    if not found:
-        raise ToolError('graph %r not found in %s' % (graph_id, where))
-    if len(found) > 1:
+def _xml_graph(root: ET.Element, address: str, where: str) -> ET.Element:
+    """The <graph> element at this address in a parsed .sbs, which a message calls `where`. No other graph of its
+    identifier will do: nothing tells that it is the one meant (REVIEW.md SRV-440)."""
+    found = dict(_graphs_in(root)).get(address.removeprefix('pkg:///'))
+    if found is None:
+        raise ToolError('graph %r not found in %s' % (address, where))
+    return found
+
+
+def _address_then(then: str, now: str, address: str) -> str:
+    """The address in `then`, an earlier .sbs of the package, of the graph at `address` in `now`, a copy of the open
+    package. It is the same one, unless the graph was moved to another folder since: then it is that of the only graph
+    of its identifier in `then` that is at its address no more. With none, it is `address` still, which _xml_graph
+    refuses. Refused when several are."""
+    name = address.rpartition('/')[2]
+
+    def namesakes(sbs: str) -> set[str]:
+        paths = (path for path, _ in _graphs_in(ET.parse(sbs).getroot()))
+        return {'pkg:///' + path for path in paths if path.rpartition('/')[2] == name}
+
+    before = namesakes(then)
+    if address in before:
+        return address
+    moved = sorted(before - namesakes(now))
+    if len(moved) > 1:
         raise ToolError(
-            '%s has %d graphs named %s: %s. Ask the user to delete or rename one in Designer, then save the package; a '
-            'snapshot taken before keeps both'
-            % (where, len(found), graph_id, ', '.join('pkg:///' + path for path, _ in found))
+            '%s has no graph at %s, but several of its name that are no longer at their addresses in the open package: '
+            '%s. Nothing tells which one it was' % (then, address, ', '.join(moved))
         )
-    return found[0][1]
+    return moved[0] if moved else address
 
 
 # How a .sbs stores a size parameter's inheritance (<relativeTo>). The file's numbers differ from
@@ -432,9 +481,29 @@ def _input_settings(paraminput: ET.Element) -> dict[str, str]:
     return settings
 
 
-def _function_graphs(root: ET.Element) -> dict[str, dict[str, _Value]]:
+class _SharedNames(NamedTuple):
+    """The identifiers that several graphs of a file have, and those that several of its function graphs have."""
+
+    graphs: Container[str] = ()
+    functions: Container[str] = ()
+
+
+_NONE_SHARED = _SharedNames()
+
+
+def _shared_names(*files: str) -> _SharedNames:
+    """The identifiers that several graphs of one of the .sbs `files` share, and those of its function graphs."""
+    graphs, functions = set[str](), set[str]()
+    for root in (ET.parse(file).getroot() for file in files):
+        for tag, names in (('graph', graphs), ('function', functions)):
+            held = Counter(path.rpartition('/')[2] for path, _ in _graphs_in(root, tag=tag))
+            names.update(name for name, times in held.items() if times > 1)
+    return _SharedNames(graphs, functions)
+
+
+def _function_graphs(root: ET.Element, shared: Container[str]) -> dict[str, dict[str, _Value]]:
     """The package's function graphs, by identifier, after its folders' for one in a folder. The function itself is
-    under the key ''."""
+    under the key ''. `shared` as saved_function takes it."""
     found: dict[str, dict[str, _Value]] = {}
     for path, graph in _graphs_in(root, tag='function'):
         inputs = {_v(i, 'identifier'): _input_settings(i) for i in graph.iterfind('paraminputs/paraminput')}
@@ -442,16 +511,19 @@ def _function_graphs(root: ET.Element) -> dict[str, dict[str, _Value]]:
         values: dict[str, _Value] = {'inputs': '(%s)' % typed, 'output': _type(graph)}
         for name, settings in inputs.items():
             values.update({'input %s: %s' % (name, key): value for key, value in settings.items()})
-        values[''] = saved_function(_found(graph, 'paramValue/dynamicValue'))
+        values[''] = saved_function(_found(graph, 'paramValue/dynamicValue'), shared)
         found[path] = values
     return found
 
 
-def _graph_model(sbs_path: str, graph_id: str, where: str | None = None) -> _GraphModel:
+def _graph_model(
+    sbs_path: str, address: str, where: str | None = None, shared: _SharedNames = _NONE_SHARED
+) -> _GraphModel:
     """Parse one graph of a .sbs, and the package's function graphs, into comparable dicts. A refusal calls the file
-    `where`, its path by default."""
+    `where`, its path by default. `shared`, the _shared_names of the two files compared, by default none, tells what the
+    nodes instance from its namesakes: read from both, so that a namesake in one alone changes no node."""
     root = ET.parse(sbs_path).getroot()
-    g = _xml_graph(root, graph_id, where or sbs_path)
+    g = _xml_graph(root, address, where or sbs_path)
 
     def value_of(param: ET.Element) -> _Value:
         pv = param.find('paramValue')
@@ -459,7 +531,7 @@ def _graph_model(sbs_path: str, graph_id: str, where: str | None = None) -> _Gra
             return ''
         el = pv[0]
         if el.tag == 'dynamicValue':
-            return saved_function(el)
+            return saved_function(el, shared.functions)
         # a resource's path names the package's own id, which differs after a reload: no change to the graph
         return re.sub(r'\?dependency=\d+$', '', el.get('v') or '')
 
@@ -476,7 +548,7 @@ def _graph_model(sbs_path: str, graph_id: str, where: str | None = None) -> _Gra
                 kind = _v(el, 'filter')
             elif el.tag == 'compInstance':
                 path = _v(el, 'path') if el.find('path') is not None else ''
-                kind = 'instance:' + re.sub(r'^pkg:///|\?.*$', '', path)
+                kind = 'instance:' + instanced(path, shared.graphs)
             elif el.tag == 'compOutputBridge':
                 kind = 'output'
             elif el.tag == 'compInputBridge':
@@ -527,7 +599,7 @@ def _graph_model(sbs_path: str, graph_id: str, where: str | None = None) -> _Gra
         'inputs': inputs,
         'presets': presets,
         'size': size,
-        'functions': _function_graphs(root),
+        'functions': _function_graphs(root, shared.functions),
     }
 
 
@@ -618,9 +690,9 @@ def diff_graph(
     against: Annotated[
         str,
         Field(
-            description="'saved' (the package's file on disk), 'latest' (this package's newest snapshot), a snapshot "
-            "label (this package's), or a .sbs path (any snapshot: after a Save As, the earlier file's snapshots count "
-            "as another package's)."
+            description="'saved' (the package's file on disk), 'latest' (the graph's newest snapshot, else the newest of "
+            'its name), a snapshot label, both of this package only, or a .sbs path (any snapshot: after a Save As, the '
+            "earlier file's count as another package's)."
         ),
     ] = 'saved',
     show_positions: Annotated[
@@ -641,43 +713,55 @@ def diff_graph(
     try:
         copy = os.path.join(tmp_dir, 'live.sbs')
         info = _copy_package(graph, copy)
-        gid = info['GRAPH']
+        name, address = info['GRAPH'], info['ADDRESS']
         package = (info.get('PACKAGE'), info.get('PACKAGE_UID'))  # this package's snapshots only
         if against == 'saved':
             ref = info.get('PACKAGE')
             if not ref or not os.path.exists(ref):
                 raise ToolError('the package has never been saved; diff against a snapshot instead')
         elif against == 'latest':
-            snaps = _snapshots(gid, package)
+            snaps = _snapshots(address, package)
             if not snaps:
                 raise ToolError(
-                    'no snapshots of %s for this package; take one with snapshot_graph%s' % (gid, _others(gid, package))
+                    'no snapshots of %s for this package; take one with snapshot_graph%s'
+                    % (name, _others(address, package))
                 )
-            ref = snaps[-1]
+            ref = _newest(snaps, address)
         elif against.endswith('.sbs'):
             ref = os.path.abspath(os.path.expanduser(against))
         else:
             matches = [
                 p
-                for p in _snapshots(gid, package)
+                for p in _snapshots(address, package)
                 if (_SNAPSHOT_NAME.match(os.path.basename(p)) or [None, None])[1] == _safe_name(against)
             ]
             if not matches:
                 raise ToolError(
-                    'no snapshot matching %r for this package; see list_snapshots%s' % (against, _others(gid, package))
+                    'no snapshot matching %r for this package; see list_snapshots%s'
+                    % (against, _others(address, package))
                 )
-            ref = matches[-1]
+            ref = _newest(matches, address)
         if not os.path.isfile(ref):
             raise ToolError('no such file: %s' % ref)  # REVIEW.md SRV-30
         try:
-            reference = _graph_model(ref, gid)
+            address_then = _address_then(ref, copy, address)
+            shared = _shared_names(ref, copy)
+            reference = _graph_model(ref, address_then, shared=shared)
         except ET.ParseError as e:
             raise ToolError('%s is not a readable .sbs (%s)' % (ref, e)) from e
-        live = _graph_model(copy, gid, 'the open package')
+        live = _graph_model(copy, address, 'the open package', shared)
         summary, lines = _diff_models(reference, live, show_positions)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-    head = '%s (live) vs %s: %s' % (gid, ref, summary)
+    head = '%s (live) vs %s: %s' % (name, ref, summary)
+    if address_then != address:
+        head += (
+            '\nThat file has no graph at %s. Compared with its graph %s, which has the same name and is no longer at '
+            'that address in the open package.' % (address, address_then)
+        )
+    taken_for = _noted_graph(ref)
+    if taken_for not in ('', address, address_then):  # the sentence above names that of a graph moved since
+        head += '\nThat snapshot was taken for the graph %s, not for this one.' % taken_for
     if lines:
         return head + '\n' + '\n'.join(lines)
     moved_only = not summary.endswith(' 0 node(s) moved')

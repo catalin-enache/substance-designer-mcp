@@ -10,8 +10,10 @@ from .core import (
     SDTexture,
     _annotation_text,
     _current_graph,
+    _graph_name,
     _is_library_package,
     _library_refusal,
+    _names_at,
     _output_nodes,
     _refuse_unsaved_dependencies,
     _same_package,
@@ -52,8 +54,9 @@ def _package_of(
 
 # the elements of a package's file that name a function in them: the child holding each one's name, and what goes before
 _NAMED_BY = {
-    'graph': ('identifier', ''),
-    'function': ('identifier', ''),
+    'group': ('identifier', '/'),  # a folder: with the graph or the function graph in it, its path
+    'graph': ('identifier', '/'),
+    'function': ('identifier', '/'),
     'compNode': ('uid', '/'),
     'paramsGraphData': ('uid', '/'),  # the parameter set of an FX-Map's inner node, which _lost_calls names
     'parameter': ('name', '.'),
@@ -64,9 +67,10 @@ _DOLLAR_PARAMETERS = ('outputsize', 'format', 'pixelsize', 'pixelratio', 'tiling
 
 def _lost_calls(pkg: SDPackage) -> list[str]:
     """'<caller> calls <function graph>' for each call in the package's file, as last saved, that is lost once the file is
-    opened again: its address names a dependency the file doesn't hold (REVIEW.md HLP-439). Designer writes the package
-    as a dependency of itself only while a call made right (_new_function_graph) is there, or when the file it opened
-    had it. None of the calls in Designer's own library, 549 files, reads as lost (a probe, not a check)."""
+    opened again. The caller's graph is named by _names_at. Such a call holds the function graph's address with a
+    dependency that the file doesn't hold (REVIEW.md HLP-439). Designer writes the package as a dependency of itself
+    only while a call made right (_new_function_graph) is there, or when the file it opened had it. None of the calls
+    in Designer's own library, 549 files, reads as lost (a probe, not a check)."""
     saved = _saved_package(pkg)
     held = {uid.get('v') for uid in saved.iterfind('dependencies/dependency/uid')} | {''}  # '' for a text, no address
     texts = saved.iter('constantValueString')
@@ -79,7 +83,7 @@ def _lost_calls(pkg: SDPackage) -> list[str]:
     for text in lost:
         if above[above[text]].tag != 'funcData':
             continue  # a bitmap's address, not a call
-        where, at = '', text
+        path, where, at = '', '', text
         while at in above:
             at = above[at]
             if at.tag in _NAMED_BY:
@@ -92,9 +96,14 @@ def _lost_calls(pkg: SDPackage) -> list[str]:
                     at.tag == 'parameter' and value in _DOLLAR_PARAMETERS and above[above[at]].tag != 'paramsGraphData'
                 ):
                     before += '$'
-                where = before + value + where
-        said.append('%s calls %s' % (where, text.get('v', '').removeprefix('pkg:///').partition('?')[0]))
-    return said
+                if child == 'identifier':
+                    path = before + value + path
+                else:
+                    where = before + value + where
+        called = text.get('v', '').removeprefix('pkg:///').partition('?')[0]
+        said.append(('pkg://' + path, '%s calls %s' % (where, called)))
+    names = _names_at(pkg, {address for address, _ in said})
+    return [names[address] + call for address, call in said]
 
 
 def _lost_calls_line(pkg: SDPackage) -> str:
@@ -112,7 +121,7 @@ def _lost_calls_line(pkg: SDPackage) -> str:
 
 
 def save_package(identifier: str | None = None, path: str | None = None) -> None:
-    """identifier: a graph identifier or a package file path (default: graph open in the UI)."""
+    """identifier: a graph's identifier or address, or a package file path (default: graph open in the UI)."""
     pkg, _ = _package_of(identifier)
     _refuse_unsaved_dependencies(pkg)
     if path:
@@ -256,7 +265,7 @@ def export_outputs(
                 '; computed no image: %s' % ', '.join(no_image) if no_image else '',
             )
         )
-    print('exported %d file(s) of graph %r to %s:' % (len(saved), g.getIdentifier(), out_dir))
+    print('exported %d file(s) of graph %r to %s:' % (len(saved), _graph_name(g), out_dir))
     print('\n'.join(saved))
     if no_image:
         print('computed no image, not exported: %s' % ', '.join(no_image))

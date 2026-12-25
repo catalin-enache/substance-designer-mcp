@@ -268,6 +268,30 @@ def test_core_comes_first_and_no_part_reads_at_load_time_a_name_a_later_part_bin
     assert _used_before_bound(parts) == []
 
 
+def test_only_what_names_a_graph_reads_a_graphs_identifier() -> None:
+    # a result that prints a bare identifier names two graphs when another open graph has it (REVIEW.md SRV-440), so
+    # each takes _graph_name's. Here, what asks for the identifier itself:
+    own = {
+        '_is_named',  # whether it is a name given
+        '_graph_name',
+        '_shared_names',
+        '_shown_as',  # a function graph's, which it compares with the package's other function graphs
+        '_refuse_unsaved_dependencies',  # the graphs of a package never saved, told by its UID
+        'describe_selected',  # the name asked for is an identifier, not an address
+        'create_graph',  # what Designer made of the name asked for
+    }
+    found = {
+        function.name
+        for _, tree in _parts()
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func) in {n + '.getIdentifier' for n in ('g', 'graph', 'current')}
+    }
+    assert found == own
+
+
 def test_no_name_is_defined_by_two_parts() -> None:
     # one namespace: a second binding silently replaces the first (REVIEW.md TST-75: any binding, not
     # only plain defs and assignments; an import the parts need goes in core, once)

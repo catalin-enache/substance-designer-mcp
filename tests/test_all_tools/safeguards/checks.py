@@ -820,7 +820,10 @@ async def run(ctx: Ctx) -> None:
     found = ' | '.join(l for l in t.splitlines() if l.startswith(('OPEN=', 'FOCUS_B=', 'sd.api.')))
     check('open_graph', 'two graphs with one name: the given one is focused', 'FOCUS_B=True' in t, found)
     check(
-        'set_link_display', 'two graphs with one name: only the one in the editor counts as open', 'OPEN=0' in t, found
+        'set_link_display',
+        'two graphs with one name: only the one in the editor counts as open',
+        '\nOPEN=\n' in t,
+        found,
     )
     # the same with a copy of one file (a snapshot of a saved package opened to recover): both share
     # its UID, so they must be told apart by file (REVIEW.md HLP-53)
@@ -866,7 +869,7 @@ async def run(ctx: Ctx) -> None:
         'SAME_UID=True' in t and 'FOUND_COPY=True' in t,
         found,
     )
-    check('set_link_display', 'a copy of the file in the editor: the original is not open', 'OPEN=0' in t, found)
+    check('set_link_display', 'a copy of the file in the editor: the original is not open', '\nOPEN=\n' in t, found)
     check(
         'open_graph', 'a copy of the file in the editor: the original given is focused', 'FOCUS_ORIG=True' in t, found
     )

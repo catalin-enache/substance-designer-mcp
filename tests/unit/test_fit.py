@@ -719,7 +719,8 @@ def test_the_helper_says_which_parameter_is_an_hsl_nodes_hue(
         getType=lambda: types.SimpleNamespace(getId=lambda: 'float'),
     )
     target = types.SimpleNamespace(
-        getIdentifier=lambda: 'g',
+        # each batch finds the graph again: by its address, which no other graph of the package has
+        getUrl=lambda: 'pkg:///mats/g?dependency=1',
         getProperties=lambda category: [prop],
         getPropertyFromId=lambda name, category: prop,
         getPropertyGraph=lambda its: None,
@@ -728,7 +729,7 @@ def test_the_helper_says_which_parameter_is_an_hsl_nodes_hue(
     )
     _faked_graph(faked_helpers, target)
     faked_helpers.parameters_to_fit('g', [(node, param)], '7', None)
-    assert capsys.readouterr().out == 'CURRENT={"graph": "g", "parameters": [["%s", 0.25]]}\n' % kind
+    assert capsys.readouterr().out == 'CURRENT={"graph": "pkg:///mats/g", "parameters": [["%s", 0.25]]}\n' % kind
 
 
 def test_a_parameter_of_another_type_says_which_a_fit_takes(faked_helpers: types.ModuleType) -> None:

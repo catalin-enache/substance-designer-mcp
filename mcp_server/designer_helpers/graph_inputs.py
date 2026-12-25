@@ -22,6 +22,7 @@ from .core import (
     _definition_id,
     _feeding,
     _graph_to_edit,
+    _names_at,
     _new_node,
     _nodes,
     _output_nodes,
@@ -559,11 +560,13 @@ def _graph_parameter_callers(pkg: SDPackage, address: str) -> list[str]:
     if own is None:
         return []
     called = '%s?dependency=%s' % (address, own.get('v'))
-    return [
-        '%s.%s' % (graph.rpartition('/')[2], parameter)
+    callers = [
+        (graph, parameter)
         for graph, parameter, function in _graph_parameter_functions(saved)
         if any(text.get('v') == called for text in function.iter('constantValueString'))
     ]
+    names = _names_at(pkg, {graph for graph, _ in callers})
+    return ['%s.%s' % (names[graph], parameter) for graph, parameter in callers]
 
 
 def _graph_parameter_reads(g: SDSBSCompGraph, connected_only: bool, plain_only: bool = False) -> dict[str, list[str]]:

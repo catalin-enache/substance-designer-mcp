@@ -54,6 +54,7 @@ from test_all_tools.functions.diffs import (
     check_a_constant_set_back_is_no_difference,
     check_a_diff_shows_what_changed_in_functions,
 )
+from test_all_tools.functions.function_addresses import check_function_graphs_by_their_addresses
 from test_all_tools.functions.kept_texts import (
     check_a_callers_text_is_shown_to_be_corrected,
     check_a_function_graph_renamed_shows_the_text_it_was_built_from,
@@ -104,6 +105,7 @@ from test_all_tools.functions.results import (
     stored,
 )
 from test_all_tools.functions.same_identifier import (
+    check_a_call_of_one_of_two_is_listed_by_its_address,
     check_a_call_to_the_one_in_a_folder,
     check_a_function_graph_named_like_the_graph_in_the_editor,
     check_two_function_graphs_of_one_identifier,
@@ -192,8 +194,10 @@ async def run(ctx: Ctx) -> None:
     await check_a_function_on_a_graphs_own_parameter_is_a_caller(ctx)
     await check_deleting_the_function_graph_in_the_editor(ctx)
     await check_two_function_graphs_of_one_identifier(ctx)
+    await check_a_call_of_one_of_two_is_listed_by_its_address(ctx)
     await check_a_call_to_the_one_in_a_folder(ctx)
     await check_a_function_graph_named_like_the_graph_in_the_editor(ctx)
+    await check_function_graphs_by_their_addresses(ctx)
     await check_function_graphs_built_under_one_identifier_compute_apart(ctx)
     await check_functions_that_run_together_compute_apart(ctx)
     await check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx)
@@ -2633,7 +2637,7 @@ READ_BACK = dedent("""
     g = find_graph(%r)
     function, node_id, parameter = %r, %r, %r
     if function:
-        fg = _function_graph(g, function)
+        fg = _function_graph(g, function)[1]
     else:
         node, prop, _ = _function_parameter(g, node_id, parameter)
         fg = node.getPropertyGraph(prop)

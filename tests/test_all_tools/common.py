@@ -432,6 +432,19 @@ GRAPH_IN_EDITOR = dedent("""\
     import sd
     g=sd.getContext().getSDApplication().getQtForPythonUIMgr().getCurrentGraph()
     print('CURRENT=' + (g.getIdentifier() if g else ''))""")
+# A function graph in a folder of its own, given the package's graph, the folder's name and its own, sent after the
+# helpers. A tool makes one at the package's root only
+FUNCTION_IN_A_FOLDER = dedent("""
+    folder = SDResourceFolder.sNew(find_graph(%r).getPackage())
+    folder.setIdentifier(%r)
+    fg = SDSBSFunctionGraph.sNew(folder)
+    fg.setIdentifier(%r)
+    fg.setOutputNode(_new_node(fg, 'sbs::function::const_float1'), True)""")
+# The address of the graph or the function graph there
+ADDRESS_IN_EDITOR = dedent("""\
+    import sd
+    g=sd.getContext().getSDApplication().getQtForPythonUIMgr().getCurrentGraph()
+    print('CURRENT=' + (g.getUrl().partition('?')[0] if g else 'none'))""")
 # Reopens that graph object, not a graph found by name: two open graphs can share a name
 SAME_GRAPH_BACK = dedent("""\
     import sd, sys
@@ -1057,6 +1070,14 @@ async def graph_in_editor(c: Call) -> str:
     """The identifier of the graph in the editor now ('' if none or if the bridge answers with an error), for a check:
     unlike editor_graph, it keeps nothing."""
     m = re.search(r'CURRENT=(.*)', text(await c('execute_designer_code', {'code': GRAPH_IN_EDITOR})))
+    return m.group(1).strip() if m else ''
+
+
+async def address_in_editor(c: Call) -> str:
+    """The address of the graph or the function graph in the editor now, 'none' without one. '' for a node's own
+    function, which has none, and if the bridge answers with an error."""
+    t = text(await c('execute_designer_code', {'code': ADDRESS_IN_EDITOR}))
+    m = re.search(r'CURRENT=(.*)', t)
     return m.group(1).strip() if m else ''
 
 

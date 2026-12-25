@@ -47,11 +47,12 @@ class Connection:
 
 
 class Package:
-    """Stands for SDPackage: its file ('' for one never saved), its UID and its resources, the graphs and function
-    graphs it holds."""
+    """Stands for SDPackage: its file ('' for one never saved), its UID, its resources, the graphs and function graphs it
+    holds, and how often they were listed."""
 
     def __init__(self, path: str = '/work/wall.sbs', uid: str = '1') -> None:
         self.path, self.uid, self.resources = path, uid, list[object]()
+        self.listed = 0
 
     def getFilePath(self) -> str:
         return self.path
@@ -60,6 +61,7 @@ class Package:
         return self.uid
 
     def getChildrenResources(self, recursive: bool) -> list[object]:
+        self.listed += 1
         return self.resources
 
 
@@ -170,6 +172,9 @@ class Node:
 
     def getPropertyConnections(self, prop: Input) -> list[Connection]:
         return [Connection(self.inputs[prop.getId()])]
+
+    def getPropertyFromId(self, identifier: str, category: object) -> None:
+        """A call has no constant, the one property read so."""
 
     def getPropertyGraph(self, prop: Parameter) -> Body | None:
         self.functions_read += 1

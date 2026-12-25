@@ -25,7 +25,6 @@ changes() says what changed:
 The nodes may also change under the same text without a change by hand, as the text is built again (REVIEW.md SRV-430,
 SRV-432)."""
 
-import re
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Container, Iterator
@@ -87,13 +86,21 @@ def _default(kind: str) -> str:
     return ' '.join(str(k) if 'swizzle' in kind else '0' for k in range(size))
 
 
-def _constant(kind: str, node: ET.Element) -> str:
-    """A node's constant as its line shows it: 0.5, 'amount', or the function graph an instance calls."""
+def instanced(url: str, shared: Container[str]) -> str:
+    """The graph or the function graph that a node is an instance of, as its line names it, from the URL the file holds
+    (pkg:///mats/wall?dependency=7): its path in the package. The whole address where its identifier is one of `shared`,
+    those that several have: a path at the root is the identifier alone (REVIEW.md SRV-454)."""
+    address = url.partition('?')[0]
+    return address if address.rpartition('/')[2] in shared else address.removeprefix('pkg:///')
+
+
+def _constant(kind: str, node: ET.Element, shared: Container[str]) -> str:
+    """A node's constant as its line shows it: 0.5, 'amount', or the function graph an instance calls (instanced)."""
     stored = [held for constant in node.iterfind('funcDatas/funcData/constantValue') for held in constant]
     if not stored:
         return _default(kind)
     if kind == 'instance':
-        return re.sub(r'^pkg:///|\?dependency=\d+$', '', stored[0].get('v', ''))
+        return instanced(stored[0].get('v', ''), shared)
     if stored[0].tag == 'constantValueString':  # a variable's name, but in a const_string
         text = stored[0].get('v', '')
         return repr(text if kind == 'const_string' else without_own_hash(text))
@@ -125,14 +132,15 @@ def _connected(
     return reached, sorted(met(uid, dict(places)) for uid in labels if uid not in places and uid not in feeding)
 
 
-def saved_function(function: ET.Element) -> SavedFunction:
-    """The function that the <dynamicValue> `function` holds."""
+def saved_function(function: ET.Element, shared: Container[str] = ()) -> SavedFunction:
+    """The function that the <dynamicValue> `function` holds. `shared` as instanced takes it, the same for two functions
+    to compare."""
     labels: dict[str, str] = {}  # each node's kind and constant, by its id
     fed: dict[str, list[tuple[str, str]]] = {}  # each input of a node that is connected, and the node feeding it
     reads: set[str] = set()
     for node in function.iterfind('paramNodes/paramNode'):
         uid, kind = _v(node, 'uid'), _v(node, 'function')
-        labels[uid] = ('%s %s' % (kind, _constant(kind, node))).rstrip()
+        labels[uid] = ('%s %s' % (kind, _constant(kind, node, shared))).rstrip()
         links = node.iterfind('connections/connection')
         fed[uid] = sorted((_v(link, 'identifier'), _v(link, 'connRef')) for link in links)
         if kind.startswith('get_'):

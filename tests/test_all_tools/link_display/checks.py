@@ -3,17 +3,25 @@
 import json
 import os
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from textwrap import dedent
 from typing import cast
 
 from test_all_tools.common import (
+    FUNCTION_IN_A_FOLDER,
     TEST_GRAPH,
     Ctx,
+    Ops,
+    ToolArgs,
     added_id,
+    address_in_editor,
     check,
     designer_script,
     graph_in_editor,
+    refs,
+    refused,
+    skip,
     snapshot_folder,
     text,
 )
@@ -188,6 +196,88 @@ async def run(ctx: Ctx) -> None:
     await check_a_reload_clears_no_step_of_the_undo_history(ctx)
     await check_undo_edits_names_a_reloads_steps_as_designers_own(ctx)
     await check_two_graphs_of_one_name(ctx)
+    await check_the_function_graph_in_the_editor_is_opened_again(ctx)
+    await check_the_result_says_that_a_nodes_own_function_was_closed(ctx)
+
+
+async def check_the_function_graph_in_the_editor_is_opened_again(ctx: Ctx) -> None:
+    """The reload closes the view of a function graph of the package too. This one shares its identifier with another."""
+    c, name = ctx.c, 'mcp_selftest_function_shown'
+    graph: ToolArgs = {'graph': name}
+    sbs = os.path.join(ctx.scratch, name + '.sbs')
+    if refused(await c('create_graph', {'name': name, 'size_log2': 4, 'save_path': sbs})):
+        return
+    try:
+        ops: Ops = [
+            {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
+            {'op': 'add', 'definition': 'levels', 'ref': 'levels'},
+            {'op': 'connect', 'from': 'colour', 'to': 'levels', 'input': 'input1'},
+        ]
+        in_a_folder = ctx.helper_source + FUNCTION_IN_A_FOLDER % (name, 'lib', 'shade')
+        for built in (
+            await c('apply_edits', {'ops': ops, **graph}),
+            await c('set_function', {'function': 'shade', 'expression': '0.5', **graph}),
+            await c('execute_designer_code', {'code': in_a_folder}),
+            await c('open_graph', {'function': 'lib/shade', **graph}),
+        ):
+            if refused(built):
+                return
+        before = await address_in_editor(c)
+        t = text(await c('set_link_display', {'fanout_at_least': 1, **graph}))
+        after = await address_in_editor(c)
+        ok = '1 of 1 selected link(s) changed to portal in %s ' % name in t and 'WARNING' not in t
+        ok = ok and before == after == 'pkg:///lib/shade'
+        what = 'the function graph in the editor: back in it after the reload'
+        check('set_link_display', what, ok, 'before %s, after %s | %s' % (before, after, t))
+    finally:
+        await c('close_package', {'graph_or_path': sbs})
+        shutil.rmtree(snapshot_folder(name), ignore_errors=True)
+
+
+async def check_the_result_says_that_a_nodes_own_function_was_closed(ctx: Ctx) -> None:
+    """A Pixel Processor's function, then an FX-Map's graph, in the editor: the reload closes its view, the result says so
+    and nothing opens it again (REVIEW.md SRV-453). Opening one takes clicks in Designer's panels, so this is skipped in
+    your Designer."""
+    c, what = ctx.c, "a node's own graph in the editor: the result says that the reload closed it"
+    said = (
+        " The reload closed the node's own function, or FX-Map graph, that Designer's editor showed, and no tool opens it "
+        'again. '
+    )
+    if ctx.was_running:
+        skip('set_link_display', what, 'it clicks in the panels')
+        return
+    for definition, button in (('pixelprocessor', 'edit-function-button'), ('fxmaps', 'Edit')):
+        name = 'mcp_selftest_shown_' + definition
+        graph: ToolArgs = {'graph': name}
+        sbs = os.path.join(ctx.scratch, name + '.sbs')
+        if refused(await c('create_graph', {'name': name, 'size_log2': 4, 'save_path': sbs})):
+            return
+        try:
+            ops: Ops = [
+                {'op': 'add', 'definition': definition, 'ref': 'own', 'position': [0, 0]},
+                {'op': 'add', 'definition': 'levels', 'ref': 'levels', 'position': [300, 0]},
+                {'op': 'connect', 'from': 'own', 'to': 'levels', 'input': 'input1'},
+            ]
+            added = await c('apply_edits', {'ops': ops, **graph})
+            if refused(added):
+                return
+            node = refs(text(added))['own']
+            if definition == 'pixelprocessor' and refused(
+                await c('set_function', {'expression': '0.5', 'node_id': node, **graph})
+            ):
+                return
+            await c('open_graph', graph)
+            pressed = text(await designer_script(c, 'shared/edit_node_graph', position=[0, 0], button=button))
+            before = await address_in_editor(c)
+            t = text(await c('set_link_display', {'fanout_at_least': 1, **graph}))
+            after = await address_in_editor(c)
+            ok = '1 of 1 selected link(s) changed to portal in %s ' % name in t and said in t
+            ok = ok and 'PRESSED=' in pressed and (before, after) == ('', 'none')
+            shown = '%s | before %r, after %r | %s' % (pressed.strip(), before, after, t)
+            check('set_link_display', '%s (%s)' % (what, definition), ok, shown)
+        finally:
+            await c('close_package', {'graph_or_path': sbs})
+            shutil.rmtree(snapshot_folder(name), ignore_errors=True)
 
 
 async def check_undo_edits_names_a_reloads_steps_as_designers_own(ctx: Ctx) -> None:

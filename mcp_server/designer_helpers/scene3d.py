@@ -202,6 +202,7 @@ from .core import (
     SDSBSCompGraph,
     Sequence,
     _current_graph,
+    _graph_name,
     _main_window,
     _menu,
     _qt_app,
@@ -571,19 +572,19 @@ def _relinked(tree: QtWidgets.QTreeView | None, keep: list[Kept], materials: Seq
         why = 'no graph is open in the editor'
     # the Explorer's menu takes a graph with no outputs, and puts nothing on the mesh (HLP-282)
     elif not len(g.getOutputNodes()):
-        why = 'graph %s in the editor has no outputs to show' % g.getIdentifier()
+        why = 'graph %s in the editor has no outputs to show' % _graph_name(g)
     elif _single_usages(g) == []:  # no channel is named after it (view3d.NO_USAGE)
         why = 'graph %s in the editor has one output, with no usage, which names the channel it shows in' % (
-            g.getIdentifier()
+            _graph_name(g)
         )
     elif tree is None:
-        why = "graph %s in the editor: the Explorer panel isn't visible (Windows > Explorer)" % g.getIdentifier()
+        why = "graph %s in the editor: the Explorer panel isn't visible (Windows > Explorer)" % _graph_name(g)
     else:
         try:
             _apply_outputs(tree, g, keep, materials)
             return ''
         except (Exception, APIException) as e:  # the sd API's error is a BaseException too
-            why = 'graph %s in the editor: %s' % (g.getIdentifier(), e)
+            why = 'graph %s in the editor: %s' % (_graph_name(g), e)
     # the view followed the graph it showed, which may not be the editor's (REVIEW.md HLP-288)
     return ' (it no longer follows the graph it showed: %s)' % why
 
@@ -1018,7 +1019,7 @@ def _3d_set_up(
                         cleared = loading(clean)
                         done.append(step)  # before its wait (REVIEW.md HLP-200)
                         waited(cleared())
-                    named = "graph %s's output" % g.getIdentifier()
+                    named = "graph %s's output" % _graph_name(g)
                     step = begin(named + ('' if _single_usages(g) is not None else 's') + ' on the mesh')
                     with _Waiting(watched) as waiting:
                         g.compute()  # its outputs ready for the mesh

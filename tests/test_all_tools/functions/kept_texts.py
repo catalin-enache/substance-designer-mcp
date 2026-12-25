@@ -392,7 +392,7 @@ async def check_a_callers_text_is_shown_to_be_corrected(ctx: Ctx) -> None:
 RENAMED = dedent("""
     g = find_graph(%r)
     for name, new in %r.items():
-        fg = _function_graph(g, name)
+        fg = _function_graph(g, name)[1]
         fg.setIdentifier(new)
         print('RENAMED', fg.getIdentifier())""")
 

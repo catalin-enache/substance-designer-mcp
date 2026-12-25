@@ -223,7 +223,7 @@ def _lookup_finding(helpers: types.ModuleType, found: object, monkeypatch: pytes
     vars(helpers)['SDResourceFolder'] = FakeFolder
     vars(helpers)['atomic_definition_ids'] = lambda g: set()
     vars(helpers)['_load_library'] = lambda path: types.SimpleNamespace(findResourceFromUrl=lambda url: found)
-    vars(helpers)['_PM'] = mock.MagicMock()
+    vars(helpers).update(_PM=mock.MagicMock(), SDSBSCompGraph=mock.MagicMock())  # describe_node makes a graph
 
 
 @pytest.mark.parametrize('call', ['describe_node', '_resolve_definition'])

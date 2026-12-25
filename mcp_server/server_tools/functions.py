@@ -120,7 +120,7 @@ class _Resource(TypedDict):
 class _Target(TypedDict):
     """What the read gives (function_target, designer_helpers/functions.py, which prints the same keys)."""
 
-    graph: str  # the graph's identifier
+    graph: str  # the graph's address
     package: str  # its package's file, or for one never saved its UID
     node: str
     definition: str  # the node's, such as sbs::compositing::blend
@@ -155,9 +155,9 @@ class _ResourceTarget(TypedDict):
     """What the read gives of a function graph of the package (function_resource_target, designer_helpers/
     functions.py, which prints the same keys)."""
 
-    graph: str  # the graph whose package holds it
+    graph: str  # the address of the graph whose package holds it
     package: str
-    function: str  # its identifier
+    function: str  # its name in `functions`: its identifier, or its address while another shares that
     functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
     callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
@@ -480,8 +480,9 @@ def _unused(where: str, function: Compiled) -> list[str]:
 
 
 def _resource_refusal(function: str, inputs: dict[str, str]) -> str | None:
-    """Why no expression could call the function graph `function` with `inputs`, or None."""
-    refusal = name_refusal(function, True)
+    """Why no expression could call the function graph `function` with `inputs`, or None. An address names one that is
+    there, so its identifier isn't looked at."""
+    refusal = None if '/' in function else name_refusal(function, True)
     if refusal:
         return refusal
     for input_id, type_ in inputs.items():
@@ -501,13 +502,16 @@ def _set_resource(
     inputs: dict[str, str] | None,
     graph: str | None,
 ) -> str:
-    """set_function's `function`: the function graph `function` of the graph's package, made or replaced."""
+    """set_function's `function`: the function graph `function` of the graph's package, an identifier or an address, made
+    or replaced. From the read on it goes by the name the read gives it: the compiler tells by that name a function graph
+    that would call itself, which crashes Designer."""
     inputs = inputs or {}  # as a client may send {} for a field left out
     refusal = _resource_refusal(function, inputs)
     if refusal:
         raise ToolError(_sentence(refusal) + NOTHING)
     call = 'function_resource_target(%r, %r, %r)' % (graph, function, changes is not None)
     target: _ResourceTarget = json.loads(_read(call, 'FUNCTION_RESOURCE'))
+    function = target['function']
     resources = _callable(target['functions'])
     before = resources.get(function)
     kept = before.inputs if before else {}
@@ -575,7 +579,8 @@ def set_function(
         Field(
             description="A function graph of the graph's package, by identifier: made, or its nodes and inputs "
             'replaced, the graph kept, so that the functions calling it still find it. An expression calls it by '
-            "this name, so it can't be one of the grammar's functions or casts."
+            "this name, so it can't be one of the grammar's functions or casts. One already there is also taken by "
+            'its address, which makes none.'
         ),
     ] = None,
     inputs: Annotated[
@@ -610,7 +615,7 @@ def set_function(
     sees it, and describe_graph shows it again.
 
     With `function` instead of `node_id`, it makes or replaces a function graph stored in the package, which any
-    expression of the package then calls by name: the result gives its identifier, inputs and output's type, and names
+    expression of the package then calls by name: the result gives its name, inputs and output's type, and names
     what calls it when its inputs or output changed, and each node's function calling it where a variable it reads
     gives another value, such as `$pos` in a Value Processor's function, or where its loop's value is lost. If a function
     graph it replaces fails to take its new inputs, Designer's Undo takes that step back while it is the newest, and

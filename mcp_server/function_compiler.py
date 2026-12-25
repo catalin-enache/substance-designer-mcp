@@ -378,7 +378,8 @@ def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
     """Why a call can't name the function graph `name`, its identifier or its address, when several of the package's
     share that identifier, in different folders; None when one has it. `functions` are the names the read gives the
     package's: the address of each that shares its identifier (designer_helpers/function_nodes.py, _package_functions).
-    designer_helpers/core.py's _refuse_a_shared_name says the same."""
+    A tool given that identifier says to pass an address, which an expression can't write (_function_named,
+    designer_helpers/functions.py)."""
     identifier = name.rpartition('/')[2]
     same = [f for f in functions if f.endswith('/' + identifier)]
     if not same:

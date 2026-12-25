@@ -5,28 +5,64 @@ import functools
 import os
 import time
 import types
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import cast
 from unittest import mock
 
 import pytest
 
-from conftest import FakeGraph, fake_bridge, fake_package, full_disk, patch_server, server
+from conftest import FakeGraph, fake_bridge, fake_package, full_disk, patch_server, server, two_graphs
+from server_tools import discovery, snapshots
 
 
-def test_a_name_that_two_graphs_of_the_package_have_is_refused_before_anything_is_written(
+def test_each_of_two_graphs_of_a_name_is_given_by_its_address_and_found_by_it_in_its_file(
     faked_helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # the first call of set_link_display, which then looks for the graph in the file by its name (REVIEW.md SRV-440)
-    pkg = fake_package('/p/walls.sbs', 'wall')
-    pkg.getChildrenResources.return_value = [FakeGraph('wall', pkg, 'v2/'), wall := FakeGraph('wall', pkg)]
+    # by the name alone, the reopen took the first of the two (REVIEW.md SRV-440), and by the address alone it could
+    # take another package's
+    pkg, other = fake_package('/p/walls.sbs', 'wall'), fake_package('/p/other.sbs', 'wall')
+    graphs = {'v2/': FakeGraph('wall', pkg, 'v2/'), '': FakeGraph('wall', pkg)}
+    pkg.getChildrenResources.return_value = list(graphs.values())
     vars(faked_helpers).update(SDSBSCompGraph=FakeGraph, _PM=mock.MagicMock(), _is_library_package=lambda p: False)
-    with pytest.raises(RuntimeError) as raised:
-        faked_helpers.package_file_of(wall)
-    assert str(raised.value) == (
-        'the package has 2 graphs named wall: pkg:///v2/wall, pkg:///wall. Ask the user to delete or rename one in Designer'
-    )
-    assert capsys.readouterr().out == ''
+    faked_helpers._PM.getUserPackages.return_value = [other, pkg]
+    for folder, graph in graphs.items():
+        faked_helpers.package_file_of(graph)
+        address = 'pkg:///%swall' % folder
+        said = 'FILE=/p/walls.sbs\nGRAPH=%s\nADDRESS=%s\nOPEN=\nOPEN_FUNCTION=\nOPEN_OWN=\n' % (address, address)
+        assert capsys.readouterr().out == said
+        assert faked_helpers.graph_in_file('/p/walls.sbs', address) is graph
+    with pytest.raises(RuntimeError, match=r"graph 'pkg:///old/wall' not found in the package /p/walls\.sbs"):
+        faked_helpers.graph_in_file('/p/walls.sbs', 'pkg:///old/wall')
+
+
+def test_the_graph_in_the_editor_is_told_when_the_package_holds_it(
+    faked_helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the reload closes the view of any graph or function graph of the package, not only of the graph edited
+    pkg, other = fake_package('/p/walls.sbs', 'wall'), fake_package('/p/other.sbs', 'wall')
+    edited, beside = FakeGraph('wall', pkg), FakeGraph('floor', pkg, 'v2/')
+    vars(faked_helpers).update(SDSBSCompGraph=FakeGraph, _PM=mock.MagicMock(), _is_library_package=lambda p: False)
+    faked_helpers._PM.getUserPackages.return_value = [pkg]
+
+    def function(package: mock.MagicMock, url: str) -> mock.MagicMock:
+        return mock.MagicMock(**{'getPackage.return_value': package, 'getUrl.return_value': url})
+
+    for current, graph, function_graph, own in (
+        (edited, 'pkg:///wall', '', ''),
+        (beside, 'pkg:///v2/floor', '', ''),
+        (FakeGraph('wall', other), '', '', ''),
+        (function(pkg, 'pkg:///lib/wall?dependency=1'), '', 'pkg:///lib/wall', ''),
+        (function(other, 'pkg:///lib/wall?dependency=1'), '', '', ''),
+        # a node's own function has no address: it isn't opened again, and the result says so (REVIEW.md SRV-453)
+        (function(pkg, ''), '', '', 'yes'),
+        (function(other, ''), '', '', ''),
+        (None, '', '', ''),
+    ):
+        faked_helpers._ui().getCurrentGraph.return_value = current
+        faked_helpers.package_file_of(edited)
+        said = ['OPEN=' + graph, 'OPEN_FUNCTION=' + function_graph, 'OPEN_OWN=' + own]
+        assert capsys.readouterr().out.splitlines()[-3:] == said
 
 
 def test_reload_is_split_in_separate_calls_with_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,8 +92,13 @@ def _sbs(tmp_path: Path, graph_body: str) -> Path:
 
 
 @pytest.mark.parametrize('stop', ['.', '?'])
+@pytest.mark.parametrize(
+    'editor, named',
+    [('OPEN=pkg:///g', 'pkg:///g'), ('OPEN=\nOPEN_FUNCTION=pkg:///lib/shade', 'pkg:///lib/shade')],
+    ids=['a graph', 'a function graph'],
+)
 def test_set_link_display_reports_success_when_the_reopen_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stop: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, editor: str, named: str, stop: str
 ) -> None:
     # REVIEW.md SRV-12: after the edit and reload, an ambiguous reopen was reported as a failure
     sbs = _sbs(
@@ -73,7 +114,7 @@ def test_set_link_display_reports_success_when_the_reopen_fails(
     def bridge(code: str) -> str:
         if 'open_graph(graph_in_file(' in code:  # the reopen, through the package file (REVIEW.md SRV-34)
             return "--- ERROR ---\nRuntimeError: graph 'g' not found in the package %s%s" % (sbs, stop)
-        return 'FILE=%s\nGRAPH=g\nOPEN=1' % sbs
+        return 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\n%s' % (sbs, editor)
 
     fake_bridge(monkeypatch, bridge)
     patch_server(monkeypatch, 'snapshot_graph', lambda gid, label: 'saved: %s' % live)
@@ -81,7 +122,7 @@ def test_set_link_display_reports_success_when_the_reopen_fails(
     os.chmod(sbs, 0o644)
     text = server.set_link_display('g', from_nodes=['1'])
     assert '1 of 1 selected link(s) changed to portal' in text
-    assert "could not reopen g: RuntimeError: graph 'g' not found in the package" in text
+    assert "WARNING: could not reopen %s: RuntimeError: graph 'g' not found in the package" % named in text
     # the message's own stop, no period after it (REVIEW.md TST-313, SRV-117)
     assert sbs.name + stop in text and sbs.name + stop + '.' not in text
     assert '<displayType v="1"' in sbs.read_text()
@@ -95,8 +136,6 @@ def test_set_link_displays_copy_of_the_saved_file_keeps_relative_paths_working(
 ) -> None:
     # REVIEW.md SRV-14: the "file on disk" snapshot was a plain copy into the snapshot folder, but
     # Designer writes bitmap and dependency paths relative to the .sbs, so they pointed nowhere
-    import xml.etree.ElementTree as ET
-
     project = tmp_path / 'project'
     (project / 'p.resources').mkdir(parents=True)
     (project / 'p.resources' / 'XXXXXX-img.png').write_bytes(b'png')
@@ -116,7 +155,7 @@ def test_set_link_displays_copy_of_the_saved_file_keeps_relative_paths_working(
     live = tmp_path / 'live.sbs'
     live.write_bytes(sbs.read_bytes())
     patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path / 'snaps'))
-    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs)
+    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\nOPEN=' % sbs)
     patch_server(monkeypatch, 'snapshot_graph', lambda gid, label: 'saved: %s' % live)
     patch_server(monkeypatch, '_reload_package_file', lambda path, snapshot=None: None)
     server.set_link_display('g', from_nodes=['1'])
@@ -149,7 +188,7 @@ def test_set_link_displays_copy_of_the_saved_file_leaves_nothing_when_its_note_f
     live = tmp_path / 'live.sbs'
     live.write_text(content)
     patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path / 'snaps'))
-    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs)
+    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\nOPEN=' % sbs)
     patch_server(monkeypatch, 'snapshot_graph', lambda gid, label: 'saved: %s' % live)
     reloaded: list[str] = []
     patch_server(monkeypatch, '_reload_package_file', lambda path, snapshot=None: reloaded.append(path))
@@ -184,7 +223,7 @@ def test_a_failed_write_of_the_temporary_file_leaves_the_users_file_as_saved(
     live = tmp_path / 'live.sbs'
     live.write_text(content)
     patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path / 'snaps'))
-    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs)
+    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\nOPEN=' % sbs)
     patch_server(monkeypatch, 'snapshot_graph', lambda gid, label: 'saved: %s' % live)
     reloaded: list[str] = []
     patch_server(monkeypatch, '_reload_package_file', lambda path, snapshot=None: reloaded.append(path))
@@ -208,18 +247,20 @@ def _link_display_setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sbs: Pa
     live = tmp_path / 'live.sbs'
     live.write_text(sbs.read_text())
     patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path / 'snaps'))
-    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs)
+    fake_bridge(monkeypatch, lambda code: 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\nOPEN=' % sbs)
     patch_server(monkeypatch, 'snapshot_graph', lambda gid, label: 'saved: %s' % live)
     reloaded: list[str] = []
     patch_server(monkeypatch, '_reload_package_file', lambda path, snapshot=None: reloaded.append(path))
     return reloaded
 
 
-_ONE_LINK = (
-    '<?xml version="1.0" encoding="UTF-8"?><package><dependencies/><content><graph><identifier v="g"/>'
+_LINKED = (
     '<compNodes><compNode><uid v="1"/></compNode><compNode><uid v="2"/><connections><connection>'
     '<identifier v="input1"/><connRef v="1"/></connection></connections></compNode></compNodes>'
-    '</graph></content></package>'
+)
+_ONE_LINK = (
+    '<?xml version="1.0" encoding="UTF-8"?><package><dependencies/><content><graph><identifier v="g"/>%s</graph>'
+    '</content></package>' % _LINKED
 )
 
 
@@ -245,6 +286,97 @@ def test_set_link_display_edits_the_file_a_symlinked_sbs_points_to(
     ]
 
 
+def _faked_walls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, address: str, shown: str = '', function: str = '', own: str = ''
+) -> tuple[str, list[str]]:
+    """A package file holding `wall` at its root and in v2, each with one link, the graph at `address` the one Designer
+    finds, and the one at `shown`, the function graph at `function`, or with `own` a node's own function, if any, in the
+    editor. Returns the file, and the list the calls made go into: the code sent to Designer, and the graph a snapshot is
+    asked for."""
+    sbs = two_graphs(tmp_path, _LINKED, _LINKED)
+    sent: list[str] = []
+    live = tmp_path / 'live.sbs'
+    live.write_text(Path(sbs).read_text())
+    patch_server(monkeypatch, 'SNAPSHOT_DIR', str(tmp_path / 'snaps'))
+
+    def bridge(code: str) -> str:
+        sent.append(code.rstrip().rsplit('\n', 1)[-1])
+        opened = 'OPEN=%s\nOPEN_FUNCTION=%s\nOPEN_OWN=%s' % (shown, function, own)
+        return 'FILE=%s\nGRAPH=%s\nADDRESS=%s\n%s' % (sbs, address, address, opened)
+
+    def snapshot(graph: str, label: str) -> str:
+        sent.append(graph)
+        return 'saved: %s' % live
+
+    fake_bridge(monkeypatch, bridge)
+    patch_server(monkeypatch, 'snapshot_graph', snapshot)
+    return sbs, sent
+
+
+@pytest.mark.parametrize('path', ['wall', 'v2/wall'])
+@pytest.mark.parametrize(
+    'given, shown', [('wall', 'wall'), (None, 'v2/wall'), ('wall', '')], ids=['its name', 'none', 'none in the editor']
+)
+def test_set_link_display_goes_by_the_address_of_the_graph_found_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str, given: str | None, shown: str
+) -> None:
+    # by its name alone, a later step could reach its namesake, or another package's graph (REVIEW.md SRV-440). The
+    # editor gets back the graph of the package that it showed, the one edited or not
+    address = 'pkg:///' + path
+    sbs, sent = _faked_walls(monkeypatch, tmp_path, address, shown and 'pkg:///' + shown)
+    said = server.set_link_display(given, from_nodes=['1'])
+    in_file = 'graph_in_file(%r, %r)' % (sbs, address)
+    assert sent == [
+        'package_file_of(%r)' % given,
+        address,
+        'package_file_of(%s, save=True)' % in_file,
+        'unload_package_file(%r)' % sbs,
+        'load_package_file(%r)' % sbs,
+        *(['open_graph(graph_in_file(%r, %r), function=None)' % (sbs, 'pkg:///' + shown)] if shown else []),
+    ]
+    assert said.startswith('1 of 1 selected link(s) changed to portal in %s (of 1 links in the graph)' % address)
+    graphs = discovery._graphs_in(ET.parse(sbs).getroot())
+    assert [at for at, graph in graphs if graph.find('.//displayType') is not None] == [path]
+    [copy] = (tmp_path / 'snaps' / 'wall').glob('*.sbs')  # the file as it was on disk
+    assert snapshots._read_note(str(copy))['graph'] == address
+
+
+def test_set_link_display_opens_again_the_function_graph_the_editor_showed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sbs, sent = _faked_walls(monkeypatch, tmp_path, 'pkg:///v2/wall', function='pkg:///lib/shade')
+    said = server.set_link_display('v2/wall', from_nodes=['1'])
+    reopened = "open_graph(graph_in_file(%r, 'pkg:///v2/wall'), function='pkg:///lib/shade')" % sbs
+    assert sent[-2:] == ['load_package_file(%r)' % sbs, reopened] and 'WARNING' not in said
+    assert 'reloaded. saved: ' in said
+
+
+def test_set_link_display_says_that_its_reload_closed_a_nodes_own_function(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # REVIEW.md SRV-453: the user's view was gone, and only the tool's docstring said that it isn't opened again
+    sbs, sent = _faked_walls(monkeypatch, tmp_path, 'pkg:///v2/wall', own='yes')
+    said = server.set_link_display('v2/wall', from_nodes=['1'])
+    assert sent[-1] == 'load_package_file(%r)' % sbs
+    assert (
+        "reloaded. The reload closed the node's own function, or FX-Map graph, that Designer's editor showed, and no tool "
+        'opens it again. saved: '
+    ) in said
+    # nothing reloaded, nothing closed
+    assert 'closed' not in server.set_link_display('v2/wall', mode='wire', from_nodes=['9'])
+
+
+def test_set_link_display_takes_no_other_graph_of_the_name_than_the_one_at_the_address(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # it writes the user's file: a graph moved since is diff_graph's to find, not its
+    sbs, sent = _faked_walls(monkeypatch, tmp_path, 'pkg:///old/wall')
+    before = Path(sbs).read_bytes()
+    with pytest.raises(server.ToolError, match="graph 'pkg:///old/wall' not found in "):
+        server.set_link_display('old/wall', from_nodes=['1'])
+    assert Path(sbs).read_bytes() == before and not [code for code in sent if 'save=True' in code]
+
+
 def _answered(answers: dict[bool, str], code: str) -> str:
     """The bridge's answer to `code`, by whether it saves the package."""
     return answers['save=True' in code]
@@ -257,7 +389,7 @@ def test_set_link_display_says_which_calls_its_reload_lost(monkeypatch: pytest.M
     for lost, said in (('', []), ('\nLOST=' + line, [line])):
         sbs.write_text(_ONE_LINK)
         _link_display_setup(monkeypatch, tmp_path, sbs)
-        answer = 'FILE=%s\nGRAPH=g\nOPEN=0' % sbs
+        answer = 'FILE=%s\nGRAPH=g\nADDRESS=pkg:///g\nOPEN=' % sbs
         answers = {False: answer, True: answer + lost}
         fake_bridge(monkeypatch, functools.partial(_answered, answers))
         assert server.set_link_display('g', from_nodes=['1']).splitlines()[1:] == said

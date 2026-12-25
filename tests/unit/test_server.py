@@ -439,7 +439,7 @@ def test_diff_graph_explains_a_missing_or_unreadable_file(
     ref = tmp_path / 'other.sbs'
     if content is not None:
         ref.write_text(content)
-    patch_server(monkeypatch, '_copy_package', lambda graph, path: {'GRAPH': 'Mat'})
+    patch_server(monkeypatch, '_copy_package', lambda graph, path: {'GRAPH': 'Mat', 'ADDRESS': 'pkg:///Mat'})
     with pytest.raises(server.ToolError) as error:
         server.diff_graph('Mat', against=str(ref))
     assert str(ref) in str(error.value)

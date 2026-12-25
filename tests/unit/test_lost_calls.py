@@ -6,6 +6,9 @@ import types
 from pathlib import Path
 
 import pytest
+from describe_fakes import Graph, Package
+
+from conftest import FakeGraph
 
 CALL = (
     '<paramValue><dynamicValue><rootnode v="1"/><paramNodes><paramNode><uid v="1"/><function v="instance"/><funcDatas>'
@@ -34,7 +37,14 @@ def saved(tmp_path: Path, content: str, own: bool) -> types.SimpleNamespace:
     held = dependency % ('sbs://lib.sbs', OTHERS) + (dependency % ('?himself', OWN) if own else '')
     path = tmp_path / 'saved.sbs'
     path.write_text('<package><dependencies>%s</dependencies><content>%s</content></package>' % (held, content))
-    return types.SimpleNamespace(getFilePath=lambda: str(path))
+    return types.SimpleNamespace(getFilePath=lambda: str(path), getChildrenResources=lambda recursive: [])
+
+
+def in_folder(content: str) -> str:
+    return (
+        '<group><identifier v="mats"/><content><group><identifier v="v2"/><content>%s</content></group></content></group>'
+        % content
+    )
 
 
 def wall(nodes: str, own: str = '') -> str:
@@ -52,6 +62,8 @@ CASES = [
     ("an inner node's seed", wall(NODE % (13, FX_MAP % PARAMETER % ('randomseed', 'seed', OWN))), ['wall/13/30.randomseed calls seed']),
     ("a function graph's", '<function><identifier v="half"/>%s</function>' % (CALL % ('leaf', OWN)), ['half calls leaf']),
     ("one named as a $ parameter", '<function><identifier v="tiling"/>%s</function>' % (CALL % ('leaf', OWN)), ['tiling calls leaf']),
+    ("a node's, of a graph in a folder", in_folder(wall(NODE % (11, FILTER % PARAMETER % ('opacitymult', 'half', OWN)))), ['mats/v2/wall/11.opacitymult calls half']),
+    ("a function graph's in a folder", in_folder('<function><identifier v="half"/>%s</function>' % (CALL % ('leaf', OWN))), ['mats/v2/half calls leaf']),
     ("a bitmap's address", wall(NODE % (14, FILTER % BITMAP)), []),
     ("another package's function graph", wall('', PARAMETER % ('outputsize', 'size', OTHERS)), []),
 ]  # fmt: skip
@@ -63,6 +75,26 @@ def test_a_call_whose_dependency_the_file_lacks_is_named(
 ) -> None:
     assert faked_helpers._lost_calls(saved(tmp_path, content, own=False)) == lost
     assert faked_helpers._lost_calls(saved(tmp_path, content, own=True)) == []
+
+
+def test_the_open_packages_are_walked_once_for_all_the_calls_lost(
+    faked_helpers: types.ModuleType, tmp_path: Path
+) -> None:
+    # REVIEW.md HLP-447: once per call, the walks grew with the calls, each with the graphs open
+    content = ''.join(
+        '<graph><identifier v="%s"/><compNodes>%s</compNodes></graph>'
+        % (name, NODE % (11, FILTER % PARAMETER % ('opacitymult', 'half', OWN)))
+        for name in ('wall', 'floor')
+    )
+    vars(faked_helpers)['SDSBSCompGraph'] = Graph
+    listed = faked_helpers._PM.getUserPackages
+    for own, lost in ((True, []), (False, ['wall/11.opacitymult calls half', 'floor/11.opacitymult calls half'])):
+        pkg = Package(saved(tmp_path, content, own).getFilePath())
+        for name in ('wall', 'floor'):
+            Graph([], identifier=name, package=pkg)
+        listed.reset_mock()
+        assert faked_helpers._lost_calls(pkg) == lost
+        assert listed.call_count == len(lost[:1])
 
 
 # one line for every call it can name, so no cause in it (REVIEW.md HLP-442, SRV-446)
@@ -96,13 +128,12 @@ def test_the_save_of_set_link_display_gives_the_same_line(
     faked_helpers: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pkg = saved(tmp_path, wall('', PARAMETER % ('outputsize', 'size', OWN)), own=False)
-    pkg.getChildrenResources = lambda recursive: []
-    g = types.SimpleNamespace(getPackage=lambda: pkg, getIdentifier=lambda: 'wall')
+    g = types.SimpleNamespace(getPackage=lambda: pkg, getIdentifier=lambda: 'wall', getUrl=lambda: 'pkg:///wall')
     vars(faked_helpers).update(
         find_graph=lambda identifier: g,
         _is_library_package=lambda p: False,
         _refuse_unsaved_dependencies=lambda p: None,
-        _same_graph=lambda a, b: False,
+        SDSBSCompGraph=FakeGraph,
     )
     for save, lost in ((False, []), (True, ['LOST=' + LOSES % 'wall.$outputsize calls size'])):
         faked_helpers.package_file_of('wall', save=save)

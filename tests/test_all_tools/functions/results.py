@@ -99,7 +99,7 @@ async def pixel_at(ctx: Ctx, node: str) -> list[float] | None:
 FORGET_THE_TEXT = dedent("""
     g = find_graph(%r)
     function, node_id, parameter = %r, %r, %r
-    fg = _function_graph(g, function) if function else _driving_graph(*_function_parameter(g, node_id, parameter)[:2])
+    fg = _function_graph(g, function)[1] if function else _driving_graph(*_function_parameter(g, node_id, parameter)[:2])
     for kept in _text_comments(fg):
         fg.deleteGraphObject(kept)""")
 

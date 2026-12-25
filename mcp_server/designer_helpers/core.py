@@ -117,7 +117,7 @@ def _library_refusal(reason: str) -> RuntimeError:
     )
 
 
-def _same_graph(a: SDGraph | None, b: SDGraph | None) -> bool:
+def _same_graph(a: SDResource | None, b: SDResource | None) -> bool:
     """True when a and b are the same graph: the same address in the same package. Two open packages can each have a
     graph with one identifier (_same_package), and so can two folders of a package: two compositing graphs (REVIEW.md
     SRV-440), or one and a function graph (HLP-429)."""
@@ -128,21 +128,10 @@ def _same_graph(a: SDGraph | None, b: SDGraph | None) -> bool:
 
 def _address(resource: SDResource) -> str:
     """The resource's address in its package, such as pkg:///folder/helper. A node's own function has none ('',
-    measured)."""
+    measured). The path in it is the one in the package's file, letter for letter: 20 identifiers
+    asked for with accents, % and other signs, some of which Designer makes a `_`, read alike in both (a probe; one
+    folder in link_display's check of two graphs of one name)."""
     return resource.getUrl().partition('?')[0]
-
-
-def _refuse_a_shared_name(name: str, names: Collection[str], what: str = 'function graphs') -> None:
-    """Raises when `name`, an identifier or an address, fits several of a package's `what`, `names` theirs: addresses, or
-    for the function graphs, those of _package_functions. The server refuses a call to one of several function graphs in
-    the same words (function_compiler.shared_refusal)."""
-    identifier = name.rpartition('/')[2]
-    same = [n for n in names if n.endswith('/' + identifier)]
-    if len(same) > 1:
-        raise RuntimeError(
-            'the package has %d %s named %s: %s. Ask the user to delete or rename one in Designer'
-            % (len(same), what, identifier, ', '.join(same))
-        )
 
 
 def _same_package(pa: SDPackage, pb: SDPackage) -> bool:
@@ -172,9 +161,14 @@ def _package_name(pkg: SDPackage) -> str:
 
 
 def _shown_as(g: SDGraph | None) -> str:
-    """The graph in the editor as a message names it. A Pixel Processor's own function, or an FX-Map's own graph, has no
-    identifier (GUIDE.md, Designer UI)."""
-    return 'none' if g is None else g.getIdentifier() or "a node's own"
+    """The graph g, such as the one in the editor, as a message names it: a compositing graph by _graph_name, a function
+    graph by its identifier, and either by its address while another of its kind in its package has its identifier. A
+    Pixel Processor's own function, or an FX-Map's own graph, has no identifier (GUIDE.md, Designer UI)."""
+    if g is None:
+        return 'none'
+    name = _graph_name(g) if isinstance(g, SDSBSCompGraph) else g.getIdentifier()
+    alike = [r for r in g.getPackage().getChildrenResources(True) if isinstance(r, type(g)) and _is_named(r, name)]
+    return _address(g) if len(alike) > 1 else name or "a node's own"
 
 
 def _changed(what: str, asked: str, given: str) -> str:
@@ -183,11 +177,71 @@ def _changed(what: str, asked: str, given: str) -> str:
     return '' if given == asked else '; Designer changed the %s asked, %r' % (what, asked)
 
 
+def _is_named(g: SDGraph, name: str) -> bool:
+    """Whether `name`, as a tool is given it, is g's. One with a `/` is an address in the package: pkg:///mats/wall as
+    Designer writes it, pkg://mats/wall or mats/wall, and pkg:///wall at the root. Any other is an identifier, in
+    whatever folder: no graph's, function graph's or folder's holds a `/` ("designer facts")."""
+    if '/' in name:
+        return _address(g) == 'pkg:///' + name.removeprefix('pkg://').removeprefix('/')
+    return g.getIdentifier() == name
+
+
+def _open_graphs(library: bool = False) -> list[SDSBSCompGraph]:
+    """The graphs of the user's open packages, or of Designer's library packages open."""
+    return [
+        r
+        for p in _PM.getUserPackages()
+        if _is_library_package(p) is library
+        for r in p.getChildrenResources(True)
+        if isinstance(r, SDSBSCompGraph)
+    ]
+
+
+def _graphs_named(name: str, library: bool = False) -> list[SDSBSCompGraph]:
+    """The _open_graphs that `name` names (_is_named)."""
+    return [g for g in _open_graphs(library) if _is_named(g, name)]
+
+
+def _shared_names(graphs: Sequence[SDResource]) -> set[str]:
+    """The identifiers of `graphs` that graphs at several addresses have, of `graphs` or of the user's open packages,
+    which one walk reads. Graphs at one address, each in a package of its own, keep their name, as designer_status lists
+    them: their address tells them apart no more (REVIEW.md HLP-449)."""
+    addresses: dict[str, set[str]] = {g.getIdentifier(): set() for g in graphs}
+    for g in [*_open_graphs(), *graphs] if graphs else []:
+        if (found := addresses.get(g.getIdentifier())) is not None:
+            found.add(_address(g))
+    return {name for name, found in addresses.items() if len(found) > 1}
+
+
+def _graph_name(g: SDResource, shared: Collection[str] | None = None) -> str:
+    """The graph g as a tool names it for later calls: its identifier, or its address when that identifier is one of
+    `shared`, the names that graphs at several addresses have. A caller that names many graphs reads `shared` once for
+    them all (default: _shared_names of g alone)."""
+    name = g.getIdentifier()
+    return _address(g) if name in (_shared_names([g]) if shared is None else shared) else name
+
+
+def _graph_at(pkg: SDPackage, address: str) -> SDSBSCompGraph | None:
+    """The compositing graph at `address` in pkg, if any."""
+    resources = pkg.getChildrenResources(True)
+    return next((r for r in resources if isinstance(r, SDSBSCompGraph) and _address(r) == address), None)
+
+
+def _names_at(pkg: SDPackage, addresses: Collection[str]) -> dict[str, str]:
+    """What to call each graph or function graph that pkg's file has at one of `addresses`, by its address: _graph_name of
+    the compositing graph there in pkg. Its path in the file for a function graph, or when pkg has no graph there now."""
+    resources = pkg.getChildrenResources(True)
+    graphs = {a: r for r in resources if isinstance(r, SDSBSCompGraph) and (a := _address(r)) in addresses}
+    shared = _shared_names(list(graphs.values()))
+    return {a: _graph_name(graphs[a], shared) if a in graphs else a.removeprefix('pkg:///') for a in addresses}
+
+
 def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph:
-    """Compositing graph by identifier among the user's open packages; default: the graph shown in the UI. A library graph
-    is found by its identifier only while it is the one shown, and no graph of the user's has that identifier (REVIEW.md
-    HLP-371). A graph object is returned as is, so a batch keeps editing the graph it started on. Several open graphs with
-    the same identifier (every new graph is "New_Graph") are ambiguous unless one of them is open in the UI."""
+    """Compositing graph by identifier or address (_is_named) among the user's open packages; default: the graph shown
+    in the UI. A library graph is found only while it is the one shown, and no graph of the user's has that name
+    (REVIEW.md HLP-371). A graph object is returned as is, so a batch keeps editing the graph it started on. Several open
+    graphs of one name (every new graph is "New_Graph", pkg:///New_Graph) are ambiguous unless one of them is open in
+    the UI."""
     if isinstance(identifier, SDSBSCompGraph):
         return identifier
     current = _current_graph()
@@ -199,38 +253,39 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
                 'The graph open in the UI (%s) is not a compositing graph; pass graph=<id>.' % _shown_as(current)
             )
         return current
-    matches = [
-        r
-        for p in _PM.getUserPackages()
-        if not _is_library_package(p)
-        for r in p.getChildrenResources(True)
-        if r.getIdentifier() == identifier and isinstance(r, SDSBSCompGraph)
-    ]
+    matches = _graphs_named(identifier)
     if len(matches) == 1:
         return matches[0]
+    by_address = '/' in identifier
     if not matches:
-        if isinstance(current, SDSBSCompGraph) and current.getIdentifier() == identifier:
+        if isinstance(current, SDSBSCompGraph) and _is_named(current, identifier):
             return current
-        if any(
-            r.getIdentifier() == identifier and isinstance(r, SDSBSCompGraph)
-            for p in _PM.getUserPackages()
-            if _is_library_package(p)
-            for r in p.getChildrenResources(True)
-        ):
-            raise _library_refusal("No user graph is named %r, only a graph of Designer's library" % identifier)
-        raise RuntimeError('Graph %r not found in open user packages.' % identifier)
+        if _graphs_named(identifier, library=True):
+            called = 'has the address' if by_address else 'is named'
+            raise _library_refusal("No user graph %s %r, only a graph of Designer's library" % (called, identifier))
+        raise RuntimeError(
+            'No graph of the open user packages has the address %r.' % identifier
+            if by_address
+            else 'Graph %r not found in open user packages.' % identifier
+        )
     for g in matches:
         if _same_graph(g, current):
             return g
     packages = [_package_name(g.getPackage()) for g in matches]
+    addresses = [_address(g) for g in matches]
+    if len(set(addresses)) > 1:
+        advice = 'Pass the address of the one you mean instead of the name'
+    else:  # of one file open twice, closing one copy closes both (REVIEW.md HLP-433)
+        advice = 'Open the one you mean in Designer'
+        advice += ' or close the others' if len(set(packages)) == len(matches) else ''
     raise RuntimeError(
-        '%d open graphs are named %r: %s. Open the one you mean in Designer%s.'
+        '%d open graphs %s %r: %s. %s.'
         % (
             len(matches),
+            'have the address' if by_address else 'are named',
             identifier,
-            ', '.join('%s in %s' % (_address(g), p) for g, p in zip(matches, packages, strict=True)),
-            # closing the package of two closes both (REVIEW.md HLP-433)
-            ' or close the others' if len(set(packages)) == len(matches) else '',
+            ', '.join('%s in %s' % both for both in zip(addresses, packages, strict=True)),
+            advice,
         )
     )
 
@@ -241,7 +296,7 @@ def _graph_to_edit(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompG
     HLP-55). Helpers that only read, and snapshots, use find_graph."""
     g = find_graph(identifier)
     if _is_library_package(g.getPackage()):
-        raise _library_refusal("Graph %r belongs to Designer's library, and tools don't edit it" % g.getIdentifier())
+        raise _library_refusal("Graph %r belongs to Designer's library, and tools don't edit it" % _graph_name(g))
     return g
 
 
@@ -271,9 +326,10 @@ def _refuse_unsaved_dependencies(pkg: SDPackage) -> None:
                 % what
             )
         elif reached is not None:
-            advice.append('%s: save it first, save_package(%r, save_as=...).' % (what, reached.getIdentifier()))
-        else:  # every new graph is "New_Graph": the name finds another graph, or is ambiguous (REVIEW.md HLP-67). It finds
-            # the one in the editor, and once several agents work, a call can't leave it out (HLP-372)
+            advice.append('%s: save it first, save_package(%r, save_as=...).' % (what, _graph_name(reached)))
+        else:  # every new graph is pkg:///New_Graph: its name and its address find another graph, or are ambiguous
+            # (REVIEW.md HLP-67). They find the one in the editor, and once several agents work, a call can't leave it
+            # out (HLP-372)
             advice.append(
                 "%s: save it first; another open graph has its name, so the user opens it in Designer's editor, then save_package with that name and save_as=...."
                 % what
@@ -286,9 +342,9 @@ def _refuse_unsaved_dependencies(pkg: SDPackage) -> None:
 
 
 def _found_by_name(g: SDSBSCompGraph) -> bool:
-    """Whether g's name, given to a tool, finds g and not another graph of that name."""
+    """Whether _graph_name's name of g, given to a tool, finds g and not another graph."""
     try:
-        return _same_graph(find_graph(g.getIdentifier()), g)
+        return _same_graph(find_graph(_graph_name(g)), g)
     except RuntimeError:
         return False
 
@@ -429,9 +485,14 @@ def _shown_keys(item_id: str, keys: list[dict[str, Shown]]) -> tuple[Shown, ...]
     return tuple(points)
 
 
-def node_kind(node: SDNode) -> str:
+def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:
+    """The _shared_names of the graphs that `nodes` instance: `shared` of node_kind, read once for all of them."""
+    return _shared_names([g for n in nodes if isinstance(g := n.getReferencedResource(), SDSBSCompGraph)])
+
+
+def node_kind(node: SDNode, shared: Collection[str] | None = None) -> str:
     """A node's kind, as the tools print it:
-    - 'instance:<graph>' for an instance of a graph or a function graph;
+    - 'instance:<graph>' for an instance of a graph or a function graph, named by _graph_name, given `shared`;
     - 'bitmap:<resource>' or 'svg:<resource>' for a bitmap or an SVG node with its image, named by that image's
       resource, which the node refers to as an instance refers to its graph ("designer facts", the facts check of what
       a pass over a graph's nodes reads);
@@ -440,18 +501,20 @@ def node_kind(node: SDNode) -> str:
     kind = _definition_id(node).removeprefix('sbs::compositing::').removeprefix('sbs::function::')
     ref = node.getReferencedResource()
     # an FX-Map, and a processor with a function, refer to a graph of their own, which has no identifier (the same check)
-    if ref is not None and ref.getIdentifier():
-        return '%s:%s' % (kind if kind in ('bitmap', 'svg') else 'instance', ref.getIdentifier())
-    return kind
+    if ref is None or not ref.getIdentifier():
+        return kind
+    if kind in ('bitmap', 'svg'):
+        return '%s:%s' % (kind, ref.getIdentifier())
+    return 'instance:' + _graph_name(ref, shared)
 
 
 # _node_head, _links_text, _focused and _more: how describe_graph lists a graph's nodes, or a function's
 
 
-def _node_head(n: SDNode) -> str:
-    """A node's line as describe_graph starts it: '<id> <kind> @(x,y)'."""
+def _node_head(n: SDNode, shared: Collection[str] | None = None) -> str:
+    """A node's line as describe_graph starts it: '<id> <kind> @(x,y)', `shared` as node_kind takes it."""
     x, y = _xy(n.getPosition())
-    return '%s %s @(%d,%d)' % (n.getIdentifier(), node_kind(n), x, y)
+    return '%s %s @(%d,%d)' % (n.getIdentifier(), node_kind(n, shared), x, y)
 
 
 def _links_text(n: SDNode) -> str:
@@ -543,7 +606,7 @@ def _ref_hint(node_id: Json) -> str:
 
 def _no_such_node(g: SDGraph, node_id: Json) -> str:
     """What a tool says of `node_id` when no node of `g` has it."""
-    return 'node %r not found in graph %s%s' % (node_id, g.getIdentifier(), _ref_hint(node_id))
+    return 'node %r not found in graph %s%s' % (node_id, _shown_as(g), _ref_hint(node_id))
 
 
 def _new_node(g: SDGraph, definition: str) -> SDNode:

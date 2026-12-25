@@ -31,6 +31,7 @@ from .core import (
     SDTypeEnum,
     SDValueArray,
     Shown,
+    _address,
     _annotation_text,
     _current_graph,
     _default_output,
@@ -38,6 +39,8 @@ from .core import (
     _focused,
     _function_definitions,
     _FunctionDefinition,
+    _graph_name,
+    _is_named,
     _links_text,
     _more,
     _new_instance,
@@ -45,6 +48,7 @@ from .core import (
     _node_head,
     _nodes,
     _output_note,
+    _shared_by_instances,
     _shown_as,
     _texture,
     _type,
@@ -112,7 +116,7 @@ def describe_graph(
     `part`, the frames, comments and function graphs aren't listed."""
     g = find_graph(identifier)
     nodes = _nodes(g)
-    print('graph %s: %d nodes' % (g.getIdentifier(), len(nodes)) + ('; ' + part[0] if part else ''))
+    print('graph %s: %d nodes' % (_graph_name(g), len(nodes)) + ('; ' + part[0] if part else ''))
     _print_size(g)
     try:
         frames, comments = graph_objects_summary(g)
@@ -133,10 +137,11 @@ def describe_graph(
             listed = 'function graphs of the package: not read (%s)' % e
         if listed:
             print(listed)
+    shared = _shared_by_instances(nodes)
     nodes = part[1] if part else _focused(nodes, node_ids)
     for n in nodes[:limit]:
-        line = _node_head(n)
-        if node_kind(n) == 'output':
+        line = _node_head(n, shared)
+        if node_kind(n, shared) == 'output':
             line += _output_tags_text(n)
         print(line + _links_text(n))
         if include_params:
@@ -196,11 +201,11 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
             "The graph open in Designer's editor (%s) is not a compositing graph: selected reads a compositing graph's "
             'selection only.' % _shown_as(g)
         )
-    if identifier and identifier != g.getIdentifier():
+    if identifier and not _is_named(g, identifier):
         raise RuntimeError(
             "selected reads the selection of the graph in Designer's editor, which is %r, not %r. To read one in %r, "
             'open it there with open_graph and have the user select in it.'
-            % (g.getIdentifier(), identifier, identifier)
+            % (_address(g) if '/' in identifier else g.getIdentifier(), identifier, identifier)
         )
     ui = _ui()
     node_ids = [n.getIdentifier() for n in ui.getCurrentGraphSelectedNodes() or []]
@@ -212,9 +217,9 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
             counts.append(_counted(count, label))
     if not node_ids:  # describe_graph lists every node for no node_ids
         if not counts:
-            print('graph %s: nothing selected in the editor' % g.getIdentifier())
+            print('graph %s: nothing selected in the editor' % _graph_name(g))
             return
-        print('graph %s: no node selected in the editor, only %s' % (g.getIdentifier(), ', '.join(counts)))
+        print('graph %s: no node selected in the editor, only %s' % (_graph_name(g), ', '.join(counts)))
     else:
         describe_graph(g, node_ids, include_params, limit, hint=_RAISE_LIMIT)
         if counts:

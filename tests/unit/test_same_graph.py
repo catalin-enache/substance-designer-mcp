@@ -55,32 +55,142 @@ def test_no_graph_is_never_the_same(helpers: types.ModuleType) -> None:
     assert helpers._same_graph(None, g) is False and helpers._same_graph(g, None) is False
 
 
-def test_a_name_several_graphs_have_is_refused_with_the_address_and_the_package_of_each(
-    helpers: types.ModuleType,
-) -> None:
-    # with none in the editor. Closing the others can't tell apart two of one package (REVIEW.md HLP-433)
-    a, b = fake_package('/p/A.sbs', 'wall'), fake_package('/p/B.sbs', 'wall')
-    both = fake_package('/p/C.sbs', 'wall')
-    both.getChildrenResources.return_value.append(FakeGraph('wall', both, 'v2/'))
+def opened(helpers: types.ModuleType, *packages: mock.MagicMock, editor: FakeGraph | None = None) -> None:
+    """The user's open packages, and the graph in the editor."""
     vars(helpers).update(
-        SDSBSCompGraph=FakeGraph, _PM=mock.MagicMock(), _is_library_package=lambda p: False, _current_graph=lambda: None
+        SDSBSCompGraph=FakeGraph,
+        _PM=mock.MagicMock(),
+        _is_library_package=lambda p: False,
+        _current_graph=lambda: editor,
     )
-    for packages, said in (
+    helpers._PM.getUserPackages.return_value = packages
+
+
+def walls(file: str, *folders: str) -> mock.MagicMock:
+    """A package holding a graph `wall` in each of `folders`, '' for its root."""
+    package = fake_package(file, 'wall')
+    package.getChildrenResources.return_value = [FakeGraph('wall', package, folder) for folder in folders]
+    return package
+
+
+@pytest.mark.parametrize(
+    ('packages', 'given', 'said'),
+    [
         (
-            [a, b],
+            [('/p/A.sbs', ''), ('/p/B.sbs', '')],
+            'wall',
             "2 open graphs are named 'wall': pkg:///wall in /p/A.sbs, pkg:///wall in /p/B.sbs. Open the one you mean in "
             'Designer or close the others.',
         ),
         (
-            [both],
-            "2 open graphs are named 'wall': pkg:///wall in /p/C.sbs, pkg:///v2/wall in /p/C.sbs. Open the one you mean "
-            'in Designer.',
+            [('/p/A.sbs', ''), ('/p/B.sbs', '')],
+            'pkg:///wall',
+            "2 open graphs have the address 'pkg:///wall': pkg:///wall in /p/A.sbs, pkg:///wall in /p/B.sbs. Open the "
+            'one you mean in Designer or close the others.',
         ),
+        (
+            [('/p/C.sbs', '', 'v2/')],
+            'wall',
+            "2 open graphs are named 'wall': pkg:///wall in /p/C.sbs, pkg:///v2/wall in /p/C.sbs. Pass the address of "
+            'the one you mean instead of the name.',
+        ),
+        (
+            [('/p/A.sbs', ''), ('/p/A.sbs', '')],
+            'wall',
+            "2 open graphs are named 'wall': pkg:///wall in /p/A.sbs, pkg:///wall in /p/A.sbs. Open the one you mean in "
+            'Designer.',
+        ),
+    ],
+    ids=['one address in two packages', 'that address given', 'two addresses in one package', 'one file open twice'],
+)
+def test_a_name_or_an_address_several_graphs_have_is_refused_with_the_address_and_the_package_of_each(
+    helpers: types.ModuleType, packages: list[tuple[str, ...]], given: str, said: str
+) -> None:
+    # with none in the editor. Of one file open twice, closing the other copy closes both (REVIEW.md HLP-433)
+    opened(helpers, *(walls(*package) for package in packages))
+    with pytest.raises(RuntimeError) as raised:
+        helpers.find_graph(given)
+    assert str(raised.value) == said
+
+
+@pytest.mark.parametrize(
+    ('given', 'folder'),
+    [
+        ('pkg:///wall', ''),
+        ('pkg:///mats/wall', 'mats/'),
+        ('pkg://mats/wall', 'mats/'),
+        ('mats/wall', 'mats/'),
+        ('pkg:///old/mats/wall', 'old/mats/'),
+    ],
+)
+def test_an_address_finds_its_graph_whichever_is_in_the_editor(
+    helpers: types.ModuleType, given: str, folder: str
+) -> None:
+    package = walls('/p/A.sbs', '', 'mats/', 'old/mats/')
+    for editor in (None, *package.getChildrenResources()):
+        opened(helpers, package, editor=editor)
+        assert helpers.find_graph(given).folder == folder
+
+
+def test_an_address_two_packages_have_finds_the_graph_in_the_editor(helpers: types.ModuleType) -> None:
+    packages = walls('/p/A.sbs', 'mats/'), walls('/p/B.sbs', 'mats/')
+    for package in packages:
+        [graph_shown] = package.getChildrenResources()
+        opened(helpers, *packages, editor=graph_shown)
+        assert helpers.find_graph('mats/wall') is graph_shown
+
+
+@pytest.mark.parametrize('given', ['pkg:///wall', 'mats/WALL', 'wall/', '/p/A.sbs'])
+def test_an_address_no_open_graph_has_is_said_to_be_one(helpers: types.ModuleType, given: str) -> None:
+    opened(helpers, walls('/p/A.sbs', 'mats/'))
+    with pytest.raises(RuntimeError) as raised:
+        helpers.find_graph(given)
+    assert str(raised.value) == 'No graph of the open user packages has the address %r.' % given
+
+
+def test_a_graph_is_named_by_its_address_only_while_another_open_graph_has_its_name(
+    helpers: types.ModuleType,
+) -> None:
+    alone, two = walls('/p/A.sbs', 'mats/'), walls('/p/B.sbs', '', 'v2/')
+    for packages, names in (
+        ([alone], ['wall']),
+        ([two], ['pkg:///wall', 'pkg:///v2/wall']),
+        ([alone, two], ['pkg:///mats/wall', 'pkg:///wall', 'pkg:///v2/wall']),
     ):
-        helpers._PM.getUserPackages.return_value = packages
-        with pytest.raises(RuntimeError) as raised:
-            helpers.find_graph('wall')
-        assert str(raised.value) == said
+        opened(helpers, *packages)
+        graphs = [g for p in packages for g in p.getChildrenResources()]
+        assert [helpers._graph_name(g) for g in graphs] == names
+
+
+def test_graphs_at_one_address_in_two_packages_go_by_their_name(helpers: types.ModuleType) -> None:
+    # as designer_status lists them: their address tells them apart no more than their name does (REVIEW.md HLP-449)
+    two, in_mats = [walls('/p/A.sbs', ''), walls('/p/B.sbs', '')], walls('/p/C.sbs', 'mats/')
+    # one more at another address: each by its address, which reaches that one
+    for packages, names in ((two, ['wall'] * 2), ([*two, in_mats], ['pkg:///wall'] * 2 + ['pkg:///mats/wall'])):
+        opened(helpers, *packages)
+        assert [helpers._graph_name(g) for p in packages for g in p.getChildrenResources()] == names
+
+
+def test_what_a_tool_says_of_one_of_two_graphs_of_a_name_gives_its_address(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # the graph a call by the name reached, and the call to read an FX-Map with
+    package = walls('/p/A.sbs', '', 'v2/')
+    opened(helpers, package)
+    v2 = package.getChildrenResources()[1]
+    assert helpers._no_such_node(v2, '9') == "node '9' not found in graph pkg:///v2/wall"
+    vars(helpers)['_fx_map_graph'] = lambda node: node
+    helpers._say_fx_maps_not_opened(v2, [mock.Mock(**{'getIdentifier.return_value': '7'})])
+    assert "describe_graph(graph='pkg:///v2/wall', node_id='7')" in capsys.readouterr().out
+    vars(helpers)['SDSBSFunctionGraph'] = types.FunctionType  # the package has none
+    with pytest.raises(RuntimeError, match='the package of graph pkg:///v2/wall has no function graph'):
+        helpers._function_graph(v2, 'shade')
+    # a graph its package's file gives, by its address there: its path there when the package has none at it now
+    named = {'pkg:///wall': 'pkg:///wall', 'pkg:///v2/wall': 'pkg:///v2/wall', 'pkg:///old/wall': 'old/wall'}
+    assert helpers._names_at(package, named) == named
+    alone = walls('/p/B.sbs', 'mats/')
+    opened(helpers, alone)
+    assert helpers._names_at(alone, ['pkg:///mats/wall']) == {'pkg:///mats/wall': 'wall'}
 
 
 # a graph's own $outputsize in the file, a function reading an input

@@ -272,8 +272,9 @@ def test_a_function_on_a_parameter_set_function_makes_absolute_says_how_it_inher
     fg.getNodes.return_value = [mock.MagicMock()]
     monkeypatch.setattr(sys.modules['sd.api.sdproperty'], 'SDPropertyInheritanceMethod', _Method)
     vars(faked_helpers).update(
+        SDSBSCompGraph=mock.MagicMock,  # g is one
         _function_parameter=lambda g, n, p, other_way: (node, prop, 'parameter'),
-        _contents=lambda fg: '1 node, output node 5 const_int2 -> int2',
+        _contents=lambda fg, pkg: '1 node, output node 5 const_int2 -> int2',
         _input_values_read=lambda fg, node: ['reads #v: an input value of type float, with nothing connected'],
     )
     faked_helpers._node_function_read(g, '7', parameter)
@@ -400,13 +401,13 @@ def test_an_empty_function_graph_is_described_by_its_first_lines_alone(
     g, fg = _graph_of([], None)
     first = 'function graph empty of mine: 0 nodes, no output node\ninputs: none\n'
 
-    def first_lines(g: object, function: str) -> mock.MagicMock:
+    def first_lines(g: object, function: str) -> tuple[str, mock.MagicMock]:
         print(first, end='')
-        return fg
+        return function, fg
 
     vars(reading).update(find_graph=lambda identifier: g, _function_graph_read=first_lines)
     reading.describe_function('G', None, None, 'empty')
-    assert discovery._function_described(capsys.readouterr().out, 'empty', False) == first
+    assert discovery._function_described(capsys.readouterr().out, False) == first
 
 
 def test_a_function_with_no_output_node_says_why_it_isnt_read(reading: types.ModuleType) -> None:
@@ -527,7 +528,7 @@ def test_an_fx_maps_functions_whose_package_cant_be_read_say_why(reading: types.
         _graph_inputs=lambda g: [k_input],
         _typed=lambda prop: 'type of ' + prop.getId(),
         _driving_graph=lambda n, prop, strict: fg,
-        _function_node_line=lambda n: 'line of %s' % n.getIdentifier(),
+        _function_node_line=lambda n, shared: 'line of %s' % n.getIdentifier(),
     )
     read = reading._fx_map_read(g, fx_map, [inner], '5')
     assert (read['root'], read['functions'], read['nodes']['5']['parameters']) == ('5', {}, {})

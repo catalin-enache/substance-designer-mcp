@@ -14,6 +14,7 @@ from .core import (
     SDTexture,
     SDValue,
     Sequence,
+    _address,
     _definition_id,
     _graph_to_edit,
     _type,
@@ -216,10 +217,10 @@ HSL = 'sbs::compositing::hsl'
 def parameters_to_fit(
     identifier: str | None, parameters: list[tuple[str, str]], view_node: str, output: str | None
 ) -> None:
-    """Prints CURRENT=, the graph's identifier and the kind and value of each of fit_to_reference's parameters, given as
-    (node_id, param), a float as Designer holds it. The kind is its type, but 'hue' for the hue of an HSL node, whose
-    values go round (GUIDE.md, Library node facts). A graph input that drives one isn't told apart. Changes nothing, and
-    refuses what try_values would."""
+    """Prints CURRENT=, the graph's address, by which each batch of tries finds it again, and the kind and value of each
+    of fit_to_reference's parameters, given as (node_id, param), a float as Designer holds it. The kind is its type, but
+    'hue' for the hue of an HSL node, whose values go round (GUIDE.md, Library node facts). A graph input that drives one
+    isn't told apart. Changes nothing, and refuses what try_values would."""
     g = _graph_to_edit(identifier)
     _output_to_read(_node(g, view_node), output)
     shown = []
@@ -229,7 +230,7 @@ def parameters_to_fit(
         if node_id != 'graph' and param == 'hue' and _definition_id(cast(SDNode, tried.target)) == HSL:
             kind = 'hue'
         shown.append([kind, fmt(tried.original, raw=True)])
-    print('CURRENT=' + json.dumps({'graph': g.getIdentifier(), 'parameters': shown}))
+    print('CURRENT=' + json.dumps({'graph': _address(g), 'parameters': shown}))
 
 
 def try_values(

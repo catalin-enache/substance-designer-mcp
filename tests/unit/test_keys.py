@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 from test_server import _described
 
+from conftest import FakeGraph
 from project_constants import Json
 from server_tools.edits import OPS
 
@@ -243,6 +244,7 @@ def _parameter_line(
     graph.getPackage.return_value.getFilePath.return_value = ''  # never saved
     vars(helpers).update(
         find_graph=lambda identifier: graph,
+        SDSBSCompGraph=FakeGraph,
         _function_graphs_line=lambda package: '',
         _driving_graph=lambda n, p: None,
         _fx_map_functions=lambda n: [],

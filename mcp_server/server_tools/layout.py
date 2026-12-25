@@ -77,9 +77,10 @@ def set_link_display(
     Designer's API can't do this, so the tool first takes a snapshot of
     the graph and copies the package's saved file (both in the snapshot folder), then saves the
     package, edits the .sbs and reloads it (Designer's undo history keeps its steps, the reload's own added on top; the
-    graph is reopened). The reload's steps are Designer's own, with no tag: undo_edits counts them as not this
-    session's, so taking back a call made before them needs `include_others`. Taking back the reload takes the display
-    change back in Designer, but the file keeps what it saved, the edits made before it included. When it saves and
+    graph or function graph in the editor is reopened, but not a node's own function or FX-Map graph, which the result
+    then says). The reload's steps are Designer's own, with no tag: undo_edits counts them as not this session's, so
+    taking back a call made before them needs `include_others`. Taking back the reload takes the display change back in
+    Designer, but the file keeps what it saved, the edits made before it included. When it saves and
     reloads the package, tell the user. If no selected link would change, nothing is saved or reloaded. If the package is
     edited again before the reload, the reload is refused and those edits are kept. The package
     must have been saved to a file once, and is refused while it uses a graph of a never-saved package,
@@ -89,31 +90,35 @@ def set_link_display(
     if not (from_nodes or fanout_at_least or longer_than or links):
         raise ToolError('choose links with from_nodes, fanout_at_least, longer_than or links')
     text = _bridge(_helpers_call('package_file_of(%r)' % graph), timeout=120)
-    info: dict[str, str] = dict(re.findall(r'^(FILE|GRAPH|OPEN)=(.*)$', text, re.M))
+    info: dict[str, str] = dict(re.findall(r'^(FILE|GRAPH|ADDRESS|OPEN|OPEN_FUNCTION|OPEN_OWN)=(.*)$', text, re.M))
     if 'FILE' not in info:
         raise ToolError(text.strip().splitlines()[-1] if text.strip() else 'could not find the package file')
-    path, gid = info['FILE'], info['GRAPH']
+    # each later step goes by the address: the name alone could reach another graph (REVIEW.md SRV-440)
+    path, name, address = info['FILE'], info['GRAPH'], info['ADDRESS']
     # Before anything is written: a snapshot of the live graph, and a copy of the file on disk,
     # which saving below replaces
-    snap = snapshot_graph(gid, 'before ' + mode + 's')
+    snap = snapshot_graph(address, 'before ' + mode + 's')
     live = snap.split('saved: ', 1)[1].strip()
     if os.path.exists(path):
-        on_disk = _new_snapshot_path(gid, 'before %ss (file on disk)' % mode)
+        on_disk = _new_snapshot_path(address, 'before %ss (file on disk)' % mode)
         with _whole_or_none(on_disk):  # nothing half written or without its note (SRV-43)
             _copy_sbs(path, on_disk)  # a saved file: keeps its UID, the notes tell it apart by file (SRV-42)
-            _note_package(on_disk, path)
+            _note_package(on_disk, address, path)
     chosen, selected, total = _select_links(
-        _xml_graph(ET.parse(live).getroot(), gid, live), mode, from_nodes, fanout_at_least, longer_than, links
+        _xml_graph(ET.parse(live).getroot(), address, live), mode, from_nodes, fanout_at_least, longer_than, links
     )
     if not chosen:
         return (
             '0 of %d selected link(s) changed to %s in %s (of %d links in the graph); nothing to do, '
-            'package not saved or reloaded.' % (selected, mode, gid, total)
+            'package not saved or reloaded.' % (selected, mode, name, total)
         )
-    saved = _checked(_bridge(_helpers_call('package_file_of(%r, save=True)' % gid), timeout=120))
+    # through the file: two open packages can each have a graph at one address (SRV-34)
+    saved = _checked(
+        _bridge(_helpers_call('package_file_of(graph_in_file(%r, %r), save=True)' % (path, address)), timeout=120)
+    )
     tree = ET.parse(path)
     picked, selected, total = _select_links(
-        _xml_graph(tree.getroot(), gid, path), mode, from_nodes, fanout_at_least, longer_than, links
+        _xml_graph(tree.getroot(), address, path), mode, from_nodes, fanout_at_least, longer_than, links
     )
     for c in picked:
         dt = c.find('displayType')
@@ -127,16 +132,23 @@ def set_link_display(
     _replace_file(tree, path, live)
     _reload_package_file(path, live)
     reopen = ''
-    if info.get('OPEN') == '1':
+    shown, function = info.get('OPEN'), info.get('OPEN_FUNCTION')
+    if shown or function:  # the package's graph or function graph in the editor, which the reload closed
+        call = 'open_graph(graph_in_file(%r, %r), function=%r)' % (path, shown or address, function or None)
         try:
-            # through the file: by name alone another package's tab of this name could open (SRV-34)
-            _checked(_bridge(_helpers_call('open_graph(graph_in_file(%r, %r))' % (path, gid)), timeout=60))
+            _checked(_bridge(_helpers_call(call), timeout=60))
         except ToolError as e:
-            reopen = ' WARNING: could not reopen %s: %s' % (gid, _sentence(str(e)))  # its own stop (REVIEW.md SRV-117)
+            # its own stop (SRV-117)
+            reopen = ' WARNING: could not reopen %s: %s' % (shown or function, _sentence(str(e)))
+    elif info.get('OPEN_OWN'):
+        reopen = (
+            " The reload closed the node's own function, or FX-Map graph, that Designer's editor showed, and no tool "
+            'opens it again.'
+        )
     lost = re.search(r'^LOST=(.*)$', saved, re.M)
     return (
         '%d of %d selected link(s) changed to %s in %s (of %d links in the graph); package saved and '
-        'reloaded.%s %s%s' % (len(picked), selected, mode, gid, total, reopen, snap, '\n' + lost[1] if lost else '')
+        'reloaded.%s %s%s' % (len(picked), selected, mode, name, total, reopen, snap, '\n' + lost[1] if lost else '')
     )
 
 

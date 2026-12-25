@@ -499,7 +499,7 @@ def _outputs_applied(
     vars(helpers)['_row_point'] = lambda tree, row, graph: 'the point'
     tree = SimpleNamespace(selectionModel=lambda: SimpleNamespace(selectedRows=lambda: [Index()]), viewport=mock.Mock())
     outputs = [FakeOutput('baseColor'), FakeOutput('roughness')] if usages is None else [FakeOutput(*usages)]
-    graph = SimpleNamespace(getIdentifier=lambda: 'g', getOutputNodes=lambda: outputs)
+    graph = SimpleNamespace(getIdentifier=lambda: 'g', getUrl=lambda: 'pkg:///g', getOutputNodes=lambda: outputs)
     return cast(str | None, helpers._apply_outputs(tree, graph, [], materials))
 
 
@@ -1108,6 +1108,9 @@ class Graph:
 
     def getIdentifier(self) -> str:
         return self.name
+
+    def getUrl(self) -> str:
+        return 'pkg:///' + self.name
 
     def getOutputNodes(self) -> list[FakeOutput]:
         return [FakeOutput(*self.usages)] * self.outputs

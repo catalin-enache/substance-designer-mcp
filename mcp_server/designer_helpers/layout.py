@@ -14,6 +14,7 @@ from .core import (
     _definition_id,
     _feeding,
     _finite,
+    _graph_name,
     _graph_to_edit,
     _graph_view_id,
     _main_window,
@@ -473,9 +474,7 @@ def match_object(
         listed = ', '.join(_where(o) for o in found)
         raise RuntimeError('%d %ss %s%s: %s; %s' % (len(found), noun, which, at_shown, listed, advice))
     those = '; %ss %s: %s' % (noun, which, ', '.join(_where(o) for o in same)) if same else ''
-    raise RuntimeError(
-        'no %s %s%s in graph %s as the call found it%s' % (noun, which, at_shown, g.getIdentifier(), those)
-    )
+    raise RuntimeError('no %s %s%s in graph %s as the call found it%s' % (noun, which, at_shown, _graph_name(g), those))
 
 
 def _set_frame(

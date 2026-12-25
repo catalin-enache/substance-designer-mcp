@@ -148,6 +148,21 @@ def test_another_graph_is_refused_naming_the_one_in_the_editor(helpers: types.Mo
     )
 
 
+def test_an_address_is_that_of_the_graph_in_the_editor_or_refused(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    in_editor(helpers, FakeGraph('G', mock.MagicMock(), 'mats/'), list, list)
+    for given in ('pkg:///mats/G', 'mats/G'):
+        helpers.describe_selected(given, False, 400)
+        assert capsys.readouterr().out == 'graph G: nothing selected in the editor\n'
+    with pytest.raises(RuntimeError) as raised:
+        helpers.describe_selected('pkg:///G', False, 400)
+    assert str(raised.value) == (
+        "selected reads the selection of the graph in Designer's editor, which is 'pkg:///mats/G', not 'pkg:///G'. To "
+        "read one in 'pkg:///G', open it there with open_graph and have the user select in it."
+    )
+
+
 def test_no_graph_in_the_editor_is_refused_before_the_getters(helpers: types.ModuleType) -> None:
     in_editor(helpers, None)
     with pytest.raises(RuntimeError) as raised:
@@ -156,7 +171,7 @@ def test_no_graph_in_the_editor_is_refused_before_the_getters(helpers: types.Mod
 
 
 def test_a_function_graph_in_the_editor_is_refused_before_the_getters(helpers: types.ModuleType) -> None:
-    in_editor(helpers, SimpleNamespace(getIdentifier=lambda: 'paint'))
+    in_editor(helpers, SimpleNamespace(getIdentifier=lambda: 'paint', getPackage=mock.MagicMock()))
     with pytest.raises(RuntimeError) as raised:
         helpers.describe_selected(None, False, 400)
     assert str(raised.value) == (

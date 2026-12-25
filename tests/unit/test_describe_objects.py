@@ -12,10 +12,12 @@ from describe_fakes import Comment, Frame, Graph, Node, Pin, fake_graph_objects
 
 @pytest.fixture
 def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """The helpers, sd's frame, comment and pin classes the fake ones, and a package whose function graphs' line is
-    known."""
+    """The helpers, sd's frame, comment, pin and compositing graph classes the fake ones, and a package whose function
+    graphs' line is known."""
     fake_graph_objects(monkeypatch)
-    vars(faked_helpers)['_function_graphs_line'] = lambda package: 'function graphs of the package: none'
+    vars(faked_helpers).update(
+        SDSBSCompGraph=Graph, _function_graphs_line=lambda package: 'function graphs of the package: none'
+    )
     return faked_helpers
 
 

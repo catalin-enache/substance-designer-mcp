@@ -41,7 +41,7 @@ _Value = float | int | bool | list[float]
 
 
 def _graph_or_file(graph_or_path: str | None) -> str | None:
-    """A graph identifier as it is, or a .sbs file made absolute (_local_path)."""
+    """A graph's identifier or address as it is, or a .sbs file made absolute (_local_path)."""
     if graph_or_path and graph_or_path.lower().endswith('.sbs'):
         return _local_path(graph_or_path)
     return graph_or_path

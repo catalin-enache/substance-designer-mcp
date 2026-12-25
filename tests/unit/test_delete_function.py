@@ -120,6 +120,19 @@ def test_a_caller_that_shares_its_name_is_seen_and_told_apart(
     assert functions_left(pkg) == ['shade', 'helper', 'helper']
 
 
+def test_the_callers_in_two_graphs_of_a_name_are_told_apart(helpers: types.ModuleType, tmp_path: Path) -> None:
+    # each named as a tool takes it, the function on a graph's own parameter too, which the file gives
+    pkg = Package(saved(tmp_path, 'pkg:///shade?dependency=9'))
+    helpers._PM.getUserPackages.return_value = [pkg]
+    shade = InFolder('shade', pkg)
+    g = Graph([pixel_processor(shade)], identifier='other', package=pkg)
+    Graph([pixel_processor(shade)], identifier='other', package=pkg, folder='sub/')
+    read = helpers._resource_target(g, 'shade')
+    assert read['graph'] == 'pkg:///other'
+    assert read['callers'] == ['pkg:///other/7.perpixel', 'pkg:///sub/other/7.perpixel']
+    assert read['graph_callers'] == ['pkg:///sub/other.$outputsize']
+
+
 def test_a_function_graph_shown_in_the_editor_says_its_view_was_closed(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -143,15 +156,16 @@ CALL = (
 )
 
 
-def saved(tmp_path: Path, called: str) -> str:
+def saved(tmp_path: Path, called: str, root: str = '<baseParameters/>') -> str:
     """The file of a package whose graph `other`, in a folder, has a function on its own output size calling the URL
-    `called`, by a node its output doesn't read. The package's own number is 9."""
+    `called`, by a node its output doesn't read. The package's own number is 9. Its graph G, at the root, has the own
+    parameters `root`."""
     file = tmp_path / 'package.sbs'
     file.write_text(
         '<package><dependencies><dependency><filename v="lib.sbs"/><uid v="8"/></dependency><dependency><filename '
-        'v="?himself"/><uid v="9"/></dependency></dependencies><content><graph><identifier v="G"/><baseParameters/>'
+        'v="?himself"/><uid v="9"/></dependency></dependencies><content><graph><identifier v="G"/>%s'
         '</graph><group><identifier v="sub"/><content><graph><identifier v="other"/>%s</graph></content></group>'
-        '</content></package>' % (CALL % called)
+        '</content></package>' % (root, CALL % called)
     )
     return str(file)
 
@@ -161,6 +175,7 @@ def test_a_function_on_a_graphs_own_parameter_is_a_caller_read_from_the_file(
 ) -> None:
     pkg = Package(saved(tmp_path, 'pkg:///shade?dependency=9'))
     shade = InFolder('shade', pkg)
+    Graph([], identifier='other', package=pkg, folder='sub/')
     how = (
         " The call by other.$outputsize is read from the package's file, as last saved: save the package once it is gone. "
         'A value other than the one shown replaces such a function: apply_edits\' set op on "graph", in a call naming '
@@ -177,6 +192,21 @@ def test_a_function_on_a_graphs_own_parameter_is_a_caller_read_from_the_file(
     # set_function's read gives it apart, as nothing it can give its function again (REVIEW.md SRV-441)
     read = helpers._resource_target(g, 'shade')
     assert (read['callers'], read['graph_callers']) == (['G/7.perpixel'], ['other.$outputsize'])
+
+
+def test_the_open_packages_are_walked_once_for_all_the_graphs_whose_own_parameters_call_it(
+    helpers: types.ModuleType, tmp_path: Path
+) -> None:
+    # REVIEW.md HLP-447: once per caller, the walks grew with the callers, each with the graphs open
+    url = 'pkg:///shade?dependency=9'
+    pkg = Package(saved(tmp_path, url, root=CALL % url))
+    Graph([], package=pkg)
+    Graph([], identifier='other', package=pkg, folder='sub/')
+    listed = helpers._PM.getUserPackages
+    for address, callers in (('pkg:///tint', []), ('pkg:///shade', ['G.$outputsize', 'other.$outputsize'])):
+        listed.reset_mock()
+        assert helpers._graph_parameter_callers(pkg, address) == callers
+        assert listed.call_count == len(callers[:1])
 
 
 @pytest.mark.parametrize('called', ['pkg:///fold/shade?dependency=9', 'pkg:///shade?dependency=8'])

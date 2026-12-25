@@ -126,8 +126,8 @@ grey, the larger. With the FX-Map node's hurst at 1, as made, a pattern of opaci
 
 class _FxMapTarget(_FxMapRead):
     """What the read gives (fx_map_target, designer_helpers/fx_maps.py, which prints the same keys): the FX-Map's graph
-    as describe_graph reads it, the graph holding the FX-Map node, that node, what is connected into each of its input
-    values, None for nothing, and each node type's parameters, by its definition."""
+    as describe_graph reads it, the address of the graph holding the FX-Map node, that node, what is connected into each
+    of its input values, None for nothing, and each node type's parameters, by its definition."""
 
     graph: str
     node: str

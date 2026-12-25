@@ -13,6 +13,7 @@ from .core import (
     _changed,
     _current_graph,
     _function_definitions,
+    _graph_name,
     _graph_to_edit,
     _graph_view_id,
     _main_window,
@@ -32,6 +33,7 @@ from .core import (
 )
 from .describe import _package_uids, _unload_new_packages
 from .edits import _graph_node, _node, atomic_definition_ids
+from .function_nodes import _shared_functions
 from .functions import _function_graph
 from .graph_inputs import _fx_map_graph
 from .layout import (
@@ -204,8 +206,7 @@ def _fit_view_to(
     current = _current_graph()
     if not _same_graph(current, g):  # told apart by file first (REVIEW.md HLP-53)
         raise RuntimeError(
-            'the graph in the editor is %s, not %s; not fitting the wrong view'
-            % (_shown_as(current), g.getIdentifier())
+            'the graph in the editor is %s, not %s; not fitting the wrong view' % (_shown_as(current), _shown_as(g))
         )
     x, y, w, h, area_name = _fit_area(g, node_ids, frame, rect)
     what = what or area_name
@@ -274,12 +275,12 @@ def open_graph(
     so the server refuses that one. No call opens an FX-Map's own graph (the fx_maps category's facts), so centred on an
     FX-Map node, or fitted to nodes including one, it says so (_say_fx_maps_not_opened)."""
     graph = find_graph(identifier)
-    g: SDGraph = _function_graph(graph, function) if function else graph
+    g: SDGraph = _function_graph(graph, function)[1] if function else graph
     leave_home_screen()  # otherwise the graph opens behind it
     ui = _ui_mgr()
     ui.openResourceInEditor(g)
     _process_events()
-    print('opened function graph' if function else 'opened', g.getIdentifier())
+    print('opened function graph' if function else 'opened', _shown_as(g))
     if node_ids or frame is not None or rect is not None:
         _fit_view_to(g, node_ids, frame, rect)
         _say_fx_maps_not_opened(g, [_graph_node(g, nid) for nid in node_ids or []])
@@ -292,7 +293,7 @@ def open_graph(
         if not _same_graph(current, g):
             # the open didn't do what was asked: an error, not a fit to report (REVIEW.md HLP-38)
             raise RuntimeError(
-                'the graph in the editor is %s, not %s, after opening it' % (_shown_as(current), g.getIdentifier())
+                'the graph in the editor is %s, not %s, after opening it' % (_shown_as(current), _shown_as(g))
             )
         area = _whole_graph_rect(g)
         if area:
@@ -307,7 +308,8 @@ def open_graph(
             raise RuntimeError('graph opened but no graph view shows it')
         ui.focusGraphNode(view, node)
         _process_events()
-        print('focused node %s %s' % (node.getIdentifier(), node_kind(node)))
+        shared = _shared_functions([node], graph.getPackage()) if function else None
+        print('focused node %s %s' % (node.getIdentifier(), node_kind(node, shared)))
         _say_fx_maps_not_opened(g, [node])
 
 
@@ -320,7 +322,7 @@ def _say_fx_maps_not_opened(g: SDGraph, nodes: list[SDNode]) -> None:
             print(
                 "Node %s is an FX-Map. Its own graph isn't opened from Python: openResourceInEditor opens the graph "
                 'holding it instead. describe_graph(graph=%r, node_id=%r) lists it, or the user opens it in Designer.'
-                % (nid, g.getIdentifier(), nid)
+                % (nid, _graph_name(g), nid)
             )
 
 
@@ -339,7 +341,7 @@ def create_graph(name: str, save_path: str | None = None, size_log2: int = 11) -
     g.setPropertyInheritanceMethod(prop, SDPropertyInheritanceMethod.Absolute)
     g.setPropertyValue(prop, SDValueInt2.sNew(int2(size_log2, size_log2)))
     made = g.getIdentifier()
-    print('created graph %s (%d px)%s' % (made, 2**size_log2, _changed('name', name, made)))
+    print('created graph %s (%d px)%s' % (_graph_name(g), 2**size_log2, _changed('name', name, made)))
     if save_path:
         save_path = os.path.abspath(os.path.expanduser(save_path))
         os.makedirs(os.path.dirname(save_path), exist_ok=True)

@@ -4,18 +4,23 @@ connections, and the tool in Designer: layout's checks."""
 
 import sys
 import types
+from unittest import mock
 
 import pytest
-from describe_fakes import Frame, Graph, Node
+from describe_fakes import Frame, Graph, Node, Package, Resource
 
 
 @pytest.fixture
 def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """The helpers, sd's frame class the fake one, and a package with a function graph, whose line neither part prints
-    (REVIEW.md HLP-242)."""
+    """The helpers, sd's frame and compositing graph classes the fake ones, a package with a function graph, whose line
+    neither part prints (REVIEW.md HLP-242), and the packages under /Designer/ taken for Designer's library."""
     sd = sys.modules['sd']  # every sd module is this one fake (conftest's faked_helpers)
     monkeypatch.setitem(vars(sd), 'SDGraphObjectFrame', Frame)
-    vars(faked_helpers)['_function_graphs_line'] = lambda package: 'function graphs of the package: f() -> float'
+    vars(faked_helpers).update(
+        SDSBSCompGraph=Graph,
+        _function_graphs_line=lambda package: 'function graphs of the package: f() -> float',
+        _is_library_package=lambda package: package.getFilePath().startswith('/Designer/'),
+    )
     return faked_helpers
 
 
@@ -44,6 +49,78 @@ def test_a_walk_lists_the_node_then_what_feeds_it_nearest_first(
         'c blend @(0,0)  in: input1<-a.unique_filter_output\n'
         'a blend @(0,0)\n'
     )
+
+
+def test_the_nodes_of_two_graphs_of_a_name_are_told_apart_by_their_addresses(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # in the part listed too, which may hold one of the two alone. Their package is a dependency, not a user package
+    package = Package()
+    nodes = [
+        Node(uid, kind='sbscompgraph_instance', resource=Graph([], identifier=name, package=package, folder=folder))
+        for uid, name, folder in (('1', 'wall', ''), ('2', 'wall', 'v2/'), ('3', 'floor', 'v2/'))
+    ]
+    vars(helpers)['find_graph'] = lambda identifier: Graph(nodes)
+    helpers.describe_graph('G')
+    listed = ['1 instance:pkg:///wall @(0,0)', '2 instance:pkg:///v2/wall @(0,0)', '3 instance:floor @(0,0)']
+    assert capsys.readouterr().out.splitlines()[-3:] == listed
+    helpers.describe_upstream('G', '2', None, False, 400)
+    assert capsys.readouterr().out.splitlines()[-1] == listed[1]
+
+
+def instances(*graphs: Graph) -> list[Node]:
+    """An instance node of each of `graphs`, its id its place among them, from 1."""
+    return [Node(str(n), kind='sbscompgraph_instance', resource=graph) for n, graph in enumerate(graphs, 1)]
+
+
+def test_an_instance_is_named_by_its_graphs_address_while_another_open_graph_has_its_name(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-444: `wall`, given to a tool, reached the other one while that was in the editor
+    walls, tiles, versions = Package('/p/walls.sbs'), Package('/Designer/tiles.sbs'), Package('/Designer/tiles_2.sbs')
+    _, in_v2 = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
+    clouds, clouds_2 = (Graph([], identifier='clouds', package=package) for package in (tiles, versions))
+    bitmap = Node('wall', kind='bitmap', resource=Resource('wall'))  # no graph: its name reaches none
+    nodes = [*instances(in_v2, clouds, clouds_2), bitmap]
+    g = Graph(nodes, package=walls)
+    vars(helpers)['find_graph'] = lambda identifier: g
+
+    def listed(*packages: Package) -> list[str]:
+        """What each node is called, `packages` the user packages: in the whole list, in a part, and on its own."""
+        helpers._PM.getUserPackages.return_value = packages
+        helpers.describe_graph('G')
+        kinds = [line.split()[1] for line in capsys.readouterr().out.splitlines()[-4:]]
+        helpers.describe_graph('G', ['1'])
+        assert capsys.readouterr().out.splitlines()[-1].split()[1] == kinds[0]
+        assert [helpers.node_kind(n) for n in nodes] == kinds
+        return kinds
+
+    # Designer's library has 145 names more than once, most of them a node and its versions, each at one address in a
+    # package of its own. So they go by their name, but while a graph of the user's has it at another address
+    library = ['instance:clouds', 'instance:clouds', 'bitmap:wall']
+    assert listed(walls, tiles, versions) == ['instance:pkg:///v2/wall', *library]
+    users = Package('/p/clouds.sbs')
+    Graph([], identifier='clouds', package=users, folder='mine/')
+    library[:2] = ['instance:pkg:///clouds'] * 2
+    assert listed(walls, users) == ['instance:pkg:///v2/wall', *library]
+    walls.resources = [in_v2, g]
+    assert listed(walls, users) == ['instance:wall', *library]
+
+
+def test_the_names_that_open_graphs_share_are_read_once_for_all_the_nodes(helpers: types.ModuleType) -> None:
+    # a walk of every open package for each instance would hold Designer in a big graph. With none, there is no walk
+    # but the first line's
+    walls = Package('/p/walls.sbs')
+    wall, _ = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
+    reads = []
+    for nodes in ([Node('1')], instances(wall), instances(*[wall] * 9)):
+        g = Graph(nodes, package=walls)
+        vars(helpers)['find_graph'] = lambda identifier, g=g: g
+        helpers._PM.getUserPackages.reset_mock()
+        helpers._PM.getUserPackages.return_value = [walls]
+        helpers.describe_graph('G')
+        reads.append(helpers._PM.getUserPackages.call_count)
+    assert reads[1] == reads[2] == reads[0] + 1
 
 
 def test_depth_stops_the_walk_that_many_steps_back(
@@ -144,3 +221,27 @@ def test_an_exact_title_wins_over_one_in_another_case_which_alone_is_refused_as_
         helpers.describe_frame('G', 'ARCHES', False, 400)
     assert str(raised.value) == "more than one frame titled 'ARCHES'; frames: 'Arches', 'arches'"
     assert capsys.readouterr().out == ''
+
+
+def test_the_added_and_deleted_lines_walk_no_package(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a batch has one op per node, each its own call of these: 50 adds with 300 graphs open took 2.1 s, 1.6 s of it walks
+    walls = Package('/p/walls.sbs')
+    wall, _ = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
+    helpers._PM.getUserPackages.return_value = [walls]
+    [node] = instances(wall)
+    g = mock.MagicMock()
+    vars(helpers).update(
+        _graph_to_edit=lambda graph_id: g,
+        _nodes=lambda graph: [],
+        _resolve_definition=lambda graph, definition: node,
+        _place=lambda n, position, existing: (0, 0),
+        _node=lambda graph, node_id: node,
+    )
+    helpers.add_node('G', 'walls')
+    helpers.delete_nodes('G', ['1'])
+    said = capsys.readouterr().out.splitlines()
+    assert (said[0], said[-1]) == ('added 1 instance:wall @(0,0)', 'deleted 1 instance:wall')
+    g.deleteNode.assert_called_once_with(node)
+    helpers._PM.getUserPackages.assert_not_called()

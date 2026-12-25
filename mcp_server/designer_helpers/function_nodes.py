@@ -9,6 +9,7 @@ from .core import (
     SDPackage,
     SDPropertyCategory,
     SDSBSFunctionGraph,
+    Sequence,
     Shown,
     TypedDict,
     _address,
@@ -73,8 +74,7 @@ def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead 
     if not outputs:
         return None
     place = {n.getIdentifier(): k for k, n in enumerate(nodes)}
-    calls = any(_definition_id(n) == _INSTANCE for n in nodes)
-    functions = _package_functions(pkg) if calls else {}  # read once: it walks the whole package
+    functions = _functions_to_call(nodes, pkg)  # read once
     read: list[_NodeRead] = [
         {
             'definition': _definition_id(n).removeprefix('sbs::function::'),
@@ -127,6 +127,18 @@ def _package_functions(pkg: SDPackage) -> dict[str, SDSBSFunctionGraph]:
     every = [r for r in pkg.getChildrenResources(True) if isinstance(r, SDSBSFunctionGraph)]
     identifiers = [f.getIdentifier() for f in every]
     return {i if identifiers.count(i) == 1 else _address(f): f for i, f in zip(identifiers, every, strict=True)}
+
+
+def _functions_to_call(nodes: Sequence[SDNode], pkg: SDPackage) -> dict[str, SDSBSFunctionGraph]:
+    """pkg's function graphs (_package_functions) for a reader of `nodes`, a function's. Empty when none of them is a
+    call, as the lookup walks the whole package."""
+    return _package_functions(pkg) if any(_definition_id(n) == _INSTANCE for n in nodes) else {}
+
+
+def _shared_functions(nodes: Sequence[SDNode], pkg: SDPackage) -> set[str]:
+    """The identifiers that several of pkg's function graphs have: `shared` of node_kind for `nodes`, a function's."""
+    functions = _functions_to_call(nodes, pkg)
+    return {f.getIdentifier() for name, f in functions.items() if name != f.getIdentifier()}
 
 
 def _output_types(n: SDNode) -> list[str]:

@@ -493,7 +493,9 @@ def add_node(
     existing = _nodes(g)
     node = _resolve_definition(g, definition)
     position = _place(node, position, existing)
-    print('added %s %s @(%d,%d)' % (node.getIdentifier(), node_kind(node), position[0], position[1]))
+    # an instance by its graph's identifier alone: whether others share it takes a walk of every open package, and a batch
+    # has one add per node (30 ms each with 300 graphs open, 10 the rest of the add)
+    print('added %s %s @(%d,%d)' % (node.getIdentifier(), node_kind(node, ()), position[0], position[1]))
     print('outputs:', [p.getId() for p in node.getProperties(SDPropertyCategory.Output)])
     if params:
         try:
@@ -610,7 +612,7 @@ def delete_nodes(graph_id: str | SDSBSCompGraph | None, node_ids: list[str]) -> 
     g = _graph_to_edit(graph_id)
     nodes = [(nid, _node(g, nid)) for nid in node_ids]  # every id found before anything is deleted
     for nid, node in nodes:
-        kind = node_kind(node)
+        kind = node_kind(node, ())  # as in add_node
         g.deleteNode(node)
         print('deleted %s %s' % (nid, kind))
 

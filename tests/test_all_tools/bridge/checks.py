@@ -548,10 +548,11 @@ async def check_a_second_agent_makes_every_call_name_its_graph(ctx: Ctx) -> None
 
 async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx: Ctx) -> None:
     """With a function graph of the package open in the editor, a Pixel Processor's own function, then an FX-Map's own
-    graph, designer_status says which it is, with its package, and to name a compositing graph (REVIEW.md SRV-337, HLP-371).
+    graph, designer_status says which it is, with its package, and to name a compositing graph (REVIEW.md SRV-337, HLP-371),
+    or for the package's, to give it as `function` (SRV-451).
     Designer's getCurrentGraph() gives the last two with no identifier and no URL, and getPackage() the package of the node
     ("designer facts": GUIDE.md, Designer UI). Each case is in a package of its own. Opening a node's own graph takes clicks
-    in Designer's panels (bridge/designer_scripts/edit_node_graph.py), so it is skipped in your Designer."""
+    in Designer's panels (designer_scripts/shared/edit_node_graph.py), so it is skipped in your Designer."""
     c = ctx.c
     facts = dedent("""\
         import sd
@@ -567,11 +568,11 @@ async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx:
         uid = re.search(r'open graph: .*UID (\S+)\)', text(await c('designer_status')))
         return added_id(text(added)), uid.group(1) if uid else 'no UID'
 
-    async def says(what: str, kind: str, uid: str) -> None:
+    async def says(what: str, kind: str, uid: str, advice: str) -> None:
         line = 'open graph: %s in (an unsaved package, UID %s). ' % (kind, uid)
         t = text(await c('designer_status'))
         shown = t[t.find('open graph: ') :].strip()
-        ok = shown.startswith(line) and 'name a compositing graph of that package' in shown
+        ok = shown == line + advice
         check('designer_status', 'says %s is open, and what to name' % what, ok, shown)
 
     _, uid = await opened('mcp_selftest_package_function', 'levels')
@@ -579,7 +580,8 @@ async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx:
     if refused(await c('set_function', {'expression': '0.5', **of_package})):
         return
     await c('open_graph', of_package)
-    await says("a package's function graph", 'SDSBSFunctionGraph mcp_selftest_fn', uid)
+    advice = '`graph` takes no function graph: name a compositing graph of that package, and give `function` this one'
+    await says("a package's function graph", 'SDSBSFunctionGraph mcp_selftest_fn', uid, advice)
 
     for what, definition, button, kind in (
         ("a Pixel Processor's own function", 'pixelprocessor', 'edit-function-button', 'SDSBSFunctionGraph'),
@@ -594,7 +596,7 @@ async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx:
             await c('set_function', {'expression': '0.5', 'node_id': node, 'graph': graph})
         ):
             return
-        pressed = text(await designer_script(c, 'bridge/edit_node_graph', position=[0, 0], button=button))
+        pressed = text(await designer_script(c, 'shared/edit_node_graph', position=[0, 0], button=button))
         t = text(await c('execute_designer_code', {'code': facts}))
         check(
             'designer facts',
@@ -602,7 +604,8 @@ async def check_designer_status_says_what_to_name_for_a_graph_no_tool_takes(ctx:
             "GRAPH=%s '' '' %s" % (kind, uid) in t,
             pressed.strip() + ' | ' + t.strip(),
         )
-        await says(what, "a node's own %s" % kind, uid)
+        advice = 'The tools take no graph of that kind: name a compositing graph of that package'
+        await says(what, "a node's own %s" % kind, uid, advice)
 
 
 async def check_an_argument_a_tool_doesnt_have_is_refused(ctx: Ctx) -> None:

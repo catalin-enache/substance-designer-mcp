@@ -6,6 +6,7 @@ self-test checks Designer itself (editor_panels_and_fit)."""
 import os
 import types
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from mcp.server.mcpserver import Image
@@ -66,7 +67,7 @@ class Shot:
 
         vars(helpers)['_main_window'] = lambda: mw
         vars(helpers)['_qt_app'] = lambda: SimpleNamespace(processEvents=lambda: self.events.append('events'))
-        in_editor = None if graph is None else SimpleNamespace(getIdentifier=lambda: graph)
+        in_editor = None if graph is None else SimpleNamespace(getIdentifier=lambda: graph, getPackage=mock.MagicMock())
         vars(helpers)['_ui'] = lambda: SimpleNamespace(getCurrentGraph=lambda: in_editor)
         vars(helpers)['_home_screen'] = lambda: None
         vars(helpers)['_Engine'] = lambda window: SimpleNamespace(busy=busy_read, idle=idle)

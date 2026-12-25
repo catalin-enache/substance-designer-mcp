@@ -535,7 +535,7 @@ def _3d_as_text(panel: str, given: list[str]) -> list[str | Image]:
 
 @_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
 def open_graph(
-    graph: Annotated[str, Field(description='The graph identifier.')],
+    graph: Annotated[str, Field(description="The graph's identifier, or its address, such as pkg:///mats/wall.")],
     node_id: Annotated[
         str | None, Field(description="Centres the view on one node (Designer's own focus, zoomed in close).")
     ] = None,
@@ -547,8 +547,8 @@ def open_graph(
     function: Annotated[
         str | None,
         Field(
-            description="Opens a function graph of the graph's package instead, by identifier: node_id, node_ids, "
-            'frame and rect then name its nodes and frames.'
+            description="Opens a function graph of the graph's package instead, by identifier or address: node_id, "
+            'node_ids, frame and rect then name its nodes and frames.'
         ),
     ] = None,
     parameter: Annotated[

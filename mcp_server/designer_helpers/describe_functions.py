@@ -25,6 +25,7 @@ for the functions its list keeps, with list_nodes (REVIEW.md SRV-304)."""
 
 from .core import (
     APIException,
+    Collection,
     SDGraph,
     SDNode,
     SDPackage,
@@ -38,6 +39,7 @@ from .core import (
     TypedDict,
     _definition_id,
     _focused,
+    _graph_name,
     _links_text,
     _more,
     _node_head,
@@ -52,7 +54,7 @@ from .core import (
     node_kind,
 )
 from .edits import _absolute_on_set, _node
-from .function_nodes import _Held, _held, _output_types
+from .function_nodes import _Held, _held, _output_types, _shared_functions
 from .functions import (
     _counted,
     _function_graph,
@@ -77,6 +79,7 @@ class _FunctionRead(_Held):
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
     kind: _Kind | None  # None for a function graph's
+    defining: str | None  # the function graph's name, as `functions` has it; None for a node's function
 
 
 class _FxFunctionRead(_Held):
@@ -144,7 +147,11 @@ def describe_function(
     if fx_graph is not None:
         _describe_fx_map(g, str(node_id), fx_graph, node_ids, limit)
         return
-    fg = _function_graph_read(g, function) if function else _node_function_read(g, node_id, parameter)
+    fg: SDGraph | None
+    if function:
+        function, fg = _function_graph_read(g, function)
+    else:
+        fg = _node_function_read(g, node_id, parameter)
     if fg is None:
         return
     every = _nodes(fg)
@@ -154,8 +161,8 @@ def describe_function(
 
         print('FUNCTION_READ=' + json.dumps(_function_read(g, fg, node_id, parameter, function)))
     nodes = _focused(every, node_ids)
-    for n in nodes[:limit]:
-        print(_function_node_line(n))
+    for line in _function_lines(nodes[:limit], g.getPackage()):
+        print(line)
     _more(nodes, limit)
 
 
@@ -169,7 +176,7 @@ def _describe_fx_map(
     inner, root = _nodes(fx_graph), _fx_map_root(fx_graph)
     held = 'root %s' % root if root else 'no root'
     node = _node(g, node_id)
-    print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, g.getIdentifier(), _counted(len(inner), 'node'), held))
+    print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, _graph_name(g), _counted(len(inner), 'node'), held))
     for line in sorted({line for n in inner for _, fg in _functions_of(n) for line in _input_values_read(fg, node)}):
         print(line)
     if not node_ids:
@@ -246,22 +253,21 @@ def _enum_ids(ptype: SDType) -> dict[str, int] | None:
 
 def _fx_function_read(fg: SDGraph, pkg: SDPackage, why: str | None) -> _FxFunctionRead:
     """The function fg on a parameter of a node inside an FX-Map, as the server writes it back: its nodes in the
-    compiler's shape (_held), their identifiers and their lines (_function_node_line); with `why`, or without an
+    compiler's shape (_held), their identifiers and their lines (_function_lines); with `why`, or without an
     output node, no nodes in the compiler's shape, and why."""
     read = _held(fg, pkg)
     if why:
         read = {**read, 'function': None, 'why': why}
-    return {**read, 'lines': [_function_node_line(k) for k in _nodes(fg)]}
+    return {**read, 'lines': _function_lines(_nodes(fg), pkg)}
 
 
-def _function_graph_read(g: SDSBSCompGraph, function: str) -> SDGraph:
+def _function_graph_read(g: SDSBSCompGraph, function: str) -> tuple[str, SDGraph]:
     """Prints the first lines of describe_function of the function graph `function` of g's package: its nodes and its
-    output node, then its inputs. Returns it."""
-    pkg = g.getPackage()
-    fg: SDGraph = _function_graph(g, function)
-    print('function graph %s of %s: %s' % (function, _package_name(pkg), _contents(fg)))
+    output node, then its inputs. Returns the name the reads give it, and the function graph (_function_graph)."""
+    name, fg = _function_graph(g, function)
+    print('function graph %s of %s: %s' % (name, _package_name(g.getPackage()), _contents(fg, g.getPackage())))
     print('inputs: %s' % (_inputs_shown({p.getId(): _typed(p) for p in _graph_inputs(fg)}) or 'none'))
-    return fg
+    return name, fg
 
 
 def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str | None) -> SDGraph | None:
@@ -284,7 +290,7 @@ def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str |
     if fg is None or not _nodes(fg):
         print('%s has %s' % (where, 'no function' if fg is None else 'an empty function'))
         return None
-    print('%s, %s, in graph %s: %s' % (where, _FUNCTION_OF[kind], g.getIdentifier(), _contents(fg)))
+    print('%s, %s, in graph %s: %s' % (where, _FUNCTION_OF[kind], _graph_name(g), _contents(fg, g.getPackage())))
     for line in [*_inherited_read(node, prop), *_input_values_read(fg, node)]:
         print(line)
     return fg
@@ -322,7 +328,7 @@ def _function_read(
     Without an output node, on a parameter set_function refuses, or when what it compiles with can't be read, no nodes,
     and why."""
     pkg = g.getPackage()
-    read: _FunctionRead = {**_held(fg, pkg), 'inputs': {}, 'functions': {}, 'kind': None}
+    read: _FunctionRead = {**_held(fg, pkg), 'inputs': {}, 'functions': {}, 'kind': None, 'defining': function}
     if read['function'] is None:
         return read
     try:
@@ -339,9 +345,10 @@ def _function_read(
     return read
 
 
-def _contents(fg: SDGraph) -> str:
-    """A function's nodes and its output node, as describe_function's first line says them: '3 nodes, output node 7
-    mul -> float', or that it has no output node."""
+def _contents(fg: SDGraph, pkg: SDPackage) -> str:
+    """The nodes and the output node of fg, a function of pkg, as describe_function's first line says them: '3 nodes,
+    output node 7 mul -> float', or that it has no output node. A call is named as in the node lines
+    (_function_lines)."""
     outputs = _output_nodes(fg)
     nodes = _counted(len(_nodes(fg)), 'node')
     if not outputs:
@@ -349,7 +356,7 @@ def _contents(fg: SDGraph) -> str:
     return '%s, output node %s %s -> %s' % (
         nodes,
         outputs[0].getIdentifier(),
-        node_kind(outputs[0]),
+        node_kind(outputs[0], _shared_functions(outputs[:1], pkg)),
         _types(outputs[0]),
     )
 
@@ -359,10 +366,17 @@ def _types(n: SDNode) -> str:
     return ','.join(_output_types(n)) or 'none'
 
 
-def _function_node_line(n: SDNode) -> str:
-    """A function's node as describe_function lists it: its id, kind and position, as a graph's node; its constant
-    when it has one; its output's types; its incoming connections."""
-    line = _node_head(n)
+def _function_lines(nodes: list[SDNode], pkg: SDPackage) -> list[str]:
+    """The lines of `nodes`, a function's (_function_node_line). A call of one of several function graphs of pkg that
+    share an identifier is named by its address, as a graph's node lists its instance of one of several graphs."""
+    shared = _shared_functions(nodes, pkg)
+    return [_function_node_line(n, shared) for n in nodes]
+
+
+def _function_node_line(n: SDNode, shared: Collection[str]) -> str:
+    """A function's node as describe_function lists it: its id, kind and position, as a graph's node, `shared` as
+    node_kind takes it; its constant when it has one; its output's types; its incoming connections."""
+    line = _node_head(n, shared)
     held = n.getPropertyFromId('__constant__', SDPropertyCategory.Input)
     if held is not None:
         line += ' = %r' % (fmt(n.getPropertyValue(held)),)

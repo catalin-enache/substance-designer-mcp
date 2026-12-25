@@ -73,8 +73,8 @@ def describe_graph(
     function: Annotated[
         str | None,
         Field(
-            description="Shows a function graph of the graph's package instead, by identifier, after its inputs. Not "
-            'with node_id.'
+            description="Shows a function graph of the graph's package instead, by identifier or address, after its "
+            'inputs. Not with node_id.'
         ),
     ] = None,
     list_nodes: Annotated[
@@ -130,8 +130,9 @@ def describe_graph(
         ),
     ] = False,
 ) -> str:
-    """List a graph's nodes: id, type (atomic name, instance:<library graph>, bitmap:<image> or svg:<image>), position,
-    an output node's identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`). For a whole
+    """List a graph's nodes: id, type (atomic name, instance:<graph>, bitmap:<image> or svg:<image>; a graph goes by
+    its address while one at another address has its name), position, an output node's identifier, label and usage, and
+    incoming connections (`input<-sourceNodeId.output`). For a whole
     graph, it also gives a line per frame, then per comment, and its package's function graphs, each with its inputs and
     its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
     gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are written as JSON
@@ -212,7 +213,7 @@ def describe_graph(
             node_ids,
             limit,
         )
-        return _function_described(_checked(_bridge(_helpers_call(call), timeout=60)), function or None, list_nodes)
+        return _function_described(_checked(_bridge(_helpers_call(call), timeout=60)), list_nodes)
     else:
         call = 'describe_graph(%r, %r, %r, %d)' % (graph, node_ids, include_params, limit)
     return _checked(_bridge(_helpers_call(call), timeout=60))
@@ -226,6 +227,7 @@ class _FunctionRead(Held):
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
     kind: Kind | None  # None for a function graph's
+    defining: str | None  # the function graph's name, as `functions` has it; None for a node's function
 
 
 class _FxMapRead(Read):
@@ -247,10 +249,10 @@ SET_BACK = 'Setting the expression below back with set_function %s.'  # what tha
 AS_LIST = "its graph as set_fx_map's node list:"  # the line before an FX-Map's node list
 
 
-def _function_described(answer: str, defining: str | None, list_nodes: bool) -> str:
-    """describe_function's answer as describe_graph gives it, for the function graph `defining` or a node's function:
-    its first lines, then the function as set_function's expression (function_shown.shown), and its nodes after LISTED
-    if `list_nodes`; else the line saying why and its nodes. OUTDATED comes before either when the text kept in the
+def _function_described(answer: str, list_nodes: bool) -> str:
+    """describe_function's answer as describe_graph gives it, for a function graph or a node's function: its first
+    lines, then the function as set_function's expression (function_shown.shown), and its nodes after LISTED if
+    `list_nodes`; else the line saying why and its nodes. OUTDATED comes before either when the text kept in the
     function no longer compiles to its nodes. For an FX-Map node, its graph as a node list (_fx_map_described). An answer
     with no FUNCTION_READ or FX_MAP_READ line, such as one for node_ids, is given as it is."""
     fx_map = re.search(r'^FX_MAP_READ=(\{.*\})$\n?', answer, re.M)
@@ -262,7 +264,7 @@ def _function_described(answer: str, defining: str | None, list_nodes: bool) -> 
     read: _FunctionRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
     inputs, functions = _types(read['inputs']), _callable(read['functions'])
-    text, line, outdated = shown(read, inputs, functions, read['kind'], defining)
+    text, line, outdated = shown(read, inputs, functions, read['kind'], read['defining'])
     if outdated is not None:
         head += OUTDATED % outdated_clause(outdated, 'these nodes') + '\n'
     if text is None:

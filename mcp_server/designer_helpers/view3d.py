@@ -90,6 +90,7 @@ from .core import (
     SDApplicationPath,
     SDSBSCompGraph,
     Sequence,
+    _graph_name,
     _menu,
     _qt_app,
     _ui_mgr,
@@ -541,10 +542,8 @@ def _graph_point(tree: QtWidgets.QTreeView, graph: SDSBSCompGraph) -> QtCore.QPo
     _process_events()
     rows = tree.selectionModel().selectedRows()
     if len(rows) != 1:
-        raise RuntimeError(
-            "graph %s wasn't selected in the Explorer (%d rows are)" % (graph.getIdentifier(), len(rows))
-        )
-    return _row_point(tree, rows[0], graph.getIdentifier())
+        raise RuntimeError("graph %s wasn't selected in the Explorer (%d rows are)" % (_graph_name(graph), len(rows)))
+    return _row_point(tree, rows[0], _graph_name(graph))
 
 
 def _apply_outputs(
@@ -559,7 +558,7 @@ def _apply_outputs(
     done: list[str] = []
     more = True
     while more:
-        state = _menu_tried(tree, at, keep, graph.getIdentifier(), materials, done, usages)
+        state = _menu_tried(tree, at, keep, _graph_name(graph), materials, done, usages)
         if state.material is None:  # Designer asked no material: the mesh has one
             break
         done.append(state.material)
@@ -705,7 +704,7 @@ def _set_up_checked(
     g = find_graph(graph) if graph else None
     if g is not None:
         if not len(g.getOutputNodes()):
-            raise RuntimeError('graph %s has no outputs to show' % g.getIdentifier())
+            raise RuntimeError('graph %s has no outputs to show' % _graph_name(g))
         if _single_usages(g) == []:
-            raise RuntimeError(NO_USAGE % (g.getIdentifier(), _usages_said(EVERY_MODEL)))
+            raise RuntimeError(NO_USAGE % (_graph_name(g), _usages_said(EVERY_MODEL)))
     return g

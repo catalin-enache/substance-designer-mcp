@@ -192,19 +192,41 @@ def _status(port: int) -> str:
             print('process', os.getpid())
             print('Designer', app.getVersion())
             unsaved = '(an unsaved package, UID %s)'
-            for p in app.getPackageMgr().getUserPackages():
-                print('package:', p.getFilePath() or unsaved % p.getUID())
-                for r in p.getChildrenResources(True):
-                    print('   ', type(r).__name__, r.getIdentifier())
+            packages = [(p, p.getChildrenResources(True)) for p in app.getPackageMgr().getUserPackages()]
             g = app.getQtForPythonUIMgr().getCurrentGraph()
+            # a graph whose name another one here has is given by its address, which the tools take, and so is a
+            # function graph whose name another one of its package has. Those at one address keep their name, as their
+            # address tells them apart no more. The graph in the editor can be of a package open only as a dependency,
+            # which isn't one of the user packages
+            def address(r):
+                return r.getUrl().partition('?')[0]
+            def shared_with(r):
+                p, kind = r.getPackage(), type(r).__name__
+                return kind, r.getIdentifier(), kind == 'SDSBSFunctionGraph' and (p.getFilePath() or p.getUID())
+            resources = [r for _, held in packages for r in held]
+            if g is not None:
+                resources += g.getPackage().getChildrenResources(True)
+            addresses = {}
+            for r in resources:
+                if type(r).__name__ in ('SDSBSCompGraph', 'SDSBSFunctionGraph'):
+                    addresses.setdefault(shared_with(r), set()).add(address(r))
+            def named(r):
+                return address(r) if len(addresses.get(shared_with(r), ())) > 1 else r.getIdentifier()
+            for p, held in packages:
+                print('package:', p.getFilePath() or unsaved % p.getUID())
+                for r in held:
+                    print('   ', type(r).__name__, named(r))
             if g is None:
                 print('open graph: none')
             else:
                 # a Pixel Processor's own function, or an FX-Map's own graph, has no identifier (GUIDE.md, Designer UI)
-                p, kind, name = g.getPackage(), type(g).__name__, g.getIdentifier()
+                p, kind, name = g.getPackage(), type(g).__name__, named(g)
                 shown = kind + ' ' + name if name else "a node's own " + kind
                 where = p.getFilePath() or unsaved % p.getUID()
-                if kind != 'SDSBSCompGraph':
+                if kind == 'SDSBSFunctionGraph' and name:
+                    where += '. `graph` takes no function graph: name a compositing graph of that package, and give '
+                    where += '`function` this one'
+                elif kind != 'SDSBSCompGraph':
                     where += '. The tools take no graph of that kind: name a compositing graph of that package'
                 print('open graph:', shown, 'in', where)
         """),

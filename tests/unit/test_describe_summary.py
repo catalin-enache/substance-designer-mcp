@@ -6,7 +6,7 @@ import sys
 import types
 
 import pytest
-from describe_fakes import Body, Frame, Function, Graph, Node, Package, Resource, calling
+from describe_fakes import Body, Frame, Function, Graph, InFolder, Node, Package, Resource, calling
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_a_bitmap_or_an_svg_node_is_named_by_its_resource_not_as_an_instance(hel
             Node('4', kind='sbscompgraph_instance', resource=Graph([], identifier='tile_generator', package=pkg)),
             'instance:tile_generator',
         ),
-        (Node('5', kind='function::instance', resource=Function('paint', pkg)), 'instance:paint'),
+        (Node('5', kind='function::instance', resource=InFolder('paint', pkg)), 'instance:paint'),
         (Node('6', kind='fxmaps', resource=Body([])), 'fxmaps'),  # its own graph has no identifier
     ]
     assert [helpers.node_kind(n) for n, _ in nodes] == [kind for _, kind in nodes]
@@ -68,8 +68,8 @@ def test_the_node_types_line_counts_each_kind_most_first(helpers: types.ModuleTy
         Node('5'),
         Node('6', kind='levels'),
     ]
-    assert helpers._kinds_line(nodes) == 'node types (4): 2 blend, 2 levels, 1 bitmap:ramp, 1 output'
-    assert helpers._kinds_line([]) == 'node types: none'
+    assert helpers._kinds_line(nodes, ()) == 'node types (4): 2 blend, 2 levels, 1 bitmap:ramp, 1 output'
+    assert helpers._kinds_line([], ()) == 'node types: none'
 
 
 def test_the_frames_line_counts_the_nodes_each_frame_holds_and_those_in_none(helpers: types.ModuleType) -> None:
@@ -116,11 +116,48 @@ def test_the_dependency_graphs_line_counts_the_instances_of_each_graph_with_its_
         Node('7', kind='fxmaps', resource=Body([])),
         Node('8'),
     ]
-    assert helpers._dependencies_line(nodes) == (
+    assert helpers._dependencies_line(nodes, ()) == (
         "dependency graphs (3): tile_generator x2 (Designer's library), my_noise x1 (/work/noises.sbs), scratch x1 (an "
         'unsaved package, UID 7)'
     )
-    assert helpers._dependencies_line(nodes[4:]) == 'dependency graphs: none'
+    assert helpers._dependencies_line(nodes[4:], ()) == 'dependency graphs: none'
+
+
+def test_two_graphs_of_a_name_instanced_are_told_apart_by_their_addresses(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # each line that names an instance's graph. A name one graph has alone stays as it is, in a folder or not, as in
+    # Designer's library, where 146 of 1,025 graphs are in folders
+    walls = Package('/work/walls.sbs')
+    grunge = Graph([], identifier='grunge', package=Package('/Designer/resources/packages/grunge.sbs'), folder='maps/')
+    root, in_v2 = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
+    nodes = [
+        Node(uid, kind='sbscompgraph_instance', resource=graph)
+        for uid, graph in (('1', in_v2), ('2', grunge), ('3', root), ('4', in_v2), ('5', grunge))
+    ]
+
+    def said(nodes: list[Node], *packages: Package) -> list[str]:
+        """The three lines, `packages` the user packages."""
+        vars(helpers)['find_graph'] = lambda identifier: Graph(nodes, identifier='host')
+        helpers._PM.getUserPackages.return_value = packages
+        helpers.describe_summary('host')
+        kept = ('node types', 'dependency graphs', 'nodes feeding nothing')
+        return [line for line in capsys.readouterr().out.splitlines() if line.startswith(kept)]
+
+    assert said(nodes) == [
+        'node types (3): 2 instance:grunge, 2 instance:pkg:///v2/wall, 1 instance:pkg:///wall',
+        "dependency graphs (3): grunge x2 (Designer's library), pkg:///v2/wall x2 (/work/walls.sbs), pkg:///wall x1 "
+        '(/work/walls.sbs)',
+        'nodes feeding nothing (5): 1 instance:pkg:///v2/wall, 2 instance:grunge, 3 instance:pkg:///wall, 4 '
+        'instance:pkg:///v2/wall, 5 instance:grunge',
+    ]
+    # one of the two alone reads as any other, unless the other is open (REVIEW.md HLP-444)
+    for packages, name in (([], 'wall'), ([walls], 'pkg:///v2/wall')):
+        assert said(nodes[:1], *packages) == [
+            'node types (1): 1 instance:%s' % name,
+            'dependency graphs (1): %s x1 (/work/walls.sbs)' % name,
+            'nodes feeding nothing (1): 1 instance:%s' % name,
+        ]
 
 
 def test_the_function_graphs_line_names_those_no_nodes_function_reaches(helpers: types.ModuleType) -> None:
@@ -143,11 +180,11 @@ def test_the_function_graphs_line_names_those_no_nodes_function_reaches(helpers:
 
 def test_the_feeding_nothing_line_leaves_the_outputs_out_and_keeps_to_the_limit(helpers: types.ModuleType) -> None:
     nodes = [Node('1'), Node('2', kind='levels'), Node('3', kind='uniform'), Node('4', kind='output')]
-    assert helpers._feeding_nothing_line(nodes, {'2'}, 400) == 'nodes feeding nothing (2): 1 blend, 3 uniform'
-    assert helpers._feeding_nothing_line(nodes, set(), 2) == (
+    assert helpers._feeding_nothing_line(nodes, (), {'2'}, 400) == 'nodes feeding nothing (2): 1 blend, 3 uniform'
+    assert helpers._feeding_nothing_line(nodes, (), set(), 2) == (
         'nodes feeding nothing (3): 1 blend, 2 levels, ... 1 more (raise limit)'
     )
-    assert helpers._feeding_nothing_line(nodes, {'1', '2', '3'}, 400) == 'nodes feeding nothing: none'
+    assert helpers._feeding_nothing_line(nodes, (), {'1', '2', '3'}, 400) == 'nodes feeding nothing: none'
 
 
 def test_one_pass_reads_each_nodes_inputs_once_and_the_calls_of_every_graph_of_the_package(

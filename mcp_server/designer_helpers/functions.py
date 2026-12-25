@@ -45,16 +45,18 @@ from .core import (
     _address,
     _as_sent,
     _definition_id,
+    _graph_name,
     _graph_to_edit,
     _graph_view_id,
+    _is_named,
     _new_instance,
     _new_node,
     _nodes,
     _other_end,
     _output_nodes,
     _package_name,
-    _refuse_a_shared_name,
     _refuse_bad_size,
+    _shared_names,
     _type,
     _value,
     cast,
@@ -150,7 +152,7 @@ class _Target(TypedDict):
     """What a function is built for, as function_target prints it and set_function gets it back (server_tools/
     functions.py reads the same keys)."""
 
-    graph: str  # the graph's identifier
+    graph: str  # the graph's address
     package: str  # its package, as _package_name says it
     node: str
     definition: str  # the node's, such as sbs::compositing::blend
@@ -185,9 +187,9 @@ class _ResourceTarget(TypedDict):
     """A function graph of the package as set_function builds it, as function_resource_target prints it and
     set_function_resource gets it back (server_tools/functions.py reads the same keys)."""
 
-    graph: str  # the identifier of the graph whose package holds it
+    graph: str  # the address of the graph whose package holds it
     package: str  # that package, as _package_name says it
-    function: str  # its identifier
+    function: str  # its name in `functions`: its identifier, or its address while another shares that
     functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
     callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
@@ -228,7 +230,7 @@ def _target_of(
         shown = fmt(node.getInputPropertyValueFromId('colorswitch'))
         colorswitch = shown if isinstance(shown, bool) else None
     target: _Target = {
-        'graph': g.getIdentifier(),
+        'graph': _address(g),
         'package': _package_name(g.getPackage()),
         'node': str(node_id),
         'definition': _definition_id(node),
@@ -307,17 +309,29 @@ def function_target(
     print('FUNCTION_TARGET=' + json.dumps(target))
 
 
-def _function_graph(g: SDSBSCompGraph, name: str) -> SDSBSFunctionGraph:
-    """The function graph `name` of g's package, which describe_graph and open_graph read. Raises when several have
-    that name (_refuse_a_shared_name), and naming the ones it has when it has none of that name."""
-    functions = _package_functions(g.getPackage())
-    _refuse_a_shared_name(name, functions)
-    if name not in functions:
+def _function_named(g: SDSBSCompGraph, name: str) -> tuple[str, SDSBSFunctionGraph] | None:
+    """The function graph of g's package that `name`, an identifier or an address as a tool is given it (_is_named),
+    names, after the name every read and build gives it (_package_functions). None when none has it. Raises when several
+    share that identifier. The server refuses a call to one of them itself, as an expression can't write an address
+    (function_compiler.shared_refusal)."""
+    found = [(key, fg) for key, fg in _package_functions(g.getPackage()).items() if _is_named(fg, name)]
+    if len(found) > 1:
+        raise RuntimeError(
+            'the package has %d function graphs named %s: %s. Pass the address of the one you mean instead of the name'
+            % (len(found), name, ', '.join(key for key, _ in found))
+        )
+    return found[0] if found else None
+
+
+def _function_graph(g: SDSBSCompGraph, name: str) -> tuple[str, SDSBSFunctionGraph]:
+    """_function_named, raising too when g's package has none so named, with the ones it has."""
+    found = _function_named(g, name)
+    if found is None:
         raise RuntimeError(
             'the package of graph %s has no function graph %r; its function graphs: %s'
-            % (g.getIdentifier(), name, ', '.join(sorted(functions)) or 'none')
+            % (_graph_name(g), name, ', '.join(sorted(_package_functions(g.getPackage()))) or 'none')
         )
-    return functions[name]
+    return found
 
 
 def _calls(fg: SDGraph, pkg: SDPackage, functions: Collection[str]) -> list[str]:
@@ -379,28 +393,31 @@ def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tupl
     found = [f for f, r in functions.items() if name in r['calls']]
     inner: list[str] = []
     reaching: list[_Reach] = []
-    for g in pkg.getChildrenResources(True):
-        if isinstance(g, SDSBSCompGraph):
-            for node in _nodes(g):
-                where = '%s/%s' % (g.getIdentifier(), node.getIdentifier())
-                held = [(where, node, p, fg, found) for p, fg in _functions_of(node)]
-                held += [
-                    ('%s/%s' % (where, n.getIdentifier()), n, p, fg, inner) for n, p, fg in _fx_map_functions(node)
-                ]
-                for at, n, p, fg, direct in held:
-                    calls = _calls(fg, pkg, functions)
-                    if name in calls:
-                        direct.append('%s.%s' % (at, p.getId()))
-                    if _reaches(calls, name, functions):
-                        reaching.append(
-                            {
-                                'where': at,
-                                'parameter': p.getId(),
-                                'kind': _function_kind(n, p),
-                                'definition': _definition_id(n),
-                                'images': _images(n, p),
-                            }
-                        )
+    graphs = [g for g in pkg.getChildrenResources(True) if isinstance(g, SDSBSCompGraph)]
+    shared: set[str] | None = None
+    for g in graphs:
+        for node in _nodes(g):
+            where = node.getIdentifier()
+            held = [(where, node, p, fg, found) for p, fg in _functions_of(node)]
+            held += [('%s/%s' % (where, n.getIdentifier()), n, p, fg, inner) for n, p, fg in _fx_map_functions(node)]
+            for within, n, p, fg, direct in held:
+                calls = _calls(fg, pkg, functions)
+                if not _reaches(calls, name, functions):
+                    continue
+                if shared is None:  # read at the first caller, as it walks every open package
+                    shared = _shared_names(graphs)
+                at = '%s/%s' % (_graph_name(g, shared), within)
+                if name in calls:
+                    direct.append('%s.%s' % (at, p.getId()))
+                reaching.append(
+                    {
+                        'where': at,
+                        'parameter': p.getId(),
+                        'kind': _function_kind(n, p),
+                        'definition': _definition_id(n),
+                        'images': _images(n, p),
+                    }
+                )
     return found, inner, reaching
 
 
@@ -419,14 +436,15 @@ def _reaches(calls: list[str], name: str, functions: dict[str, _Resource]) -> bo
 
 
 def _resource_target(g: SDSBSCompGraph, name: str, held: bool = False) -> _ResourceTarget:
-    """What set_function_resource needs of the function graph `name` of g's package, with the function it has if `held`.
-    Raises if several have that identifier (_refuse_a_shared_name). Raises too, for one the package doesn't have yet, if a
-    graph or a folder at the package's root has it: made there, the function graph would get another, such as shade_1
-    for shade (GUIDE.md, Function graphs of the package)."""
+    """What set_function_resource needs of the function graph `name` of g's package, with the function it has if `held`:
+    `function` is the name the reads give it. Raises if several share that identifier (_function_named), or if none has
+    that address, which never makes one. Raises too, for one the package doesn't have yet, if a graph or a folder at the
+    package's root has its identifier: made there, the function graph would get another, such as shade_1 for shade
+    (GUIDE.md, Function graphs of the package)."""
     pkg = g.getPackage()
+    name, fg = (_function_graph(g, name) if '/' in name else _function_named(g, name)) or (name, None)
     functions = _functions_read(pkg)
-    _refuse_a_shared_name(name, functions)
-    for r in pkg.getChildrenResources(False) if name not in functions else ():
+    for r in pkg.getChildrenResources(False) if fg is None else ():
         if r.getIdentifier() == name:
             kind = 'graph' if isinstance(r, SDSBSCompGraph) else 'resource'
             raise RuntimeError(
@@ -434,9 +452,8 @@ def _resource_target(g: SDSBSCompGraph, name: str, held: bool = False) -> _Resou
                 % (kind, name)
             )
     callers, fx_map_callers, reaching = _callers(pkg, name, functions)
-    fg = _package_functions(pkg).get(name)
     return {
-        'graph': g.getIdentifier(),
+        'graph': _address(g),
         'package': _package_name(pkg),
         'function': name,
         'functions': functions,
@@ -672,13 +689,14 @@ def set_function_resource(
 
 
 def delete_function(identifier: str | SDSBSCompGraph | None, name: str) -> None:
-    """Delete the function graph `name` of the package of the graph `identifier`. Raises, naming the callers, while
-    something calls it: _callers says where it looks, and _graph_parameter_callers reads the functions on the graphs' own
-    parameters. GUIDE.md says what a caller computes once it is gone (Input values and function graphs). Designer closes
-    the view of one shown in its editor, which Undo doesn't open again (measured in Designer 16.1.2)."""
+    """Delete the function graph `name`, an identifier or an address, of the package of the graph `identifier`. Raises,
+    naming the callers, while something calls it: _callers says where it looks, and _graph_parameter_callers reads the
+    functions on the graphs' own parameters. GUIDE.md says what a caller computes once it is gone (Input values and
+    function graphs). Designer closes the view of one shown in its editor, which Undo doesn't open again (measured in
+    Designer 16.1.2)."""
     g = _graph_to_edit(identifier)
     pkg = g.getPackage()
-    fg = _function_graph(g, name)
+    name, fg = _function_graph(g, name)
     direct, inside_fx_maps, _ = _callers(pkg, name, _functions_read(pkg))
     callers = direct + inside_fx_maps
     if name in callers:

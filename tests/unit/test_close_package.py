@@ -56,6 +56,18 @@ def test_a_saved_package_is_closed_as_it_is(
         save.assert_not_called()
 
 
+def test_an_address_is_its_graphs_once_no_open_file_has_that_path(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = fake_package('/p/a.sbs', 'wall'), fake_package('/p/b.sbs', 'wall')
+    b.getChildrenResources.return_value = [FakeGraph('wall', b, 'mats/')]
+    _open(helpers, a, b, editor=a)
+    helpers.save_package('pkg:///mats/wall')
+    assert helpers._PM.savePackage.call_args.args == (b,)
+    helpers.close_package('mats/wall')
+    assert _closed(helpers) == [b]
+
+
 def test_a_never_saved_package_is_closed_and_all_of_it_dropped(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -181,9 +193,10 @@ def test_what_the_package_uses_doesnt_count(helpers: types.ModuleType, capsys: p
     [
         ('nope', "Graph 'nope' not found in open user packages."),
         ('/p/gone.sbs', 'No open user package has the file /p/gone.sbs.'),
+        ('mats/a', "No graph of the open user packages has the address 'mats/a'."),
         (None, 'No graph identifier given and no graph is open in the UI.'),
     ],
-    ids=['a graph', 'a file', 'the editor with none'],
+    ids=['a graph', 'a file', 'an address', 'the editor with none'],
 )
 def test_what_isnt_open_is_refused(helpers: types.ModuleType, identifier: str | None, message: str) -> None:
     _open(helpers, fake_package('/p/a.sbs', 'a'))

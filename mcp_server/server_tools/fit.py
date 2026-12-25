@@ -68,7 +68,7 @@ class ToFit(TypedDict):
 
 
 class _Current(TypedDict):
-    """The helpers' CURRENT= line: the graph's identifier, and each parameter's kind and value."""
+    """The helpers' CURRENT= line: the graph's address, and each parameter's kind and value."""
 
     graph: str
     parameters: list[tuple[Kind, float]]
@@ -110,7 +110,7 @@ class _Parameter(NamedTuple):
 
 
 class _Search(NamedTuple):
-    """What every job of a search is given: the graph, by its name, as the user may open another one meanwhile, the
+    """What every job of a search is given: the graph, by its address, as the user may open another one meanwhile, the
     parameters as the helpers take them, the output to look at, the part of it to score, and the reference to score it
     against."""
 
@@ -168,7 +168,7 @@ def _refuse_wrong(parameters: list[ToFit]) -> None:
 def _as_designer_holds_them(
     parameters: list[ToFit], graph: str | None, view_node: str, output: str | None
 ) -> tuple[str, list[_Parameter]]:
-    """The graph's identifier, and the parameters with their type and current value, from a job that changes nothing. It
+    """The graph's address, and the parameters with their type and current value, from a job that changes nothing. It
     refuses what can't be fitted, so that no try is made then. Designer holds a float in 32 bits: one is given here as
     0.3, not as 0.30000001192092896."""
     call = 'parameters_to_fit(%r, %r, %r, %r)' % (graph, _ids(parameters), view_node, output)
@@ -394,9 +394,9 @@ def fit_to_reference(
     _refuse_wrong(parameters)
     # before anything is sent to Designer, so that a refused reference costs it nothing (REVIEW.md SRV-236)
     reference = _read_reference(reference_path, reference_region, tile_size)
-    graph_name, fitted = _as_designer_holds_them(parameters, graph, view_node, output)
+    address, fitted = _as_designer_holds_them(parameters, graph, view_node, output)
     ids = _ids(parameters)
-    search = _Search(graph_name, ids, view_node, output, region, reference, tile_size)
+    search = _Search(address, ids, view_node, output, region, reference, tile_size)
     made: list[_Try] = []
     stopped = ended = ''  # why the search ended before its last try
     batch, text, note = 0, '', None

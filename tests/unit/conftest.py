@@ -385,8 +385,9 @@ def faked_helpers(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     """The helpers as Designer runs them (designer_helpers.source(), one script) in a module of their own, every sd and
     PySide6 module they import faked by one MagicMock, and sd's APIException a BaseException, as in Designer. fmt,
     describe_graph and _make_value tell an array or an enum apart by its class (SDValueArray, SDTypeArray,
-    SDValueStruct, SDTypeEnum), which a MagicMock can't stand for in isinstance: here each is a class no fake value
-    belongs to. A test file's `helpers` fixture takes it and adds what its tests need."""
+    SDValueStruct, SDTypeEnum), and _shown_as a compositing graph (SDSBSCompGraph), which a MagicMock can't stand for in
+    isinstance: here each is a class no fake value belongs to. A test file's `helpers` fixture takes it and adds what its
+    tests need."""
     fake = mock.MagicMock()
     imported = re.findall(r'^\s*(?:from|import) ((?:sd|PySide6)(?:\.\w+)*)', designer_helpers.source(), re.M)
     for name in sorted({'.'.join(m.split('.')[:i]) for m in imported for i in range(1, m.count('.') + 2)}):
@@ -394,7 +395,7 @@ def faked_helpers(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module = types.ModuleType('helpers_under_test')
     exec(compile(designer_helpers.source(), 'designer_helpers', 'exec'), module.__dict__)
     vars(module)['APIException'] = type('APIException', (BaseException,), {})
-    classes = ('SDTypeArray', 'SDTypeEnum', 'SDValueArray', 'SDValueStruct')
+    classes = ('SDSBSCompGraph', 'SDTypeArray', 'SDTypeEnum', 'SDValueArray', 'SDValueStruct')
     vars(module).update({name: type(name, (), {}) for name in classes})
     return module
 

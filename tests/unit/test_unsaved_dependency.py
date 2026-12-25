@@ -122,6 +122,20 @@ def test_a_graph_a_name_reaches_is_told_by_name(helpers: types.ModuleType) -> No
     assert "save_package('dep_unsaved', save_as=...)" in message and 'the user opens' not in message
 
 
+@pytest.mark.parametrize('shown', [None, 'the host', 'the dependency'])
+def test_a_graph_whose_name_another_has_is_told_by_the_address_that_finds_it(
+    helpers: types.ModuleType, shown: str | None
+) -> None:
+    # by its name, a later call would save another package once another graph is in the editor
+    used = fake_package('', 'wall')
+    host = fake_package('/p/host.sbs', 'wall', used)
+    host.getUID.return_value = '{host}'
+    host.getChildrenResources.return_value = [FakeGraph('wall', host, 'mats/')]
+    editor = {'the host': host, 'the dependency': used}.get(shown or '')
+    message = _message(helpers, host, in_editor=editor.getChildrenResources()[0] if editor else None)
+    assert "save_package('pkg:///wall', save_as=...)" in message and 'the user opens' not in message
+
+
 def test_one_name_with_the_host_in_the_editor_isnt_told_a_name_that_finds_the_host(helpers: types.ModuleType) -> None:
     # every new graph is "New_Graph": find_graph takes the one in the editor, and the same refusal comes back
     host = fake_package('', 'New_Graph', fake_package('', 'New_Graph'))

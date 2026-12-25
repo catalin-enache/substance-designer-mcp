@@ -63,6 +63,11 @@ def closed(helpers: types.ModuleType) -> types.ModuleType:
 
 REFUSALS = [
     ('a library graph by name', lambda h: closed(h).find_graph('bevel'), BY_NAME),
+    (
+        'a library graph by address',
+        lambda h: closed(h).find_graph('pkg:///bevel'),
+        "No user graph has the address 'pkg:///bevel', only a graph of Designer's library. ",
+    ),
     ('saving by name', lambda h: closed(h)._package_of('bevel'), BY_NAME),
     ('saving the open one by name', lambda h: h._package_of('bevel'), LIBRARY + " belongs to Designer's library; not "),
     ('saving by file', lambda h: h._package_of(LIBRARY), LIBRARY + " belongs to Designer's library; not saving it"),
@@ -124,11 +129,12 @@ def test_a_name_in_no_package_is_still_just_not_found(helpers: types.ModuleType)
 def test_the_open_library_graph_is_found_by_its_name_as_by_none(helpers: types.ModuleType) -> None:
     # REVIEW.md HLP-371: once several agents work, a call names its graph, and no tool could read this one any more
     assert helpers.find_graph('bevel') is helpers.find_graph(None) is helpers._current_graph()
+    assert helpers.find_graph('pkg:///bevel') is helpers._current_graph()
 
 
 def test_a_graph_of_a_node_in_the_editor_says_what_it_is(helpers: types.ModuleType) -> None:
     # REVIEW.md SRV-337: Designer gives a Pixel Processor's own function no identifier
-    vars(helpers)['_current_graph'] = lambda: mock.Mock(**{'getIdentifier.return_value': ''})
+    vars(helpers)['_current_graph'] = lambda: mock.MagicMock(**{'getIdentifier.return_value': ''})
     with pytest.raises(RuntimeError, match=r"The graph open in the UI \(a node's own\) is not a compositing graph"):
         helpers.find_graph(None)
 

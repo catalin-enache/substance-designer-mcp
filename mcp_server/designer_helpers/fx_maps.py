@@ -170,8 +170,10 @@ from .core import (
     SDValue,
     Shown,
     TypedDict,
+    _address,
     _as_sent,
     _definition_id,
+    _graph_name,
     _graph_to_edit,
     _new_node,
     _nodes,
@@ -207,8 +209,8 @@ class _FxParameter(_Typed):
 
 class _FxMapTarget(_FxMapRead):
     """What fx_map_target prints and set_fx_map gets back (server_tools/fx_maps.py reads the same keys): the FX-Map's
-    graph as describe_graph reads it, the graph holding the FX-Map node, that node, what is connected into each of its
-    input values, None for nothing, and each node type's parameters, by its definition."""
+    graph as describe_graph reads it, the address of the graph holding the FX-Map node, that node, what is connected into
+    each of its input values, None for nothing, and each node type's parameters, by its definition."""
 
     graph: str
     node: str
@@ -273,7 +275,7 @@ def _fx_map_target(g: SDSBSCompGraph, node_id: str) -> _FxMapTarget:
         )
     read = _fx_map_read(g, node, _nodes(fx_graph), _fx_map_root(fx_graph))
     types = {d.getId(): _parameters_of(d) for d in fx_graph.getNodeDefinitions()}
-    return {**read, 'graph': g.getIdentifier(), 'node': node_id, 'fed': _input_values(node)[1], 'types': types}
+    return {**read, 'graph': _address(g), 'node': node_id, 'fed': _input_values(node)[1], 'types': types}
 
 
 def _parameters_of(definition: SDDefinition) -> dict[str, _FxParameter]:
@@ -394,7 +396,7 @@ def _print_done(
     made = [m['name'] for m in plan['made']]
     print(
         'FX-Map %s of graph %s: kept %s, made %d, deleted %d'
-        % (node_id, g.getIdentifier(), _counted(len(plan['kept']), 'node'), len(made), len(plan['deleted']))
+        % (node_id, _graph_name(g), _counted(len(plan['kept']), 'node'), len(made), len(plan['deleted']))
     )
     if made:
         print('made: %s' % ', '.join('%s %s' % (name, nodes[name].getIdentifier()) for name in made))

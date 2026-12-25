@@ -1049,6 +1049,7 @@ class Shot:
         vars(helpers)['_environment_maps'] = lambda: {'studio': 'sd-3dview-maps://studio.hdr'}
         vars(helpers)['find_graph'] = lambda name: SimpleNamespace(  # graph 'one': one output, with no usage
             getIdentifier=lambda: name,
+            getUrl=lambda: 'pkg:///' + name,
             getOutputNodes=lambda: [FakeOutput()] if name == 'one' else [FakeOutput('baseColor'), FakeOutput('normal')],
         )
 

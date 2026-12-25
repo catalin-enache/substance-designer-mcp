@@ -105,8 +105,8 @@ For an agent that starts others. The rules above hold for each.
   needs raw code. Designer runs their calls one at a time, so only the thinking runs in parallel.
 - **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
 - **Give each subagent targets of its own,** and name them in its brief: a graph, nodes of a graph, or function graphs.
-  Give each graph a name that no other open graph has. Of two with one name, a tool takes the one in the editor, else
-  refuses. If one package holds both, `diff_graph` and `set_link_display` refuse.
+  Give each graph a name that no other open graph has. Given a name two have, a tool takes the one in the editor, else
+  refuses. The address, `pkg:///<folders>/<name>`, picks one within a package.
 - **Keep for yourself** what reaches the others' work: `cancel_designer_job` (it ends the job that runs and drops those
   that wait, theirs too), `set_link_display` (it reloads the package under them), `save_package`, `launch_designer` and
   `quit_designer`. Keep the last look at the result too.
@@ -734,9 +734,9 @@ The facts of this section: "designer facts", the `functions` checks.
     `setIdentifier` opens a modal dialog,** "Affected Path(s)", and the call waits until a person answers it (a probe, not
     a check). On one nothing calls, no dialog opened. An identifier its folder has already
     gets `_1` added: a second `paint` is `paint_1`, and so is one named like the package's compositing graph. Function
-    graphs in different folders can share one: the tools refuse that name, and `describe_graph` lists each by its
-    address, such as `pkg:///folder/paint`. `delete()` removes one. `getType()` gives the class, `SDSBSFunctionGraph`, not what it
-    returns;
+    graphs in different folders can share one: a tool then takes the address, such as `pkg:///folder/paint`, by which
+    `describe_graph` lists each, and an expression can call neither. `delete()` removes one. `getType()` gives the
+    class, `SDSBSFunctionGraph`, not what it returns;
   - `fn.newProperty('uv', SDTypeFloat2.sNew(), SDPropertyCategory.Input)` makes an input, of each type: bool, int to
     int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
     a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads

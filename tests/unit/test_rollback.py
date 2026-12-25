@@ -740,7 +740,7 @@ def test_an_add_whose_node_cant_be_removed_again_says_so_apart_from_its_error(
         _nodes=lambda graph: [],
         _resolve_definition=lambda graph, definition: node,
         _place=lambda n, position, existing: (0, 0),
-        node_kind=lambda n: 'levels',
+        node_kind=lambda n, shared: 'levels',
         set_params=bad_value,
     )
     with pytest.raises(RuntimeError) as raised:

@@ -250,14 +250,17 @@ OPEN_GRAPH = 'left out, the open graph'
 # The parameters that mean one thing in several tools, with the description their schema shows
 Graph = Annotated[
     str | None,
-    Field(description="The graph identifier (default: the graph open in Designer's UI, while you are the only agent)."),
+    Field(
+        description="The graph's identifier, or its address, such as pkg:///mats/wall (default: the graph open in "
+        "Designer's UI, while you are the only agent)."
+    ),
     OPEN_GRAPH,
 ]
 GraphOrPath = Annotated[
     str | None,
     Field(
-        description="A graph identifier or the package's file path (default: the graph open in Designer's UI, while you "
-        'are the only agent).'
+        description="A graph's identifier or address, or the package's file path (default: the graph open in "
+        "Designer's UI, while you are the only agent)."
     ),
     OPEN_GRAPH,
 ]
