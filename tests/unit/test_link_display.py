@@ -65,6 +65,30 @@ def test_the_graph_in_the_editor_is_told_when_the_package_holds_it(
         assert capsys.readouterr().out.splitlines()[-3:] == said
 
 
+@pytest.mark.parametrize('save', [False, True], ids=['looking first', 'saving'])
+@pytest.mark.parametrize('through', [False, True], ids=['used by an open one', 'used through one that is only loaded'])
+def test_a_package_in_use_is_refused_with_nothing_saved(
+    faked_helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], save: bool, through: bool
+) -> None:
+    # REVIEW.md SRV-463: Designer keeps such a package loaded, so the reload didn't read the edited file, and the next
+    # save lost the edit
+    dep = fake_package('/p/dep.sbs', 'dep')
+    host = fake_package('/p/host.sbs', 'host', fake_package('/p/mid.sbs', 'mid', dep) if through else dep)
+    vars(faked_helpers).update(SDSBSCompGraph=FakeGraph, _PM=mock.MagicMock(), _is_library_package=lambda p: False)
+    faked_helpers._PM.getUserPackages.return_value = [dep, host]
+    with pytest.raises(RuntimeError) as raised:
+        faked_helpers.package_file_of('dep', save=save)
+    assert str(raised.value) == (
+        "/p/dep.sbs is used by /p/host.sbs, so its file wasn't edited. Designer keeps a package in use loaded, so it "
+        "wouldn't read the edited file. Close /p/host.sbs first."
+    )
+    assert capsys.readouterr().out == ''
+    faked_helpers._PM.savePackage.assert_not_called()
+    faked_helpers._PM.getUserPackages.return_value = [dep]
+    faked_helpers.package_file_of('dep', save=save)
+    assert faked_helpers._PM.savePackage.called is save
+
+
 def test_reload_is_split_in_separate_calls_with_no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     # separate calls, so Designer's event loop tears down the old graph views before new ones are created (a
     # back-to-back reload once crashed it). The bridge runs Designer's event loop between two calls (the plugin's

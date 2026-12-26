@@ -3,6 +3,7 @@ _BUILT_FROM, then the expression set_function or set_fx_map was given, whole. A 
 names, comments, line breaks, loops and lists are nowhere in them.
 
 - _built_beside (functions.py) keeps it, within the call's undo step, in place of the one kept before.
+- _declare_above adds the lines that declare a copy's constants (copied_constants.py).
 - _nodes_read (function_nodes.py) reads it. The server shows it when it compiles to the nodes that are there, and,
   under a line that says so, when the compiler refuses it or a call among the nodes was lost (function_shown.py). One
   that compiles to other nodes, as after a change by hand, isn't shown.
@@ -15,7 +16,7 @@ It stays, and one on a node that a build replaces is made a free one (layout._fr
 No length is refused, as a text cut short could not be set back. A long one only slows the editor when a person opens
 the function: 1 s at 10,000 characters, 6 s at 100,000 (a probe, not a check)."""
 
-from .core import SDGraph, SDGraphObjectComment
+from .core import SDGraph, SDGraphObjectComment, Sequence
 from .layout import _NODE_SIZE
 
 # the comment's first line, for the person who opens the function, and by which these tools know the comment as theirs
@@ -53,3 +54,10 @@ def _keep_text(fg: SDGraph, text: str, top: float) -> None:
     comment = SDGraphObjectComment.sNew(fg)
     comment.setDescription('%s\n%s' % (_BUILT_FROM, text))
     comment.setPosition(float2(-_NODE_SIZE / 2, top))
+
+
+def _declare_above(fg: SDGraph, lines: Sequence[str]) -> None:
+    """Puts `lines` above the text kept in the function's graph `fg`, if it keeps one."""
+    for comment in _text_comments(fg):
+        first, _, text = comment.getDescription().partition('\n')
+        comment.setDescription('\n'.join([first, *lines, text]))

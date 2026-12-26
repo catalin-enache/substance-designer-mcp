@@ -1986,7 +1986,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     g.nodes = [pp, fx]
     functions = {id(pp): [(perpixel, caller)], id(inner): [(opacity, caller)]}
     vars(package).update(
-        _functions_of=lambda node: functions.get(id(node), []),
+        _functions_of=lambda node, strict=False: functions.get(id(node), []),
         _images=lambda node, p: [True] if p is perpixel else None,
     )
     read = package._resource_target(g, 'paint')

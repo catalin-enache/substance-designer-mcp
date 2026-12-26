@@ -17,7 +17,8 @@ def create_graph(
     ] = 11,
 ) -> str:
     """Create a new package with one empty compositing graph. One undo step. If the save fails, Designer's Undo takes
-    that step back while it is the newest, the package with it, and the error says so."""
+    that step back while it is the newest, the package with it, and the error says so. A save_path in the folder of
+    Designer's library is refused, and no graph created."""
     return _edit('create_graph(%r, %r, %d)' % (name, _local_path(save_path), size_log2), 'Claude: create graph ' + name)
 
 
@@ -70,6 +71,8 @@ Each op is a dict:
  "usage"?: "...", "params"?: {...}}
 {"op": "bitmap", "path": "/abs/image.png", "ref": "img", "embed"?: "link", "position"?: [x, y],
  "name"?: "..."}
+{"op": "copy", "node": "lv", "ref"?: "...", "position"?: [x, y], "links"?: true,
+ "constants"?: {"k": 0.5, "#x": [1, 0, 0, 1]}}
 {"op": "set", "node": "lv", "identifier"?: "...", "label"?: "...", "usage"?: "...", "params"?: {...}}
                                                         (node: a ref, a node id, or "graph")
 {"op": "connect", "from": "a", "to": "lv", "input": "input1", "output"?: "..."}
@@ -106,6 +109,21 @@ bitmap: an image file (png, jpg, tga, exr, tif, psd...) as a Bitmap node (output
   image in the .sbs is not available through the API. The node's size is each side rounded up to
   a power of 2, 8192 px at most, the image stretched or shrunk to it (50x10 computes 64x16); set
   its `$outputsize` to change it. name: resource identifier (default: the file name).
+copy: another node like this one, in the same graph: its parameters with their inheritance, their functions with the
+  comments and frames in them, an FX-Map's own graph, its input values, and links from what feeds it, unless links is
+  false. Nothing reads the copy until a connect op links it to something. position as in add. The result says what isn't
+  copied, such as the comments on the node. It can't say what the API doesn't tell: the copy isn't docked, its links
+  show as wires, and each node of its FX-Map graph has a parameter set of its own. These refuse the whole batch: an
+  output or an input node, as each needs an identifier of its own, which an add or an add_input op gives; an instance of
+  a graph, or a node with a function calling a function graph, that Designer no longer finds.
+  constants: a value for each graph input, by its id, or input value, by its #name, put in place of every read of it in
+  the copy's functions, those inside an FX-Map too. The node's functions keep reading it. Values are converted as set
+  converts them, and a colour takes all 4 numbers. The text that a function keeps then starts with a line for each of
+  them it reads, such as `k: const = float(0.5)`, which set_function's and set_fx_map's changes can edit. A function
+  graph that the functions call is shared, so nothing is put in it. Refused: a name that none of the functions reads,
+  or that one of them, or a function graph they call, sets itself; a value of another type; a negative int; a size in
+  pixels that a function gives $outputsize, which takes its log2. For a node that the call makes, or exposes a
+  parameter of, these may show only as the copy op runs.
 set: node "graph" = the graph itself, e.g. a fixed-size graph's $outputsize (an overridable
   graph's size is refused: use set_graph_size). Values are converted to the parameter's type:
   numbers, bools, lists for vectors/colors ([r,g,b(,a)]), enums by id or number ('max', 5 or
@@ -188,8 +206,8 @@ def apply_edits(ops: Annotated[list[JsonObject], Field(description=OPS)], graph:
     the result prints each new node's id, which later calls take). Every field's name, every node, frame and comment
     an op names, and every position, is checked before any op runs. These refuse the whole batch, nothing changed:
     - a field the op doesn't take, a field it needs left out, an unknown id, a ref not added by an earlier op, a node an
-      earlier delete op removes, "graph" anywhere but a set op, a position that isn't [x, y], or a wrong identifier,
-      label or usage;
+      earlier delete op removes, "graph" anywhere but a set op, a position that isn't [x, y], a wrong identifier,
+      label or usage, a node no copy is made of, or constants its copy can't take;
     - a frame or comment op's title, text or name that isn't text, nodes that isn't a non-empty list, a bad size, colour
       or at, or an edit of nothing;
     - a frame's or comment's name matching none, or several that differ, one an earlier op of the call deletes or

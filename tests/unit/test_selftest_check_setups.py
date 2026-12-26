@@ -1,7 +1,8 @@
 """What live checks do with the answers they get, on fakes: a capture ending on the client's side first (REVIEW.md
 TST-256), a view not visible in a Designer the self-test started (TST-258), the state a check is about not reached
-(TST-259), what the 3D zoom's checks say when they fail (TST-664 to TST-666), and a check skipped in the user's Designer
-(TST-817). The checks themselves run against the real Designer: this is what a run that passes can't show."""
+(TST-259), what the 3D zoom's checks say when they fail (TST-664 to TST-666), a check skipped in the user's Designer
+(TST-817), and why the check of a slowed Designer skips (TST-1480). The checks themselves run against the real
+Designer: this is what a run that passes can't show."""
 
 import ast
 import asyncio
@@ -611,6 +612,35 @@ def test_the_default_light_check_skips_for_a_reason_true_of_each_designer(
     )
     skips = [line for line in capsys.readouterr().out.splitlines() if line.startswith('SKIP')]
     assert len(skips) == 2 and all(why in s for s in skips), skips
+
+
+@pytest.mark.parametrize(
+    'listed, why',
+    [
+        (
+            'USER PID TT %CPU STAT PRI\nme 7 ?? 0.0 S 46T 0:01.00\nme 7 ?? 0.0 S 4T 0:00.01',
+            'ps last gave its main thread 46',
+        ),
+        ('USER PID TT %CPU STAT PRI\nme 7 ?? 0.0 S 20T 0:01.00', 'ps last gave its main thread 20'),
+        ('USER PID TT %CPU STAT PRI', 'ps last listed none of its threads'),
+    ],
+    ids=['at its normal priority', 'held as in a job', 'no thread listed'],
+)
+def test_the_slowed_designer_check_skips_with_the_last_priority_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], listed: str, why: str
+) -> None:
+    # REVIEW.md TST-1480: the skip said that macOS didn't slow it in all three cases, with no priority read too
+    checks = fresh('bridge.checks')
+    slowed = sys.modules['test_all_tools.bridge.slowed']
+    monkeypatch.setattr(checks.sys, 'platform', 'darwin')
+    monkeypatch.setitem(vars(checks.common), 'agents_designers', lambda: {checks.common.PORT: 7})
+    monkeypatch.setitem(vars(slowed), 'SLOWED_WAIT_S', 0)
+    monkeypatch.setitem(
+        vars(slowed), 'subprocess', SimpleNamespace(run=lambda *_, **__: SimpleNamespace(stdout=listed))
+    )
+    asyncio.run(checks.check_a_job_in_a_slowed_designer_runs_at_full_speed(SimpleNamespace()))
+    out = capsys.readouterr().out
+    assert out.startswith('SKIP') and out.rstrip().endswith(why), out
 
 
 def test_the_default_light_check_says_what_a_shot_with_no_image_said(

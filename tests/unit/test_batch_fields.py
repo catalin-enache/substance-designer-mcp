@@ -20,7 +20,7 @@ def helpers(faked_helpers: types.ModuleType) -> types.ModuleType:
 
 def graph() -> mock.MagicMock:
     g = mock.MagicMock()
-    g.getNodeFromId.side_effect = lambda ident: object() if ident == '1' else None
+    g.getNodeFromId.side_effect = lambda ident: mock.MagicMock() if ident == '1' else None
     g.getIdentifier.return_value = 'G'
     return g
 
@@ -29,6 +29,7 @@ TYPOS: list[tuple[dict[str, Json], str]] = [
     ({'op': 'add', 'definition': 'levels', 'postion': [1, 2]}, 'postion'),
     ({'op': 'add', 'definition': 'levels', 'parmas': {}}, 'parmas'),
     ({'op': 'bitmap', 'path': '/a.png', 'embedd': 'copy'}, 'embedd'),
+    ({'op': 'copy', 'node': '1', 'params': {}}, 'params'),
     ({'op': 'set', 'node': '1', 'params': {}, 'value': 1}, 'value'),
     ({'op': 'connect', 'from': '1', 'to': '1', 'input': 'i', 'from_output': 'o'}, 'from_output'),
     ({'op': 'disconnect', 'node': '1', 'input': 'i', 'output': 'o'}, 'output'),
@@ -89,6 +90,7 @@ def test_an_op_without_a_field_it_needs_refuses_the_batch(
     [
         {'op': 'add', 'definition': 'levels', 'ref': 'a', 'position': [1, 2], 'params': {}},
         {'op': 'bitmap', 'path': '/a.png', 'ref': 'b', 'embed': 'link', 'position': [1, 2], 'name': 'n'},
+        {'op': 'copy', 'node': '1', 'ref': 'c', 'position': [1, 2], 'links': False, 'constants': {}},
         {'op': 'set', 'node': '1', 'params': {}},
         {'op': 'connect', 'from': '1', 'to': '1', 'input': 'i', 'output': 'o'},
         {'op': 'disconnect', 'node': '1', 'input': 'i'},

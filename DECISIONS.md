@@ -191,9 +191,10 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   Reopen if: the user changes the rule.
 - **A graph input bound to an instance's parameter isn't checked as a size.** The instance's own parameter and `expose`'s
   default are (`_refuse_bad_size_on_input`, `designer_helpers/graph_inputs.py`); this one is a known limit, stated in that
-  docstring. Only an instance a person made reaches it, as `add` instances only library graphs, and following the binding
-  would widen the check again for that case. The user's decision, 2026-11-09.
-  Reopen if: the tools become able to instance a user's own graph, or an agent is seen to build a wrong size this way.
+  docstring. Only an instance a person made, or a copy of one, reaches it, as `add` instances only library graphs, and
+  following the binding would widen the check again for that case. The user's decision, 2026-11-09.
+  Reopen if: the tools become able to instance a user's own graph that no person instanced, or an agent is seen to build
+  a wrong size this way.
 
 ## Bridge and quitting
 

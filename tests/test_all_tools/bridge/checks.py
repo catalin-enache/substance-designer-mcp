@@ -21,6 +21,13 @@ from mcp.types import TextResourceContents
 
 from test_all_tools import common
 from test_all_tools.bridge.scope_jobs import scope_freed
+from test_all_tools.bridge.slowed import (
+    LISTED_IN_A_JOB,
+    SLOWED,
+    SLOWED_WAIT_S,
+    main_thread_priority,
+    priority_once_slowed,
+)
 from test_all_tools.common import (
     GUIDE_END,
     NOT_COPIED,
@@ -241,6 +248,36 @@ async def run(ctx: Ctx) -> None:
         )
     else:
         check('install.py', 'installed plugin matches the repo', False, t)
+
+    # last: Designer is then the nearest to the age from which macOS slows it
+    await check_a_job_in_a_slowed_designer_runs_at_full_speed(ctx)
+
+
+async def check_a_job_in_a_slowed_designer_runs_at_full_speed(ctx: Ctx) -> None:
+    """In a hidden Designer that macOS slows, a job finds its own thread at a normal priority, and macOS slows Designer
+    again once the job has ended (the plugin's app_nap.py). It reads priorities, never times. It waits for macOS to slow
+    Designer. With no such priority read within SLOWED_WAIT_S, it skips, and says the last one read."""
+    what = 'a job in a hidden Designer that macOS slows runs at a normal priority, and only while it runs'
+    if sys.platform != 'darwin':
+        skip('bridge queue', what, 'only macOS slows a hidden app')
+        return
+    pid = common.agents_designers()[common.PORT]
+    began = time.monotonic()
+    last = await priority_once_slowed(pid)
+    if last != SLOWED:
+        read = 'ps last gave its main thread %d' % last if last >= 0 else 'ps last listed none of its threads'
+        why = "priority %d, a slowed Designer's, wasn't read within %d s: %s" % (SLOWED, SLOWED_WAIT_S, read)
+        skip('bridge queue', what, why)
+        return
+    waited = time.monotonic() - began
+    during = main_thread_priority(sd_run('-c', LISTED_IN_A_JOB).stdout)
+    after = await priority_once_slowed(pid)
+    check(
+        'bridge queue',
+        what,
+        during > SLOWED and after == SLOWED,
+        'slowed after %.0f s, to priority %d; in the job %d; after it %d' % (waited, SLOWED, during, after),
+    )
 
 
 async def check_no_job_starts_within_the_wait_after_the_one_before(ctx: Ctx) -> None:

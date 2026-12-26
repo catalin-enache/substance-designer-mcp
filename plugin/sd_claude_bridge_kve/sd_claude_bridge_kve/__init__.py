@@ -22,6 +22,7 @@ The server and client/sd_run.py send nothing to a greeting of another protocol.
           normally; any other exit is an error. A function the script hands `_after_reply(fn)`, a name in its scope, while
           it runs, runs on the main thread after the reply, once its send is done or failed
           (quit_designer's close: REVIEW.md SRV-151). One handed over after the script ended never runs.
+          macOS, which slows a hidden or minimized Designer, doesn't while a script runs (app_nap.py).
   cancel: {"cmd": "cancel"}              -> {"ok", "output"}
           Aborts the running script (and drops queued ones).
   status: {"cmd": "status"}              -> {"ok", "output"}
@@ -53,6 +54,8 @@ from typing import ParamSpec, Protocol, TypedDict
 
 from PySide6 import QtCore
 
+from . import app_nap
+
 PORT = int(os.environ.get('SD_BRIDGE_PORT', '9877'))
 # The name comes from this package's folder, so renaming the folders renames everything
 NAME = os.path.basename(os.path.dirname(os.path.abspath(__file__)))
@@ -62,7 +65,7 @@ READ_TIMEOUT = 30  # seconds to receive a whole request
 MAX_REQUEST = 64 << 20  # bytes
 MAX_CLIENTS = 16  # connections not yet authenticated; more are closed straight away
 MAX_OUTPUT = 8 << 20  # characters of a script's output sent back (the last ones)
-VERSION = 9
+VERSION = 10
 # Between one job's end and the next one's start: started at once (about 1 ms after), a node measured right after the
 # one feeding it got no texture in 5 runs of 5; after 5 ms in 4 of 5, after 20 ms and 50 ms in none of 5 (REVIEW.md
 # PLG-38). Designer's own work after a job evidently needs that moment; what it is wasn't found. So no job starts sooner
@@ -588,7 +591,8 @@ class _Server:
                     self.cancel.clear()
                     self.busy_since = time.monotonic()
                 try:
-                    box['result'] = _run(code, path, timeout, self.cancel, box.setdefault('after', []))
+                    with app_nap.held_off():
+                        box['result'] = _run(code, path, timeout, self.cancel, box.setdefault('after', []))
                 except BaseException:  # _run catches the script's own errors; this is the bridge's
                     box['result'] = _fail('the bridge failed running the job:\n' + traceback.format_exc())
                 finally:

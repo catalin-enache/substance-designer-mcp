@@ -257,17 +257,26 @@ def add_input(
 _CRASHING = ('sbs::compositing::curve', 'exposecurve')
 
 
-def _refuse_a_function(node: SDNode, prop: SDProperty, where: str) -> None:
-    """Raise where no function works on `node`'s parameter `prop`, which messages name `where` (node.parameter): where
-    Designer crashes as one is made (_CRASHING), and on an atomic node's `colorswitch`, where Designer ignored one and
-    put the default back (the user, 2026-12-23). A function on an instance's own input of that name works (a probe, not
-    a check)."""
+_GRAPH_INSTANCE = 'sbs::compositing::sbscompgraph_instance'
+
+
+def _takes_no_function(node: SDNode, prop: SDProperty) -> str | None:
+    """Why no function works on `node`'s parameter `prop`, what Designer does there, or None where one does: Designer
+    crashes as one is made (_CRASHING), or ignored one on an atomic node's `colorswitch` and put the default back (the
+    user, 2026-12-23). A function on an instance's own input of that name works (a probe, not a check)."""
     definition, pid = _definition_id(node), prop.getId()
     if (definition, pid) == _CRASHING:
-        why = 'crashes as one is made there'
-    elif pid == 'colorswitch' and definition != 'sbs::compositing::sbscompgraph_instance':
-        why = 'ignores one there and puts the default back'
-    else:
+        return 'crashes as one is made there'
+    if pid == 'colorswitch' and definition != _GRAPH_INSTANCE:
+        return 'ignores one there and puts the default back'
+    return None
+
+
+def _refuse_a_function(node: SDNode, prop: SDProperty, where: str) -> None:
+    """Raise where no function works on `node`'s parameter `prop` (_takes_no_function), which messages name `where`
+    (node.parameter)."""
+    why = _takes_no_function(node, prop)
+    if why is None:
         return
     # `set` refuses a parameter that has one
     first = 'delete the function it has (deletePropertyGraph in code), then ' if _driving_graph(node, prop) else ''
@@ -460,11 +469,12 @@ def _fx_map_graph(node: SDNode) -> SDGraph | None:
     return cast(SDGraph | None, node.getReferencedResource())
 
 
-def _fx_map_functions(node: SDNode) -> list[tuple[SDNode, SDProperty, SDGraph]]:
-    """An FX-Map node's inner functions, which read its graph's inputs: (the inner node, parameter, function)."""
+def _fx_map_functions(node: SDNode, strict: bool = False) -> list[tuple[SDNode, SDProperty, SDGraph]]:
+    """An FX-Map node's inner functions, which read its graph's inputs: (the inner node, parameter, function). `strict` as
+    in _functions_of."""
     fx_graph = _fx_map_graph(node)
     inner_nodes = _nodes(fx_graph) if fx_graph is not None else []
-    return [(inner, prop, fg) for inner in inner_nodes for prop, fg in _functions_of(inner)]
+    return [(inner, prop, fg) for inner in inner_nodes for prop, fg in _functions_of(inner, strict=strict)]
 
 
 # a processor's own function, what the node computes, by the processor's definition
@@ -596,9 +606,11 @@ def _graph_parameter_reads(g: SDSBSCompGraph, connected_only: bool, plain_only: 
     return reads
 
 
-def _functions_of(node: SDNode, inputs: list[SDProperty] | None = None) -> list[tuple[SDProperty, SDGraph]]:
+def _functions_of(
+    node: SDNode, inputs: list[SDProperty] | None = None, strict: bool = False
+) -> list[tuple[SDProperty, SDGraph]]:
     """A node's parameters that have a function graph, with it. `inputs`: the node's input properties, when the caller
-    has read them already."""
+    has read them already. A graph that can't be read is left out, or raises when `strict`, as in _driving_graph."""
     found = []
     for prop in node.getProperties(SDPropertyCategory.Input) if inputs is None else inputs:
         if prop.isConnectable():
@@ -606,10 +618,21 @@ def _functions_of(node: SDNode, inputs: list[SDProperty] | None = None) -> list[
         try:
             fg = node.getPropertyGraph(prop)
         except (Exception, APIException):
+            if strict:
+                raise
             fg = None
         if fg is not None:
             found.append((prop, fg))
     return found
+
+
+def _named_functions(node: SDNode) -> list[tuple[str, SDGraph]]:
+    """A node's functions, and those of the nodes inside an FX-Map, each with its parameter as a message names it. One
+    that can't be read raises."""
+    named = [(prop.getId(), fg) for prop, fg in _functions_of(node, strict=True)]
+    for inner, prop, fg in _fx_map_functions(node, strict=True):
+        named.append(('%s of its node %s' % (prop.getId(), inner.getIdentifier()), fg))
+    return named
 
 
 def _input_users(

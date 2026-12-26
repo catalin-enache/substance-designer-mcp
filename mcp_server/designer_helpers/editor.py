@@ -18,6 +18,7 @@ from .core import (
     _graph_view_id,
     _main_window,
     _nodes,
+    _path_to_save,
     _position,
     _qt_app,
     _refuse_bad_size,
@@ -334,6 +335,8 @@ def create_graph(name: str, save_path: str | None = None, size_log2: int = 11) -
     from sd.api.sdvalueint2 import SDValueInt2
 
     _refuse_bad_size('size_log2', [size_log2], size_log2)
+    if save_path:
+        save_path = _path_to_save(save_path, 'no graph was created')
     pkg = _PM.newUserPackage()
     g = SDSBSCompGraph.sNew(pkg)
     g.setIdentifier(name)
@@ -343,7 +346,6 @@ def create_graph(name: str, save_path: str | None = None, size_log2: int = 11) -
     made = g.getIdentifier()
     print('created graph %s (%d px)%s' % (_graph_name(g), 2**size_log2, _changed('name', name, made)))
     if save_path:
-        save_path = os.path.abspath(os.path.expanduser(save_path))
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         _PM.savePackageAs(pkg, save_path)
         print('saved package as', save_path)

@@ -24,6 +24,7 @@ from test_all_tools.layout import checks as layout
 from test_all_tools.link_display import checks as link_display
 from test_all_tools.lookup import checks as lookup
 from test_all_tools.measure import checks as measure
+from test_all_tools.node_copies import checks as node_copies
 from test_all_tools.params import checks as params
 from test_all_tools.render import checks as render
 from test_all_tools.safeguards import checks as safeguards
@@ -51,6 +52,9 @@ CATEGORIES: list[Step] = [
     # relies on, the 3D view's state file, Designer's Frame and the Scene menu's mesh switch at two aspects, what a 3D
     # shot puts back
     facts.run,
+    # 62 s (2026-12-26, a scratch run alone, with its server's start and its Designer's launch): apply_edits' copy op, on
+    # every atomic node and each kind of instance, its constants, and the Designer facts it relies on
+    node_copies.run,
     # 52 s (2026-12-23, a scratch run alone, with its server's start; the `returns` part's two calls 1.4 s and 1.2 s, of
     # their 120 s, 2026-12-02): the Designer facts of an FX-Map's own graph, its nodes, links, variables, undo, a save and
     # a reload, what the editor opens of it, describe_graph and set_fx_map on it
@@ -63,6 +67,10 @@ CATEGORIES: list[Step] = [
     # Map
     bitmaps.run,
     render.run,  # 35 s: export_outputs, sbsar_info, render_sbs, preview_maps
+    # 34 s (2026-12-26, a scratch run with its server's start and its Designer's launch: 33.9 s): open_package,
+    # save_package, close_package and undo_edits taking an open or a close back, the Designer facts of a package unloaded
+    # while in use, of loadUserPackage and of two open packages of one UID, snapshots of a saved package, copied bitmaps
+    save.run,
     # 30 s (2026-11-25, two scratch runs, with their server's start: 20.6 s, 39.6 s): set_link_display, its reload's
     # steps in Designer's undo history and in undo_edits' refusal
     link_display.run,
@@ -71,12 +79,11 @@ CATEGORIES: list[Step] = [
     # a job queued during it, a timeout falling in or after the code), undo_edits (a step redone included), Designer's
     # undo history
     batch.run,
+    # 27 s, 12 s of it the wait for macOS to slow Designer (2026-12-26, a scratch run in a Designer just started, without
+    # its launch): designer_status, cancel_designer_job, bridge security and queue, a job in a slowed Designer, sd_run.py
+    bridge.run,
     safeguards.run,  # 23 s: refusals and failure paths
     graph_edit_wire.run,  # 21 s: connect/move/disconnect/delete ops, execute_designer_code, describe_graph, preview_node
-    # 19 s (2026-12-11, a scratch run with its server's start and its Designer's launch: 19.3 s): save_package,
-    # close_package and undo_edits taking a close back, the Designer fact of a package unloaded while in use, snapshots
-    # of a saved package, copied bitmaps
-    save.run,
     # 16 s (2026-11-23, two scratch runs, with their server's start: 15.5 s, 16.7 s): open_graph,
     # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Parameters panel,
     # the selection getters and parentItem
@@ -87,7 +94,6 @@ CATEGORIES: list[Step] = [
     # 15 s (2026-12-11, two scratch runs, each in a Designer just started, its preparation, checks and clean-up: 15.3 s,
     # 15.2 s): snapshot_graph, list_snapshots, diff_graph, arrange_graph, frame and comment ops
     layout.run,
-    bridge.run,  # 11 s: designer_status, cancel_designer_job, bridge security and queue, sd_run.py
     example.run,  # 10 s: examples/build_dwarf_trimsheet.py
     lookup.run,  # 6 s: same-named and library graphs; a node with several outputs
     discovery.run,  # 5 s: search_nodes, describe_node

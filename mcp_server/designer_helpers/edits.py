@@ -377,8 +377,13 @@ def atomic_definition_ids(g: SDSBSCompGraph) -> set[str]:
     return {d.getId() for d in g.getNodeDefinitions() or []}
 
 
+def _atomic_id(definition: str) -> str:
+    """The id of the atomic node that `definition` names if there is one: 'levels' names sbs::compositing::levels."""
+    return definition if definition.startswith('sbs::') else 'sbs::compositing::' + definition
+
+
 def _resolve_definition(g: SDSBSCompGraph, definition: str) -> SDNode:
-    atomic_id = definition if definition.startswith('sbs::') else 'sbs::compositing::' + definition
+    atomic_id = _atomic_id(definition)
     # Validate first: newNode() with an unknown id can hang Designer 15
     if atomic_id in atomic_definition_ids(g):
         return _new_node(g, atomic_id)

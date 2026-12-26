@@ -29,9 +29,7 @@ from test_all_tools.common import (
     text,
 )
 from test_all_tools.fx_maps.node_lists import (
-    AS_LIST,
     AT_POS,
-    LISTED,
     SAMPLED,
     SCRATCH,
     SCRATCH_PLACES,
@@ -39,8 +37,6 @@ from test_all_tools.fx_maps.node_lists import (
     cells,
     differing,
     made_ids,
-    node_list,
-    nodes_of,
     positions,
     printed_ids,
     renamed,
@@ -54,6 +50,7 @@ from test_all_tools.fx_maps.readings import (
     SEED_STRIPS,
     variable_lines,
 )
+from test_all_tools.node_lists import AS_LIST, LISTED, node_list, nodes_of
 
 F = 'designer facts'
 QUADRANT = (

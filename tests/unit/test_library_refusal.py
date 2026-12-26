@@ -13,7 +13,7 @@ from unittest import mock
 import pytest
 
 import designer_helpers  # conftest puts mcp_server on sys.path
-from conftest import FakeGraph
+from conftest import FakeGraph, fake_package
 
 LIBRARY = '/app/packages/bevel.sbs'
 WAY = (
@@ -38,20 +38,23 @@ def helpers(faked_helpers: types.ModuleType) -> types.ModuleType:
     vars(module)['_PM'] = mock.MagicMock()
     module._PM.getUserPackages.return_value = [library, mine]
     vars(module)['SDSBSCompGraph'] = FakeGraph
-    vars(module)['_is_library_package'] = lambda p: p.getFilePath() == LIBRARY
+    vars(module)['_is_library_file'] = lambda file: file == LIBRARY
     vars(module)['_current_graph'] = lambda: library.getChildrenResources()[0]
     return module
 
 
 def real_check(helpers: types.ModuleType) -> Callable[[mock.MagicMock], bool]:
-    """_is_library_package as sent to Designer (the fixture replaces it for the other tests)."""
+    """_is_library_package as sent to Designer (the fixture replaces the check of a file it makes, for the
+    other tests)."""
     namespace: dict[str, object] = {'os': os, '_APP': helpers._APP, 'SDApplicationPath': mock.MagicMock()}
     tree = ast.parse(designer_helpers.source())
-    found = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == '_is_library_package')
-    found.returns = None
-    for arg in found.args.args:
-        arg.annotation = None
-    exec(compile(ast.Module([found], []), 'designer_helpers', 'exec'), namespace)
+    names = ('_is_library_package', '_is_library_file')
+    found = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in names]
+    for function in found:
+        function.returns = None
+        for arg in function.args.args:
+            arg.annotation = None
+    exec(compile(ast.Module([*found], []), 'designer_helpers', 'exec'), namespace)
     return cast(Callable[[mock.MagicMock], bool], namespace['_is_library_package'])
 
 
@@ -87,6 +90,11 @@ REFUSALS = [
         lambda h: h.close_package(None),
         LIBRARY + " belongs to Designer's library; not closing it. ",
     ),
+    (
+        'opening',
+        lambda h: h.open_package(LIBRARY),
+        LIBRARY + " belongs to Designer's library; not opening it. ",
+    ),
     ('the file edit by name', lambda h: closed(h).package_file_of('bevel'), BY_NAME),
     (
         'the file edit of the open one by name',
@@ -113,6 +121,7 @@ def test_every_path_refuses_with_one_way_to_keep_a_copy(
     assert 'save_as' not in message and '\n' not in message, why  # set_link_display reports the last line
     helpers._PM.savePackage.assert_not_called()
     helpers._PM.unloadUserPackage.assert_not_called()
+    helpers._PM.loadUserPackage.assert_not_called()
 
 
 def test_a_save_with_the_refused_graph_saves_nothing(helpers: types.ModuleType) -> None:
@@ -254,6 +263,19 @@ def test_a_library_folder_reached_through_a_link_is_the_same_folder(helpers: typ
     assert real_check(helpers)(package(str(tmp_path / 'link/packages/bevel.sbs'))) is True
 
 
+def test_a_library_file_in_another_letter_case_is_a_library_file(helpers: types.ModuleType, tmp_path: Path) -> None:
+    # REVIEW.md HLP-451: macOS finds the file, and neither realpath nor normcase gives its letters back there
+    (tmp_path / 'packages' / 'sub').mkdir(parents=True)
+    (tmp_path / 'packages' / 'sub' / 'bevel.sbs').touch()
+    if not (tmp_path / 'PACKAGES').exists():
+        pytest.skip('this file system tells letter cases apart')
+    vars(helpers)['_APP'] = mock.MagicMock()
+    helpers._APP.getPath.return_value = str(tmp_path)
+    assert real_check(helpers)(package(str(tmp_path / 'PACKAGES' / 'sub' / 'BEVEL.sbs'))) is True
+    assert real_check(helpers)(package(str(tmp_path / 'PACKAGES' / 'sub' / 'none.sbs'))) is True  # not there
+    assert real_check(helpers)(package(str(tmp_path / 'mine' / 'bevel.sbs'))) is False
+
+
 def test_an_unsaved_package_or_another_drive_isnt_a_library_package(
     helpers: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,3 +288,42 @@ def test_an_unsaved_package_or_another_drive_isnt_a_library_package(
 
     monkeypatch.setattr(os.path, 'commonpath', other_drive)
     assert real_check(helpers)(package(str(tmp_path / 'packages/bevel.sbs'))) is False
+
+
+@pytest.mark.parametrize('file', ['bevel.sbs', 'new.sbs', 'a folder of mine/new.sbs'])
+@pytest.mark.parametrize(
+    ('call', 'refused'),
+    [
+        (lambda h, path: h.save_package('/p/mine.sbs', path), "the package wasn't saved"),
+        (lambda h, path: h.create_graph('wall', path, 4), 'no graph was created'),
+    ],
+    ids=['save_package', 'create_graph'],
+)
+def test_nothing_is_saved_into_the_library_folder(
+    faked_helpers: types.ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    call: Callable[[types.ModuleType, str], None],
+    refused: str,
+    file: str,
+) -> None:
+    # REVIEW.md HLP-455: Designer's own file would be replaced, for every later project
+    (tmp_path / 'packages').mkdir()
+    (tmp_path / 'packages' / 'bevel.sbs').touch()
+    manager = mock.MagicMock()
+    manager.getUserPackages.return_value = [fake_package('/p/mine.sbs', 'mine')]
+    vars(faked_helpers).update(_PM=manager, _APP=mock.MagicMock(), _lost_calls_line=lambda p: '')
+    faked_helpers._APP.getPath.return_value = str(tmp_path)
+    path = tmp_path / 'packages' / file
+    with pytest.raises(RuntimeError) as raised:
+        call(faked_helpers, str(path))
+    assert str(raised.value) == (
+        "%s is in the folder of Designer's library, so %s. Give a path outside it." % (path, refused)
+    )
+    assert os.listdir(tmp_path / 'packages') == ['bevel.sbs']
+    manager.savePackageAs.assert_not_called()
+    manager.newUserPackage.assert_not_called()
+    assert capsys.readouterr().out == ''
+    elsewhere = str(tmp_path / 'mine' / 'new.sbs')
+    call(faked_helpers, elsewhere)
+    assert manager.savePackageAs.call_args.args[1] == elsewhere

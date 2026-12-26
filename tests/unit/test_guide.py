@@ -946,6 +946,12 @@ def test_apply_edits_says_which_of_two_gradient_keys_at_one_position_shows() -> 
     assert 'first listed' not in flat(_parts()[1]), 'one place'
 
 
+def test_the_core_names_every_tool() -> None:
+    # REVIEW.md TST-1482: an agent that uses only the tools reads the core alone, and open_package was missing there
+    core = _parts()[0]
+    assert sorted(tool for tool in _tools()[1] if not re.search(r'`%s\b' % tool, core)) == []
+
+
 def test_the_core_routes_a_misbehaving_bridge_to_the_log() -> None:
     # REVIEW.md TST-835: no error message points to the log, and an agent reads read_designer_log's docstring only once
     # it has picked the tool

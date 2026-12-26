@@ -19,6 +19,8 @@ columns stay the text's:
 - lists, `name = [a, b, ...]`, their items of one type, read by an index, `name[i]`, and counted, `len(name)`, a number
   (Lists, below). In an index and in a range's N, `+`, `-`, `*`, `//` and `%` of whole numbers and lengths give a number
   too, such as `len(name) - 1` (_whole);
+- constants, on the text's first lines, one on each: `k: const = float(0.5)` or `#x: const = float4(1, 0, 0, 1)`. Each
+  read of the name is then a constant in the nodes, and the rest compiles as without the line (Constants, below);
 - comments: a `#` followed by a letter starts an input value's name, and any other `#` starts a comment, to the end
   of its line. A refusal names such a name where a comment written without its space may have been meant: one
   starting a statement of several (LEADING), or one before a syntax error on its line (_value_before);
@@ -67,9 +69,19 @@ itself, and one out of range is refused:
   is a variable, set where the list is bound: `points.1.0.3fa9c1b2` for the first item of `points`, then
   `points.1.1.3fa9c1b2`;
 - in a function holding no loop, an item no read reaches is left out of the nodes (_used).
+
+Constants: apply_edits' copy puts one in place of each node that reads a graph input or an input value, and writes its
+line above the text the function keeps (designer_helpers/copied_constants.py). So the text must compile to the nodes of
+the function copied, those reads aside:
+- the lines below compile as if each name were an input of its line's type, and then each get node of the name is made
+  a constant. A number written for the name would build a node at each use, where one get node feeds them all;
+- the hash that ends a variable's name comes from the text below the constants (_kept), as the copy's nodes hold the
+  names of the function copied;
+- the line says the type, so the text compiles without that input too, or with one of another type.
 """
 
 import ast
+import contextlib
 import dataclasses
 import hashlib
 import keyword
@@ -318,13 +330,68 @@ def compile_expression(
     for None.
     What the result doesn't use is named (Compiled) and gets no nodes. Raises ExpressionError on the first mistake, in
     such a name's value too, naming its place."""
-    given = expression, inputs, functions or {}, defining, images, kind
+    constants, below = _constants(expression)
+    given = below, inputs, functions or {}, defining, images, kind, constants
     whole = _Compiler(*given)
     compiled = whole.compiled()
-    if not compiled['unused']:
-        return compiled
-    # again, without those statements: in a function holding a loop, each was a step, built among the others
-    return {**_Compiler(*given, whole.unneeded()).compiled(), 'unused': compiled['unused']}
+    if unused := compiled['unused']:
+        # again, without those statements: in a function holding a loop, each was a step, built among the others
+        compiled = {**_Compiler(*given, whole.unneeded()).compiled(), 'unused': unused}
+    return _with_constants(compiled, constants, expression) if constants else compiled
+
+
+def _constants(text: str) -> tuple[dict[str, Node], str]:
+    """The constants that the first lines of `text` declare, by name, each as the node holding it; and the text below
+    them."""
+    lines = text.split('\n')
+    constants: dict[str, Node] = {}
+    while lines and (found := CONSTANT.fullmatch(lines[0])):
+        name, written = found.groups()
+        try:
+            if name in constants:
+                raise ExpressionError('column %d: `%s` is a constant already' % (found.start(1) + 1, name))
+            constants[name] = _constant(written, found.start(2))
+        except ExpressionError as e:
+            raise ExpressionError('line %d, %s' % (len(constants) + 1, e)) from None
+        del lines[0]
+    return constants, '\n'.join(lines)
+
+
+def _constant(written: str, column: int) -> Node:
+    """The node holding the constant `written`, which `column` characters come before on its line: a text in quotes,
+    which only this line of the grammar takes, or the one node that true, false or a cast of numbers compiles to. One
+    naming anything else is no constant, whatever it reads."""
+    with contextlib.suppress(ValueError, SyntaxError):
+        if isinstance(value := ast.literal_eval(written), str):
+            return {'definition': 'const_string', 'type': 'string', 'constant': value, 'inputs': {}}
+    code = _code(written)
+    left = IN_A_CONSTANT.sub(' ', code)
+    if left != code and not re.search(r'(?<![\w.])[A-Za-z_]', left):  # not the e of 1e-07
+        nodes = _Compiler(' ' * column + written, {}, {}, None, False, None, {}).compiled()['nodes']
+        if len(nodes) == 1:
+            return nodes[0]
+    hint = '; ' + COMMENT if VALUE_NAME.search(code) else ''  # `#half` reads as a name (REVIEW.md SRV-462)
+    raise ExpressionError('column %d: %s%s' % (column + 1, NO_CONSTANT % written, hint))
+
+
+def _with_constants(compiled: Compiled, constants: Mapping[str, Node], text: str) -> Compiled:
+    """`compiled`, from the text below the lines declaring `constants`, as `text`, the whole one, gives it."""
+    read: set[str] = set()
+    nodes = []
+    for n in compiled['nodes']:
+        name = n['constant'] if n['definition'].startswith('get_') else None
+        if isinstance(name, str) and name in constants:
+            read.add(name)
+            nodes.append(constants[name])
+        else:
+            nodes.append(n)
+    lines = zip(constants, text.split('\n'), strict=False)
+    unused = [
+        '`%s` (line %d, column %d)' % (name, k, line.index(name) + 1)
+        for k, (name, line) in enumerate(lines, 1)
+        if name not in read
+    ]
+    return {**compiled, 'nodes': nodes, 'text': text, 'unused': [*unused, *compiled['unused']]}
 
 
 OWN_HASH = 8  # the characters of the hash that ends the name of a function's own variable
@@ -354,6 +421,9 @@ def image_input(index: int) -> str:
 
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')  # a name an expression writes: a function graph's, an input's
 VALUE_NAME = re.compile(r'#[A-Za-z][A-Za-z0-9_]*')  # an input value's name, `#` and a letter first
+# a line declaring a constant: its name, then the constant. A copy's come above a text that may be indented as a whole
+CONSTANT = re.compile(r'\s*(%s|%s)\s*:\s*const\s*=\s*(\S|\S.*\S)\s*' % (NAME.pattern, VALUE_NAME.pattern))
+NO_CONSTANT = '`%s` is no constant: write float(0.5), int(3), float4(1, 0, 0, 1), true, or a text in quotes'
 
 
 def name_refusal(name: str, called: bool) -> str | None:
@@ -417,6 +487,7 @@ ARITY = {
 }
 FUNCTIONS = sorted({*ARITY, *NUMBERS})
 BOOLS = {'true': True, 'false': False}
+IN_A_CONSTANT = re.compile(r'\b(?:(?:%s)\s*\(|(?:%s)\b)' % ('|'.join(NUMBERS), '|'.join(BOOLS)))  # all it can name
 ARITHMETIC: dict[type[ast.operator], tuple[str, str]] = {
     ast.Add: ('add', '+'),
     ast.Sub: ('sub', '-'),
@@ -473,6 +544,7 @@ STATEMENT_HINTS: dict[type[ast.stmt], str] = {
     ast.For: A_LOOP % 'number of passes',
     ast.While: A_LOOP % 'most passes, and ' + ONCE_DONE,
     ast.Break: 'a loop makes all its passes, so ' + ONCE_DONE,
+    ast.AnnAssign: 'a constant, `name: const = float(0.5)`, is declared on the first lines, one on each',
     ast.Continue: 'a pass runs whole, so ' + AS_IT_IS % ('in a pass to skip', 'name if skipped else value'),
 }
 PASSES = '`%s` must be the number of passes: write a whole number, 0 or more'
@@ -663,16 +735,20 @@ class _Compiler:
         defining: str | None,
         images: bool,
         kind: Kind | None,
+        constants: Mapping[str, Node],
         left_out: Collection[_Place] = (),
     ) -> None:
         self.given = text
+        self.constants = constants  # those that the lines above `text` declare, in the text the messages place
         # the indent every line holds is left out before parsing, and added back to the columns of the messages
         self.text = textwrap.dedent(text)
         self.lines = self.text.split('\n')
         pairs = zip(text.split('\n'), self.lines, strict=True)
         self.indent = next((len(given) - len(read) for given, read in pairs if read.strip()), 0)
-        self.multiline = '\n' in text.strip()
-        self.inputs = inputs
+        self.multiline = bool(constants) or '\n' in text.strip()
+        self.inputs = inputs  # what a refusal lists, one of a constant's name too (REVIEW.md SRV-461)
+        # the type each name reads: an input's, or a constant's, which wins over the input of its name
+        self.types = {**inputs, **{name: node['type'] for name, node in constants.items()}}
         self.functions = functions
         self.defining = defining
         self.images = images
@@ -898,7 +974,7 @@ class _Compiler:
         line = self.lines[number - 1] if number <= len(self.lines) else ''
         end = len(line) if (e.end_lineno or number) > number else (e.end_offset or e.offset or 1) - 1
         names = VALUE_NAME.finditer(_code(line))
-        found = next((m for m in names if m.start() < end and m.group() not in self.inputs), None)
+        found = next((m for m in names if m.start() < end and m.group() not in self.types), None)
         if found is None:
             return ''
         at = self._place(number, found.start() + 1)
@@ -914,7 +990,7 @@ class _Compiler:
         first (REVIEW.md SRV-210, SRV-215). A binding, `#x = 1`, is one too: _bind refuses only the node's own."""
         for s in statements:
             leading = VALUE_NAME.match(self._text(s))
-            if leading and leading.group() not in self.inputs:
+            if leading and leading.group() not in self.types:
                 lacking = 'which %s lacks' % self.owner if self.defining is None else 'and a function graph has none'
                 raise self._error(s, LEADING % (leading.group(), lacking))
             if isinstance(s, ast.For):
@@ -944,6 +1020,8 @@ class _Compiler:
         name = target.id
         if self._is_variable(target):
             raise self._error(target, "`%s` is Designer's variable: it can't be bound" % self._text(target))
+        if name in BOOLS or self._text(target) in self.constants:
+            raise self._error(target, '`%s` is a constant: bind another name' % self._text(target))
         if self._is_value(target):  # the node's own: one it lacks is refused first (_refuse_a_leading_value)
             message = "`%s` is an input value of %s: it can't be bound"
             raise self._error(target, message % (self._text(target), self.owner))
@@ -958,9 +1036,7 @@ class _Compiler:
             elif name in self.passing:
                 once = ', and a loop gives a new value only to one bound before it'
             raise self._error(target, '`%s` is bound already, at %s: a name is bound once%s' % (name, where, once))
-        if name in BOOLS:
-            raise self._error(target, '`%s` is a constant: bind another name' % name)
-        if name in self.inputs:
+        if name in self.types:
             what = 'an input' if self.defining else 'a graph input'
             raise self._error(target, '`%s` is %s: bind another name' % (name, what))
 
@@ -1155,16 +1231,18 @@ class _Compiler:
             return self._get(name, VARIABLES[name], node)
         if self._is_value(node):
             name = self._text(node)
-            if self.defining is not None:
+            if self.defining is not None and name not in self.constants:
                 raise self._error(node, NONE_HERE % name)
-            if name not in self.inputs:
-                values = sorted(i for i in self.inputs if i.startswith('#'))
+            if name not in self.types:
+                values = self._inputs_listed('#')
                 listed = (
                     '; its input values are %s' % ', '.join(values)
                     if values
                     else ", nor any other: connect a value into it first (apply_edits' connect to input %r)" % name
                 )
-                raise self._error(node, '%s has no input value `%s`%s' % (self.owner, name, listed))
+                raise self._error(
+                    node, '%s has no input value `%s`%s%s' % (self.owner, name, listed, self._constants_listed())
+                )
             return self._input(node, name)
         if node.id in BOOLS:
             return self._node('const_bool', {}, node, BOOLS[node.id])
@@ -1178,18 +1256,26 @@ class _Compiler:
                 held = '%d item%s' % (count, '' if count == 1 else 's')
                 raise self._error(node, LIST_NAMED % (node.id, held, node.id, node.id))
             return dataclasses.replace(bound.value, at=node)
-        if node.id in self.inputs:
+        if node.id in self.types:
             return self._input(node, node.id)
         if node.id in self.passing:
             raise self._error(node, self.passing[node.id])
-        graph_inputs = sorted(i for i in self.inputs if not i.startswith('#'))
+        graph_inputs = self._inputs_listed('')
         whose = (
             ('its inputs are', 'it has no inputs')
             if self.defining
             else ('the graph inputs are', 'the graph has no inputs')
         )
         listed = '; %s %s' % (whose[0], ', '.join(graph_inputs)) if graph_inputs else '; ' + whose[1]
-        raise self._error(node, 'unknown name `%s`%s' % (node.id, listed))
+        raise self._error(node, 'unknown name `%s`%s%s' % (node.id, listed, self._constants_listed()))
+
+    def _inputs_listed(self, mark: str) -> list[str]:
+        """The input values (`mark` '#') or the graph inputs ('') that a refusal lists, not the constants declared."""
+        return sorted(i for i in self.inputs if i.startswith('#') == bool(mark))
+
+    def _constants_listed(self) -> str:
+        """What a refusal listing the inputs adds: the constants declared, which are none (REVIEW.md SRV-460)."""
+        return '; the constants are ' + ', '.join(sorted(self.constants)) if self.constants else ''
 
     def _items(self, node: ast.List, name: str | None = None) -> _List:
         """`[a, b, ...]`: its items, each built, of one type. A number takes the type of the items that aren't. When all
@@ -1296,7 +1382,7 @@ class _Compiler:
 
     def _input(self, node: ast.Name, name: str) -> _Built:
         """The graph input or input value (`#name`) `name` of `inputs`, read with the get_* node of its type."""
-        type_ = self.inputs[name]
+        type_ = self.types[name]
         if type_ not in READABLE:
             what = 'input value' if name.startswith('#') else 'input' if self.defining else 'graph input'
             raise self._error(node, "%s `%s` has type %s, which a function can't read" % (what, name, type_))
@@ -1776,6 +1862,7 @@ class _Compiler:
 
     def _place(self, line: int, column: int) -> str:
         """Where line `line`, column `column` of the text read is in the text given, its indent back."""
+        line += len(self.constants)
         column += self.indent
         return 'line %d, column %d' % (line, column) if self.multiline else 'column %d' % column
 

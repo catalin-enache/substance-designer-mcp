@@ -432,6 +432,15 @@ GRAPH_IN_EDITOR = dedent("""\
     import sd
     g=sd.getContext().getSDApplication().getQtForPythonUIMgr().getCurrentGraph()
     print('CURRENT=' + (g.getIdentifier() if g else ''))""")
+# For each open package whose file is one of %r: PACKAGE, its file, the node count of each
+# graph at its root and whether it has unsaved changes
+PACKAGES_OPEN = dedent("""
+    import sd
+    from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
+    for p in sd.getContext().getSDApplication().getPackageMgr().getUserPackages():
+        if p.getFilePath() in %r:
+            nodes = [len(r.getNodes()) for r in p.getChildrenResources(False) if isinstance(r, SDSBSCompGraph)]
+            print('PACKAGE', p.getFilePath(), nodes, p.isModified())""")
 # A function graph in a folder of its own, given the package's graph, the folder's name and its own, sent after the
 # helpers. A tool makes one at the package's root only
 FUNCTION_IN_A_FOLDER = dedent("""
@@ -440,6 +449,14 @@ FUNCTION_IN_A_FOLDER = dedent("""
     fg = SDSBSFunctionGraph.sNew(folder)
     fg.setIdentifier(%r)
     fg.setOutputNode(_new_node(fg, 'sbs::function::const_float1'), True)""")
+# An empty graph in a folder of its own, given as FUNCTION_IN_A_FOLDER is, sent after the helpers
+IN_A_FOLDER = dedent("""
+    folder = SDResourceFolder.sNew(find_graph(%r).getPackage())
+    folder.setIdentifier(%r)
+    SDSBSCompGraph.sNew(folder).setIdentifier(%r)""")
+# In the graph %r, an instance of the graph %r, each a name or an address, sent after the helpers
+INSTANCE = dedent("""
+    print('ID=' + find_graph(%r).newInstanceNode(find_graph(%r)).getIdentifier())""")
 # The address of the graph or the function graph there
 ADDRESS_IN_EDITOR = dedent("""\
     import sd
@@ -1059,11 +1076,40 @@ async def editor_graph(c: Call) -> str:
 
 async def opened_again(c: Call, path: str) -> str:
     """Closes the package of the file `path` and opens it again: '', or a refused call's text. Refused, the close leaves
-    it open, and a load would find it as it was."""
+    it open, and open_package would leave it as it was."""
     if refused(r := await c('close_package', {'graph_or_path': path})):
         return text(r)
-    load = 'import sd; sd.getContext().getSDApplication().getPackageMgr().loadUserPackage(%r)' % path
-    return text(r) if refused(r := await c('execute_designer_code', {'code': load})) else ''
+    return text(r) if refused(r := await c('open_package', {'path': path})) else ''
+
+
+async def saved_and_closed(c: Call, graph_or_path: str) -> bool:
+    """Saves an open package to its file and closes it. Whether both calls were taken."""
+    for tool in ('save_package', 'close_package'):
+        if refused(await c(tool, {'graph_or_path': graph_or_path})):
+            return False
+    return True
+
+
+async def chained_packages(ctx: Ctx, *names: str) -> list[str]:
+    """The files of a package for each of `names`, saved in the category's folder and open: one graph of that name, 16
+    px, which holds an instance of the graph before it. [] if a call was refused."""
+    files = [os.path.join(ctx.scratch, name + '.sbs') for name in names]
+    for i, (name, file) in enumerate(zip(names, files, strict=True)):
+        if refused(await ctx.c('create_graph', {'name': name, 'size_log2': 4, 'save_path': file})):
+            return []
+        if i:
+            instance = ctx.helper_source + INSTANCE % (name, names[i - 1])
+            if refused(await ctx.c('execute_designer_code', {'code': instance})):
+                return []
+            if refused(await ctx.c('save_package', {'graph_or_path': file})):
+                return []
+    return files
+
+
+async def packages_open(c: Call, *files: str) -> list[str]:
+    """PACKAGES_OPEN's line of each open package of `files`, without PACKAGE."""
+    t = text(await c('execute_designer_code', {'code': PACKAGES_OPEN % (files,)}))
+    return re.findall(r'(?m)^PACKAGE (.*)$', t)
 
 
 async def graph_in_editor(c: Call) -> str:

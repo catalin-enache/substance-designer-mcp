@@ -1,10 +1,12 @@
 """apply_edits: several edits in one call."""
 
+from .copied_constants import constants_for, refuse_bad_constants
 from .core import (
     APIException,
     Json,
     Literal,
     SDGraphObject,
+    SDNode,
     SDSBSCompGraph,
     TypedDict,
     _find_node,
@@ -17,6 +19,7 @@ from .core import (
 from .editor import move_nodes
 from .edits import (
     _OUTPUT_DEFINITION,
+    _atomic_id,
     _check_output_name,
     _node,
     add_node,
@@ -40,12 +43,16 @@ from .layout import (
     new_comment,
     new_frame,
 )
+from .node_copies import copy_node, refuse_a_copy
 
+# the ops that make a node, which later ops name by the op's ref
+_MAKE_A_NODE = ('add', 'bitmap', 'copy')
 # the fields of each op kind that name a node: a ref, a node id, or 'graph' where listed in _GRAPH_OK. `nodes` holds a
 # list of them. An op may leave out the fields of _OPTIONAL_NODES
 _NODE_FIELDS: dict[str, tuple[str, ...]] = {
     'add': (),
     'bitmap': (),
+    'copy': ('node',),
     'set': ('node',),
     'connect': ('from', 'to'),
     'disconnect': ('node',),
@@ -104,6 +111,7 @@ _CHANGES: dict[str, tuple[str, ...]] = {
 _OP_FIELDS: dict[str, tuple[str, ...]] = {
     'add': ('definition', 'ref', 'position', 'params', 'identifier', 'label', 'usage'),
     'bitmap': ('path', 'ref', 'embed', 'position', 'name'),
+    'copy': ('node', 'ref', 'position', 'links', 'constants'),
     'set': ('node', 'params', 'identifier', 'label', 'usage'),
     'connect': ('from', 'to', 'input', 'output'),
     'disconnect': ('node', 'input'),
@@ -145,6 +153,8 @@ EditOp = TypedDict(
         'embed': str,
         'name': str,
         'node': str,
+        'links': bool,
+        'constants': dict[str, Json],
         'from': str,
         'to': str,
         'input': str,
@@ -235,6 +245,24 @@ def _check_object_fields(i: int, kind: str, op: dict[str, Json]) -> None:
         raise RuntimeError('op %d (%s): %s; nothing was applied' % (i, kind, problem))
 
 
+def _check_copy(i: int, op: dict[str, Json], node: SDNode | None, added: str, exposed: bool) -> None:
+    """A copy op's own fields: `links`; its node, one a copy is made of; and `constants`, which its functions read. `node`
+    and `added` are as refuse_a_copy takes them. `exposed` is whether an earlier op of the call exposes a parameter of
+    the node, which gives it a function: its copy then checks what its functions read as it starts, and so does the copy
+    of a node that a copy op of the call makes."""
+    links, constants = op.get('links'), op.get('constants')
+    try:
+        if links is not None and not isinstance(links, bool):
+            raise RuntimeError('links must be true or false, not %r' % (links,))
+        refuse_a_copy(str(op.get('node')), node, added)
+        if constants is not None:
+            refuse_bad_constants(constants)
+        if constants and not exposed and (node is not None or added):
+            constants_for(str(op.get('node')), node, cast(dict[str, Json], constants))
+    except RuntimeError as e:
+        raise RuntimeError('op %d (copy): %s; nothing was applied' % (i, e)) from e
+
+
 def _match_named(
     g: SDSBSCompGraph,
     objects: list[SDGraphObject],
@@ -294,16 +322,18 @@ def _match_named(
 
 def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Named]:
     """Refuse the batch before any op runs when an op's kind or a field is unknown, a field it needs is missing
-    (_NEEDS), a ref isn't text, or a node it names is neither a ref defined by an earlier add/bitmap op, 'graph' (set
-    only), nor a node of g; a node an earlier delete op removes counts as gone; or an output's fields are wrong
-    (_check_output_fields); or a frame's or comment's fields are (_check_object_fields). Matches the frame or comment
-    each op names against g as the call found it (_match_named): one matched, or one of several identical ones, or the
-    batch is refused, as it is for one an earlier op deletes, a comment going with its node too. Returns them, by the op
-    naming them, each with its copy's number and the count of identical ones it is one of."""
+    (_NEEDS), a ref isn't text, or a node it names is neither a ref defined by an earlier op that makes a node, 'graph'
+    (set only), nor a node of g; a node an earlier delete op removes counts as gone; or no copy is made of a copy op's
+    node (_check_copy); or an output's fields are wrong (_check_output_fields); or a frame's or comment's fields are
+    (_check_object_fields). Matches the frame or comment each op names against g as the call found it (_match_named):
+    one matched, or one of several identical ones, or the batch is refused, as it is for one an earlier op deletes, a
+    comment going with its node too. Returns them, by the op naming them, each with its copy's number and the count of
+    identical ones it is one of."""
     refs: dict[str, str] = {}  # ref -> what it stands for while checking ('ref:<name>', unique)
     deleted: dict[str, int] = {}  # node id, 'ref:<name>' or 'object:<id()>' (_match_named) -> the op that deletes it
     taken: dict[str, int] = {}  # 'object:<id()>' of one of identical frames or comments -> the op that took it
-    output_refs: set[str] = set()  # those of refs' values that stand for an output node
+    exposed: set[str] = set()  # the nodes, as in `deleted`, that an expose op gives a function
+    added: dict[str, str] = {}  # those of refs' values that an add op makes -> its definition (_atomic_id)
     objects: list[SDGraphObject] | None = None  # g's frames, comments and pins, read once, as the call found them
     named: dict[int, _Named] = {}  # op -> the frame or comment it names, which copy, of how many identical
     for i, op in enumerate(ops):
@@ -329,9 +359,10 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
             for value in cast(list[Json], given) if field == 'nodes' else [given]:
                 if kind in _GRAPH_OK and value == 'graph':
                     continue
+                found = None
                 if isinstance(value, str) and value in refs:
                     key = refs[value]
-                elif value not in (None, '') and _find_node(g, str(value)) is not None:
+                elif value not in (None, '') and (found := _find_node(g, str(value))) is not None:
                     key = str(value)
                 else:
                     raise RuntimeError('op %d (%s): %s; nothing was applied' % (i, kind, _no_such_node(g, value)))
@@ -341,20 +372,23 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
                     )
                 if kind == 'delete':
                     deleted[key] = i
+                elif kind == 'copy':
+                    _check_copy(i, op, found, added.get(key, ''), key in exposed)
+                elif kind == 'expose':
+                    exposed.add(key)
         if kind in _NAME_FIELDS:
             if objects is None:
                 objects = list(g.getGraphObjects())
             named[i] = _match_named(g, objects, i, kind, op, deleted, taken)
-        if kind == 'move' or (kind in ('add', 'bitmap') and op.get('position') is not None):
+        if kind == 'move' or (kind in _MAKE_A_NODE and op.get('position') is not None):
             try:
                 _position(op.get('position'))
             except RuntimeError as e:
                 raise RuntimeError('op %d (%s): %s; nothing was applied' % (i, kind, e)) from e
-        adds_output = kind == 'add' and op.get('definition') in ('output', _OUTPUT_DEFINITION)
         if kind == 'set' and tagged:
             target = op.get('node')
             if isinstance(target, str) and target in refs:
-                is_output = refs[target] in output_refs
+                is_output = added.get(refs[target]) == _OUTPUT_DEFINITION
             elif target == 'graph':
                 is_output = False
             else:
@@ -363,16 +397,16 @@ def _check_batch(g: SDSBSCompGraph, ops: list[dict[str, Json]]) -> dict[int, _Na
                 is_output = definition is not None and definition.getId() == _OUTPUT_DEFINITION
             _check_output_fields(i, kind, op, is_output)
         elif kind == 'add':
-            _check_output_fields(i, kind, op, adds_output)
+            _check_output_fields(i, kind, op, _atomic_id(str(op.get('definition'))) == _OUTPUT_DEFINITION)
         ref = op.get('ref')
-        if kind in ('add', 'bitmap') and ref not in (None, ''):
+        if kind in _MAKE_A_NODE and ref not in (None, ''):
             if not isinstance(ref, str):
                 raise RuntimeError('op %d (%s): ref must be a string, not %r; nothing was applied' % (i, kind, ref))
             if ref == 'graph':  # it names the graph in a set op; the run would read it as the node
                 raise RuntimeError("op %d (%s): ref 'graph' is reserved; nothing was applied" % (i, kind))
             refs[ref] = 'ref:%s:%d' % (ref, i)  # a ref reused later names the newer node
-            if adds_output:
-                output_refs.add(refs[ref])
+            if kind == 'add':
+                added[refs[ref]] = _atomic_id(str(op.get('definition')))
     return named
 
 
@@ -384,13 +418,19 @@ def apply_edits(identifier: str | SDSBSCompGraph | None, ops: list[dict[str, Jso
     named = _check_batch(g, ops)  # the frame or comment each op names, matched before any op runs
     gid = g  # the object, so every op edits this graph even if another has the same name
     refs: dict[str, str] = {}
-    made: list[str] = []  # every node an add or bitmap op made, with its ref if any (REVIEW.md HLP-49)
+    made: list[str] = []  # every node an op of _MAKE_A_NODE made, with its ref if any (REVIEW.md HLP-49)
 
     def node(value: str) -> str:
         return refs.get(value, value)
 
     def nodes(values: list[str] | None) -> list[str] | None:
         return [node(v) for v in values] if values else None
+
+    def note(new_id: str, ref: str | None) -> None:
+        made.append(new_id + (' (ref %r)' % ref if ref else ''))
+        if ref:
+            refs[ref] = new_id
+            print('  ref %r = %s' % (ref, new_id))
 
     # the cast: EditOp gives the ops' documented types, which _check_batch checked in part (EditOp's comment)
     for i, op in enumerate(cast(list[EditOp], ops)):
@@ -402,18 +442,16 @@ def apply_edits(identifier: str | SDSBSCompGraph | None, ops: list[dict[str, Jso
                 if tags[0] is not None:
                     _check_output_name(g, None, tags[0])  # before the node exists, so a refusal leaves none
                 new_id = add_node(gid, op['definition'], op.get('position'), op.get('params'))
-                made.append(new_id + (' (ref %r)' % op['ref'] if op.get('ref') else ''))
-                if op.get('ref'):
-                    refs[op['ref']] = new_id
-                    print('  ref %r = %s' % (op['ref'], new_id))
+                note(new_id, op.get('ref'))
                 if any(tag is not None for tag in tags):
                     set_output_tags(g, _node(g, new_id), *tags)
             elif kind == 'bitmap':
                 new_id = import_bitmap(gid, op['path'], op.get('embed', 'link'), op.get('position'), op.get('name'))
-                made.append(new_id + (' (ref %r)' % op['ref'] if op.get('ref') else ''))
-                if op.get('ref'):
-                    refs[op['ref']] = new_id
-                    print('  ref %r = %s' % (op['ref'], new_id))
+                note(new_id, op.get('ref'))
+            elif kind == 'copy':
+                links = op.get('links') is not False
+                new_id = copy_node(g, node(op['node']), op.get('position'), links, op.get('constants'))
+                note(new_id, op.get('ref'))
             elif kind == 'set':
                 tags = (op.get('identifier'), op.get('label'), op.get('usage'))
                 if any(tag is not None for tag in tags):
@@ -498,8 +536,8 @@ def apply_edits(identifier: str | SDSBSCompGraph | None, ops: list[dict[str, Jso
             kept: list[str] = []
             if i:  # with the nodes already added, so a retry needn't add them again (SRV-35, HLP-49)
                 kept.append('ops 0-%d were applied' % (i - 1) + (' (added: %s)' % ', '.join(made) if made else ''))
-            # an add can fail after creating its node (in setting its params): say so only then
-            if kind in ('add', 'bitmap') and g.getNodes().getSize() > nodes_before:
+            # an add can fail after creating its node (in setting its params), and so can a copy: say so only then
+            if kind in _MAKE_A_NODE and g.getNodes().getSize() > nodes_before:
                 kept.append('its node was added before the failure')
             if kept:
                 print('KEPT=%s; undo_edits takes back the whole batch' % ', '.join(kept))

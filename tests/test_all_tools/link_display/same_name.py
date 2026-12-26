@@ -11,12 +11,18 @@ from pathlib import Path
 from textwrap import dedent
 
 from project_constants import Json
-from test_all_tools.common import Ctx, Ops, ToolArgs, check, refs, refused, snapshot_folder, text
+from test_all_tools.common import INSTANCE, Ctx, Ops, ToolArgs, check, refs, refused, snapshot_folder, text
 
 NAME = 'mcp_selftest_same_name'
 # characters Designer leaves as they are in an address and in the file, where the tools look the address up
 FOLDER = 'é%20+v2'
 ROOT, IN_FOLDER = 'pkg:///' + NAME, 'pkg:///%s/%s' % (FOLDER, NAME)
+# a uniform colour into a levels node: one link
+A_LINK: Ops = [
+    {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
+    {'op': 'add', 'definition': 'levels', 'ref': 'levels'},
+    {'op': 'connect', 'from': 'colour', 'to': 'levels', 'input': 'input1'},
+]
 # a graph of the same identifier, in FOLDER: a uniform colour into a levels node
 SECOND = dedent("""
     folder = SDResourceFolder.sNew(find_graph(%r).getPackage())
@@ -26,9 +32,6 @@ SECOND = dedent("""
     uniform, levels = (g.newNode('sbs::compositing::' + kind) for kind in ('uniform', 'levels'))
     uniform.newPropertyConnectionFromId('unique_filter_output', levels, 'input1')
     print('ID=' + uniform.getIdentifier())""")
-# in the graph %r, an instance of the graph at %r
-INSTANCE = dedent("""
-    print('ID=' + find_graph(%r).newInstanceNode(find_graph(%r)).getIdentifier())""")
 # as a person moves the graph, renaming the folder that holds it
 MOVED = dedent("""
     folder = find_graph(%r).getPackage().findResourceFromUrl(%r)
@@ -53,12 +56,7 @@ async def check_two_graphs_of_one_name(ctx: Ctx) -> None:
     if refused(await c('create_graph', {'name': NAME, 'size_log2': 4, 'save_path': sbs})):
         return
     try:
-        ops: Ops = [
-            {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
-            {'op': 'add', 'definition': 'levels', 'ref': 'levels'},
-            {'op': 'connect', 'from': 'colour', 'to': 'levels', 'input': 'input1'},
-        ]
-        added = await c('apply_edits', {'ops': ops, 'graph': NAME})
+        added = await c('apply_edits', {'ops': A_LINK, 'graph': NAME})
         second = await c('execute_designer_code', {'code': ctx.helper_source + SECOND % (NAME, FOLDER, NAME)})
         if refused(added) or refused(second) or refused(await c('save_package', {'graph_or_path': sbs})):
             return

@@ -5,6 +5,7 @@ import asyncio
 import builtins
 import configparser
 import errno
+import importlib.util
 import itertools
 import json
 import os
@@ -88,6 +89,24 @@ SILENT_FAILURES: list[tuple[subprocess.CompletedProcess[str] | OSError, str]] = 
     (subprocess.CompletedProcess(['claude'], -9, '', ''), 'exit status -9'),
     (OSError(8, 'Exec format error'), '[Errno 8] Exec format error'),
 ]
+
+
+def load_plugin(monkeypatch: pytest.MonkeyPatch, qtcore: SimpleNamespace) -> types.ModuleType:
+    """The bridge plugin, loaded afresh as the package it is, `qtcore` standing in for PySide6.QtCore. It stays in
+    sys.modules until the test ends, for its modules to import each other. They are taken out once loaded, or the next
+    load would get them."""
+    monkeypatch.setitem(sys.modules, 'PySide6', SimpleNamespace(QtCore=qtcore))
+    monkeypatch.setitem(sys.modules, 'PySide6.QtCore', qtcore)
+    name = 'bridge_plugin_under_test'
+    file = os.path.join(project_constants.PLUGIN_PACKAGE_DIR, '__init__.py')
+    spec = importlib.util.spec_from_file_location(name, file)
+    assert spec is not None and spec.loader is not None  # a .py file that exists
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    for part in [m for m in sys.modules if m.startswith(name + '.')]:
+        del sys.modules[part]
+    return module
 
 
 def run_giving(
@@ -413,6 +432,9 @@ class FakeGraph:
 
     def getUrl(self) -> str:
         return 'pkg:///%s%s?dependency=1' % (self.folder, self.identifier)
+
+    def getFilePath(self) -> str:
+        return ''  # as Designer gives for a graph: it uses no file of its own
 
     def getPackage(self) -> mock.MagicMock:
         return self.package

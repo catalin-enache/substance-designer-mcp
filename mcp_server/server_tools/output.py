@@ -1,5 +1,5 @@
-"""Output: save_package, close_package, export_outputs, render_sbs, sbsar_info, preview_maps (sbscooker,
-sbsrender)."""
+"""Output: open_package, save_package, close_package, export_outputs, render_sbs, sbsar_info, preview_maps
+(sbscooker, sbsrender)."""
 
 import contextlib
 import os
@@ -39,12 +39,36 @@ from .snapshots import _v
 # a value for an exposed input (render_sbs params)
 _Value = float | int | bool | list[float]
 
+# the image formats that sbsrender writes, as its help lists them (Designer 16.1.2)
+RENDER_FORMATS = (
+    'surface, dds, bmp, jpg, jif, jpeg, jpe, png, tga, targa, tif, tiff, wap, wbmp, wbm, psd, psb, hdr, exr, webp'
+)
+
 
 def _graph_or_file(graph_or_path: str | None) -> str | None:
     """A graph's identifier or address as it is, or a .sbs file made absolute (_local_path)."""
     if graph_or_path and graph_or_path.lower().endswith('.sbs'):
         return _local_path(graph_or_path)
     return graph_or_path
+
+
+@_tool(read_only=False, destructive=False, idempotent=True, open_world=False)
+def open_package(path: Annotated[str, Field(description='The .sbs file.')]) -> str:
+    """Open a saved package, a .sbs file, in Designer. The result lists its graphs with their addresses, which the other
+    tools take. The editor keeps the graph it shows: open_graph opens one there. A file open already isn't opened twice,
+    nor read again: the result says so, and whether it has unsaved changes. A package that Designer has loaded already
+    because another one uses it opens as Designer holds it, its file not read again, which the result says too. An open
+    is one undo step: undo_edits takes it back. A file open already makes none.
+    The result also names:
+    - what is missing for the package, or for one it uses: a package it uses that Designer can't find or read, or a
+      linked file, such as an image, that is gone. It opens without them;
+    - the graphs of other open packages with a name of its graphs, as when the file is a copy of an open package's. The
+      two packages stay apart in Designer, but no call can tell apart two graphs that share their address too:
+      close_package one of the two by its file.
+    Refused, with nothing opened: no such file, one that isn't a .sbs, one that Designer can't read (broken, or saved by
+    a newer Designer), and a package of Designer's library."""
+    path = _local_path(path) or path  # a path given, a path back
+    return _edit('open_package(%r)' % path, 'Claude: open package ' + path)
 
 
 @_tool(read_only=False, destructive=True, idempotent=True, open_world=False)
@@ -55,7 +79,8 @@ def save_package(
     ] = None,
 ) -> str:
     """Save an open package from Designer. A package using a graph of a never-saved package is refused until
-    that one is saved: Designer would open a dialog and wait for a person."""
+    that one is saved: Designer would open a dialog and wait for a person. So is a save_as in the folder of Designer's
+    library."""
     call = 'save_package(%r, %r)' % (_graph_or_file(graph_or_path), _local_path(save_as))
     return _checked(_bridge(_helpers_call(call), timeout=120))
 
@@ -139,6 +164,13 @@ def render_sbs(
         raise ToolError(
             'sbscooker/sbsrender not found. Set SD_DESIGNER_BIN_DIR to the folder containing '
             'them (the Designer install folder on Windows, .app/Contents/MacOS on macOS).'
+        )
+    # sbsrender opens the output's file before it judges the format: for any other, measured with sbs, sbsar, gif, foo and
+    # an empty one, it fails and leaves a file that was there empty (REVIEW.md HLP-455, SRV-465)
+    if output_format.lower() not in RENDER_FORMATS.split(', '):
+        raise ToolError(
+            "render_sbs doesn't write the format '%s', so nothing was rendered. It writes %s."
+            % (output_format, RENDER_FORMATS)
         )
     with _cooked(sbs_path) as sbsar:
         return _render_sbsar(sbsar, sbs_path, output_dir, size_log2, graph, outputs, params, output_format)

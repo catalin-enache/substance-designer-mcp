@@ -9,14 +9,9 @@ from textwrap import dedent
 
 from PIL import Image
 
-from test_all_tools.common import Ctx, Ops, check, refs, refused, shown_by_output, snapshot_folder, text
+from test_all_tools.common import IN_A_FOLDER, Ctx, Ops, check, refs, refused, shown_by_output, snapshot_folder, text
 
 NAME = 'mcp_selftest_addressed'
-# a graph of NAME in a folder of the package of the graph %r
-IN_A_FOLDER = dedent("""
-    folder = SDResourceFolder.sNew(find_graph(%r).getPackage())
-    folder.setIdentifier(%r)
-    SDSBSCompGraph.sNew(folder).setIdentifier(%r)""")
 # in the graph %r, an instance of the graph at each address
 INSTANCES = dedent("""
     g = find_graph(%r)

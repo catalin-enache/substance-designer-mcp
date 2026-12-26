@@ -58,6 +58,8 @@ $depthpow2 and $number are an FX-Map's: only set_fx_map's functions read them. $
 Designer, is refused. A call of a \
 function graph is refused when a variable it reads, directly or through its calls, is refused in the caller's \
 function or in a function graph's.
+Constants: first lines such as `k: const = float(0.5)` or `#x: const = float4(1, 0, 0, 1)`, one for each name, put a \
+constant in place of every read of an input. A copy op's constants write them.
 float(), int(), float2() to float4() and int2() to int4(): a cast of one value, or components that add up, such as \
 float4(xy, 0, 1). Swizzles: .x, .xy, .zyx, .rgba.
 Operators: + - * / %, unary -, == != < <= > >=, and, or, not, `a if condition else b`. A float times a float vector \

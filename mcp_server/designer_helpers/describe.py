@@ -65,7 +65,7 @@ from .core import (
     re,
 )
 from .describe_functions import _function_graphs_line
-from .edits import _node, atomic_definition_ids
+from .edits import _atomic_id, _node, atomic_definition_ids
 from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output, _print_own_parameters
 from .layout import _frame_area, _inside, graph_objects_summary, object_lines
@@ -376,7 +376,7 @@ def describe_node(definition: str) -> None:
         try:
             tmp = _PM.newUserPackage()
             g = SDSBSCompGraph.sNew(tmp)
-            atomic_id = definition if definition.startswith('sbs::') else 'sbs::compositing::' + definition
+            atomic_id = _atomic_id(definition)
             node = _new_node(g, atomic_id) if atomic_id in atomic_definition_ids(g) else None
             # a kind as a function's listing gives it (REVIEW.md SRV-204); an id of another module is no key
             function = 'sbs::function::' + definition

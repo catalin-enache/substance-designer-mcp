@@ -1,6 +1,7 @@
-"""Saving and closing packages (never a Designer library package) and exporting outputs."""
+"""Opening, saving and closing packages (never a Designer library package) and exporting outputs."""
 
 from .core import (
+    _APP,
     _PM,
     APIException,
     SDNode,
@@ -8,17 +9,23 @@ from .core import (
     SDPropertyCategory,
     SDSBSCompGraph,
     SDTexture,
+    _address,
     _annotation_text,
     _current_graph,
     _graph_name,
+    _is_library_file,
     _is_library_package,
     _library_refusal,
     _names_at,
+    _open_graphs,
     _output_nodes,
+    _package_name,
+    _path_to_save,
     _refuse_unsaved_dependencies,
     _same_package,
     _shown_as,
     _texture,
+    cast,
     find_graph,
     os,
 )
@@ -125,7 +132,7 @@ def save_package(identifier: str | None = None, path: str | None = None) -> None
     pkg, _ = _package_of(identifier)
     _refuse_unsaved_dependencies(pkg)
     if path:
-        path = os.path.abspath(os.path.expanduser(path))
+        path = _path_to_save(path, "the package wasn't saved")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _PM.savePackageAs(pkg, path)
         print('saved package as', path)
@@ -142,6 +149,117 @@ def save_package(identifier: str | None = None, path: str | None = None) -> None
         )
 
 
+def _load_package(path: str) -> SDPackage:
+    """The package of the .sbs file `path`, loaded. For a file it can't read, Designer raises nothing, opens no dialog and
+    gives None ("designer facts", save): a RuntimeError here. With reloadIfModified True, its default, it reloads a
+    package open with unsaved changes and drops them in silence (the same check), so this passes False."""
+    # sd's annotation leaves the None out
+    pkg = cast(SDPackage | None, _PM.loadUserPackage(path, reloadIfModified=False))
+    if pkg is None:
+        raise RuntimeError(
+            "Designer couldn't read %s, so nothing was opened: the file may be broken, closed to it, or saved by a newer "
+            'Designer than this one (%s).' % (path, _APP.getVersion())
+        )
+    return pkg
+
+
+def _is_its_package(pkg: SDPackage | None, file: str) -> bool:
+    """Whether `pkg`, which Designer gives for the file `file`, is that file's package ('' for a never-saved one). For a
+    file that is gone, Designer also gives an open package whose own file is gone ("designer facts", save): there the
+    paths decide."""
+    if pkg is None:
+        return False
+    return not file or os.path.exists(file) or os.path.normpath(pkg.getFilePath()) == os.path.normpath(file)
+
+
+def _with_used(pkg: SDPackage) -> list[SDPackage]:
+    """`pkg`, then the packages it uses, directly or through others, each once. Without Designer's library packages, which
+    use only each other, nor the dependencies for which Designer has no package, their file gone or broken. A package that
+    Designer gives for a missing file (_is_its_package) is one of them: unloaded, it stays loaded too (measured)."""
+    found = [pkg]
+    for user in found:  # it grows as the loop goes
+        for used in (d.getPackage() for d in user.getDependencies()):
+            if used is not None and not any(_same_package(used, p) for p in found) and not _is_library_package(used):
+                found.append(used)
+    return found
+
+
+def _files_not_found(pkg: SDPackage) -> list[str]:
+    """The files missing for `pkg`, or for a package it uses, directly or through others, each once: a package's that
+    Designer can't find or read, and a resource's that is gone, such as a linked image's. A resource's file that is there
+    isn't read. Designer opens `pkg` without them, with no dialog ("designer facts", save)."""
+    missing: list[str] = []
+    for user in _with_used(pkg):
+        missing += [f for r in user.getChildrenResources(True) if (f := r.getFilePath()) and not os.path.exists(f)]
+        missing += [
+            d.getFilePath() for d in user.getDependencies() if not _is_its_package(d.getPackage(), d.getFilePath())
+        ]
+    return list(dict.fromkeys(missing))
+
+
+def open_package(path: str) -> None:
+    """Open the .sbs file `path` and print its graphs with their addresses, the files missing for it (_files_not_found),
+    and the graphs of other open packages that have their names. A copy of an open package's file opens beside it: the
+    two share their UID, but edits, computes, Undo and saves keep them apart ("designer facts", save). Only the tools'
+    names and addresses don't, which the last line says. A file open already is left as it is. One loaded only for
+    another package opens as Designer holds it: its file isn't read again (REVIEW.md HLP-452). Refused: a file that isn't
+    a .sbs, one of Designer's library, one that isn't there or that Designer can't read."""
+    if not path.lower().endswith('.sbs'):
+        raise RuntimeError("%s isn't a .sbs file, so nothing was opened." % path)
+    if _is_library_file(path):
+        raise _library_refusal("%s belongs to Designer's library; not opening it" % path)
+    # Designer finds a package by any spelling of its file's path, through a link or in another case, and one loaded only
+    # as another package's dependency too, which isn't among the user packages (measured)
+    pkg = _PM.getUserPackageFromFilePath(path)
+    if not _is_its_package(pkg, path):
+        pkg = None
+    there = os.path.isfile(path)
+    if pkg is not None and any(_same_package(p, pkg) for p in _PM.getUserPackages()):
+        again = "Its file wasn't read again: to go back to what the file holds, close_package it, then open it again."
+        print(
+            '%s is open already%s. %s'
+            % (
+                pkg.getFilePath(),
+                ', with unsaved changes' if pkg.isModified() else '',
+                again if there else 'There is no file there any more.',
+            )
+        )
+    elif not there:
+        raise RuntimeError('There is no file %s, so nothing was opened.' % path)
+    elif pkg is not None:
+        pkg = _load_package(path)
+        print(
+            "%s is open now%s. Designer had loaded it already for another package, so its file wasn't read again."
+            % (pkg.getFilePath(), ', with unsaved changes' if pkg.isModified() else '')
+        )
+    else:
+        pkg = _load_package(path)
+        changed = ', with unsaved changes already, as when Designer updates a file of an older format'
+        print('opened %s%s' % (pkg.getFilePath(), changed if pkg.isModified() else ''))
+    opened = _open_graphs()
+    graphs = [g for g in opened if _same_package(g.getPackage(), pkg)]
+    names = {g.getIdentifier() for g in graphs}
+    print(
+        '\n'.join('graph %s: %s' % (g.getIdentifier(), _address(g)) for g in graphs) or 'it holds no compositing graph'
+    )
+    if missing := _files_not_found(pkg):
+        print(
+            "WARNING: Designer can't find or read these files, which the package, or one it uses, needs: "
+            + ', '.join(missing)
+        )
+    others = [
+        '%s in %s' % (_address(g), _package_name(g.getPackage()))
+        for g in opened
+        if g.getIdentifier() in names and not _same_package(g.getPackage(), pkg)
+    ]
+    if others:
+        print(
+            'WARNING: other open packages have graphs of these names too: %s. A call naming one takes the graph in '
+            "Designer's editor, else is refused. Give the graph's address, or, where two have one address too, "
+            'close_package one of the two by its file.' % ', '.join(others)
+        )
+
+
 def _package_said(pkg: SDPackage) -> str:
     """A package as close_package names it: its file, or for one never saved its graphs and UID."""
     if pkg.getFilePath():
@@ -150,17 +268,23 @@ def _package_said(pkg: SDPackage) -> str:
     return 'a never-saved package holding %s (UID %s)' % (', '.join(graphs) or 'no graph', pkg.getUID())
 
 
-def _uses(user: SDPackage, pkg: SDPackage) -> bool:
-    """Whether `user` uses a graph of `pkg`. A dependency whose file is gone has no package (core,
-    _refuse_unsaved_dependencies), and a package's own graphs aren't listed (GUIDE.md, Packages and files)."""
-    used = (d.getPackage() for d in user.getDependencies())
-    return any(u is not None and _same_package(u, pkg) for u in used)
+def _refuse_in_use(pkg: SDPackage, refused: str) -> None:
+    """Refuse a package that an open one uses, directly or through others, naming each: unloaded, it stays loaded for them
+    (GUIDE.md, Packages and files), so its file isn't read again (REVIEW.md SRV-463). `refused` says what isn't done,
+    and why."""
+    users = ' and '.join(
+        _package_said(p) for p in _PM.getUserPackages() if any(_same_package(u, pkg) for u in _with_used(p)[1:])
+    )
+    if users:
+        raise RuntimeError('%s is used by %s, so %s. Close %s first.' % (_package_said(pkg), users, refused, users))
 
 
 def _dropped(pkg: SDPackage) -> str:
     """What closing `pkg` dropped, as close_package says it."""
     if not pkg.getFilePath():
         return 'dropping all of it, as it had no file'
+    if not os.path.exists(pkg.getFilePath()):
+        return 'dropping all of it, as its file is gone'
     return 'dropping its unsaved changes' if pkg.isModified() else 'which had no unsaved changes'
 
 
@@ -178,20 +302,14 @@ def close_package(identifier: str | None = None) -> None:
     Each package is unloaded once, from one listing: unloading a package twice crashed Designer (describe.py,
     _unload_new_packages). Everything said is read before the first unload."""
     pkg, _ = _package_of(identifier, 'not closing it')
-    packages = list(_PM.getUserPackages())
-    closing = [p for p in packages if _same_package(p, pkg)]
+    closing = [p for p in _PM.getUserPackages() if _same_package(p, pkg)]
     name = _package_said(pkg)
     if not closing:
         raise RuntimeError(
             "%s isn't one of the open user packages, so nothing was closed. Designer has it loaded only as another "
             "package's dependency." % name
         )
-    users = ' and '.join(_package_said(p) for p in packages if _uses(p, pkg))
-    if users:
-        raise RuntimeError(
-            "%s is used by %s, so it wasn't closed. Closed, it would stay loaded as their dependency, outside the user "
-            'packages. Close %s first.' % (name, users, users)
-        )
+    _refuse_in_use(pkg, "it wasn't closed. Closed, it would stay loaded as their dependency, outside the user packages")
     closed = name if len(closing) == 1 else 'one of the %d open copies of %s' % (len(closing), name)
     said = ['closed %s, %s' % (closed, _dropped(p)) for p in closing]
     shown = _current_graph()

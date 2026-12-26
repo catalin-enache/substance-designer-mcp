@@ -92,19 +92,31 @@ def _current_graph() -> SDGraph | None:
 
 
 def _is_library_package(pkg: SDPackage) -> bool:
-    """Whether the package's file is one of Designer's own: anywhere under the library folder Designer
-    reports (30 of Designer 16's are in subfolders; REVIEW.md HLP-57), both paths resolved. The API has no
-    flag for it. Library packages loaded for describe_node/add_node count as user packages too."""
-    file = pkg.getFilePath()
+    """Whether the package's file is one of Designer's own (_is_library_file). The API has no flag for it. Library packages
+    loaded for describe_node/add_node count as user packages too."""
+    return _is_library_file(pkg.getFilePath())
+
+
+def _is_library_file(file: str) -> bool:
+    """Whether `file` is one of Designer's own: anywhere under the library folder Designer reports (30 of Designer 16's
+    are in subfolders; REVIEW.md HLP-57), both paths resolved. The folders are compared too, not only their names: macOS
+    finds a file in any letter case, and realpath keeps the letters given (REVIEW.md HLP-451)."""
     if not file:
         return False
-    lib = os.path.normcase(
-        os.path.realpath(os.path.join(_APP.getPath(SDApplicationPath.DefaultResourcesDir), 'packages'))
-    )
+    lib = os.path.realpath(os.path.join(_APP.getPath(SDApplicationPath.DefaultResourcesDir), 'packages'))
+    folder = os.path.realpath(file)
     try:
-        return os.path.commonpath([lib, os.path.normcase(os.path.realpath(file))]) == lib
+        if os.path.commonpath([os.path.normcase(lib), os.path.normcase(folder)]) == os.path.normcase(lib):
+            return True
     except ValueError:  # another drive on Windows
         return False
+    if not os.path.exists(lib):  # samefile raises then
+        return False
+    while folder != os.path.dirname(folder):
+        folder = os.path.dirname(folder)
+        if os.path.exists(folder) and os.path.samefile(folder, lib):
+            return True
+    return False
 
 
 def _library_refusal(reason: str) -> RuntimeError:
@@ -115,6 +127,18 @@ def _library_refusal(reason: str) -> RuntimeError:
         "%s. While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
         'snapshot_graph keeps a copy' % reason
     )
+
+
+def _path_to_save(path: str, refused: str) -> str:
+    """The absolute path of `path`, to save a package to. Refused: one in the folder of Designer's library, where a save
+    would replace a file of Designer's own, for every later project (REVIEW.md HLP-455). `refused` says what isn't
+    done."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if _is_library_file(path):
+        raise RuntimeError(
+            "%s is in the folder of Designer's library, so %s. Give a path outside it." % (path, refused)
+        )
+    return path
 
 
 def _same_graph(a: SDResource | None, b: SDResource | None) -> bool:

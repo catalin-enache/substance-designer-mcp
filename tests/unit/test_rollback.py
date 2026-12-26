@@ -681,13 +681,26 @@ def test_a_call_that_succeeds_keeps_its_output_whole(monkeypatch: pytest.MonkeyP
             [0, 1, 2],
             "ops 0-0 were applied (added: 11 (ref 'a')), its node was added before the failure",
         ),
+        (  # a copy failing after it made its node (REVIEW.md TST-1468)
+            [{'op': 'add', 'definition': 'blur', 'ref': 'a'}, {'op': 'copy', 'node': 'a'}],
+            [0, 1, 2],
+            "ops 0-0 were applied (added: 11 (ref 'a')), its node was added before the failure",
+        ),
         (  # the first op fails: nothing to revert, so no undo_edits, which would undo the step before
             [{'op': 'connect', 'from': '1', 'to': '1', 'input': 'x'}],
             [1, 1],
             None,
         ),
     ],
-    ids=['after an add', 'a node with no ref', 'a node deleted', 'an add', 'an add after an add', 'the first op'],
+    ids=[
+        'after an add',
+        'a node with no ref',
+        'a node deleted',
+        'an add',
+        'an add after an add',
+        'a copy after an add',
+        'the first op',
+    ],
 )
 def test_what_a_failed_batch_applied_is_said_apart_from_its_error(
     faked_helpers: types.ModuleType,
@@ -708,6 +721,7 @@ def test_what_a_failed_batch_applied_is_said_apart_from_its_error(
         _graph_to_edit=lambda identifier: g,
         _check_batch=lambda graph, given: None,
         add_node=lambda graph, definition, *rest: fail() if definition == 'levels' else next(added),
+        copy_node=fail,
         delete_nodes=lambda *args: None,
         connect=fail,
         set_params=fail,

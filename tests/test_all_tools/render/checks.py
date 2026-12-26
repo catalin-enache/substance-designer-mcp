@@ -7,6 +7,8 @@ import subprocess
 from ast import literal_eval
 from textwrap import dedent
 
+from server_tools.core import SBSRENDER
+from server_tools.output import RENDER_FORMATS
 from test_all_tools.common import (
     TEST_GRAPH,
     Ctx,
@@ -468,6 +470,7 @@ async def run(ctx: Ctx) -> None:
     check('preview_maps', 'crop', is_image(r_), '')
     await check_a_graph_in_a_folder_is_rendered(ctx)
     await check_a_graph_is_rendered_by_its_address(ctx)
+    await check_a_format_sbsrender_doesnt_write_is_refused(ctx)
     await check_preview_maps_compares_a_folder_with_a_copy(ctx)
     await check_preview_maps_passes_a_graph_computed_again(ctx)
     await check_preview_maps_finds_a_map_a_parameter_changed(ctx)
@@ -554,6 +557,30 @@ async def check_a_graph_is_rendered_by_its_address(ctx: Ctx) -> None:
                     got = image.size, image.getpixel((0, 0))
                 ok = got == ((size, size), colour) and note % size in t
                 check('render_sbs', '%s, the graph given as %s' % (kind, start + path), ok, '%s | %s' % (got, t[-400:]))
+
+
+async def check_a_format_sbsrender_doesnt_write_is_refused(ctx: Ctx) -> None:
+    """A file named after an output, in the folder rendered to, stays as it is, a package or another file: sbsrender
+    empties it before it refuses the format (REVIEW.md HLP-455, SRV-465). The formats taken are those that sbsrender's
+    help lists, in upper case too."""
+    stated = subprocess.run([str(SBSRENDER), 'render', '--help'], capture_output=True, text=True, timeout=60).stdout
+    listed = re.search(r'Formats Supported: ([^.]*)\.', stated)
+    formats = ' '.join(listed[1].split()) if listed else ''
+    check('render_sbs', "the formats taken are those of sbsrender's help", formats == RENDER_FORMATS, formats)
+    out = os.path.join(ctx.scratch, 'files_there')
+    t = text(await ctx.c('render_sbs', {'sbs_path': ctx.sbs, 'output_dir': out, 'output_format': 'TGA'}))
+    check('render_sbs', 'a format in upper case', 'height.TGA  512x512' in t, t)
+    for kind in ('sbs', 'sbsar', 'gif', ''):
+        there = os.path.join(out, 'height' + (kind and '.' + kind))
+        with open(there, 'w', encoding='utf-8') as f:
+            f.write('a file there')
+        r = await ctx.c('render_sbs', {'sbs_path': ctx.sbs, 'output_dir': out, 'output_format': kind})
+        with open(there, encoding='utf-8') as f:
+            left = f.read()
+        said = "render_sbs doesn't write the format '%s', so nothing was rendered. It writes surface, dds, " % kind
+        what = 'refuses the format %r, a file of that name left as it is' % kind
+        ok = r.is_error and said in text(r) and left == 'a file there'
+        check('render_sbs', what, ok, '%r | %s' % (left, text(r)[:300]))
 
 
 async def check_preview_maps_compares_a_folder_with_a_copy(ctx: Ctx) -> None:

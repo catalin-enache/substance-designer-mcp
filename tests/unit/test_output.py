@@ -11,6 +11,7 @@ from typing import Literal, TypedDict, Unpack
 import numpy as np
 import pytest
 from mcp.server.mcpserver import Image as MCPImage
+from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 
 from conftest import patch_server, server, two_graphs
@@ -109,6 +110,31 @@ def _render_with(
     # a folder of its own: a file rendered again counts as written only once its time or size changed
     text = server.render_sbs(str(sbs), tempfile.mkdtemp(dir=tmp_path), **kw)
     return text, seen['cmd']
+
+
+@pytest.mark.parametrize('kind', ['sbs', 'SBSAR', 'gif', '', '.png'])
+def test_a_format_sbsrender_doesnt_write_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str) -> None:
+    # sbsrender empties a file there of the output's name before it refuses one (REVIEW.md HLP-455, SRV-465)
+    for tool in ('SBSCOOKER', 'SBSRENDER'):
+        patch_server(monkeypatch, tool, tool.lower())
+    ran: list[list[str]] = []
+    patch_server(monkeypatch, '_run_tool', lambda cmd, timeout: ran.append(cmd))
+    out = tmp_path / 'out'
+    with pytest.raises(ToolError) as raised:
+        server.render_sbs('/p/wall.sbs', str(out), output_format=kind)
+    assert str(raised.value) == (
+        "render_sbs doesn't write the format '%s', so nothing was rendered. It writes surface, dds, bmp, jpg, jif, jpeg, "
+        'jpe, png, tga, targa, tif, tiff, wap, wbmp, wbm, psd, psb, hdr, exr, webp.' % kind
+    )
+    assert ran == [] and not out.exists()
+
+
+@pytest.mark.parametrize('kind', ['surface', 'webp', 'PNG', 'Tif'])
+def test_a_format_sbsrender_writes_reaches_it_as_given(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    cmd = _render_with(monkeypatch, tmp_path, set(), output_format=kind)[1]
+    assert cmd[cmd.index('--output-format') + 1] == kind
 
 
 def test_render_uses_the_graphs_default_size(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

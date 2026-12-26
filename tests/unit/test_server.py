@@ -183,6 +183,7 @@ HINTS: dict[str, Hints] = {
     'snapshot_graph': (False, False, False, False),
     'screenshot_designer': (False, False, False, False),
     'open_graph': (False, False, True, False),
+    'open_package': (False, False, True, False),
 }
 
 

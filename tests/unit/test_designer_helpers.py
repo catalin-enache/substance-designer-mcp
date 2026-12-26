@@ -279,6 +279,7 @@ def test_only_what_names_a_graph_reads_a_graphs_identifier() -> None:
         '_refuse_unsaved_dependencies',  # the graphs of a package never saved, told by its UID
         'describe_selected',  # the name asked for is an identifier, not an address
         'create_graph',  # what Designer made of the name asked for
+        'open_package',  # each beside its address, the graphs of other packages that have it named after
     }
     found = {
         function.name

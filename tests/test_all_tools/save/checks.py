@@ -1,5 +1,5 @@
-"""Saving and closing: save_package, close_package, snapshots of a saved package, diff against a .sbs, copied
-bitmaps."""
+"""Opening, saving and closing: open_package (opening.py), save_package, close_package, snapshots of a saved package,
+diff against a .sbs, copied bitmaps."""
 
 import os
 import re
@@ -13,6 +13,7 @@ from test_all_tools.common import (
     Ctx,
     Ops,
     added_id,
+    chained_packages,
     check,
     designer_script,
     graph_in_editor,
@@ -25,6 +26,17 @@ from test_all_tools.common import (
     text,
 )
 from test_all_tools.save.in_use import used_by_another
+from test_all_tools.save.opening import (
+    LIBRARY_FILE,
+    UNLOAD,
+    check_a_copy_of_an_open_file_opens_beside_it,
+    check_open_package_leaves_a_file_open_already_as_it_is,
+    check_open_package_names_the_files_that_are_gone,
+    check_open_package_of_one_loaded_for_another_says_so,
+    check_open_package_opens_a_file_and_names_its_graphs,
+    check_open_package_refuses_a_library_package,
+    check_open_package_refuses_what_isnt_a_package_it_can_read,
+)
 
 
 async def run(ctx: Ctx) -> None:
@@ -112,14 +124,23 @@ async def run(ctx: Ctx) -> None:
         'refs %s, missing %s' % (refs, missing),
     )
     await c('apply_edits', {'ops': [{'op': 'delete', 'node': copied_node}], **G})
+    await check_nothing_is_saved_into_the_library_folder(ctx)
     await check_close_package_closes_a_never_saved_package_as_it_is(ctx)
     await check_close_package_closes_a_saved_package_by_its_file(ctx)
     await check_close_package_closes_the_editors_graph(ctx)
     await check_close_package_refuses_a_package_in_use(ctx)
+    await check_close_package_refuses_a_package_used_through_another(ctx)
     await check_undo_edits_takes_a_close_back(ctx)
     await check_close_package_refuses_a_library_package(ctx)
     await check_a_package_unloaded_while_in_use_stays_loaded(ctx)
     await check_save_package_names_a_call_the_file_loses(ctx)
+    await check_open_package_opens_a_file_and_names_its_graphs(ctx)
+    await check_open_package_leaves_a_file_open_already_as_it_is(ctx)
+    await check_open_package_of_one_loaded_for_another_says_so(ctx)
+    await check_open_package_refuses_what_isnt_a_package_it_can_read(ctx)
+    await check_open_package_refuses_a_library_package(ctx)
+    await check_open_package_names_the_files_that_are_gone(ctx)
+    await check_a_copy_of_an_open_file_opens_beside_it(ctx)
 
 
 def package_state(graph: str) -> str:
@@ -141,6 +162,51 @@ def package_loaded(sbs: str) -> str:
 def not_found(t: str, graph: str) -> bool:
     """Whether describe_graph's answer `t` says that no open package holds `graph`."""
     return 'Graph %r not found in open user packages' % graph in t
+
+
+# With the helpers: save_package of the graph %r, then create_graph of the name %r, to the path %r, with a package manager
+# that saves nothing. REFUSED= and how many refused
+DRY_RUN = dedent("""
+    class SavesNothing:
+        def __getattr__(self, name):
+            return getattr(manager, name)
+        def savePackageAs(self, package, path):
+            print('WOULD SAVE', path)
+    manager, _PM = _PM, SavesNothing()
+    refused = 0
+    for call, name in ((save_package, %r), (create_graph, %r)):
+        try:
+            call(name, %r)
+        except RuntimeError as e:
+            refused += "the folder of Designer's library" in str(e)
+    print('REFUSED=%%d' %% refused)""")
+
+
+async def check_nothing_is_saved_into_the_library_folder(ctx: Ctx) -> None:
+    """save_package's save_as and create_graph's save_path refuse a path in Designer's library folder, where they would
+    replace a file of Designer's own (REVIEW.md HLP-455). The name asked for isn't there, and the tools are called only
+    once the helpers refused it with a package manager that saves nothing: no run writes in that folder."""
+    c, name = ctx.c, 'mcp_selftest_not_in_the_library'
+    r = await c('execute_designer_code', {'code': ctx.helper_source + LIBRARY_FILE % (name + '.sbs')})
+    found = re.search('LIBRARY=(.*)', text(r))
+    if found is None or not os.path.isdir(os.path.dirname(found[1])) or os.path.exists(found[1]):
+        check('save_package', 'a free name in the library folder, for the checks of its refusal', False, text(r))
+        return
+    path = found[1]
+    t = text(await c('execute_designer_code', {'code': ctx.helper_source + DRY_RUN % (TEST_GRAPH, name, path)}))
+    if 'REFUSED=2' not in t or 'WOULD SAVE' in t:
+        check('save_package', "a path in Designer's library folder is refused in a dry run", False, t)
+        return
+    for tool, args, refusal in (
+        ('save_package', {'graph_or_path': TEST_GRAPH, 'save_as': path}, "the package wasn't saved"),
+        ('create_graph', {'name': name, 'save_path': path}, 'no graph was created'),
+    ):
+        r = await c(tool, args)
+        said = "%s is in the folder of Designer's library, so %s. Give a path outside it." % (path, refusal)
+        ok = r.is_error and said in text(r) and not os.path.exists(path)
+        check(tool, "refuses a path in Designer's library folder, writing nothing", ok, text(r))
+    t = text(await c('describe_graph', {'graph': name}))
+    check('create_graph', "a path in Designer's library folder: no graph is left", not_found(t, name), t)
 
 
 async def check_close_package_closes_a_never_saved_package_as_it_is(ctx: Ctx) -> None:
@@ -261,6 +327,29 @@ async def check_close_package_refuses_a_package_in_use(ctx: Ctx) -> None:
         )
 
 
+async def check_close_package_refuses_a_package_used_through_another(ctx: Ctx) -> None:
+    """host uses mid, which uses dep. With mid loaded only for host, dep closed would stay loaded too, so it is refused,
+    naming host, the package that can be closed (REVIEW.md SRV-463)."""
+    c = ctx.c
+    files = await chained_packages(ctx, *(TEST_GRAPH + '_chain_' + part for part in ('dep', 'mid', 'host')))
+    if not files:
+        return
+    dep, mid, host = files
+    for file in (host, mid):
+        if refused(await c('close_package', {'graph_or_path': file})):
+            return
+    if refused(await c('open_package', {'path': host})):
+        return
+    r = await c('close_package', {'graph_or_path': dep})
+    ok = r.is_error and "%s is used by %s, so it wasn't closed." % (dep, host) in text(r)
+    check('close_package', 'refuses a package used through one loaded only for the open one', ok, text(r))
+    if refused(await c('close_package', {'graph_or_path': host})):
+        return
+    t = text(await c('close_package', {'graph_or_path': dep})).strip()
+    ok = t == 'closed %s, which had no unsaved changes' % dep
+    check('close_package', 'then, with the open one closed, closes it', ok, t)
+
+
 async def check_undo_edits_takes_a_close_back(ctx: Ctx) -> None:
     """The close is one undo step of the call's own: undo_edits takes it back alone, and the package comes back with
     its file, with no unsaved changes."""
@@ -322,12 +411,7 @@ async def check_a_package_unloaded_while_in_use_stays_loaded(ctx: Ctx) -> None:
     c, G, dep, host = ctx.c, ctx.G, TEST_GRAPH + '_unloaded_dep', TEST_GRAPH + '_unloaded_host'
     dep_sbs, _, instance = await used_by_another(ctx, dep, host)
     before = text(await c('node_stats', {'node_id': instance, 'graph': host}))
-    unload = dedent("""\
-        import sd
-        pm = sd.getContext().getSDApplication().getPackageMgr()
-        pm.unloadUserPackage([p for p in pm.getUserPackages() if p.getFilePath() == %r][0])
-    """)
-    t = text(await c('execute_designer_code', {'code': unload % dep_sbs + package_loaded(dep_sbs)}))
+    t = text(await c('execute_designer_code', {'code': UNLOAD % dep_sbs + '\n' + package_loaded(dep_sbs)}))
     # a new size makes the instance compute again: a second read alone gives the same output, computed or not
     await c('set_graph_size', {'graph': host, 'size_log2': 5})
     after = text(await c('node_stats', {'node_id': instance, 'graph': host}))

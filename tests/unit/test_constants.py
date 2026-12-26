@@ -5,11 +5,12 @@ anything left over."""
 import ast
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from docs_text import repo_files
 
-from conftest import ROOT
+from conftest import ROOT, load_plugin
 from project_constants import PLUGIN, PLUGIN_DIR, PLUGIN_PACKAGE_DIR, TOKEN_FILE
 
 
@@ -21,17 +22,8 @@ def test_plugin_folders_match_the_constant() -> None:
 
 
 def test_plugin_takes_its_name_from_its_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    import importlib.util
-    import sys
-    import types
-
-    qtcore = types.SimpleNamespace(QTimer=object, QObject=object, Signal=lambda: None)  # what loading it needs
-    monkeypatch.setitem(sys.modules, 'PySide6', types.SimpleNamespace(QtCore=qtcore))
-    monkeypatch.setitem(sys.modules, 'PySide6.QtCore', qtcore)
-    spec = importlib.util.spec_from_file_location('plugin_name_check', os.path.join(PLUGIN_PACKAGE_DIR, '__init__.py'))
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    qtcore = SimpleNamespace(QTimer=object, QObject=object, Signal=lambda: None)  # what loading it needs
+    module = load_plugin(monkeypatch, qtcore)
     assert module.NAME == PLUGIN and module.TOKEN_FILE == TOKEN_FILE
 
 

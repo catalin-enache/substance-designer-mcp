@@ -84,7 +84,7 @@ def set_link_display(
     reloads the package, tell the user. If no selected link would change, nothing is saved or reloaded. If the package is
     edited again before the reload, the reload is refused and those edits are kept. The package
     must have been saved to a file once, and is refused while it uses a graph of a never-saved package,
-    as in save_package."""
+    as in save_package, or while another open package uses it, as in close_package."""
     if mode not in _DISPLAY:
         raise ToolError("mode must be 'portal' or 'wire'")
     if not (from_nodes or fanout_at_least or longer_than or links):

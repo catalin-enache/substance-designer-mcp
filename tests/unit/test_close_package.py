@@ -12,8 +12,10 @@ from conftest import FakeGraph, fake_package, server, undone
 
 
 @pytest.fixture
-def helpers(faked_helpers: types.ModuleType) -> types.ModuleType:
-    """The helpers as sent to Designer, the packages open set by _open."""
+def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """The helpers as sent to Designer, the packages open set by _open. Each file under /p counts as there."""
+    exists = os.path.exists
+    monkeypatch.setattr(os.path, 'exists', lambda path: path.startswith('/p/') or exists(path))
     module = faked_helpers
     vars(module)['_PM'] = mock.MagicMock()
     vars(module)['SDSBSCompGraph'] = FakeGraph
@@ -78,6 +80,19 @@ def test_a_never_saved_package_is_closed_and_all_of_it_dropped(
     said = "closed a never-saved package holding 'n' (UID {n}), dropping all of it, as it had no file"
     assert capsys.readouterr().out.splitlines() == [said]
     helpers._PM.savePackageAs.assert_not_called()
+
+
+@pytest.mark.parametrize('modified', [False, True], ids=['no unsaved changes', 'unsaved changes'])
+def test_a_package_whose_file_is_gone_is_closed_and_all_of_it_dropped(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], tmp_path: Path, modified: bool
+) -> None:
+    # REVIEW.md HLP-456: Designer held the only copy
+    gone = str(tmp_path / 'gone.sbs')
+    package = fake_package(gone, 'gone', modified=modified)
+    _open(helpers, package)
+    helpers.close_package('gone')
+    assert _closed(helpers) == [package]
+    assert capsys.readouterr().out.splitlines() == ['closed %s, dropping all of it, as its file is gone' % gone]
 
 
 def test_a_file_closes_every_open_copy_once(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
@@ -152,6 +167,18 @@ def test_a_package_another_uses_is_refused_naming_it(
     dep = fake_package(dep_file, 'dep', modified=modified)
     _open(helpers, dep, fake_package(host_file, 'host', dep))
     assert _refused(helpers, 'dep') == IN_USE % (dep_named, host_named, host_named)
+
+
+def test_a_package_used_through_another_is_refused_naming_the_one_open(helpers: types.ModuleType) -> None:
+    # REVIEW.md SRV-463: host uses mid, which uses dep. mid is loaded only for host, so host is the one to close
+    dep = fake_package('/p/dep.sbs', 'dep')
+    mid = fake_package('/p/mid.sbs', 'mid', dep)
+    host = fake_package('/p/host.sbs', 'host', mid)
+    _open(helpers, dep, host)
+    assert _refused(helpers, 'dep') == IN_USE % ('/p/dep.sbs', '/p/host.sbs', '/p/host.sbs')
+    _open(helpers, dep, mid, host)
+    both = '/p/mid.sbs and /p/host.sbs'
+    assert _refused(helpers, 'dep') == IN_USE % ('/p/dep.sbs', both, both)
 
 
 def test_every_package_using_it_is_named(helpers: types.ModuleType) -> None:

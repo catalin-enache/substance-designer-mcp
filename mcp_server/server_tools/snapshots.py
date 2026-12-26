@@ -47,8 +47,8 @@ def snapshot_graph(
     ] = None,
 ) -> str:
     """Save a snapshot of a graph's package (a full .sbs copy) before risky work. It doesn't
-    change the open package, its file or its saved state. Compare later with diff_graph; the
-    snapshot .sbs can also be opened in Designer to recover anything. Bitmaps aren't copied: the
+    change the open package, its file or its saved state. Compare later with diff_graph;
+    open_package opens the snapshot .sbs, to recover anything. Bitmaps aren't copied: the
     snapshot points to the files the package uses (its .resources folder, linked images). Snapshots live in
     ~/.sd_mcp/snapshots/<graph>/ (override with SD_SNAPSHOT_DIR), each with a note of the graph and the
     package it came from, which tells graphs of one name apart. A snapshot of an unsaved package

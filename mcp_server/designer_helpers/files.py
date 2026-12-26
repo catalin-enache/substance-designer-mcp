@@ -16,7 +16,7 @@ from .core import (
     find_graph,
     os,
 )
-from .save_export import _lost_calls_line
+from .save_export import _load_package, _lost_calls_line, _refuse_in_use
 
 
 def save_package_copy(identifier: str | SDSBSCompGraph | None, path: str) -> None:
@@ -55,7 +55,7 @@ def package_file_of(identifier: str | SDSBSCompGraph | None, save: bool = False)
     """Report the graph's package file (for edits the API can't make), what to call the graph, its address, by which the
     edit finds it in the file (REVIEW.md SRV-440), and what the editor shows of the package, if anything: the address of a
     graph (OPEN) or a function graph (OPEN_FUNCTION), or that it is a node's own function or an FX-Map's graph, which has
-    no address (OPEN_OWN). With save, save the package first."""
+    no address (OPEN_OWN). With save, save the package first. Refused, with nothing saved: a package an open one uses."""
     g = find_graph(identifier)
     pkg = g.getPackage()
     if _is_library_package(pkg):
@@ -66,6 +66,9 @@ def package_file_of(identifier: str | SDSBSCompGraph | None, save: bool = False)
     if not path:
         raise RuntimeError('the package has never been saved; save it first (the save_package tool, save_as=...)')
     _refuse_unsaved_dependencies(pkg)
+    _refuse_in_use(
+        pkg, "its file wasn't edited. Designer keeps a package in use loaded, so it wouldn't read the edited file"
+    )
     if save:
         _PM.savePackage(pkg)
         if line := _lost_calls_line(pkg):
@@ -102,5 +105,5 @@ def unload_package_file(path: str) -> None:
 
 
 def load_package_file(path: str) -> None:
-    _PM.loadUserPackage(path)
+    _load_package(path)
     print('loaded', path)

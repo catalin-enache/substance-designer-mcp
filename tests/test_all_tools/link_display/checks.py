@@ -16,6 +16,7 @@ from test_all_tools.common import (
     ToolArgs,
     added_id,
     address_in_editor,
+    chained_packages,
     check,
     designer_script,
     graph_in_editor,
@@ -25,7 +26,7 @@ from test_all_tools.common import (
     snapshot_folder,
     text,
 )
-from test_all_tools.link_display.same_name import check_two_graphs_of_one_name
+from test_all_tools.link_display.same_name import A_LINK, check_two_graphs_of_one_name
 
 # every widget of Designer's watched for its destruction, then the package at PATH unloaded (the helpers'
 # unload_package_file, as set_link_display's reload does): how many went within the call (IN_CALL)
@@ -198,6 +199,48 @@ async def run(ctx: Ctx) -> None:
     await check_two_graphs_of_one_name(ctx)
     await check_the_function_graph_in_the_editor_is_opened_again(ctx)
     await check_the_result_says_that_a_nodes_own_function_was_closed(ctx)
+    await check_a_package_in_use_is_refused(ctx)
+
+
+async def check_a_package_in_use_is_refused(ctx: Ctx) -> None:
+    """A package that another open one uses, itself or through a package Designer loaded only for it: refused naming the
+    one to close, before the snapshot and the save, its file as it was. Designer wouldn't read the edited file (REVIEW.md
+    SRV-463). Once they are closed, the same call takes effect: made again, it finds nothing to change."""
+    c = ctx.c
+    dep, mid, host = ('mcp_selftest_linked_' + part for part in ('dep', 'mid', 'host'))
+    files = await chained_packages(ctx, dep, mid, host)
+    if not files:
+        return
+    if refused(await c('apply_edits', {'ops': A_LINK, 'graph': dep})):
+        return
+    if refused(await c('save_package', {'graph_or_path': dep})):
+        return
+    with open(files[0], 'rb') as f:
+        saved = f.read()
+
+    async def refused_while_used(how: str, users: list[str]) -> None:
+        r = await c('set_link_display', {'fanout_at_least': 1, 'graph': dep})
+        said = "RuntimeError: %s is used by %s, so its file wasn't edited." % (files[0], ' and '.join(users))
+        with open(files[0], 'rb') as f:
+            ok = r.is_error and said in text(r) and f.read() == saved and not os.path.exists(snapshot_folder(dep))
+        what = 'a package used %s: refused naming what to close, nothing written' % how
+        check('set_link_display', what, ok, text(r))
+
+    try:
+        await refused_while_used('by two open ones', files[1:])
+        for file in (files[2], files[1]):
+            if refused(await c('close_package', {'graph_or_path': file})):
+                return
+        if refused(await c('open_package', {'path': files[2]})):
+            return
+        await refused_while_used('through one loaded for the open one', files[2:])
+        if refused(await c('close_package', {'graph_or_path': files[2]})):
+            return
+        told = [text(await c('set_link_display', {'fanout_at_least': 1, 'graph': dep})) for _ in range(2)]
+        ok = told[0].startswith('1 of 1 selected link(s) changed') and told[1].startswith('0 of 1 selected link(s)')
+        check('set_link_display', 'once those are closed, it changes the link, and finds it changed', ok, str(told))
+    finally:
+        shutil.rmtree(snapshot_folder(dep), ignore_errors=True)
 
 
 async def check_the_function_graph_in_the_editor_is_opened_again(ctx: Ctx) -> None:
@@ -208,14 +251,9 @@ async def check_the_function_graph_in_the_editor_is_opened_again(ctx: Ctx) -> No
     if refused(await c('create_graph', {'name': name, 'size_log2': 4, 'save_path': sbs})):
         return
     try:
-        ops: Ops = [
-            {'op': 'add', 'definition': 'uniform', 'ref': 'colour'},
-            {'op': 'add', 'definition': 'levels', 'ref': 'levels'},
-            {'op': 'connect', 'from': 'colour', 'to': 'levels', 'input': 'input1'},
-        ]
         in_a_folder = ctx.helper_source + FUNCTION_IN_A_FOLDER % (name, 'lib', 'shade')
         for built in (
-            await c('apply_edits', {'ops': ops, **graph}),
+            await c('apply_edits', {'ops': A_LINK, **graph}),
             await c('set_function', {'function': 'shade', 'expression': '0.5', **graph}),
             await c('execute_designer_code', {'code': in_a_folder}),
             await c('open_graph', {'function': 'lib/shade', **graph}),

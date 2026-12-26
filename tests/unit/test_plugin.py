@@ -5,7 +5,6 @@ import builtins
 import gc
 import hashlib
 import hmac
-import importlib.util
 import json
 import os
 import queue
@@ -27,10 +26,8 @@ from aborts import Tracer
 from history_fakes import GroupEvent, Recorded, group_events, install_sd
 
 import project_constants
-from conftest import ROOT, DumpOptions, LoadOptions, patch_server, server
+from conftest import ROOT, DumpOptions, LoadOptions, load_plugin, patch_server, server
 from project_constants import NONCE, PLUGIN_PACKAGE_DIR, Greeting, Json, JsonSent, Reply
-
-PLUGIN = os.path.join(PLUGIN_PACKAGE_DIR, '__init__.py')
 
 
 class _Box(TypedDict, total=False):
@@ -78,6 +75,7 @@ class _PluginServer(Protocol):
 
     token: str
     jobs: queue.Queue[_Job]
+    cancel: threading.Event
     busy_since: float | None
     ended: float | None
     sock: socket.socket
@@ -171,18 +169,24 @@ def plugin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.ModuleType:
         Signal=_fake_signal,
         Qt=types.SimpleNamespace(ConnectionType=types.SimpleNamespace(QueuedConnection='queued')),
     )
-    monkeypatch.setitem(sys.modules, 'PySide6', types.SimpleNamespace(QtCore=qtcore))
-    monkeypatch.setitem(sys.modules, 'PySide6.QtCore', qtcore)
-    spec = importlib.util.spec_from_file_location('bridge_plugin_under_test', PLUGIN)
-    assert spec is not None and spec.loader is not None  # a .py file that exists
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_plugin(monkeypatch, qtcore)
     # tests patch its names with monkeypatch.setitem(vars(module), ...): the same as setattr for a module,
     # but PyCharm checks setattr's name against the fixture function and reports it missing
     vars(module)['TOKEN_FILE'] = str(tmp_path / 'token')
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         vars(module)['PORT'] = probe.getsockname()[1]
+    nap = vars(module.app_nap)
+    # what it asks of macOS as a job runs, never asked here: each message, in order, as its selector, its receiver, its
+    # arguments and the answer
+    nap['asked'] = []
+
+    def send(receiver: int | None, selector: str, *arguments: int | bytes) -> int:
+        answer = 100 + len(nap['asked'])  # an object, another for each message
+        nap['asked'].append((selector, receiver, arguments, answer))
+        return answer
+
+    nap['_class'], nap['_send'] = lambda name: 1, send
     return module
 
 
@@ -1924,3 +1928,119 @@ def test_an_after_reply_callback_that_raises_doesnt_stop_the_others(bridge: Brid
         assert ran == ['second']
     finally:
         del vars(builtins)['mcp_after_reply_ran']
+
+
+# A job's activity, by what app_nap.py asks of macOS, and 'JOB' where the job runs (JOB)
+ACTIVITY = ['beginActivityWithOptions:reason:', 'retain', 'JOB', 'endActivity:', 'release']
+JOB = "import builtins, sys; builtins.mcp_asked.append(('JOB',)); print('JOB')\n"
+
+
+@pytest.fixture
+def asked(plugin: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> Callable[[], list[str]]:
+    """On macOS, as far as the plugin sees: a function giving the steps of ACTIVITY so far, in order."""
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    monkeypatch.setitem(vars(builtins), 'mcp_asked', plugin.app_nap.asked)
+    return lambda: [step for step, *_ in plugin.app_nap.asked if step in ACTIVITY]
+
+
+@pytest.mark.parametrize(
+    ('code', 'error'),
+    [
+        ('', ''),
+        ("raise ValueError('boom')", 'ValueError: boom'),
+        ('sys.exit(3)', 'SystemExit: 3'),
+        ('while True: pass', 'ScriptAborted: timed out'),
+        ('builtins.mcp_cancel()\nwhile True: pass', 'ScriptAborted: cancelled by client'),
+    ],
+    ids=['ends', 'raises', 'exits', 'times out', 'is cancelled'],
+)
+def test_macos_doesnt_slow_designer_while_a_job_runs_however_it_ends(
+    bridge: Bridge, asked: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch, code: str, error: str
+) -> None:
+    plugin, srv, _ = bridge
+    monkeypatch.setitem(vars(builtins), 'mcp_cancel', srv.cancel.set)
+    reply = _call(plugin, {'code': JOB + code, 'timeout': 0.3})
+    assert reply['output'] == 'JOB\n' and error in reply['error'] and reply['ok'] == (not error), reply
+    assert asked() == ACTIVITY  # ended before the client has its answer
+    _call(plugin, {'code': JOB})
+    assert asked() == ACTIVITY * 2  # each job its own
+
+
+def test_the_activity_lets_the_mac_sleep_and_is_the_one_ended_and_released(
+    bridge: Bridge, asked: Callable[[], list[str]]
+) -> None:
+    # REVIEW.md TST-1477: other options, or another object ended or released, failed no test
+    plugin, _, _ = bridge
+    for _ in range(2):
+        _call(plugin, {'code': JOB})
+    messages = [message for message in plugin.app_nap.asked if message[0] in ACTIVITY]
+    assert asked() == ACTIVITY * 2
+    for begin, retain, _, end, release in (messages[:5], messages[5:]):
+        _, _, (options, _), activity = begin
+        # Apple's NSProcessInfo.h: NSActivityUserInitiated without NSActivityIdleSystemSleepDisabled
+        assert options == 0x00FFFFFF & ~(1 << 20)
+        assert retain[1] == release[1] == activity and end[2] == (activity,), messages
+
+
+def test_a_job_the_bridge_fails_to_run_leaves_no_activity(
+    bridge: Bridge, asked: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugin, _, _ = bridge
+
+    def fails(*args: object) -> Reply:
+        raise MemoryError
+
+    monkeypatch.setitem(vars(plugin), '_run', fails)
+    assert 'the bridge failed running the job' in _call(plugin, {'code': JOB})['error']
+    assert asked() == [step for step in ACTIVITY if step != 'JOB']
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_nothing_is_asked_of_another_os(
+    bridge: Bridge, asked: Callable[[], list[str]], monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(sys, 'platform', platform)
+    plugin, _, _ = bridge
+    assert _call(plugin, {'code': JOB})['output'] == 'JOB\n'
+    assert plugin.app_nap.asked == [('JOB',)]
+
+
+@pytest.mark.parametrize(
+    ('failing', 'answer', 'said'),
+    [
+        (
+            'beginActivityWithOptions:reason:',
+            OSError('no'),
+            'could not ask macOS to keep Designer at full speed during a job (no): ',
+        ),
+        ('beginActivityWithOptions:reason:', None, 'during a job (it gave no activity): '),
+        ('endActivity:', OSError('no'), 'could not tell macOS that a job has ended (no): '),
+    ],
+    ids=['begin raises', 'begin gives none', 'end raises'],
+)
+def test_an_activity_that_fails_fails_no_job_and_is_printed_once(
+    bridge: Bridge,
+    asked: Callable[[], list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+    answer: OSError | None,
+    said: str,
+) -> None:
+    plugin, _, _ = bridge
+    sent = plugin.app_nap._send
+
+    def send(receiver: int | None, selector: str, *arguments: int | bytes) -> int | None:
+        if selector != failing:
+            return cast(int, sent(receiver, selector, *arguments))
+        if answer is None:
+            return None
+        raise answer
+
+    monkeypatch.setitem(vars(plugin.app_nap), '_send', send)
+    for _ in range(3):
+        assert _call(plugin, {'code': JOB}) == {'ok': True, 'output': 'JOB\n', 'error': ''}
+    printed = [line for line in capsys.readouterr().out.splitlines() if 'macOS' in line]
+    assert len(printed) == 1 and said in printed[0], printed
+    if failing != 'endActivity:':
+        assert asked() == ['JOB'] * 3  # nothing to end

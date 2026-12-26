@@ -103,3 +103,18 @@ def test_a_comment_starting_with_the_line_alone_is_the_users(keeping: types.Modu
     fg = _FunctionGraph(_Comment(keeping._BUILT_FROM + ' A note of mine'))
     keeping._keep_text(fg, TEXT, 300.0)
     assert len(fg.objects) == 2 and keeping._kept_text(fg) == TEXT
+
+
+def test_a_copys_constants_are_declared_above_the_text_it_keeps(keeping: types.ModuleType) -> None:
+    own = _Comment('my note\nk')
+    fg = _FunctionGraph(own)
+    keeping._keep_text(fg, TEXT, 300.0)
+    keeping._declare_above(fg, ['k: const = float(0.5)', '#x: const = float2(1, 0)'])
+    assert keeping._kept_text(fg) == 'k: const = float(0.5)\n#x: const = float2(1, 0)\n' + TEXT
+    assert len(fg.objects) == 2 and own.text == 'my note\nk'
+
+
+def test_constants_are_declared_nowhere_in_a_function_with_no_text_kept(keeping: types.ModuleType) -> None:
+    fg = _FunctionGraph(own := _Comment('my note\nk'))
+    keeping._declare_above(fg, ['k: const = float(0.5)'])
+    assert fg.objects == [own] and own.text == 'my note\nk'

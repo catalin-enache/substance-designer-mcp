@@ -14,7 +14,7 @@ The part for raw `sd` and Qt code, at the end, is served section by section: `ge
   undo as you need. A step of another agent of this session isn't yours either: only the main session takes it back,
   with `include_others`. A subagent stops and reports it to the agent that started it.
   Designer keeps one Undo history, shared by all packages, so any other Undo can hit the user's
-  step (it happened once; an immediate Redo restored it). A call that fails after it changed something takes back its
+  step (it happened once; a Redo at once restored it). A call that fails after it changed something takes back its
   own step itself, only when that step, named with the call's tag, is on top (`_with_undo`, `server_tools/core.py`).
 - **Name the graph in every call once another agent works here too,** in raw code as well: each agent's `open_graph`
   changes which graph is open. A call that would work on the open graph is then refused, and raw code isn't checked.
@@ -31,7 +31,7 @@ The part for raw `sd` and Qt code, at the end, is served section by section: `ge
 
 ## Which tool for what
 
-Parameters are described in each tool's schema; this is when to reach for which.
+Each tool's schema describes its parameters; this is when to reach for which.
 
 - **Start:** `designer_status`; `quit_designer` (the rules).
 - **Find and understand nodes:** `search_nodes`, then `describe_node` for connector ids, parameter types, **enum
@@ -84,9 +84,10 @@ Parameters are described in each tool's schema; this is when to reach for which.
 - **Bigger logic:** `run_designer_script` (a script on disk, preferred for anything long) or `execute_designer_code`;
   `cancel_designer_job` aborts. First read every section of the guide's scripting part, which `get_guide('scripting')`
   lists, and hand back its receipt: until then those two refuse to run.
-- **Output:** `save_package`; `close_package` for your scratch packages, as they are; `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats);
-  `preview_maps` for rendered files. After a change that should leave the output as it was, export again into a new
-  folder and compare it with the folder exported before: `preview_maps(compare_to=...)`.
+- **Output:** `open_package` for a .sbs file; `save_package`; `close_package` for your scratch packages, as they are;
+  `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats); `preview_maps` for rendered files.
+  After a change that should leave the output as it was, export again into a new folder and compare the two:
+  `preview_maps(compare_to=...)`.
 - **Diagnose:** `read_designer_log` when the bridge misbehaves.
 
 **Loop:** search/describe → build (script or `apply_edits`) → `describe_graph` + `preview_node` on intermediate nodes →
@@ -245,6 +246,13 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
 
 ## Packages and files
 
+- **Opening a .sbs file:** `open_package` does it. In a script, `pkgMgr.loadUserPackage(path)` of a package open with
+  unsaved changes reads its file again and drops the changes, with no dialog: pass `reloadIfModified=False` to keep
+  them. For a file Designer can't read, such as a broken one or one of a newer format, it returns `None` and raises
+  nothing. A package whose dependency or linked image is gone opens with no dialog. A file of an older format opens
+  updated, with unsaved changes ("designer facts", `save`). Once an open package's own file is gone, Designer gives
+  that package for any path without a file (`getUserPackageFromFilePath`, a dependency's `getPackage()`): compare the
+  paths (the same facts).
 - **Saving a package that uses a graph of a never-saved package opens a modal "Save Dependency" file dialog**
   (`savePackage`, `savePackageAs`, `saveCopyOfPackageAs`, measured): the call waits for a person, a timer calling
   `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first; in a script, check
@@ -254,8 +262,9 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   `getPackage()` `None`, and saves with no dialog.
 - **A package unloaded while another uses it stays loaded** (`unloadUserPackage`; "designer facts", the `save` check
   of a saved package unloaded while in use): it leaves `getUserPackages()` but stays in `getPackages()` until the
-  package using it is closed. The nodes using it compute again as before. So `close_package` refuses a package another
-  open package uses, saved or not: close the one using it first.
+  package using it is closed. The nodes using it compute again as before. So `close_package` and
+  `set_link_display`, which reloads the package, refuse a package another open package uses, directly or through
+  others, saved or not: close the one using it first.
 - `pkgMgr.saveCopyOfPackageAs(pkg, path)` writes a copy without changing the package's path or saved state (what
   snapshots use); `savePackageAs` changes both. `SDPackage.isModified()` tells whether a package has unsaved changes. To
   close a build of a generated graph, `close_package` it before building the graph again under the same name: two open
@@ -265,7 +274,9 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   loaded again and by a `saveCopyOfPackageAs` copy. A .sbs whose package-level `<fileUID>` (the first, before
   `<dependencies>`) is rewritten loads with the new UID. A package using another's graph stores the dependency by file
   name, its `<fileUID>` `"0"`, so a package whose UID changes (a snapshot restored over it) still serves it. Tell
-  packages apart by file first. `mHandle` differs for every Python object wrapping the same package, so it identifies
+  packages apart by file first. Two open packages of one UID, such as a file and its copy, stay apart in Designer: each
+  computes with its own function graphs, and an edit, its Undo or a save of one leaves the other as it was ("designer
+  facts", `save`). `mHandle` differs for every Python object wrapping the same package, so it identifies
   nothing.
 - **Portals** are a per-connection display flag (`<displayType v="1"/>` in a node's own `<connections>/<connection>` in
   the .sbs; function graphs on parameters have their own connections, leave those alone) that the API can't read or set,
@@ -296,6 +307,9 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   enumerator's `getDefaultValue()` or `SDValueEnum.sFromValueId('sbs::compositing::format', '8_bits_per_channel')`, two
   strings: the type's `getId()` and that of one of its `getEnumerators()`). `apply_edits`' `set` op converts for you and
   validates before changing anything.
+- **An instance's value set to its graph's default is no value set,** and follows the default (the `node_copies` check
+  of what a copy relies on). A float set to 0.5, the default, read 0.7 and then 0.9 as the default changed to those. One
+  set to 0.7 while the default was 0.5 read 0.7 throughout.
 - `$format` enum ids: `8_bits_per_channel`, `16_bits_per_channel`, `hdr_low_precision`, `hdr_high_precision` (type
   `sbs::compositing::format`).
 - **Gradient Map keys and Curve points** ("designer facts", the `params` check of keys; Undo, the `undo` category).
@@ -614,8 +628,8 @@ The facts of this section: the `functions` checks, against Python's arithmetic, 
   - numbers all whole are ints, and one with a decimal point makes them all floats. An item computed keeps the value
     it had where the list is bound;
   - each read costs about 4 nodes an item, so an item used twice costs less bound to a name (`p = points[i]`). In a
-    function holding a loop, each item computed adds 2 nodes. `set_function` took about 2 s for a list of 64 float2
-    and 10 s for one of 256 (a probe in a hidden Designer on an M1 Max, not a check);
+    function holding a loop, each item computed adds 2 nodes. `set_function` took about 0.6 s for a list of 64 float2
+    and 7 s for one of 256, each in place of one as long (a probe on an M1 Max, not a check);
   - a small image holds a list too, and a read of it is one `sample`, whatever the length. What one Pixel Processor
     costs at 2048 px, a loop of 144 passes reading one float in each (a probe as for the loops' times, not a check):
 
@@ -729,6 +743,14 @@ The facts of this section: "designer facts", the `functions` checks.
   a value is set, `getPropertyValue` gives None for it, whatever its type. Designer changes some ids: `a b` becomes
   `a_b`. A ColorRGBA one reads back as a float4. A `.sbsar` leaves out a graph input, an exposed one too, until a
   node feeding an output reads it.
+- **A graph input's id in a function,** measured with a float (the `node_copies` check of functions made by hand):
+  - once a `set` node has set a variable of that name, a `get_*` node reads what was set, not the input. So it does
+    after a call of a function graph that holds the `set` node;
+  - a function graph never reads an input of the graph whose node calls it. A name that it has no input of its own for,
+    and that no `set` node set, reads 0, whatever the graph's input of that name gives.
+- **A copy's constants** (the `node_copies` check of a copy with constants): those of `apply_edits`' `copy` op stand in
+  the copy in place of the `get_*` nodes that read their names. The text that a function keeps then starts with a line
+  for each it reads, such as `k: const = float(0.5)`.
 - **Function graphs of the package** (the `resources` part of the `functions` checks):
   - `SDSBSFunctionGraph.sNew(package)` makes one, and `setIdentifier` names it. **On one that a node calls,
     `setIdentifier` opens a modal dialog,** "Affected Path(s)", and the call waits until a person answers it (a probe, not
