@@ -349,6 +349,13 @@ def test_tools_send_the_joined_parts_ahead_of_their_call(monkeypatch: pytest.Mon
     compile(helpers, 'designer_helpers', 'exec')
 
 
+def test_a_call_of_the_helpers_may_hold_an_infinity(faked_helpers: types.ModuleType) -> None:
+    # Python writes one as the name inf: a function's constant, from its text (1e400) or as Designer holds 1e39, in the
+    # calls that build or compute it (REVIEW.md SRV-469)
+    sent = {'constant': (float('inf'), -float('inf'), 1e39)}
+    assert eval(repr(sent), vars(faked_helpers)) == sent
+
+
 def test_a_job_running_the_helpers_leaves_its_scope_to_be_freed(faked_helpers: types.ModuleType) -> None:
     # REVIEW.md HLP-182: typing.overload keeps each stub it decorates, by module, name and line; the helpers run as
     # __main__ in the plugin's job scope, so a stub kept the last job's scope, the stub's globals, alive after the job

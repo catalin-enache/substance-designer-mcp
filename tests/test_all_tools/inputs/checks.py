@@ -207,7 +207,7 @@ async def run(ctx: Ctx) -> None:
     # that value; a set op then sets the value (which deletes the empty graph) and the
     # output follows again
     def stats_max(text_: str) -> float | None:
-        m = re.search(r'^\w: min [0-9.]+  max ([0-9.]+)', text_, re.M)
+        m = re.search(r'^\w: min \S+  max (\S+)', text_, re.M)
         return float(m.group(1)) if m else None
 
     max_default = stats_max(text(await c('node_stats', {'node_id': lv, **G})))

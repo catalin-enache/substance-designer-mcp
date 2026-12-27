@@ -232,7 +232,7 @@ def _diff(
 
 
 def _same(names: str) -> list[str]:
-    return ['%s diff: max 0.000000 at (0,0)  mean 0.000000  over 0.002: 0 px (0.00%%)' % n for n in names]
+    return ['%s diff: max 0 at (0,0)  mean 0  over 0.002: 0 px (0.00%%)' % n for n in names]
 
 
 def test_identical_outputs_differ_nowhere() -> None:
@@ -245,7 +245,7 @@ def test_an_offset_in_one_channel_is_its_max_and_mean_at_every_pixel() -> None:
     b = a.copy()
     b[:, :, 1] += 0.25
     lines = _diff(a, b)
-    assert lines[1] == 'G diff: max 0.250000 at (0,0)  mean 0.250000  over 0.002: 20 px (100.00%)'
+    assert lines[1] == 'G diff: max 0.25 at (0,0)  mean 0.25  over 0.002: 20 px (100.00%)'
     assert [lines[0], *lines[2:]] == _same('RBA')
 
 
@@ -255,20 +255,27 @@ def test_the_largest_difference_in_a_region_is_located_in_the_whole_image() -> N
     b[5, 6, 2] = 0.5  # (6,5), inside the region
     b[0, 0, 2] = 1.0  # outside it
     lines = _diff(a, b, box=(4, 3, 9, 7))  # 5x4 px from (4,3)
-    assert lines[2] == 'B diff: max 0.500000 at (6,5)  mean 0.025000  over 0.002: 1 px (5.00%)'
+    assert lines[2] == 'B diff: max 0.5 at (6,5)  mean 0.025  over 0.002: 1 px (5.00%)'
 
 
 def test_a_tie_is_located_at_the_first_pixel_in_row_order() -> None:
     a = np.zeros((4, 5, 1))
     b = a.copy()
     b[1, 3, 0] = b[2, 1, 0] = 0.5  # (3,1) comes first in row order, (1,2) in column order
-    assert _diff(a, b, 'L')[0].startswith('L diff: max 0.500000 at (3,1) ')
+    assert _diff(a, b, 'L')[0].startswith('L diff: max 0.5 at (3,1) ')
+
+
+def test_a_difference_of_one_last_bit_never_reads_as_zero() -> None:
+    # REVIEW.md SRV-467: max 0.000000 and mean 0.000000, as for equal images, though the points print the two apart
+    a = np.array([0.5, 0.5]).reshape(1, 2, 1)
+    b = np.array([0.5, np.nextafter(np.float32(0.5), np.float32(0))]).reshape(1, 2, 1)
+    assert _diff(a, b, 'L') == ['L diff: max 0.0000000298023 at (1,0)  mean 0.0000000149012  over 0.002: 0 px (0.00%)']
 
 
 def test_a_difference_equal_to_the_tolerance_is_not_counted() -> None:
     a = np.zeros((1, 3, 1))
     b = np.array([0.002, 0.0021, 0.001]).reshape(1, 3, 1)
-    assert _diff(a, b, 'L') == ['L diff: max 0.002100 at (1,0)  mean 0.001700  over 0.002: 1 px (33.33%)']
+    assert _diff(a, b, 'L') == ['L diff: max 0.0021 at (1,0)  mean 0.0017  over 0.002: 1 px (33.33%)']
 
 
 def test_a_difference_equal_to_the_tolerance_is_not_counted_between_values_neither_0() -> None:
@@ -279,10 +286,32 @@ def test_a_difference_equal_to_the_tolerance_is_not_counted_between_values_neith
     assert len(lines) == 1 and lines[0].endswith('over 0.00784314: 0 px (0.00%)'), lines
 
 
+@pytest.mark.parametrize('tolerance', [0, 1e-12], ids=['0', 'below the difference'])
+def test_a_difference_above_a_tolerance_of_nearly_0_is_counted(tolerance: float) -> None:
+    # REVIEW.md SRV-468: a margin of 1e-9 hid it, and the line read max 0.000000000116415 over 0: 0 px
+    a = np.array([np.float32(0.001), 0.001]).reshape(1, 2, 1)
+    b = np.array([np.nextafter(np.float32(0.001), np.float32(0)), 0.001]).reshape(1, 2, 1)
+    [line] = _diff(a, b, 'L', tolerance=tolerance)
+    assert line.startswith('L diff: max 0.000000000116415 at (0,0) ') and line.endswith(': 1 px (50.00%)'), line
+
+
+def test_a_difference_equal_to_the_tolerance_as_printed_is_not_counted() -> None:
+    # REVIEW.md SRV-481: 1/65535 is printed 0.000015259, which is below it, as 2, 5 and 6 steps of 16 bits are
+    wrong = []
+    for n in range(1, 256):
+        printed = measure._figure(n / 65535, 6)
+        a = np.array([0, 65535 - n, 0]).reshape(1, 3, 1) / 65535
+        b = np.array([n, 65535, n + 1]).reshape(1, 3, 1) / 65535
+        [line] = _diff(a, b, 'L', tolerance=float(printed))
+        if not line.endswith('over %s: 1 px (33.33%%)' % printed):  # the third pixel, a step more
+            wrong.append((n, line))
+    assert not wrong, wrong[:3]
+
+
 def test_a_small_tolerance_is_in_plain_notation() -> None:
     # REVIEW.md SRV-359, the same '%g' as preview_maps' first line: 3/65535 read 4.57771e-05
     lines = _diff(np.zeros((1, 1, 1)), np.zeros((1, 1, 1)), 'L', tolerance=3 / 65535)
-    assert lines == ['L diff: max 0.000000 at (0,0)  mean 0.000000  over 0.0000457771: 0 px (0.00%)'], lines
+    assert lines == ['L diff: max 0 at (0,0)  mean 0  over 0.0000457771: 0 px (0.00%)'], lines
 
 
 def test_colour_with_alpha_against_colour_compares_r_g_and_b() -> None:
@@ -290,4 +319,4 @@ def test_colour_with_alpha_against_colour_compares_r_g_and_b() -> None:
     b = np.zeros((2, 2, 3))
     b[:, :, 0] = 0.1
     lines = measure._diff_lines(a, 'RGBA', b, 'RGB', (0, 0, 2, 2), 0.002)
-    assert lines == ['R diff: max 0.100000 at (0,0)  mean 0.100000  over 0.002: 4 px (100.00%)', *_same('GB')]
+    assert lines == ['R diff: max 0.1 at (0,0)  mean 0.1  over 0.002: 4 px (100.00%)', *_same('GB')]

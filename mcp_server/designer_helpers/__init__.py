@@ -49,6 +49,7 @@ PARTS = (
     'fx_maps',
     'copied_constants',
     'node_copies',
+    'function_steps',
     'batch',
     'sweep',
     'layout',

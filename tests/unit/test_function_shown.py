@@ -314,7 +314,15 @@ def test_describe_graph_shows_a_kept_text_the_compiler_refuses_to_be_corrected(m
 
 
 def test_describe_graph_shows_the_text_that_makes_a_lost_call_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    half: _Resource = {'inputs': {}, 'output': 'float', 'calls': [], 'samples': [], 'variables': [], 'loops': False}
+    half: _Resource = {
+        'inputs': {},
+        'output': 'float',
+        'calls': [],
+        'samples': [],
+        'variables': [],
+        'loops': False,
+        'rand': False,
+    }
     text = 'part = half()\npart * f'
     assert described(monkeypatch, lost(text), functions={'half': half}) == HEAD + (
         'The text it was built from is kept in it, but no longer gives these nodes: a call in them finds no function '
@@ -339,6 +347,7 @@ def test_describe_graph_shows_a_function_graph_as_its_expression(monkeypatch: py
         'samples': [],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     shown_graph: _Resource = {**paint, 'inputs': READ_INPUTS, 'calls': ['paint']}
     t = described(monkeypatch, read, functions={'paint': paint, 'shown': shown_graph}, defining='shown', kind=None)
@@ -467,6 +476,7 @@ def test_describe_graph_lists_a_function_graph_calling_itself(monkeypatch: pytes
         'samples': [],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     read = function(1, F, node('instance', 'float', 'loop', f=0))
     assert (
@@ -489,6 +499,7 @@ def test_describe_graph_lists_a_call_reading_pos_where_it_isnt_the_pixels(monkey
         'samples': [],
         'variables': ['$pos'],
         'loops': False,
+        'rand': False,
     }
     read = function(0, node('instance', 'float2', 'at_pos'))
     assert (

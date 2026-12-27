@@ -190,6 +190,21 @@ def test_no_edit_reaches_a_library_graph_in_the_editor(
         assert str(raised.value) == refusal, (name, graph)
 
 
+@pytest.mark.parametrize('read', ['steps_target', 'dump_steps'])
+def test_the_steps_of_a_library_graph_say_why_reading_them_edits_it(helpers: types.ModuleType, read: str) -> None:
+    calls: dict[str, Callable[[str | None], object]] = {
+        'steps_target': lambda g: helpers.steps_target(g, '1'),
+        'dump_steps': lambda g: helpers.dump_steps(g, {}, [], [], '/tmp'),
+    }
+    for graph in (None, 'bevel'):
+        with pytest.raises(RuntimeError) as raised:
+            calls[read](graph)
+        assert str(raised.value) == (
+            "Graph 'bevel' belongs to Designer's library, and tools don't edit it: node_stats reads a step on a copy of "
+            'the node, made in its graph and deleted. Copy the graph into a package of your own first. ' + WAY
+        ), graph
+
+
 def test_every_helper_either_edits_through_the_check_or_only_reads(helpers: types.ModuleType) -> None:
     # a new helper using find_graph has to be put in one group or the other
     reads = {

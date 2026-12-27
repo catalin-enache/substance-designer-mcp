@@ -39,15 +39,15 @@ CATEGORIES: list[Step] = [
     # start): function graphs' Designer facts, set_function, its loops and lists, the parameters where a loop's value and
     # an input value's are lost, function graphs of the package, sampling images, the tools reading functions
     functions.run,
+    # 407 s, about 140 s of it node_stats' steps and 110 s fit_to_reference (2026-12-27, a scratch run alone, with its
+    # server's start and its Designer's launch): node_stats, its steps, digits and values, sweep_param, fit_to_reference,
+    # check_tiling, preview_node's tiled and crop, read_designer_log
+    measure.run,
     # 343 s (2026-11-26, a scratch run alone, with its server's start and its Designer's launch, once the mesh, the
     # tiling and the light went through the state file; 425 s in two full runs, 4 Designers side by side, 2026-11-23,
     # before the 3D view was put back after each shot): every panel's screenshot, the clipboard, fitting the whole
     # graph, the 3D view set up
     editor_panels_and_fit.run,
-    # 243 s, over half of it fit_to_reference's (2026-12-15, a scratch run alone, without its server's start and its
-    # Designer's launch): node_stats, sweep_param, fit_to_reference, check_tiling, preview_node's tiled and crop,
-    # read_designer_log
-    measure.run,
     # 196 s (2026-11-26, a scratch run alone, with its server's start and its Designer's launch): Designer facts GUIDE.md
     # relies on, the 3D view's state file, Designer's Frame and the Scene menu's mesh switch at two aspects, what a 3D
     # shot puts back

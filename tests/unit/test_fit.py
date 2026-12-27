@@ -718,10 +718,13 @@ def test_the_helper_says_which_parameter_is_an_hsl_nodes_hue(
         isConnectable=lambda: False,
         getType=lambda: types.SimpleNamespace(getId=lambda: 'float'),
     )
+    image = types.SimpleNamespace(
+        getId=lambda: 'output', getType=lambda: types.SimpleNamespace(getId=lambda: 'SDTypeTexture')
+    )
     target = types.SimpleNamespace(
         # each batch finds the graph again: by its address, which no other graph of the package has
         getUrl=lambda: 'pkg:///mats/g?dependency=1',
-        getProperties=lambda category: [prop],
+        getProperties=lambda category: [image],  # the view's output
         getPropertyFromId=lambda name, category: prop,
         getPropertyGraph=lambda its: None,
         getPropertyValue=lambda its: types.SimpleNamespace(get=lambda: 0.25),

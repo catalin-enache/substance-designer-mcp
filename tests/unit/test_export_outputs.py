@@ -1,5 +1,5 @@
-"""export_outputs' second compute (REVIEW.md HLP-101), with sd and PySide6 faked; the live self-test reaches the state
-it is for (measure/checks.py)."""
+"""export_outputs' second compute (REVIEW.md HLP-101), and its output nodes holding a value, with sd and PySide6 faked.
+The live self-test reaches the first in measure/checks.py, the second in measure/values.py."""
 
 import types
 from pathlib import Path
@@ -60,3 +60,31 @@ def test_an_output_still_with_no_image_is_said_after_the_second_compute(
     with pytest.raises(RuntimeError, match='computed no image: out'):
         helpers.export_outputs('G', str(tmp_path))
     assert graph.compute.call_count == 2
+
+
+def _holding_a_value(name: str) -> mock.MagicMock:
+    """An output node named `name` fed by a Value Processor: its output is a float, which has no save()."""
+    prop = mock.MagicMock(**{'getType.return_value.getId.return_value': 'float'})
+    node = mock.MagicMock(**{'getProperties.return_value': [prop]})
+    node.getAnnotationPropertyValueFromId.return_value.get.return_value = name
+    node.getPropertyValue.return_value.get.return_value = 0.5
+    return node
+
+
+def test_an_output_holding_a_value_is_named_and_the_images_are_exported(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    graph = _graph(helpers, computes_with_no_image=0)
+    graph.getOutputNodes.return_value.append(_holding_a_value('scale'))
+    helpers.export_outputs('G', str(tmp_path))
+    out = capsys.readouterr().out
+    assert out.startswith('exported 1 file(s)') and 'out.png' in out and graph.compute.call_count == 1
+    assert out.splitlines()[-1] == 'one value, not an image, not exported (node_stats gives it): scale'
+
+
+def test_only_outputs_holding_a_value_is_refused_naming_them(helpers: types.ModuleType, tmp_path: Path) -> None:
+    graph = _graph(helpers, computes_with_no_image=0)
+    graph.getOutputNodes.return_value.append(_holding_a_value('scale'))
+    said = r"no outputs exported \(names \['scale'\]; the outputs: out, scale; one value, not an image: scale\)"
+    with pytest.raises(RuntimeError, match=said):
+        helpers.export_outputs('G', str(tmp_path), ['scale'])

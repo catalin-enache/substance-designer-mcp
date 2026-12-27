@@ -52,10 +52,10 @@ Each tool's schema describes its parameters; this is when to reach for which.
   `screenshot_designer('3d', as_text=True)`, which gives the camera's yaw. With no default 3D state of the user's
   own, a Designer starts with the environment panorama_map at rotation 0. Its light stands in front of a camera at yaw about -104: a glossy surface seen low from
   there comes out white ("designer facts", the `facts` check of the default light).
-- **Measure:** `node_stats` (exact numbers; prefer them to eyeballing), `check_tiling` (trim sheets only need
-  horizontal), `compare_to_reference` for tones against a reference image (add it to the graph with an `apply_edits`
-  `bitmap` op if wanted). `preview_node(tiled=True, crop=...)` shows a seam `check_tiling` reports.
-  `node_stats(against=...)` compares two outputs pixel by pixel, of two nodes or of one.
+- **Measure:** `node_stats` (exact numbers, a Value Processor's too; prefer them to eyeballing). Its `steps` gives
+  those inside a Pixel Processor's function, its `against` compares two outputs, of two nodes or one. `check_tiling`
+  (only horizontal for trim sheets); `preview_node(tiled=True, crop=...)` shows a seam it reports.
+  `compare_to_reference`: tones against an image.
   `analyze_reference` reads a photo's palette as Gradient Map keys; its result says how to read its errors.
 - **Tune a value:** `sweep_param`, not edit-rebuild-look loops. To match a picture, give it a reference
   (one parameter), or use `fit_to_reference` (up to four at once). Both match colours and how much of the image each
@@ -665,19 +665,41 @@ The facts of this section: "designer facts", the `functions` checks.
   - a float2, a float3, a bool, or an int to int4 computes black either way, raising nothing. Of these number and
     bool types, only a float or a float4 makes a value.
 - **A Value Processor's** `function` lists bool, int to int4 and float to float4. Its output takes the type of its
-  function's output node: float with none, then float2, bool, int3 or float4 as that node changed.
+  function's output node: float with none, then float2, bool, int3 or float4 as that node changed. That output holds
+  nothing, also after a compute, until an output node reads it, then its value, which `node_stats` gives. An int past
+  16777216, alone or in a vector, comes out rounded to a 32-bit float (16777217 gave 16777216), while the function
+  computes with it exactly. A division by 0 gives 0 when made of constants and `$size` alone. With an input value or a
+  sampled image in it, it gives an infinity, and 0 / 0 a NaN (measured on macOS arm64), as in a Pixel Processor with
+  `$pos` in it. A result past the largest float is an infinity, but a `pow` or an `exp` of constants and `$size` alone
+  may give 0. The root of a number below 0 gives 0 ("designer facts", the `measure` check of a Value Processor's
+  output).
 - **Replacing a Pixel Processor's function** keeps the node's connections, its `$randomseed` and an Absolute
   `$outputsize`, and computes the new function, each of three ways:
   - new nodes built beside the old ones, the output node moved to them, then the old ones deleted;
   - the old nodes deleted, then new ones built;
   - `deletePropertyGraph` on `perpixel`, then `newPropertyGraph`. Unlike a `$` parameter's own function (the section
     Functions), deleting `perpixel`'s left the `$outputsize` inheritance as it was.
+- **`rand` in a Pixel Processor:** each `rand` takes the pixel's next random number, in the order Designer computes the
+  function. Designer leaves out what the output doesn't need, such as:
+  - what an `ifelse` reads only on the side not taken, while the second operand of `and` and `or` is computed at every
+    pixel;
+  - a component the output doesn't use, such as `n.y` when it reads only `n.x`.
+
+  But in a function holding a loop, `set_function` sets each name at every pixel: there, `d = rand(1)` takes a number
+  even where only the side not taken reads `d`.
+
+  So a function changed to output one of its steps can give that step another value, and reading a `rand` through
+  `node_stats`' `steps` can move the draws of another ("designer facts", the `measure` checks of the rands).
+- **A float's last digit** changes with what else the function computes: `-$pos.y` was equal over each row in a function
+  that also gave a `rand`, and a last digit apart in 5 rows of 32 px in one that gave it alone ("designer facts",
+  `measure`; macOS arm64).
 - **A Pixel Processor's size:** its `$outputsize` defaults to RelativeToParent 0,0, so it computes at the graph's
   size, not its input's: 64 px in a 64 px graph from an 8 px input, where a levels node computes 8 px. RelativeToInput
   sizes it from the graph too: 64 px at 0,0, 128 px at 1,1. Only Absolute gives it a size of its own.
 - **Sampling an image** (the `sampling` part of the `functions` checks): `samplecol` gives a float4, and `samplelum`
   a float, of a Pixel Processor's input image at `pos` (a Value Processor's: the last bullet; an FX-Map's:
-  `set_fx_map`'s `fx_map`):
+  `set_fx_map`'s `fx_map`). With `colorswitch` off, a colour image is still sampled in colour (the `measure` check of
+  a grey processor):
   - `__constant__` is an int2: the input's index (0 for `input`, 1 for `input:1`...), then the mode. The mode is 1
     for bilinear (else nearest) plus 2 for clamp (else repeat), measured on a 4 px image at -0.1, 0.3, 0.7 and 1.1:
     along x with both nodes, along y with `samplecol`. A new node's is (0, 0): nearest, repeating. It holds an index

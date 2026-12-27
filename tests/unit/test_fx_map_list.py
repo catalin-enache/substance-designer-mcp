@@ -320,6 +320,7 @@ PAINT: _Resource = {
     'samples': [],
     'variables': [],
     'loops': False,
+    'rand': False,
 }
 
 

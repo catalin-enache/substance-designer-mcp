@@ -24,7 +24,7 @@ from .core import (
     json,
     os,
 )
-from .describe import _output_to_read, _with_node_texture
+from .describe import _output_to_read, _with_node_texture, _write_pixels
 from .edits import _absolute_on_set, _make_value, _node, _target
 from .graph_inputs import (
     _READ_FROM_THE_FILE,
@@ -119,8 +119,6 @@ def _try_values(
     parameter with an `inherit` is Absolute meanwhile. Then puts every parameter back, also after an error or an abort.
     One that can't be put back leaves the others put back, and its error is raised. Prints TRYING before the first
     change: without that line, a job that failed set nothing (server_tools/sweep.py, _set_any)."""
-    import ctypes
-
     waiting = dict(enumerate(parameters))  # the parameters not put back yet
 
     def put_back() -> None:
@@ -145,24 +143,9 @@ def _try_values(
                     parameter.target.setPropertyValue(parameter.prop, value)
 
                 def use(texture: SDTexture, out_prop: SDProperty, i: int = i) -> None:
-                    size = texture.getSize()
-                    pitch = texture.getRowPitch()
-                    with open(os.path.join(out_dir, '%d.raw' % i), 'wb') as f:
-                        f.write(ctypes.string_at(texture.getPixelBufferAddress(), pitch * size.y))
-                    print(
-                        'SWEEP='
-                        + json.dumps(
-                            {
-                                'index': i,
-                                'values': [fmt(p.target.getPropertyValue(p.prop)) for p in parameters],
-                                'width': size.x,
-                                'height': size.y,
-                                'pitch': pitch,
-                                'bpp': texture.getBytesPerPixel(),
-                                'format': str(texture.getPixelFormat()).split('.')[-1],
-                            }
-                        )
-                    )
+                    layout = _write_pixels(texture, os.path.join(out_dir, '%d.raw' % i))
+                    held = [fmt(p.target.getPropertyValue(p.prop)) for p in parameters]
+                    print('SWEEP=' + json.dumps({'index': i, 'values': held, **layout}))
 
                 _with_node_texture(g, view, output, use)
         finally:
@@ -192,6 +175,7 @@ def sweep_param(
     view = _node(g, view_node or node_id) if (view_node or node_id != 'graph') else None
     if view is None:
         raise RuntimeError('sweeping a graph input needs view_node (the node to look at)')
+    _output_to_read(view, output)  # what it refuses is refused before any value is set (REVIEW.md HLP-457)
     made = [[_make_value(prop, value)] for value in values]  # all of them before anything changes
     tried = _before('%s.%s' % (node_id or 'graph', param), target, prop, param.startswith('$'))
     _try_values(g, [tried], made, view, output, out_dir)

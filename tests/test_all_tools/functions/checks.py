@@ -44,7 +44,10 @@ from test_all_tools.common import (
     text,
 )
 from test_all_tools.functions.cases import compute_what_python_does, maps_are_pythons
-from test_all_tools.functions.changed_texts import check_pieces_of_a_functions_text_are_changed
+from test_all_tools.functions.changed_texts import (
+    check_an_infinite_number_is_built_and_changed,
+    check_pieces_of_a_functions_text_are_changed,
+)
 from test_all_tools.functions.deleted_functions import (
     check_a_function_graph_is_deleted_once_nothing_calls_it,
     check_a_function_on_a_graphs_own_parameter_is_a_caller,
@@ -187,6 +190,7 @@ async def run(ctx: Ctx) -> None:
     await check_the_text_a_function_was_built_from_comes_back(ctx)
     await check_a_callers_text_is_shown_to_be_corrected(ctx)
     await check_pieces_of_a_functions_text_are_changed(ctx)
+    await check_an_infinite_number_is_built_and_changed(ctx)
     await check_a_diff_shows_what_changed_in_functions(ctx)
     await check_a_constant_set_back_is_no_difference(ctx)
     await check_a_function_graph_renamed_shows_the_text_it_was_built_from(ctx)

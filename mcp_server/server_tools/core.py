@@ -328,10 +328,10 @@ def _tool(
     server also refuses the call until the agent confirmed the guide's scripting part. `gated=False` for a tool that must
     work without a code.
     `finite`: a number that isn't (JSON's
-    1e999, Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is, since written
-    into a helper call with %r it comes out as a name Designer doesn't know (REVIEW.md SRV-119); False for a tool that
-    sends its values as JSON. It also records the tool's parameters in `server.parameters`, by which the server
-    refuses an argument the tool doesn't have (`_Server`).
+    1e999, Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is. No
+    parameter is meant to take one, and a nan written into a helper call with %r would be a name Designer doesn't know
+    (REVIEW.md SRV-119). False for a tool that sends its values as JSON. It also records the tool's parameters in
+    `server.parameters`, by which the server refuses an argument the tool doesn't have (`_Server`).
 
     `read_only`, `destructive`, `idempotent` and `open_world` are the tool's four MCP hints:
 

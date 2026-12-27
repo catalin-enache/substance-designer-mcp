@@ -92,8 +92,10 @@ def test_a_map_fails_on_a_difference_above_the_tolerance_and_passes_on_one_equal
     [
         (np.array([[31, 130]], np.uint8), np.array([[33, 132]], np.uint8), 2 / 255),
         (np.array([[30, 64509]], np.uint16), np.array([[33, 64512]], np.uint16), 3 / 65535),
+        # as the tools print a tolerance, to six digits: this one is below 1/65535 (REVIEW.md SRV-481)
+        (np.array([[30, 64509]], np.uint16), np.array([[31, 64510]], np.uint16), 0.000015259),
     ],
-    ids=['8-bit', '16-bit'],
+    ids=['8-bit', '16-bit', 'as printed'],
 )
 def test_a_difference_equal_to_the_tolerance_passes_between_values_neither_0(
     tmp_path: Path, mine: MapPixels, theirs: MapPixels, tolerance: float

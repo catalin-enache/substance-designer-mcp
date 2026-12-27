@@ -45,4 +45,4 @@ def same_image(t: str, channels: int) -> bool:
     """Whether node_stats, in `t`, compared images of so many channels, found them the same, and none of the first's
     flat but alpha."""
     first = t.partition('A:' if channels == 4 else 'against')[0]
-    return re.findall(r'diff: max ([\d.]+)', t) == ['0.000000'] * channels and 'std 0.0000' not in first
+    return re.findall(r'diff: max ([\d.]+)', t) == ['0'] * channels and 'std 0.0000' not in first

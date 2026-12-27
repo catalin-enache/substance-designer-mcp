@@ -20,6 +20,7 @@ from PIL import Image as PILImage
 
 from conftest import call_tool, fake_bridge, server, undone
 from server_tools import views
+from server_tools.measure import PixelDtype
 
 
 @pytest.fixture
@@ -165,19 +166,18 @@ def test_anything_else_takes_the_first(helpers: types.ModuleType, node: mock.Mag
     )
 
 
-# a node's 8-bit pixel format and its pixels (H, W, C), as Designer stores them
-Stored = tuple[str, npt.NDArray[np.uint8]]
+# a node's pixel format and its pixels (H, W, C), as Designer stores them
+Stored = tuple[str, npt.NDArray[PixelDtype]]
 BLACK: Stored = ('RGBA8', np.zeros((4, 4, 4), np.uint8))
 
 
-def _dumped(code: str) -> tuple[str, str | None, str | None]:
-    """The node, the graph and the output that the dump_node_pixels call in `code` names: the last line in its undo
-    group."""
-    node, _, graph, output = cast(
-        tuple[str, str, str | None, str | None],
+def dump_arguments(code: str) -> tuple[str, str, str | None, str | None, bool]:
+    """The arguments of the dump_node_pixels call in `code`, the last line in its undo group: the node, the raw pixels'
+    file, the graph, the output, and whether a value is asked for."""
+    return cast(
+        tuple[str, str, str | None, str | None, bool],
         ast.literal_eval(undone(code).rstrip().splitlines()[-1].removeprefix('dump_node_pixels')),
     )
-    return node, graph, output
 
 
 def _pixels_bridge(
@@ -191,8 +191,8 @@ def _pixels_bridge(
     by_key = stored or {}
 
     def bridge(code: str) -> str:
-        calls.append(_dumped(code))
-        node, _, output = calls[-1]
+        node, _, graph, output, _ = dump_arguments(code)
+        calls.append((node, graph, output))
         read = output or 'basecolor'
         fmt, pixels = by_key.get('%s.%s' % (node, read)) or by_key.get(node, BLACK)
         h, w, channels = pixels.shape
@@ -201,8 +201,8 @@ def _pixels_bridge(
         meta = {
             'width': w,
             'height': h,
-            'pitch': w * channels,
-            'bpp': channels,
+            'pitch': w * channels * pixels.itemsize,
+            'bpp': channels * pixels.itemsize,
             'format': fmt,
             'node': '%s m.%s' % (node, read),
         }
@@ -238,11 +238,11 @@ def test_node_stats_against_comes_after_the_channel_lines_and_before_the_points(
     # the point is where the two differ: its values are node 1's (REVIEW.md SRV-250)
     assert server.node_stats('1', points=[[1, 0]], against='2').splitlines() == [
         '1 m.basecolor: 4x4 RGBA8',
-        *('%s: min 0.0000  max 0.0000  mean 0.0000  std 0.0000' % n for n in 'RGBA'),
+        *('%s: min 0.0  max 0.0  mean 0.0000  std 0.0000' % n for n in 'RGBA'),
         'against 2 m.basecolor: 4x4 RGBA8',
-        'R diff: max 0.200000 at (1,0)  mean 0.012500  over 0.002: 1 px (6.25%)',
-        *('%s diff: max 0.000000 at (0,0)  mean 0.000000  over 0.002: 0 px (0.00%%)' % n for n in 'GBA'),
-        'pixel (1,0): R=0.0000, G=0.0000, B=0.0000, A=0.0000',
+        'R diff: max 0.2 at (1,0)  mean 0.0125  over 0.002: 1 px (6.25%)',
+        *('%s diff: max 0 at (0,0)  mean 0  over 0.002: 0 px (0.00%%)' % n for n in 'GBA'),
+        'pixel (1,0): R=0.0, G=0.0, B=0.0, A=0.0',
     ]
 
 
@@ -254,7 +254,7 @@ def test_node_stats_against_in_a_region_locates_in_the_whole_image(
     other[0, 0, 1] = 255  # outside it
     _pixels_bridge(monkeypatch, '', temp_folders, {'2': ('RGBA8', other)})
     lines = server.node_stats('1', region=[2, 1, 4, 4], against='2').splitlines()
-    assert 'G diff: max 0.200000 at (3,2)  mean 0.033333  over 0.002: 1 px (16.67%)' in lines, lines
+    assert 'G diff: max 0.2 at (3,2)  mean 0.0333333  over 0.002: 1 px (16.67%)' in lines, lines
 
 
 def test_node_stats_against_reads_both_nodes_in_the_graph_given(
@@ -274,7 +274,7 @@ def test_node_stats_against_itself_compares_two_of_its_outputs(
     _pixels_bridge(monkeypatch, '', temp_folders, {'1.o2': ('RGBA8', second)})
     lines = server.node_stats('1', output='o1', against='1', against_output='o2').splitlines()
     assert lines[0] == '1 m.o1: 4x4 RGBA8' and 'against 1 m.o2: 4x4 RGBA8' in lines, lines
-    assert 'R diff: max 0.200000 at (1,0)  mean 0.012500  over 0.002: 1 px (6.25%)' in lines, lines
+    assert 'R diff: max 0.2 at (1,0)  mean 0.0125  over 0.002: 1 px (6.25%)' in lines, lines
 
 
 def test_without_against_its_other_parameters_change_nothing(
@@ -325,7 +325,7 @@ def test_node_stats_against_grey_with_alpha_against_grey_compares_their_grey(
     _pixels_bridge(monkeypatch, '', temp_folders, {'1': GREY_ALPHA, '2': ('LUM8', grey)})
     lines = server.node_stats('1', against='2').splitlines()
     assert [l for l in lines if ' diff: ' in l] == [
-        'L diff: max 0.200000 at (0,0)  mean 0.012500  over 0.002: 1 px (6.25%)'
+        'L diff: max 0.2 at (0,0)  mean 0.0125  over 0.002: 1 px (6.25%)'
     ], lines
 
 

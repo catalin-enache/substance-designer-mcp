@@ -1,5 +1,5 @@
-"""Measuring: node_stats, sweep_param, fit_to_reference, check_tiling, compare_to_reference of an output holding NaN,
-preview_node's tiled and crop, and read_designer_log."""
+"""Measuring: node_stats, on one value too, sweep_param, fit_to_reference, check_tiling, compare_to_reference of an
+output holding NaN, preview_node's tiled and crop, and read_designer_log."""
 
 import asyncio
 import json
@@ -17,14 +17,19 @@ from test_all_tools.common import (
     TEST_GRAPH,
     Ctx,
     Json,
+    Ops,
+    ToolArgs,
     added_id,
     check,
+    described,
     designer_script,
+    graph_in_editor,
     helper_lines,
     image_size,
     is_image,
     line_starting,
     near,
+    pixel_values,
     refs,
     refused,
     text,
@@ -39,7 +44,57 @@ from test_all_tools.measure.fitting import (
     first_tries_written,
     fit_steps,
 )
-from test_all_tools.measure.parsing import best_values, compared, diffs, holding, largest, pixels, refusal, scores
+from test_all_tools.measure.parsing import (
+    best_values,
+    compared,
+    diffs,
+    holding,
+    largest,
+    pixels,
+    read_and_edit_undone,
+    refusal,
+    scores,
+)
+from test_all_tools.measure.steps import (
+    ALONE,
+    APART,
+    BESIDE,
+    BORROWED,
+    CALLED,
+    CASES,
+    CHANGED_BY_HAND,
+    GREY,
+    HALVES,
+    HALVES_READ,
+    LOOPED,
+    MADE_BY_HAND,
+    MOVED,
+    PIXELS,
+    PRECISE,
+    PRECISE_GREY,
+    SIDE,
+    STOPPED,
+    at_every_pixel,
+    by_pixel,
+    cases_deleted,
+    cases_made,
+    differing,
+    direct,
+    function_given,
+    nodes_deleted,
+    not_its_own,
+    numbers_given,
+    numbers_listed,
+    numbers_printed,
+    processor_added,
+    values_named,
+)
+from test_all_tools.measure.values import (
+    check_node_stats_gives_a_value,
+    check_node_stats_prints_every_digit,
+    check_what_a_value_processors_output_holds,
+    check_what_reads_an_image_refuses_a_value,
+)
 
 
 def _a_feeding_pair(G: dict[str, str]) -> dict[str, Json]:
@@ -965,6 +1020,408 @@ async def check_node_stats_against(ctx: Ctx) -> None:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': node} for node in added.values()], **G})
 
 
+async def check_each_step_is_what_the_function_computes(ctx: Ctx) -> None:
+    """Each step of each function of CASES, read by its name, is bit for bit the value that a function written to output
+    it gives, at every pixel, or that the function's own result holds."""
+    nodes = await cases_made(ctx)
+    if not nodes:
+        return
+    try:
+        for what, case in CASES.items():
+            steps = list(case.steps or case.in_result)
+            t = await at_every_pixel(ctx, nodes[what], steps)
+            got, columns = by_pixel(t), numbers_printed(t)
+            whole = columns == numbers_listed(t) and list(dict.fromkeys(columns)) == steps
+            check('node_stats', 'steps, all given: %s' % what, whole, t[:400])
+            if case.in_result:
+                own = by_pixel(await at_every_pixel(ctx, nodes[what]))
+                width = len(got[0]) if got else 0
+                wrong = differing(got, [numbers[:width] for numbers in own])
+                check('node_stats', 'steps: %s' % what, not wrong, wrong + ' | ' + t[:400])
+                continue
+            for step in steps:
+                its = [k for k, name in enumerate(columns) if name == step]
+                given = by_pixel(await at_every_pixel(ctx, nodes[direct(what, step)]))
+                want = [numbers[: len(its)] for numbers in given]
+                wrong = differing([[numbers[k] for k in its] for numbers in got], want)
+                check('node_stats', 'steps, `%s`: %s' % (step, what), not wrong, wrong + ' | ' + t[:400])
+    finally:
+        await cases_deleted(ctx, nodes)
+
+
+async def check_a_rand_the_function_doesnt_compute_everywhere(ctx: Ctx) -> None:
+    """In a function without a loop, Designer computes a `rand` that one side of a condition reads only where it takes that
+    side, in a function graph called too, and none in a component that the result doesn't use. The result names each
+    number that needs such a `rand`, as its values may not be the function's own, and in MOVED one isn't. Of each function
+    of APART, every number of a step is right wherever the function computes it, those read with it too."""
+    c, G = ctx.c, ctx.G
+    nodes = await processor_added(ctx, PRECISE)
+    if not nodes:
+        return
+    pp = nodes['pp']
+    try:
+        for name in ('mcp_picked', 'mcp_pair', 'mcp_swapped'):
+            body, inputs = CALLED[name]
+            if refused(await c('set_function', {'function': name, 'expression': body, 'inputs': dict(inputs), **G})):
+                return
+        for what, case in APART.items():
+            if not await function_given(ctx, pp, dedent(case.source).strip()):
+                return
+            own = by_pixel(await at_every_pixel(ctx, pp))
+            t = await at_every_pixel(ctx, pp, case.steps)
+            got = by_pixel(t)
+            if len(own) != len(PIXELS) or len(got) != len(PIXELS):
+                check('node_stats', 'steps, a rand %s: every pixel read' % what, False, t[:400])
+                return
+            columns = [n.partition('=')[0] for n in values_named(t)[0]]
+            for number, (held, left, top) in case.holds.items():
+                computed = [y * SIDE + x for y in range(top, SIDE) for x in range(left, SIDE)]
+                column = columns.index(number)
+                wrong = [PIXELS[at] for at in computed if got[at][column] != own[at][held]]
+                check('node_stats', 'steps, a rand %s: `%s`' % (what, number), not wrong, str(wrong[:5]))
+            check('node_stats', 'steps, a rand %s: said' % what, not_its_own(t) == case.said, t[:400])
+        if not await function_given(ctx, pp, MOVED):
+            return
+        own = by_pixel(await at_every_pixel(ctx, pp))
+        t = await at_every_pixel(ctx, pp, ['v'])
+        # where the function gives v.x, on the left and not above the diagonal
+        drawn = {at for at in range(len(PIXELS)) if at % SIDE < SIDE // 2 and at % SIDE <= at // SIDE}
+        moved = [
+            PIXELS[at] for at, (g, o) in enumerate(zip(by_pixel(t), own, strict=False)) if at in drawn and g[0] != o[2]
+        ]
+        check(
+            'node_stats',
+            "steps, a rand whose value isn't the function's own: said",
+            not_its_own(t) == 'v.x and v.y',
+            t[:400],
+        )
+        check('designer facts', 'naming a rand can change what the function draws', bool(moved), str(moved[:5]))
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_a_rand_of_another_packages_function(ctx: Ctx) -> None:
+    """A function graph made by hand can call one of another package, where a `rand` isn't seen. Its number is read apart
+    and named, and the `rand` read with it is right at every pixel (REVIEW.md SRV-475)."""
+    c = ctx.c
+    host, lender = 'mcp_selftest_borrows', 'mcp_selftest_lends'
+    there = ctx.fresh('measure')
+    there.G = {'graph': host}
+    made: list[tuple[str, ToolArgs]] = [
+        ('create_graph', {'name': lender, 'size_log2': 5}),
+        ('create_graph', {'name': host, 'size_log2': 5}),
+        ('set_function', {'function': 'mcp_lent', 'expression': 'rand(k)', 'inputs': {'k': 'float'}, 'graph': lender}),
+        ('set_function', {'function': 'mcp_borrowed', 'expression': 'k', 'inputs': {'k': 'float'}, 'graph': host}),
+        (
+            'execute_designer_code',
+            {'code': ctx.helper_source + BORROWED.replace('__HOST__', repr(host)).replace('__LENDER__', repr(lender))},
+        ),
+    ]
+    try:
+        for tool, args in made:
+            if refused(await c(tool, args)):
+                return
+        nodes = await processor_added(there, PRECISE)
+        source = 'd = mcp_borrowed(1); k = rand(1); float4(d if $pos.x > 0.5 else 0.0, k, 0, 1)'
+        if not nodes or not await function_given(there, nodes['pp'], source):
+            return
+        own = by_pixel(await at_every_pixel(there, nodes['pp']))
+        t = await at_every_pixel(there, nodes['pp'], ['d', 'k'])
+        wrong = differing([n[1:] for n in by_pixel(t)], [n[1:2] for n in own])
+        what = "steps, a rand of another package's function"
+        check('node_stats', '%s, on one side of a condition: the one beside it' % what, not wrong, wrong)
+        check('node_stats', '%s: said' % what, not_its_own(t) == 'd', t[:400])
+    finally:
+        for name in (host, lender):  # the one using the other first
+            await c('close_package', {'graph_or_path': name})
+
+
+async def check_what_a_rand_draws(ctx: Ctx) -> None:
+    """Designer facts (GUIDE.md, Processors): a pixel's `rand`s take its random numbers in the order Designer computes
+    them. One that the output doesn't need takes none, a component of a vector among them, nor one on the side of a
+    condition not taken. In a function holding a loop, a name's `rand` takes one there too, as each name is set at every
+    pixel, but one without a name doesn't (REVIEW.md TST-1502). The second operand of `and` and `or` is computed at every
+    pixel."""
+    nodes = await processor_added(ctx, PRECISE)
+    if not nodes:
+        return
+
+    async def drawn(expression: str) -> tuple[list[str], list[str]]:
+        """The first number and the second of each pixel of the function `expression`, none when a call failed."""
+        numbers = await numbers_given(ctx, nodes['pp'], expression)
+        return [n[0] for n in numbers], [n[1] for n in numbers]
+
+    try:
+        first, second = await drawn('a = rand(1); b = rand(1); float4(a, b, 0, 1)')
+        alike = sum(a == b for a, b in zip(first, second, strict=True))
+        check('designer facts', 'two rands give two numbers', len(first) == len(PIXELS) and alike < 10, str(alike))
+        only, _ = await drawn('a = rand(1); b = rand(1); float4(b, 0, 0, 1)')
+        check('designer facts', 'the second rand, the first left out, takes the first number', only == first != [])
+        by_side = [a if at % SIDE < SIDE // 2 else b for at, (a, b) in enumerate(zip(first, second, strict=True))]
+        loop = dedent("""\
+            x = 0.0
+            for i in range(2):
+                x = x + 0.25
+            """)
+        for what, m, expected in (
+            ('on the side of a condition not taken, takes no number', 'm = rand(1) if $pos.x > 0.5 else 0.0', by_side),
+            ('there in a function holding a loop, takes none', loop + 'm = rand(1) if $pos.x > 0.5 else x', by_side),
+            (
+                'that a name holds, there in a function holding a loop, takes one',
+                loop + 'd = rand(1); m = d if $pos.x > 0.5 else x',
+                second,
+            ),
+            ("in a component the result doesn't use, takes none", 'm = (float2(rand(1), rand(1)) * 2).x', second),
+            ('as the second operand of `and`, takes one', 'm = 1.0 if $pos.x < 0.5 and rand(1) > 0.5 else 0.0', second),
+            ('as the second operand of `or`, takes one', 'm = 1.0 if $pos.x < 0.5 or rand(1) > 0.5 else 0.0', second),
+        ):
+            _, after = await drawn(m + '; k = rand(1); float4(m, k, 0, 1)')
+            pairs = list(zip(after, expected, strict=False))  # none when a call failed
+            wrong = sum(a != b for a, b in pairs) if pairs else len(PIXELS)
+            check('designer facts', 'a rand %s' % what, not wrong, 'the rand after it differs at %d pixels' % wrong)
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_what_else_is_computed_changes_a_last_digit(ctx: Ctx) -> None:
+    """Designer fact (GUIDE.md, Processors): the last digit of a float changes with what else the function computes, so
+    that two pixels of one value can be a last digit apart in one function, and equal in another (REVIEW.md SRV-476)."""
+    nodes = await processor_added(ctx, PRECISE)
+    if not nodes:
+        return
+    try:
+        alone, beside = [
+            [float(n[0]) for n in await numbers_given(ctx, nodes['pp'], expression)] for expression in (ALONE, BESIDE)
+        ]
+        far = [abs(a - b) for a, b in zip(alone, beside, strict=False) if a != b]
+        rounded = bool(far) and max(far) < 2**-23
+        check('designer facts', 'what else is computed changes a last digit', rounded, '%d pixels' % len(far))
+        rows = [[values[at : at + SIDE] for at in range(0, len(values), SIDE)] for values in (alone, beside)]
+        several = [sum(len(set(row)) > 1 for row in of) for of in rows]
+        check('designer facts', 'pixels of one value differ in one of them', several[0] > several[1] == 0, str(several))
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_a_grey_processor_samples_in_colour(ctx: Ctx) -> None:
+    """Designer fact (GUIDE.md, Processors): with colorswitch off, a Pixel Processor samples a colour image in colour."""
+    c, G = ctx.c, ctx.G
+    kinds = {'colour': PRECISE, 'grey': PRECISE_GREY}
+    ops: Ops = [{'op': 'add', 'definition': 'pixelprocessor', 'ref': r, 'params': p} for r, p in kinds.items()]
+    ops.append({'op': 'connect', 'from': 'colour', 'to': 'grey', 'input': 'input'})
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    nodes = refs(text(added))
+    try:
+        if not await function_given(ctx, nodes['colour'], 'float4(0.25, 0.75, 0, 1)'):
+            return
+        sampled = [float(n[0]) for n in await numbers_given(ctx, nodes['grey'], 's = sample(0, $pos); s.y - s.x')]
+        check(
+            'designer facts',
+            'a grey processor samples a colour image in colour',
+            set(sampled) == {0.5},
+            str(sampled[:4]),
+        )
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_steps_are_read_leaving_the_graph_as_it_was(ctx: Ctx) -> None:
+    """Two values one last bit apart, the case that started ROADMAP item 146, read by one call that leaves the node's
+    8-bit output, its function and the text the function keeps as they were. The graph has an output node, as nearly every
+    material has. The call makes two reads, so an image left from the first would give `s` as `at.x` (REVIEW.md TST-1506).
+    The result is the same with the graph in the editor and with another there, and undo_edits right after it takes back
+    the edit made before it."""
+    c, G = ctx.c, ctx.G
+    nodes = await processor_added(ctx, GREY, shown=True)
+    if not nodes:
+        return
+    pp = nodes['pp']
+    try:
+        if not await function_given(ctx, pp, HALVES):
+            return
+        read: ToolArgs = {
+            'node_id': pp,
+            'steps': ['s', 'far', 'n', 'at'],
+            'region': [0, 0, 32, 1],
+            'points': [[0, 0], [31, 0], [32, 0]],
+            **G,
+        }
+
+        async def state() -> str:
+            function = text(await c('describe_graph', {'node_id': pp, 'list_nodes': True, **G}))
+            return await described(ctx) + function + text(await c('node_stats', {'node_id': pp, **G}))
+
+        for where, opened in (
+            ('with another graph in the editor', 'mcp_selftest_other'),
+            ('in the editor', TEST_GRAPH),  # last: the graph the other checks have there
+        ):
+            if opened != TEST_GRAPH and refused(await c('create_graph', {'name': opened, 'size_log2': 5})):
+                return
+            if refused(await c('open_graph', {'graph': opened})):
+                return
+            check('open_graph', 'the graph to read a step %s' % where, await graph_in_editor(c) == opened, opened)
+            before = await state()
+            t = text(await c('node_stats', read))
+            check('node_stats', 'steps, their numbers and types, the graph %s' % where, t == HALVES_READ % pp, t)
+            after = await state()
+            check(
+                'node_stats', 'steps leave the graph and the function as they were, %s' % where, after == before, after
+            )
+        check('describe_graph', 'the function still shows the text it was built from', HALVES in after, after[-900:])
+        if not await function_given(ctx, pp, '0.25'):
+            return
+        before = await state()
+        if not await function_given(ctx, pp, HALVES):
+            return
+        await c('node_stats', read)
+        undone = text(await c('undo_edits', {}))
+        check(
+            'undo_edits',
+            'right after a read of steps, one step of its own, takes back the edit before it',
+            read_and_edit_undone(undone, 'Claude: set function of %s.perpixel' % pp),
+            undone,
+        )
+        after = await state()
+        check(
+            'undo_edits',
+            'the function is the one before, and no node of the read is back',
+            after == before and '0.25' in after and HALVES not in after,
+            after[-900:],
+        )
+        if not await function_given(ctx, pp, LOOPED):
+            return
+        before = await state()
+        t = text(await c('node_stats', {'node_id': pp, 'steps': ['t@0', 'x', 'x@1', 't@2'], 'points': [[0, 0]], **G}))
+        # x is 0.2 there, and each pass adds its half
+        got = pixel_values(t).get((0, 0))
+        check('node_stats', 'steps at passes of a loop, by hand', near(got, [0.1, 0.675, 0.45, 0.225]), t)
+        after = await state()
+        check(
+            'node_stats', 'steps at passes leave the graph and the function as they were', after == before, after[-900:]
+        )
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_what_has_no_steps_is_refused(ctx: Ctx) -> None:
+    """A node whose function isn't computed at each pixel, a name that is no step, a function without a text that compiles
+    to its nodes, and steps given with output or against: each is refused with its reason, and the graph is left as it
+    was. (A graph of Designer's library: the safeguards category.)"""
+    c, G = ctx.c, ctx.G
+    kinds = {
+        'vp': 'valueprocessor',
+        'fx': 'fxmaps',
+        'blend': 'blend',
+        'empty': 'pixelprocessor',
+        'pp': 'pixelprocessor',
+    }
+    ops: Ops = [{'op': 'add', 'definition': kind, 'ref': ref} for ref, kind in kinds.items()]
+    ops += [{'op': 'add', 'definition': 'pixelprocessor', 'ref': ref} for ref in ('changed', 'by_hand')]
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    nodes = refs(text(added))
+    try:
+        for ref, expression in (('vp', 'x = 0.5; x'), ('pp', LOOPED), ('changed', LOOPED), ('by_hand', LOOPED)):
+            if not await function_given(ctx, nodes[ref], expression):
+                return
+        for ref, code in (('changed', CHANGED_BY_HAND), ('by_hand', MADE_BY_HAND)):
+            code = code.replace('__GRAPH__', repr(TEST_GRAPH)).replace('__NODE__', repr(nodes[ref]))
+            if refused(await c('execute_designer_code', {'code': ctx.helper_source + code})):
+                return
+        before = await described(ctx)
+        refusals: list[tuple[str, str, ToolArgs, str]] = [
+            (
+                'a Value Processor',
+                'vp',
+                {},
+                'is a Value Processor, whose function gives one value, not one at each pixel',
+            ),
+            ('an FX-Map', 'fx', {}, "is an FX-Map, whose functions aren't computed at each pixel"),
+            ('a node with no function of its own', 'blend', {}, 'has no function computed at each pixel'),
+            ('a Pixel Processor with no function', 'empty', {}, 'has no function yet'),
+            ('a function made by hand', 'by_hand', {}, 'has no named steps: it keeps no text, as one made by hand'),
+            (
+                'a function changed by hand',
+                'changed',
+                {},
+                'has no named steps now: its nodes are no longer those its text gives',
+            ),
+            (
+                'a name it lacks',
+                'pp',
+                {'steps': ['nope']},
+                'the function has no step `nope`; its steps are k and x; at a pass of its loops, t@0',
+            ),
+            (
+                'a name bound in a loop, without its pass',
+                'pp',
+                {'steps': ['t']},
+                '`t` asks for a value inside a loop, which changes with the pass: `for i in range(3):` makes 3 passes, so '
+                'write `t@0` to `t@2`',
+            ),
+            (
+                'a pass its loop does not make',
+                'pp',
+                {'steps': ['x', 't@3']},
+                '`t@3` names no pass that gives `t` a value: `for i in range(3):` makes 3 passes, so write',
+            ),
+            ('passes of two loops for one', 'pp', {'steps': ['t@0,1']}, '`t@0,1` names no pass that gives `t` a value'),
+            ('a pass outside loops', 'pp', {'steps': ['k@1']}, 'no loop gives `k` a value: write `k`'),
+            (
+                "a pass of a name the result doesn't use",
+                'pp',
+                {'steps': ['stray@1']},
+                "the function doesn't compute `stray@1`",
+            ),
+            ('a list', 'pp', {'steps': ['points']}, '`points` is a list of 2 items, not one value'),
+            ("a name the result doesn't use", 'pp', {'steps': ['stray']}, "the function doesn't compute `stray`"),
+            ('an output', 'pp', {'output': 'unique_filter_output'}, 'Give steps or output, not both'),
+            ('another node to compare', 'pp', {'against': nodes['by_hand']}, 'Give steps or against, not both'),
+        ]
+        for what, ref, more, want in refusals:
+            r = await c('node_stats', {'node_id': nodes[ref], 'steps': ['x'], **more, **G})
+            check('node_stats', 'steps refused, with why: %s' % what, r.is_error and want in text(r), text(r)[-300:])
+        check('node_stats', 'steps refused leave the graph as it was', await described(ctx) == before, before[:200])
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
+async def check_steps_stopped_leave_no_node(ctx: Ctx) -> None:
+    """A read of steps that fails as it builds the function, or that an abort stops as it copies the node, before its first
+    compute or as it removes its first node, leaves no node in the graph. The abort is the plugin's, raised by a tracer of
+    the check's at that line (test_node_steps.py lands one on every line)."""
+    c = ctx.c
+    nodes = await processor_added(ctx, GREY)
+    if not nodes:
+        return
+    try:
+        if not await function_given(ctx, nodes['pp'], '0.25'):
+            return
+        # each with the files of the reads made before it
+        lacking = {'definition': 'instance', 'constant': 'mcp_none'}
+        stops: list[tuple[str, str, dict[str, str], str]] = [
+            ('nothing', '^nothing$', {}, "READ ['0.raw', '1.raw']"),
+            ('a function that can not be built', '^nothing$', lacking, "FAILED 'mcp_none'"),
+            ('an abort once the node is copied', r'^ +_copy_inputs\(node, copy, links=True\)', {}, 'READ []'),
+            ('an abort on the output node moved', r'^ +fg\.setOutputNode\(built\[output\], True\)', {}, 'READ []'),
+            ('an abort on the first removal', r'g\.deleteNode\(', {}, "READ ['0.raw']"),
+        ]
+        for what, line, second, want in stops:
+            lines = helper_lines(ctx.helper_source, line)
+            code = STOPPED.replace('__LINES__', repr(lines)).replace('__SECOND__', repr(second))
+            code = code.replace('__GRAPH__', repr(TEST_GRAPH)).replace('__NODE__', repr(nodes['pp']))
+            t = text(await c('execute_designer_code', {'code': ctx.helper_source + ABORT_AT + code}))
+            stopped = ('ABORTED' in t) == what.startswith('an abort')
+            check(
+                'node_stats', 'steps, stopped by %s: no node left' % what, stopped and want in t and 'LEFT True' in t, t
+            )
+    finally:
+        await nodes_deleted(ctx, nodes)
+
+
 async def run(ctx: Ctx) -> None:
     c, G, clouds, slope, lv = ctx.c, ctx.G, ctx.clouds, ctx.slope, ctx.lv
     await check_an_output_added_right_after_the_node_feeding_it_was_measured(ctx)
@@ -982,9 +1439,22 @@ async def run(ctx: Ctx) -> None:
         )
     )
     t = text(await c('node_stats', {'node_id': uni, 'points': [[1, 1]], **G}))
-    check('node_stats', 'exact known colour', 'R=0.2000, G=0.4000, B=0.6000, A=0.8000' in t, t.splitlines()[-1])
+    check('node_stats', 'exact known colour', t.endswith(': R=0.2, G=0.4, B=0.6, A=0.8'), t.splitlines()[-1])
     await c('apply_edits', {'ops': [{'op': 'delete', 'node': uni}], **G})
     await check_node_stats_against(ctx)
+    await check_node_stats_prints_every_digit(ctx)
+    await check_node_stats_gives_a_value(ctx)
+    await check_what_reads_an_image_refuses_a_value(ctx)
+    await check_what_a_value_processors_output_holds(ctx)
+    await check_each_step_is_what_the_function_computes(ctx)
+    await check_what_a_rand_draws(ctx)
+    await check_what_else_is_computed_changes_a_last_digit(ctx)
+    await check_a_grey_processor_samples_in_colour(ctx)
+    await check_a_rand_the_function_doesnt_compute_everywhere(ctx)
+    await check_a_rand_of_another_packages_function(ctx)
+    await check_steps_are_read_leaving_the_graph_as_it_was(ctx)
+    await check_what_has_no_steps_is_refused(ctx)
+    await check_steps_stopped_leave_no_node(ctx)
 
     # --- parameter sweep, tiling, log
     before = text(await c('describe_graph', {'node_ids': [clouds], 'include_params': True, **G}))

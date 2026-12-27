@@ -165,9 +165,9 @@ def near(got: list[float] | None, want: list[float], within: float = CLOSE) -> b
 
 
 def pixel_values(t: str) -> dict[tuple[int, int], list[float]]:
-    """'pixel (x,y): R=0.1, G=0.2' lines -> {(x, y): [0.1, 0.2]}"""
+    """'pixel (x,y): R=0.1, G=1e-07' lines -> {(x, y): [0.1, 1e-07]}"""
     return {
-        (int(x), int(y)): [float(v) for v in re.findall(r'=(-?[\d.]+)', vals)]
+        (int(x), int(y)): [float(v) for v in re.findall(r'=([^,\s]+)', vals)]
         for x, y, vals in re.findall(r'pixel \((\d+),(\d+)\): (.*)', t)
     }
 

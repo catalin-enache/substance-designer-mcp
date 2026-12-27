@@ -29,6 +29,7 @@ from .core import (
     find_graph,
     os,
 )
+from .describe import _gives_a_value
 from .graph_inputs import _saved_package
 
 
@@ -342,7 +343,9 @@ def export_outputs(
     """Compute the graph in Designer and save each output node's texture as <identifier>.<ext>. With the graph open in
     the editor and an output node added right after the node feeding it was measured, the compute sometimes gave it no
     texture: so a second compute, only then (REVIEW.md HLP-100, HLP-101). That came from the plugin starting the job at
-    once after the one before; it now waits first (REVIEW.md PLG-38), and the second compute stays as a defence."""
+    once after the one before; it now waits first (REVIEW.md PLG-38), and the second compute stays as a defence. An
+    output node that a value feeds, such as a Value Processor's, holds that value and no texture: a line of the result
+    names it, or the error when nothing was saved."""
     g = find_graph(identifier)
     out_dir = os.path.abspath(os.path.expanduser(out_dir))
     os.makedirs(out_dir, exist_ok=True)
@@ -358,6 +361,10 @@ def export_outputs(
             'several output nodes are named %s (file names ignore case); give each its own '
             'identifier' % ', '.join(twice)
         )
+    values = [
+        ident for ident, node in outputs if any(map(_gives_a_value, node.getProperties(SDPropertyCategory.Output)))
+    ]
+    outputs = [(ident, node) for ident, node in outputs if ident not in values]
     g.compute()
     textures = _output_textures(outputs)
     if any(texture is None for _, texture in textures):
@@ -376,17 +383,20 @@ def export_outputs(
     if not saved:
         # a typo-only request: say which outputs there are (REVIEW.md HLP-36)
         raise RuntimeError(
-            'no outputs exported (names %r; the outputs: %s%s)'
+            'no outputs exported (names %r; the outputs: %s%s%s)'
             % (
                 names,
                 ', '.join(sorted(i for i, _ in every)) or 'none',
                 '; computed no image: %s' % ', '.join(no_image) if no_image else '',
+                '; one value, not an image: %s' % ', '.join(values) if values else '',
             )
         )
     print('exported %d file(s) of graph %r to %s:' % (len(saved), _graph_name(g), out_dir))
     print('\n'.join(saved))
     if no_image:
         print('computed no image, not exported: %s' % ', '.join(no_image))
+    if values:
+        print('one value, not an image, not exported (node_stats gives it): %s' % ', '.join(values))
     missing = [n for n in (names or []) if n not in idents]
     if missing:  # a typo in outputs= would otherwise go unnoticed (REVIEW.md HLP-34)
         print('no output named %s (the outputs: %s)' % (', '.join(missing), ', '.join(sorted(i for i, _ in every))))

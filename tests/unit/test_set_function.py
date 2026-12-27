@@ -346,6 +346,7 @@ LOOPED: _Resource = {
     'samples': [],
     'variables': [],  # those of its loop aren't listed, whatever they are called (REVIEW.md SRV-417)
     'loops': True,
+    'rand': False,
 }
 NO_VALUE = "its function holds a loop, or calls a function graph holding one, and a loop's value is lost there: "
 
@@ -587,6 +588,7 @@ def test_a_call_to_a_function_graph_reading_pos_is_refused_where_it_isnt_the_pix
         'samples': [],
         'variables': ['$pos'],
         'loops': False,
+        'rand': False,
     }
     assert refused(monkeypatch, {**read, 'functions': {'at': at}}, 'at()') == (
         "column 1: `at()` calls at, which reads `$pos`, and `$pos` isn't the pixel's position in %s: use it in a Pixel "
@@ -609,6 +611,7 @@ def test_a_call_samples_the_images_its_function_graph_samples(monkeypatch: pytes
         'samples': [1],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     two: _Target = {**PIXEL, 'images': [True, True], 'functions': {'blur': blur}}
     faked(monkeypatch, two)
@@ -1366,6 +1369,7 @@ PAINT: _Resource = {
     'samples': [],
     'variables': [],
     'loops': False,
+    'rand': False,
 }
 WRAP: _Resource = {**PAINT, 'inputs': {'uv': FLOAT2}, 'calls': ['paint']}
 
@@ -1455,6 +1459,7 @@ def test_inputs_left_out_reach_the_build_as_none_to_keep_them(monkeypatch: pytes
         'samples': [],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     fake = faked_resource(monkeypatch, resource_target({'paint': tinted}))
     server.set_function('tint.x * k', function='paint')
@@ -1631,7 +1636,17 @@ def test_a_function_graph_gives_a_value(monkeypatch: pytest.MonkeyPatch) -> None
     said = resource_refused(
         monkeypatch,
         resource_target(
-            {'text': {'inputs': {}, 'output': 'string', 'calls': [], 'samples': [], 'variables': [], 'loops': False}}
+            {
+                'text': {
+                    'inputs': {},
+                    'output': 'string',
+                    'calls': [],
+                    'samples': [],
+                    'variables': [],
+                    'loops': False,
+                    'rand': False,
+                }
+            }
         ),
         'text()',
     )
@@ -1767,6 +1782,7 @@ MISREAD = (
                     'samples': [],
                     'variables': ['$pos'],
                     'loops': False,
+                    'rand': False,
                 }
             },
         ),
@@ -1965,7 +1981,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     wrap.nodes = [instance_of(paint)]
     other = FakeFunction('Pi', output='float')
     other.package = mock.MagicMock(**{'getFilePath.return_value': '/library/functions.sbs'})
-    wrap.nodes.append(instance_of(other))  # another package's: no call of this one
+    wrap.nodes.append(instance_of(other))  # another package's: no call of this one, but it may draw a `rand`
     pp = processor('7', 'pixelprocessor')
     perpixel = mock.MagicMock(**{'getId.return_value': 'perpixel'})
     caller = mock.MagicMock(**{'getNodes.return_value': [instance_of(paint)]})
@@ -1995,7 +2011,15 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
         'package': '/p/mine.sbs',
         'function': 'paint',
         'functions': {
-            'pi': {'inputs': {}, 'output': 'float', 'calls': [], 'samples': [], 'variables': [], 'loops': False},
+            'pi': {
+                'inputs': {},
+                'output': 'float',
+                'calls': [],
+                'samples': [],
+                'variables': [],
+                'loops': False,
+                'rand': False,
+            },
             'paint': {
                 'inputs': {
                     'uv': {'type': 'float2', 'getter': 'get_float2'},
@@ -2006,6 +2030,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
                 'samples': [],
                 'variables': [],
                 'loops': False,
+                'rand': False,
             },
             'wrap': {
                 'inputs': {'uv': {'type': 'float2', 'getter': 'get_float2'}},
@@ -2014,6 +2039,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
                 'samples': [],
                 'variables': [],
                 'loops': False,
+                'rand': True,
             },
         },
         'callers': ['wrap', 'G/7.perpixel'],
@@ -2118,6 +2144,15 @@ def test_the_read_gives_the_variables_a_function_graph_reads(package: types.Modu
     where = FakeFunction('where', (('uv', 'float2'),), 'float2')
     where.nodes = [getter('$size'), getter('uv'), getter('$pos'), getter('$size'), sampler('samplecol', 0, 0)]
     assert package._resource_target(holding(where), 'paint')['functions']['where']['variables'] == ['$pos', '$size']
+
+
+def test_the_read_says_whether_a_function_graph_draws(package: types.ModuleType) -> None:
+    # by a rand node of its own: the compiler finds that of a function graph it calls (REVIEW.md SRV-471)
+    noisy, calling = FakeFunction('noisy'), FakeFunction('calling')
+    noisy.nodes = [mock.MagicMock(**{'getDefinition.return_value.getId.return_value': 'sbs::function::rand'})]
+    calling.nodes = [instance_of(noisy)]
+    functions = package._resource_target(holding(noisy, calling), 'paint')['functions']
+    assert (functions['noisy']['rand'], functions['calling']['rand']) == (True, False)
 
 
 def test_the_read_says_whether_a_function_graph_holds_a_loop(package: types.ModuleType) -> None:

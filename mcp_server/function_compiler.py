@@ -78,6 +78,34 @@ the function copied, those reads aside:
 - the hash that ends a variable's name comes from the text below the constants (_kept), as the copy's nodes hold the
   names of the function copied;
 - the line says the type, so the text compiles without that input too, or with one of another type.
+
+Steps: node_stats reads the names a Pixel Processor's function binds, on a copy of the node (compile_steps). Each read is
+one float4 that a step gives once the whole function has run: `sequence(whole, s if whole < 1e30 else s)`, `s` being up to
+four numbers of the names' values. Designer leaves out what an output doesn't need, and a `rand` left out changes the
+values that the others draw. So the condition needs the whole result, every component of a float4 too (its `dot`), and
+its two branches give the same value (measured on macOS arm64: the measure category's checks of the steps):
+- the name's value is the function's own node, or its variable in a function holding a loop, where the result is a
+  variable too, as no step shares a node with another;
+- a name that no node of the result needs is refused: the function read has no nodes for it, and a `rand` built for it
+  would change the others;
+- in a loop, a name has a value at the end of each pass, asked for as `t@2`, or `t@1,2` in nested loops, the outer loop's
+  pass first (asked). A variable of its own keeps it, set to zero as the function starts, then by the last step of the
+  loop's body: `kept = t if i == 2 else kept`. So the function's own steps stay as they are.
+
+With a loop, each name is set, so computed, at every pixel. Without one, Designer computes component by component what
+the result needs, and draws no `rand` for the rest (measured with the same checks):
+- a side of a condition, and so an argument of a function graph, which may read it on one side of its own, is computed
+  only at the pixels that take it;
+- a component the result doesn't read, such as `n.y` when it reads only `n.x`, isn't computed.
+
+Read with others at every pixel, a `rand` left out there was drawn before theirs, which then gave other values. So each
+number of a step that may need one (_draws_apart) is in a read of its own, after the others (Part.apart). Its values may
+not be the function's own, at any pixel: a `rand` named in the read can move where the function draws its others, and one
+was wrong where the function does compute it (REVIEW.md SRV-474). No number of the other reads was wrong, in 935 functions
+made at random.
+
+A last digit can differ from the function's own in any read: Designer's changes with what else is computed (GUIDE.md,
+Processors; REVIEW.md SRV-476).
 """
 
 import ast
@@ -89,7 +117,8 @@ import math
 import operator
 import re
 import textwrap
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence, Set as AbstractSet
 from typing import Literal, NamedTuple, ReadOnly, TypedDict, get_args
 
 
@@ -297,7 +326,7 @@ class Resource(NamedTuple):
     """A function graph of the package, as an expression calls it: its inputs' ids and types, in the order a call gives
     them; its output's type, None when it has no output node of one type; the package's function graphs it calls; the
     indices of its caller's input images its own nodes sample; Designer's variables its own nodes read; whether they
-    hold a loop."""
+    hold a loop; whether a call may draw a `rand`, its own or of another package's function graph that it calls."""
 
     inputs: dict[str, str]
     output: str | None
@@ -305,6 +334,34 @@ class Resource(NamedTuple):
     samples: tuple[int, ...] = ()
     variables: tuple[str, ...] = ()
     loops: bool = False
+    rand: bool = False
+
+
+class Part(NamedTuple):
+    """One number of a step: which of Steps' reads holds it, and which of that read's four numbers it is. `apart` says
+    that its values may not be the function's own: it needs a `rand` that the function may not compute at every pixel
+    (Steps, above)."""
+
+    read: int
+    channel: int
+    apart: bool
+
+
+class Step(NamedTuple):
+    """A step of a function, as compile_steps gives it: its name, its type and its numbers, in order."""
+
+    name: str
+    type: str
+    parts: tuple[Part, ...]
+
+
+class Steps(TypedDict):
+    """A function's nodes with those that read some of its steps, each fed only by earlier ones. Each of `reads` is the
+    index of a float4 node, which gives four numbers of the steps once made the function's output."""
+
+    nodes: list[Node]
+    reads: list[int]
+    steps: list[Step]
 
 
 class ExpressionError(ValueError):
@@ -338,6 +395,28 @@ def compile_expression(
         # again, without those statements: in a function holding a loop, each was a step, built among the others
         compiled = {**_Compiler(*given, whole.unneeded()).compiled(), 'unused': unused}
     return _with_constants(compiled, constants, expression) if constants else compiled
+
+
+def compile_steps(
+    expression: str,
+    names: Sequence[str],
+    inputs: Mapping[str, str],
+    functions: Mapping[str, Resource],
+) -> Steps:
+    """The nodes that give the steps `names` of a Pixel Processor's function, whose text is `expression` (`inputs` and
+    `functions` as compile_expression takes them). A step is a name the function binds, with its pass inside a loop, or a
+    constant its first lines declare. Each has the value it has in the function, but for a last digit and for the numbers
+    in Part.apart (Steps, above).
+    Raises ExpressionError for a name that is no such step."""
+    constants, below = _constants(expression)
+    kind: Kind = 'perpixel'
+    given = below, inputs, functions, None, True, kind, constants
+    whole = _Compiler(*given)
+    whole.compiled()
+    asked = dict(whole.asked(name) for name in names)
+    # without what the result doesn't use, as the function is built (compile_expression)
+    steps = _Compiler(*given, whole.unneeded()).stepped(asked)
+    return {**steps, 'nodes': _with_constants_in(steps['nodes'], constants)[0]}
 
 
 def _constants(text: str) -> tuple[dict[str, Node], str]:
@@ -376,15 +455,7 @@ def _constant(written: str, column: int) -> Node:
 
 def _with_constants(compiled: Compiled, constants: Mapping[str, Node], text: str) -> Compiled:
     """`compiled`, from the text below the lines declaring `constants`, as `text`, the whole one, gives it."""
-    read: set[str] = set()
-    nodes = []
-    for n in compiled['nodes']:
-        name = n['constant'] if n['definition'].startswith('get_') else None
-        if isinstance(name, str) and name in constants:
-            read.add(name)
-            nodes.append(constants[name])
-        else:
-            nodes.append(n)
+    nodes, read = _with_constants_in(compiled['nodes'], constants)
     lines = zip(constants, text.split('\n'), strict=False)
     unused = [
         '`%s` (line %d, column %d)' % (name, k, line.index(name) + 1)
@@ -392,6 +463,20 @@ def _with_constants(compiled: Compiled, constants: Mapping[str, Node], text: str
         if name not in read
     ]
     return {**compiled, 'nodes': nodes, 'text': text, 'unused': [*unused, *compiled['unused']]}
+
+
+def _with_constants_in(nodes: list[Node], constants: Mapping[str, Node]) -> tuple[list[Node], set[str]]:
+    """`nodes` with each get node that reads one of `constants` made that constant, and the names of those read."""
+    read: set[str] = set()
+    made = []
+    for n in nodes:
+        name = n['constant'] if n['definition'].startswith('get_') else None
+        if isinstance(name, str) and name in constants:
+            read.add(name)
+            made.append(constants[name])
+        else:
+            made.append(n)
+    return made, read
 
 
 OWN_HASH = 8  # the characters of the hash that ends the name of a function's own variable
@@ -566,6 +651,15 @@ LIST = 'a list is only read or measured: bind it to a name, `name = [...]`, then
 LIST_NAMED = '`%s` is a list of %s, which is only read, as in `%s[i]`, or measured, `len(%s)`'
 LIST_GIVEN = '`%s` gives `%s` a list, and it is %s from %s on: bind the list to a name of its own'
 LIST_KEPT = 'a list keeps the items it is bound with, and is only read, as in `%s[i]`, or measured, `len(%s)`'
+# a step asked for inside a loop without its pass, or at one it doesn't have, each followed by the passes there are; in one
+# of several loops; or at a pass of what no loop changes
+IN_A_LOOP = '`%s` asks for a value inside a loop, which changes with the pass: '
+NO_PASS = '`%s` names no pass that gives `%s` a value: '
+SEVERAL_LOOPS = '`%s` is given a value in %d loops, one after the other, at %s, so a pass does not tell which: '
+OWN_NAME = 'give it a name of its own in each'
+FIRST_NAMED = 'in the loop you want, name the value first, as in `a = %s + 1` then `%s = a`, and ask for `a` at a pass'
+NO_LOOP = 'no loop gives `%s` a value: write `%s`'
+UNUSED = "the function doesn't compute `%s`, as its result doesn't use it"
 LIST_LOOPED = 'loop over `range(len(%s))`, and read each item by the counter, as in `%s[i]`'
 NO_INDEX = '`%s` is no index of `%s`: write a whole number from 0, the first item, to %d, the last'
 IN_A_LIST = (
@@ -601,6 +695,7 @@ type _Value = _Built | _Literal
 type _Given = ast.Name | ast.For
 type _Reader = _Given | None  # what reads a name: one of those, or the result, None
 type _Place = tuple[int, int]  # a statement's line and column, as ast gives them
+type _Piece = tuple[str, list[int]]  # numbers of a step, by its name, that one read holds side by side
 
 
 @dataclasses.dataclass(frozen=True)
@@ -629,6 +724,37 @@ class _Bound:
     target: ast.Name
     counts: bool = False
     start: _Literal | None = None
+
+
+class _Loop(NamedTuple):
+    """A loop being compiled, or compiled: its statement, the name that counts its passes, and their number."""
+
+    node: ast.For
+    counter: str
+    passes: int
+
+
+class _End(NamedTuple):
+    """Where a name that a loop gives a value is read by pass: the end of the body of the last of `loops`, inside those
+    before it, and what the name is bound to there."""
+
+    loops: tuple[_Loop, ...]
+    bound: _Bound
+
+
+class _AtPass(NamedTuple):
+    """A step inside a loop: the value, of type `type`, that the name bound at `target` has at the end of one pass of the
+    loop at `loop`. `passes` is that pass of each loop around it, the outer one's first, then its own."""
+
+    target: ast.Name
+    type: str
+    loop: _Place
+    passes: tuple[int, ...]
+
+
+def _at(name: str, passes: Sequence[int]) -> str:
+    """The step `name` at `passes`, as node_stats takes it: `t@1,2`."""
+    return '%s@%s' % (name, ','.join(map(str, passes)))
 
 
 def _described(v: _Value) -> str:
@@ -756,6 +882,7 @@ class _Compiler:
         # the node whose input values it reads, as the messages say it
         self.owner = 'the FX-Map node' if kind == 'fxmap' else 'the node'
         self.nodes: list[Node] = []
+        self.fed: set[int] = set()  # those the function is built of, once compiled
         self.gets: dict[str, _Built] = {}  # one get node per name read, in one step when the function holds a loop
         self.bound: dict[str, _Bound] = {}  # the names a statement can read
         # what the result uses (_needed). A loop's counter is read, and is no reader: nothing says it isn't used, as a
@@ -770,8 +897,34 @@ class _Compiler:
         self.before: dict[str, _Bound] = {}  # the names bound before that loop; {} outside loops
         self.passing: dict[str, str] = {}  # each name bound in a loop, and why it can't be read outside its pass
         self.numbered: dict[str, int] = {}  # how many variables each name has had
+        self.within: list[_Loop] = []  # the loops being compiled, the outer one first
+        self.ends: defaultdict[str, list[_End]] = defaultdict(list)  # where each name a loop gives a value is read
+        self.at_passes: list[tuple[_AtPass, _Variable]] = []  # the steps asked for inside loops, and what keeps each
 
     def compiled(self) -> Compiled:
+        last = self._result()
+        result = self._in_order([*self.steps, last])
+        self.fed = self._feeding([result])
+        nodes, [output] = self._used([result])
+        samples, variables, loops = self._sampled_and_read(nodes)
+        needed = self._needed()
+        return {
+            'type': result.type,
+            'nodes': nodes,
+            'output': output,
+            'samples': sorted(samples),
+            'variables': sorted(variables),
+            'loops': loops,
+            'text': self.given,
+            'unused': [
+                '`%s` (%s)' % (r.id if isinstance(r, ast.Name) else self._header(r), self._where(r))
+                for r in self.reads
+                if r is not None and r not in needed
+            ],
+        }
+
+    def _result(self) -> _Built:
+        """The function's result, its statements compiled: in a function holding a loop, `steps` are to run before it."""
         statements = self._statements()
         if not statements:
             raise ExpressionError('the expression is empty')
@@ -793,25 +946,232 @@ class _Compiler:
             raise self._not_a_statement(last)
         self.reader = None
         value = self._value(last.value)
-        result = self._typed(value, 'float') if isinstance(value, _Literal) else value  # a number alone is a float
-        result = self._in_order([*self.steps, result])
-        nodes = self._used(result)
-        samples, variables, loops = self._sampled_and_read(nodes)
+        return self._typed(value, 'float') if isinstance(value, _Literal) else value  # a number alone is a float
+
+    def asked(self, name: str) -> tuple[str, _AtPass | None]:
+        """The step `name` of the function, once compiled, as node_stats takes it: its name in the result, and, for one
+        inside a loop, where its value is. Raises ExpressionError unless the function computes it, or its text declares
+        the constant `name`."""
+        written, at, _ = name.partition('@')
+        outside, inside = self._computed()
+        if written in inside and (at or written not in outside):
+            return self._asked_at_a_pass(name, inside[written])
+        if written not in (*self.constants, *self.bound, *self.ends):
+            raise ExpressionError('the function has no step `%s`; %s' % (written, self._steps_listed()))
+        if written not in outside or (at and written in self.ends):
+            raise ExpressionError(UNUSED % name)
+        self._step(written, ast.Name(written))  # refuses a list or a text
+        if at:
+            raise ExpressionError(NO_LOOP % (written, written))
+        return name, None
+
+    def _steps_listed(self) -> str:
+        """The steps that `asked` takes, for a refusal: 'its steps are h and x; at a pass of its loops, t@0'. Of a name
+        with a value inside loops alone, it gives a first pass, and it leaves the counters out."""
+
+        def taken(names: Iterable[str]) -> list[str]:
+            steps = []
+            for name in names:
+                with contextlib.suppress(ExpressionError):
+                    self.asked(name)
+                    steps.append(name)
+            return steps
+
+        outside, inside = self._computed()
+        steps = taken(outside)
+        at_a_pass = taken(
+            _at(name, [0] * min(len(end.loops) for end in ends))
+            for name, ends in inside.items()
+            if name not in outside and not ends[0].bound.counts
+        )
+        if not steps:
+            return 'its result uses no name that can be read'
+        listed = 'its step%s %s' % (' is' if len(steps) == 1 else 's are', joined_with(steps, 'and'))
+        return listed + ('; at a pass of its loops, ' + joined_with(at_a_pass, 'and') if at_a_pass else '')
+
+    def _computed(self) -> tuple[list[str], dict[str, list[_End]]]:
+        """The names whose value the function, once compiled, has nodes for: those outside loops, and those that loops
+        give one, each with where. Its result uses that value, and without a loop, not only by a list's item that no
+        read reaches (REVIEW.md SRV-472, SRV-480 and SRV-482). The constants, used or not, are among the first."""
         needed = self._needed()
-        return {
-            'type': result.type,
-            'nodes': nodes,
-            'output': len(nodes) - 1,
-            'samples': sorted(samples),
-            'variables': sorted(variables),
-            'loops': loops,
-            'text': self.given,
-            'unused': [
-                '`%s` (%s)' % (r.id if isinstance(r, ast.Name) else self._header(r), self._where(r))
-                for r in self.reads
-                if r is not None and r not in needed
-            ],
-        }
+        outside = [
+            name
+            for name, b in self.bound.items()
+            if b.target in needed and (self.loops or not isinstance(b.value, _Built) or b.value.node in self.fed)
+        ]
+        inside = {name: [end for end in ends if end.bound.target in needed] for name, ends in self.ends.items()}
+        return [*self.constants, *outside], {name: ends for name, ends in inside.items() if ends}
+
+    def _asked_at_a_pass(self, name: str, ends: list[_End]) -> tuple[str, _AtPass]:
+        """asked, of a name that loops give a value, at `ends`: with as many passes as there are loops around it, or around
+        the outer of two nested loops that both change it."""
+        written, at, passes = name.partition('@')
+        try:
+            given = [int(n) for n in passes.split(',')]
+        except ValueError:
+            given = []
+        depths = [len(end.loops) for end in ends]
+        depth = len(given) if len(given) in depths else min(depths)
+        there = [end for end in ends if len(end.loops) == depth]
+        loops, bound = there[0]
+        type_ = self._shown(name, bound.value, bound.target).type
+        # each form advised below can be read, as a name that no pass reads is refused by now (REVIEW.md SRV-477)
+        if len(there) > 1:
+            places = joined_with([self._where(end.loops[-1].node) for end in there], 'and')
+            handed_on = bound.target is there[-1].bound.target  # from one loop to the next
+            advice = FIRST_NAMED % (written, written) if handed_on else OWN_NAME
+            raise ExpressionError(SEVERAL_LOOPS % (written, len(there), places) + advice)
+        if len(given) != depth or any(not 0 <= n < loop.passes for n, loop in zip(given, loops, strict=True)):
+            made = ', '.join(
+                '`%s` makes %d pass%s' % (self._header(loop.node), loop.passes, '' if loop.passes == 1 else 'es')
+                for loop in loops
+            )
+            first, last = _at(written, [0] * depth), _at(written, [loop.passes - 1 for loop in loops])
+            write = ', so write `%s`' % first + (' to `%s`' % last if last != first else '')
+            raise ExpressionError((NO_PASS % (name, written) if at else IN_A_LOOP % name) + made + write)
+        node = loops[-1].node
+        return _at(written, given), _AtPass(bound.target, type_, (node.lineno, node.col_offset), tuple(given))
+
+    def stepped(self, asked: Mapping[str, _AtPass | None]) -> Steps:
+        """The function's nodes, and the reads of its steps `asked`, by name (Steps, above): first the numbers that need no
+        `rand` that the function may leave out, up to four in each read, then each of the others in its own."""
+        for name, at_pass in asked.items():
+            if at_pass:
+                at = at_pass.target
+                if at_pass.type == 'bool':
+                    zero = self._node('const_bool', {}, at, False)
+                else:
+                    zero = self._typed(_Literal(0, at), at_pass.type)
+                kept = self._kept(self._unique(name), zero)
+                self.bound[name] = _Bound(kept, at)
+                self.at_passes.append((at_pass, kept))
+        result = self._result()
+        whole = result
+        if self.loops:
+            kept = self._kept(self._unique('result'), result)
+            whole = self._in_order(self.steps)
+            result = self._get(kept.name, kept.type, result.at)
+        computed = self._components(result, range(_size(result.type)), everywhere=True, but={})
+        types: dict[str, str] = {}
+        together: list[_Piece] = []
+        apart: list[tuple[str, int]] = []
+        for name in asked:
+            step = self._step(name, result.at)
+            types[name] = step.type
+            everything = range(_size(step.type))
+            drawn = [] if self.loops else [i for i in everything if self._draws_apart(step, i, computed)]
+            if len(drawn) < len(everything):
+                together.append((name, [i for i in everything if i not in drawn]))
+            apart += [(name, i) for i in drawn]
+        reads: list[list[_Piece]] = []
+        parts: dict[tuple[str, int], Part] = {}
+        channel = 4
+        for name, numbers in together:
+            if channel + len(numbers) > 4:
+                reads.append([])
+                channel = 0
+            reads[-1].append((name, numbers))
+            for i in numbers:
+                parts[name, i] = Part(len(reads) - 1, channel, False)
+                channel += 1
+        for name, i in apart:
+            parts[name, i] = Part(len(reads), 0, True)
+            reads.append([(name, [i])])
+        nodes, outputs = self._used([self._read(whole, result, pieces) for pieces in reads])
+        steps = [Step(name, type_, tuple(parts[name, i] for i in range(_size(type_)))) for name, type_ in types.items()]
+        return {'nodes': nodes, 'reads': outputs, 'steps': steps}
+
+    def _draws_apart(self, step: _Built, number: int, computed: Mapping[int, AbstractSet[int]]) -> bool:
+        """Whether `number` of `step` may need a `rand`, a called function graph's too, that isn't among what the function
+        has `computed` at every pixel."""
+        return any(
+            parts and self._draws(self.nodes[k])
+            for k, parts in self._components(step, [number], everywhere=False, but=computed).items()
+        )
+
+    def _draws(self, node: Node) -> bool:
+        called = self._called_by(str(node['constant'])) if node['definition'] == 'instance' else []
+        return node['definition'] == 'rand' or any(f.rand for f in called)
+
+    def _components(
+        self, of: _Built, numbers: Iterable[int], everywhere: bool, but: Mapping[int, AbstractSet[int]]
+    ) -> dict[int, set[int]]:
+        """For each node that `numbers` of the value `of` need, the components they need of it, as Designer computes no
+        other (Steps, above). `everywhere` leaves out what may not be computed at every pixel: the sides of a condition,
+        and the arguments of a function graph, which may read them on one side of its own. `but` is left out, with what
+        only it needs."""
+        needed: defaultdict[int, set[int]] = defaultdict(set)
+        needed[of.node].update(numbers)
+        for k in range(of.node, -1, -1):  # each is fed by earlier ones
+            needed[k] -= but.get(k, set())
+            node = self.nodes[k]
+            if needed[k] and not (everywhere and node['definition'] == 'instance'):
+                for i, source in node['inputs'].items():
+                    if not (everywhere and i in ('ifpath', 'elsepath')):
+                        needed[source] |= self._read_of(source, i, node, needed[k])
+        return needed
+
+    def _read_of(self, source: int, input_: str, node: Node, needed: AbstractSet[int]) -> AbstractSet[int]:
+        """The components that `node` reads of its input `input_`, which `source` feeds, to give its own `needed`: those
+        a swizzle names, those a vector takes from there, the same ones of a value of its own size, as `add` does each
+        apart, and all of any other, as `dot` does. A function graph may mix them, so all of an argument."""
+        size = _size(self.nodes[source]['type'])
+        constant = node['constant']
+        if 'swizzle' in node['definition']:
+            letters = constant if isinstance(constant, tuple) else (constant,)
+            return {n for i, n in enumerate(letters) if i in needed and isinstance(n, int)}
+        if 'vector' in node['definition']:
+            before = 0 if input_ == 'componentsin' else _size(node['type']) - size
+            return {i - before for i in needed if 0 <= i - before < size}
+        alike = size == _size(node['type']) and node['definition'] != 'instance'
+        return needed if alike else set(range(size))
+
+    def _read(self, whole: _Built, result: _Built, pieces: Sequence[_Piece]) -> _Built:
+        """The numbers `pieces` of steps as one float4, once the function `whole` has run, whose result is `result`
+        (Steps, above)."""
+        at = result.at
+        size = result if result.type == 'float' else self._apply('dot', {'a': result, 'b': result}, at)
+        paths = []
+        for _ in range(2):
+            values = [self._numbers(name, numbers, at) for name, numbers in pieces]
+            zeros = [_Literal(0.0, at)] * (4 - sum(_size(v.type) for v in values))
+            paths.append(self._vector('float4', [*values, *zeros], at))
+        condition = self._apply('lr', {'a': size, 'b': _Literal(1e30, at)}, at)
+        read = self._apply('ifelse', {'condition': condition, 'ifpath': paths[0], 'elsepath': paths[1]}, at)
+        return self._in_order([whole, read])
+
+    def _numbers(self, name: str, numbers: Sequence[int], at: ast.expr) -> _Built:
+        """`numbers` of the step `name`, in order, as floats."""
+        step = self._as_floats(self._step(name, at))
+        if len(numbers) == _size(step.type):
+            return step
+        return self._swizzled(step, numbers, at)
+
+    def _step(self, name: str, at: ast.expr) -> _Built:
+        """The value of the step `name`, which the function computes (asked), once all of it has run, or of any name bound
+        where a loop's body ends."""
+        held = self._get(name, self.types[name], at) if name in self.constants else self.bound[name].value
+        return self._shown(name, held, at)
+
+    def _shown(self, name: str, held: _Value | _Variable | _List, at: ast.expr) -> _Built:
+        """What the step `name`, bound to `held`, gives. Refuses what holds no number."""
+        if isinstance(held, _List):
+            message = '`%s` is a list of %d items, not one value: name a step that reads the item'
+            raise ExpressionError(message % (name, len(held.items)))
+        if isinstance(held, _Literal):  # a number, which took the type of each use
+            whole = isinstance(held.value, int) and 0 <= held.value <= INT_MAX
+            return self._typed(held, 'int' if whole else 'float')
+        value = self._item(held, at)
+        if value.type == 'string':
+            raise ExpressionError('`%s` is a text, not a number' % name)
+        return value
+
+    def _as_floats(self, v: _Built) -> _Built:
+        """`v` in the float type of its size, a bool as 1 or 0."""
+        if v.type == 'bool':
+            one, zero = (self._typed(_Literal(n, v.at), 'float') for n in (1.0, 0.0))
+            return self._apply('ifelse', {'condition': v, 'ifpath': one, 'elsepath': zero}, v.at)
+        return self._cast(v, _sized('float', _size(v.type)), v.at)
 
     def _needed(self) -> set[_Reader]:
         """The names and the loops that the result uses, directly or through others, and the result itself. A name used
@@ -842,18 +1202,23 @@ class _Compiler:
         self.reads.setdefault(given, set())
         self.gives[statement.lineno, statement.col_offset] = given
 
-    def _used(self, result: _Built) -> list[Node]:
-        """The nodes `result` reads, itself the last. Without a loop, a list's item that no read reaches leaves nodes
-        unused."""
-        used = {result.node}
-        for k in range(result.node, -1, -1):  # each is fed by earlier ones
-            if k in used:
-                used.update(self.nodes[k]['inputs'].values())
-        places = {k: place for place, k in enumerate(sorted(used))}
-        return [
+    def _feeding(self, results: Sequence[_Built]) -> set[int]:
+        """The nodes `results` read, themselves included."""
+        feeding = {result.node for result in results}
+        for k in range(max(feeding), -1, -1):  # each is fed by earlier ones
+            if k in feeding:
+                feeding.update(self.nodes[k]['inputs'].values())
+        return feeding
+
+    def _used(self, results: Sequence[_Built]) -> tuple[list[Node], list[int]]:
+        """The nodes `results` read, themselves included, and the index of each result there. Without a loop, a list's
+        item that no read reaches leaves nodes unused."""
+        places = {k: place for place, k in enumerate(sorted(self._feeding(results)))}
+        kept: list[Node] = [
             {**self.nodes[k], 'inputs': {i: places[source] for i, source in self.nodes[k]['inputs'].items()}}
             for k in places
         ]
+        return kept, [places[r.node] for r in results]
 
     def _sampled_and_read(self, nodes: list[Node]) -> tuple[set[int], set[str], bool]:
         """The input images `nodes` sample, by index, Designer's variables they read, and whether they hold a loop, a
@@ -1097,6 +1462,7 @@ class _Compiler:
                 bound.start = number
                 self._start(bound, self._typed(number, 'int' if isinstance(number.value, int) else 'float'))
         self.passing[target.id] = COUNTER % (target.id, self._where(target), target.id)
+        self.within.append(_Loop(node, target.id, passes))
         outside = self.before, self.bound
         self.before, self.bound = self.bound, dict(self.bound)
         zero, one, last = (_Literal(n, target) for n in (0, 1, passes))
@@ -1106,12 +1472,31 @@ class _Compiler:
         for statement in self._kept_in(node.body):
             self._statement(statement, 'gives a value nothing reads')
             self.reads[self.gives[statement.lineno, statement.col_offset]].add(node)  # what it gives needs the loop
+        if all(loop.passes for loop in self.within):  # else no pass gives a value
+            for name_ in dict.fromkeys(n.id for n in (target, *given)):
+                if name_ in self.bound:
+                    self.ends[name_].append(_End(tuple(self.within), self.bound[name_]))
+        self._keep_what_is_asked(node)
         self._set(count, self._apply('add', {'a': self._name(target), 'b': one}, target))
         body = self._in_order(self.steps)
         end = self._apply('gteq', {'a': self._name(target), 'b': last}, target)
         inputs = {'init': init, 'cond': end, 'loop': body}
         self.steps, self.gets = [self._added('while', body.type, inputs, target, passes)], {}
         self.before, self.bound = outside
+        self.within.pop()
+
+    def _keep_what_is_asked(self, node: ast.For) -> None:
+        """The last steps of the body of the loop `node`, one for each value asked for at a pass of it: its variable takes
+        the value when every counter is at that pass, and keeps what it holds at the others."""
+        for (target, _, loop, passes), kept in self.at_passes:
+            if loop == (node.lineno, node.col_offset):
+                there = [
+                    self._apply('eq', {'a': self._step(around.counter, target), 'b': _Literal(n, target)}, target)
+                    for around, n in zip(self.within, passes, strict=True)
+                ]
+                paths = {'ifpath': self._step(target.id, target), 'elsepath': self._get(kept.name, kept.type, target)}
+                condition = self._joined_by('and', there, target)
+                self._set(kept, self._apply('ifelse', {'condition': condition, **paths}, target))
 
     def _passes(self, node: ast.For) -> tuple[ast.Name, int]:
         """The name counting the passes of the loop `node`, and their number."""
@@ -1194,11 +1579,7 @@ class _Compiler:
             return self._compared(node)
         if isinstance(node, ast.BoolOp):
             definition = 'and' if isinstance(node.op, ast.And) else 'or'
-            values = [self._value(v) for v in node.values]
-            whole = values[0]
-            for v in values[1:]:
-                whole = self._apply(definition, {'a': whole, 'b': v}, node)
-            return whole
+            return self._joined_by(definition, [self._value(v) for v in node.values], node)
         if isinstance(node, ast.IfExp):
             path, condition, other = self._value(node.body), self._value(node.test), self._value(node.orelse)
             return self._apply('ifelse', {'condition': condition, 'ifpath': path, 'elsepath': other}, node)
@@ -1216,6 +1597,13 @@ class _Compiler:
             written = self._operand if isinstance(node.op, ast.FloorDiv) else self._text
             hint = HINTS[type(node.op)].format(written(node.left), written(node.right))
         raise self._error(node, '`%s` is not part of the grammar%s' % (self._text(node), hint))
+
+    def _joined_by(self, definition: str, values: Sequence[_Value], at: ast.expr) -> _Value:
+        """`values`, bools, joined two by two from the left by `definition`, `and` or `or`."""
+        whole = values[0]
+        for v in values[1:]:
+            whole = self._apply(definition, {'a': whole, 'b': v}, at)
+        return whole
 
     def _name(self, node: ast.Name) -> _Value:
         """A variable, an input value of the node, true or false, a name bound before, or a graph input."""
@@ -1563,6 +1951,12 @@ class _Compiler:
     def _reached(self, name: str) -> tuple[set[int], set[str], bool]:
         """What a call of the function graph `name` samples, the input images' indices, the variables it reads, and
         whether it holds a loop: its own, and those of the function graphs it calls, directly or through others."""
+        reached = self._called_by(name)
+        samples, variables = {i for r in reached for i in r.samples}, {v for r in reached for v in r.variables}
+        return samples, variables, any(r.loops for r in reached)
+
+    def _called_by(self, name: str) -> Collection[Resource]:
+        """The function graph `name`, and those it calls, directly or through others."""
         seen: dict[str, Resource] = {}
         waiting = [name]
         while waiting:
@@ -1571,9 +1965,7 @@ class _Compiler:
                 continue
             seen[f] = self.functions[f]
             waiting.extend(seen[f].calls)
-        reached = seen.values()
-        samples, variables = {i for r in reached for i in r.samples}, {v for r in reached for v in r.variables}
-        return samples, variables, any(r.loops for r in reached)
+        return seen.values()
 
     def _sample(self, name: str, node: ast.Call) -> _Built:
         """sample(index, pos) or sample_lum(index, pos), with filter= and wrap= by name: a samplecol or samplelum node,
@@ -1680,9 +2072,13 @@ class _Compiler:
                 '`%s`: `%s` is %s, which has no %s'
                 % (self._text(node), self._text(v.at), with_article(v.type), beyond),
             )
+        return self._swizzled(v, indices, node)
+
+    def _swizzled(self, v: _Built, indices: Sequence[int], at: ast.expr) -> _Built:
+        """The components `indices` of the vector `v`."""
         kind = _kind(v.type)
         definition = _named('iswizzle' if kind == 'int' else 'swizzle', _sized(kind, len(indices)))
-        return self._node(definition, {'vector': v}, node, indices[0] if len(indices) == 1 else indices)
+        return self._node(definition, {'vector': v}, at, indices[0] if len(indices) == 1 else tuple(indices))
 
     def _apply(
         self, definition: str, args: dict[str, _Value], at: ast.expr, constant: Constant | None = None

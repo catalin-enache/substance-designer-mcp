@@ -111,9 +111,9 @@ def export_outputs(
     sbscooker/sbsrender), named after the output identifiers. Reflects the current, possibly
     unsaved, state of the graph; the result names the graph. An exported height map was within a few 1/65535
     steps of the cooked render (render_sbs) at a few pixels. Names in outputs that
-    match no output are listed, and so are outputs that computed no image. Two outputs with one
-    identifier are refused (one file each). PIL reads a 16-bit grey PNG as I;16 (normalise by 65535), but a 16-bit RGBA
-    one as 8-bit."""
+    match no output are listed, and so are outputs that computed no image or hold one value instead, such as a Value
+    Processor's. Two outputs with one identifier are refused (one file each). PIL reads a 16-bit grey PNG as I;16
+    (normalise by 65535), but a 16-bit RGBA one as 8-bit."""
     return _checked(
         _bridge(
             _helpers_call('export_outputs(%r, %r, %r, %r)' % (graph, _local_path(output_dir), outputs, file_format)),

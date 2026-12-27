@@ -336,6 +336,7 @@ def reading(faked_helpers: types.ModuleType) -> types.ModuleType:
         'samples': [],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     vars(faked_helpers).update(
         SDSBSFunctionGraph=_FunctionGraph,
@@ -390,6 +391,22 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
         ['paint'],
         None,
     )
+
+
+@pytest.mark.parametrize(
+    ('called', 'may_draw'), [(None, False), ('mine', False), ('library', True)], ids=['none', 'its own', 'another']
+)
+def test_a_call_of_another_packages_function_graph_may_draw(
+    reading: types.ModuleType, called: str | None, may_draw: bool
+) -> None:
+    # what it holds isn't read, and a step beside its `rand` was wrong, with nothing said (REVIEW.md SRV-475). One of the
+    # package's own is looked at through `calls`
+    k = _function_node('5', 'get_float1', 'k')
+    last = _function_node('6', 'instance', calls=_FunctionGraph('paint', called), inputs={'k': k}) if called else k
+    _, fg = _graph_of([k, last], last)
+    vars(reading).update(_graph_inputs=lambda fn: [], _names_read=lambda fn: {'k'})
+    read = reading._resource(fg, 'mine', {'paint'})
+    assert (read['rand'], read['calls']) == (may_draw, ['paint'] if called == 'mine' else [])
 
 
 def test_an_empty_function_graph_is_described_by_its_first_lines_alone(

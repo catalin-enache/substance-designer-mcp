@@ -85,6 +85,7 @@ def _fake_tries(
         '_refuse_bad_size_on_input': lambda node, prop, values: None,
         '_node': lambda g, ident: 'the node looked at',
         '_make_value': lambda prop, value: value,
+        '_output_to_read': lambda node, output: None,
         '_with_node_texture': texture,
         'fmt': str,
     }.items():
@@ -156,6 +157,22 @@ def test_a_sweep_stopped_by_an_error_says_its_parameter_is_back(
         _faked_sweep(helpers, target, texture)()
     said = capsys.readouterr().out
     assert (target.inherit, target.value) == ('relative to parent', 'original') and 'restored n.$outputsize' in said
+
+
+def test_a_sweep_of_an_output_it_cant_read_sets_nothing(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-457: a mistyped output, or a view giving a value, was refused once the first value was set
+    target = Target()
+    run = _faked_sweep(helpers, target, lambda g, node, output, use: None)
+
+    def refuse(node: 'SDNode', output: str | None) -> None:
+        raise RuntimeError('no such output')
+
+    vars(helpers)['_output_to_read'] = refuse
+    with pytest.raises(RuntimeError, match='no such output'):
+        run()
+    assert 'TRYING' not in capsys.readouterr().out and not target.changed
 
 
 def _not_back(said: str) -> set[str]:
@@ -247,7 +264,7 @@ class Node:
         return self.ident
 
     def getProperties(self, category: 'SDPropertyCategory') -> list[SimpleNamespace]:
-        return [SimpleNamespace(getId=lambda: 'output')]
+        return [SimpleNamespace(getId=lambda: 'output', getType=lambda: SimpleNamespace(getId=lambda: 'SDTypeTexture'))]
 
     def getPropertyValue(self, prop: 'SDProperty') -> SimpleNamespace:
         # Designer computes the nodes that feed an output node (GUIDE.md): a texture once the temporary one is there

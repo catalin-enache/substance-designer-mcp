@@ -10,7 +10,7 @@ import numpy.typing as npt
 from mcp.types import CallToolResult
 from PIL import Image
 
-from test_all_tools.common import picture
+from test_all_tools.common import own_step, picture
 
 # node_stats(against=...)'s line for one channel: its name, the largest difference, the mean, the pixels over the
 # tolerance
@@ -34,6 +34,13 @@ def scores(t: str) -> list[float]:
 def best_values(t: str) -> dict[str, float]:
     """Each parameter's best value, from the '12.saturation: 0.3 now, 0.743 best' lines of fit_to_reference's result."""
     return {param: float(best) for param, best in re.findall(r'^\w+\.(\w+): [\d.]+ now, ([\d.]+) best', t, re.M)}
+
+
+def read_and_edit_undone(t: str, edit: str) -> bool:
+    """Whether undo_edits' result `t` says that it took back two steps, newest first: one read of node_stats, which it
+    doesn't count, then the edit, its step labelled `edit`."""
+    read = own_step('Claude: node stats') + r"' \(a read of this session's: it changed nothing\)"
+    return re.match("Undid 2 steps, newest first: '%s, '%s'" % (read, own_step(edit)), t) is not None
 
 
 def holding(param: str, value: float) -> str:

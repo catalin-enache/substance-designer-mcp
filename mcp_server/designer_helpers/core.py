@@ -56,6 +56,10 @@ from sd.api.sdvaluearray import SDValueArray as SDValueArray
 from sd.api.sdvaluestruct import SDValueStruct as SDValueStruct
 from sd.api.sdvaluetexture import SDValueTexture
 
+# Python writes an infinity as this name in the calls the server sends: a function's constant that no 32-bit float holds,
+# from its text or from the nodes Designer holds (REVIEW.md SRV-469)
+inf = math.inf
+
 _APP: SDApplication = sd.getContext().getSDApplication()
 _PM: SDPackageMgr = _APP.getPackageMgr()
 
@@ -314,13 +318,15 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
     )
 
 
-def _graph_to_edit(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph:
+def _graph_to_edit(identifier: str | SDSBSCompGraph | None = None, why: str = '') -> SDSBSCompGraph:
     """find_graph for the helpers that change a graph: with no graph given, the editor's graph can be a
     library one. Designer takes the edit, and every package using that graph sees it (measured; REVIEW.md
-    HLP-55). Helpers that only read, and snapshots, use find_graph."""
+    HLP-55). Helpers that only read, and snapshots, use find_graph. `why` goes on with the refusal, for a tool whose
+    call doesn't look like an edit."""
     g = find_graph(identifier)
     if _is_library_package(g.getPackage()):
-        raise _library_refusal("Graph %r belongs to Designer's library, and tools don't edit it" % _graph_name(g))
+        reason = "Graph %r belongs to Designer's library, and tools don't edit it%s" % (_graph_name(g), why)
+        raise _library_refusal(reason)
     return g
 
 

@@ -782,6 +782,7 @@ def test_a_loop_where_it_gives_no_value_is_refused(
         'samples': [],
         'variables': [],
         'loops': looped['loops'],
+        'rand': False,
     }
     functions: dict[str, _Resource] = {
         'looped': resource,
@@ -932,6 +933,7 @@ def test_a_text_that_no_longer_compiles_given_back_as_listed_leaves_its_function
         'samples': [],
         'variables': [],
         'loops': False,
+        'rand': False,
     }
     function = compile_expression(
         text, {'k': 'float'}, {'paint': Resource({'a': 'float'}, 'float', ())}, images=True, kind='fxmap'

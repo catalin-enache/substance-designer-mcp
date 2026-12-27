@@ -109,7 +109,8 @@ class _End(TypedDict):
 class _Resource(TypedDict):
     """A function graph of the package, as the read gives it: its inputs by id, in a call's order; its output's type,
     None without an output node of one type; the package's function graphs it calls; the indices of its caller's input
-    images it samples; Designer's variables it reads; whether it holds a loop."""
+    images it samples; Designer's variables it reads; whether it holds a loop, and whether it may
+    draw a `rand`."""
 
     inputs: dict[str, _Typed]
     output: str | None
@@ -117,6 +118,7 @@ class _Resource(TypedDict):
     samples: list[int]
     variables: list[str]
     loops: bool
+    rand: bool
 
 
 class _Target(TypedDict):
@@ -258,6 +260,7 @@ def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
             tuple(r['samples']),
             tuple(r['variables']),
             r['loops'],
+            r['rand'],
         )
         for name, r in functions.items()
     }

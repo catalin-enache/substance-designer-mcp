@@ -9,7 +9,7 @@ from textwrap import dedent
 from mcp.types import CallToolResult
 
 from project_constants import Json
-from test_all_tools.common import Ctx, Ops, ToolArgs, check, designer_script, refs, refused, text
+from test_all_tools.common import Ctx, Ops, ToolArgs, check, designer_script, near, refs, refused, text
 from test_all_tools.functions.cases import (
     COLUMNS,
     GREY,
@@ -19,8 +19,9 @@ from test_all_tools.functions.cases import (
     shown_by_outputs,
     wrong_maps,
 )
+from test_all_tools.functions.deleted_functions import delete_function
 from test_all_tools.functions.kept_texts import column_of, functions_of, node_list, with_opacity
-from test_all_tools.functions.results import expression_shown, forget_the_text
+from test_all_tools.functions.results import expression_shown, forget_the_text, pixel_at
 
 GRAPH = 'mcp_selftest_changes'
 SHADE = dedent("""\
@@ -231,3 +232,48 @@ async def check_pieces_of_a_functions_text_are_changed(ctx: Ctx) -> None:
         return
     no_text = "it has no text to change, as set_function's expression"
     await refused_with_nothing_changed(('a loop with no text', across, IN_ACROSS, no_text))
+
+
+async def check_an_infinite_number_is_built_and_changed(ctx: Ctx) -> None:
+    """A number past the largest 32-bit float, 1e400 or 1e39, is an infinity in the function built: times 1e-40, the
+    largest float would give 0.034, and an infinity still gives itself. set_function builds it on a node and in a
+    function graph, and set_fx_map in an FX-Map, then each changes the function that holds it (REVIEW.md SRV-469)."""
+    c, G = ctx.c, ctx.G
+    ops: Ops = [
+        {'op': 'add', 'definition': 'pixelprocessor', 'ref': 'pp', 'params': GREY},
+        {'op': 'add', 'definition': 'fxmaps', 'ref': 'fx_map', 'params': GREY},
+    ]
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    nodes = refs(text(added))
+    node: ToolArgs = {'node_id': nodes['pp'], **G}
+    function: ToolArgs = {'function': 'mcp_huge', **G}
+    fx_map: ToolArgs = {'node_id': nodes['fx_map'], **G}
+    lower: list[Json] = [{'old': '0.5', 'new': '0.25'}]
+    try:
+        for tool, args, change in (
+            (
+                'set_function',
+                {**function, 'expression': 'min(x * 1e39 * 1e-20 * 1e-20, 0.5)', 'inputs': {'x': 'float'}},
+                function,
+            ),
+            ('set_function', {**node, 'expression': 'min(min(mcp_huge($pos.x), 1e400 * 1e-20 * 1e-20), 0.5)'}, node),
+        ):
+            for what, given in (('built', args), ('changed', {**change, 'changes': lower})):
+                r = await c(tool, given)
+                on = next(iter(change))
+                check(tool, 'a number past the largest float, %s: %s' % (what, on), not r.is_error, text(r))
+        got = await pixel_at(ctx, nodes['pp'])
+        check(
+            'set_function', 'each of the two computes as an infinity', got is not None and near(got, [0.25]), str(got)
+        )
+        r = await c('set_fx_map', {**fx_map, 'fx_map': columns('float4(0, 0, 0, min(1e400, 0.5))')})
+        check('set_fx_map', 'a number past the largest float, built', not r.is_error, text(r))
+        listed = text(await c('describe_graph', fx_map))
+        if not r.is_error:
+            r = await c('set_fx_map', {**fx_map, 'fx_map': with_opacity(listed, column_of(listed), {'changes': lower})})
+            check('set_fx_map', 'a number past the largest float, changed', not r.is_error, text(r))
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': node_id} for node_id in nodes.values()], **G})
+        await c('apply_edits', {'ops': [delete_function('mcp_huge')], **G})

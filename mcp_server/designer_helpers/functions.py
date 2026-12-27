@@ -138,7 +138,8 @@ class _End(TypedDict):
 class _Resource(TypedDict):
     """A function graph of the package, as an expression calls it (function_compiler.Resource): its inputs by id, in
     order; its output node's type, None without an output node of one type; the package's function graphs it calls;
-    the indices of its caller's input images it samples; Designer's variables it reads; whether it holds a loop."""
+    the indices of its caller's input images it samples; Designer's variables it reads; whether it holds a loop,
+    and whether it may draw a `rand`."""
 
     inputs: dict[str, _Typed]
     output: str | None
@@ -146,6 +147,7 @@ class _Resource(TypedDict):
     samples: list[int]
     variables: list[str]
     loops: bool
+    rand: bool
 
 
 class _Target(TypedDict):
@@ -342,18 +344,22 @@ def _calls(fg: SDGraph, pkg: SDPackage, functions: Collection[str]) -> list[str]
 
 def _resource(fn: SDGraph, pkg: SDPackage, functions: Collection[str]) -> _Resource:
     """What a call of the function graph `fn` needs: its inputs, its output's type, what it calls, the input images it
-    samples, Designer's variables it reads, and whether it holds a loop, which is a while node, whoever made it. A
-    function graph has no output of its own: a call gives its output node's type (GUIDE.md, Function graphs of the
-    package)."""
+    samples, Designer's variables it reads, whether it holds a loop, which is a while node, whoever made it, and whether
+    it may draw a `rand`: it holds one, or calls another package's function graph, whose nodes aren't read (REVIEW.md
+    SRV-475). A function graph has no output of its own: a call gives its output node's type (GUIDE.md,
+    Function graphs of the package)."""
     outputs = _output_nodes(fn)
     listed = _output_types(outputs[0]) if len(outputs) == 1 else []  # unread, it is no output of one type
+    held = {_definition_id(n) for n in _nodes(fn)}
+    borrowed = any(_definition_id(n) == _INSTANCE and not _called(n, pkg, functions) for n in _nodes(fn))
     return {
         'inputs': {p.getId(): _typed(p) for p in _graph_inputs(fn)},
         'output': listed[0] if len(listed) == 1 else None,
         'calls': _calls(fn, pkg, functions),
         'samples': _sampled(fn),
         'variables': _variables_read(fn),
-        'loops': any(_definition_id(n) == 'sbs::function::while' for n in _nodes(fn)),
+        'loops': 'sbs::function::while' in held,
+        'rand': 'sbs::function::rand' in held or borrowed,
     }
 
 
@@ -495,6 +501,33 @@ class _BuildCounts(NamedTuple):
     freed: int
 
 
+def _build_nodes(
+    fg: SDGraph,
+    nodes: list[_FunctionNode],
+    places: list[tuple[float, float]],
+    functions: dict[str, SDSBSFunctionGraph],
+    built: list[SDNode],
+) -> None:
+    """Builds `nodes` in `fg`, each fed by earlier ones, at `places`, an instance node of its function graph in
+    `functions`. Adds each to `built` as it is made, so that a failure leaves those made so far there."""
+    from sd.api.sdbasetypes import float2
+
+    for n, (x, y) in zip(nodes, places, strict=True):
+        instance = n['definition'] == 'instance'  # its constant is the function graph's identifier
+        if instance:
+            fnode = _new_instance(fg, functions[str(n['constant'])])
+        else:
+            fnode = _new_node(fg, 'sbs::function::%s' % n['definition'])
+        built.append(fnode)
+        fnode.setPosition(float2(x, y))
+        if n['constant'] is not None and not instance:
+            # a node given a constant has the input: its definition lists one (function_compiler.DEFINITIONS)
+            held = cast(SDProperty, fnode.getPropertyFromId('__constant__', SDPropertyCategory.Input))
+            fnode.setPropertyValue(held, _make_value(held, n['constant']))
+        for input_id, source in n['inputs'].items():
+            built[source].newPropertyConnectionFromId('unique_filter_output', fnode, input_id)
+
+
 def _built_beside(
     function_graph: Callable[[], SDGraph],
     function: _Function,
@@ -506,8 +539,6 @@ def _built_beside(
     their comments made free ones first, then keeps its text (the module docstring). An instance node is made of its
     function graph in `functions`. A failure before the output node moves calls `take_back` with the nodes built so far,
     then raises."""
-    from sd.api.sdbasetypes import float2
-
     # before anything changes (REVIEW.md HLP-226)
     nodes, output, expression = function['nodes'], function['output'], function['text']
     places = _laid_out(nodes)
@@ -515,20 +546,7 @@ def _built_beside(
     try:
         fg = function_graph()
         old = _nodes(fg)
-        for n, (x, y) in zip(nodes, places, strict=True):
-            instance = n['definition'] == 'instance'  # its constant is the function graph's identifier
-            if instance:
-                fnode = _new_instance(fg, functions[str(n['constant'])])
-            else:
-                fnode = _new_node(fg, 'sbs::function::%s' % n['definition'])
-            built.append(fnode)
-            fnode.setPosition(float2(x, y))
-            if n['constant'] is not None and not instance:
-                # a node given a constant has the input: its definition lists one (function_compiler.DEFINITIONS)
-                held = cast(SDProperty, fnode.getPropertyFromId('__constant__', SDPropertyCategory.Input))
-                fnode.setPropertyValue(held, _make_value(held, n['constant']))
-            for input_id, source in n['inputs'].items():
-                built[source].newPropertyConnectionFromId('unique_filter_output', fnode, input_id)
+        _build_nodes(fg, nodes, places, functions, built)
         fg.setOutputNode(built[output], True)
     except (Exception, APIException):
         take_back(built)

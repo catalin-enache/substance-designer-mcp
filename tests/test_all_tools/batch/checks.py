@@ -530,16 +530,47 @@ async def check_a_graph_whose_save_fails_leaves_no_package(ctx: Ctx) -> None:
     )
 
 
+# The pixels of each value a sweep tries are read through SDTexture.getPixelBufferAddress: made to fail, then put back
+NO_PIXELS = dedent("""
+    from sd.api.sdtexture import SDTexture
+    def failing(texture):
+        raise RuntimeError('the self-test: no pixels')
+    failing.real = SDTexture.getPixelBufferAddress
+    SDTexture.getPixelBufferAddress = failing
+""")
+PIXELS_AGAIN = dedent("""
+    from sd.api.sdtexture import SDTexture
+    read = SDTexture.getPixelBufferAddress
+    SDTexture.getPixelBufferAddress = getattr(read, 'real', read)
+""")
+
+
 async def check_a_sweep_failing_on_its_output_is_rolled_back(ctx: Ctx) -> None:
-    """sweep_param failing on an output its node doesn't have, after it set the first value, is rolled back, and its
-    error says its step was taken back (the sweep puts its value back too, and says so: REVIEW.md SRV-385)."""
-    sweep: ToolArgs = {'node_id': ctx.lv, 'param': 'levelinlow', 'values': [[0.2] * 4], 'output': 'nope', **ctx.G}
-    await rolled_back(
-        ctx,
+    """sweep_param failing on its view's output after it set the first value, the output's pixels made to fail, is
+    rolled back, and its error says its step was taken back (the sweep puts its value back too, and says so: REVIEW.md
+    SRV-385). An output its node doesn't have is refused before anything is set: nothing to put back or take back
+    (REVIEW.md HLP-457)."""
+    sweep: ToolArgs = {'node_id': ctx.lv, 'param': 'levelinlow', 'values': [[0.2] * 4], **ctx.G}
+    try:
+        t = await call_text(ctx, 'execute_designer_code', {'code': NO_PIXELS})
+        if ERROR in t:
+            check('sweep_param', 'the read of the pixels made to fail', False, t)
+            return
+        await rolled_back(
+            ctx,
+            'sweep_param',
+            'a sweep failing on its output is rolled back',
+            [ERROR, 'the self-test: no pixels', 'restored %s.levelinlow to ' % ctx.lv],
+            lambda: call_text(ctx, 'sweep_param', sweep),
+        )
+    finally:
+        await call_text(ctx, 'execute_designer_code', {'code': PIXELS_AGAIN})
+    t = await call_text(ctx, 'sweep_param', {**sweep, 'output': 'nope'})
+    check(
         'sweep_param',
-        'a sweep failing on a bad output is rolled back',
-        [ERROR, 'restored %s.levelinlow to ' % ctx.lv],
-        lambda: call_text(ctx, 'sweep_param', sweep),
+        'an output the node lacks is refused before a value is set',
+        ERROR in t and "output 'nope' not on node" in t and 'restored' not in t and ROLLED_BACK not in t,
+        t,
     )
 
 

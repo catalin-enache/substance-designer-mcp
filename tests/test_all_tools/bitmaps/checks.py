@@ -38,7 +38,7 @@ async def run(ctx: Ctx) -> None:
     check('apply_edits', 'bitmap: linked, native size', 'size (6, 5)' in t, t)
     bm = added_id(t)
     t = text(await c('node_stats', {'node_id': bm, 'points': [[0, 0]], **G}))
-    check('apply_edits', 'bitmap: pixels match file', 'R=0.7843, G=0.3922, B=0.1961' in t, t)
+    check('apply_edits', 'bitmap: pixels match file', 'R=0.78431374, G=0.39215687, B=0.19607843' in t, t)
     t = text(
         await c(
             'apply_edits', {'ops': [{'op': 'bitmap', 'path': png, 'ref': 'img'}, {'op': 'delete', 'node': 'img'}], **G}

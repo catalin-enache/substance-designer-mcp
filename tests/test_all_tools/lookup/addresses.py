@@ -111,7 +111,7 @@ async def check_a_graph_is_found_by_its_address(ctx: Ctx) -> None:
             pixels[folder] = Image.open(image).convert('RGB').getpixel((0, 0)) if os.path.exists(image) else t
         check('export_outputs', "each address: its graph's colour", pixels == COLOURS, str(pixels))
         t = text(await c('node_stats', {'node_id': nodes['mats/'], 'graph': address['mats/']}))
-        check('node_stats', "an address: its graph's node", 'G: min 1.0000' in t, t)
+        check('node_stats', "an address: its graph's node", 'G: min 1.0 ' in t, t)
 
         t = text(await c('designer_status'))
         listed = re.findall(r'(?m)^ +SDSBSCompGraph (.*%s)$' % NAME, t)

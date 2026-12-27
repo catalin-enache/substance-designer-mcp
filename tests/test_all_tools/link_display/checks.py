@@ -118,7 +118,7 @@ async def run(ctx: Ctx) -> None:
     # the same numbers within render noise, not the same text (two computes differ by a step or
     # two, enough to flip a printed digit; REVIEW.md TST-61)
     def nums(t_: str) -> list[float]:
-        return [float(x) for x in re.findall(r'(?:min|max|mean|std) (-?[0-9.]+)', t_)]
+        return [float(x) for x in re.findall(r'(?:min|max|mean|std) (\S+)', t_)]
 
     check(
         'set_link_display',

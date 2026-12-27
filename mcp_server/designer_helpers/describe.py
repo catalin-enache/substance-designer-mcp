@@ -29,8 +29,10 @@ from .core import (
     SDSBSCompGraph,
     SDTexture,
     SDTypeEnum,
+    SDValue,
     SDValueArray,
     Shown,
+    TypedDict,
     _address,
     _annotation_text,
     _current_graph,
@@ -65,7 +67,7 @@ from .core import (
     re,
 )
 from .describe_functions import _function_graphs_line
-from .edits import _atomic_id, _node, atomic_definition_ids
+from .edits import _VALUE_TYPES, _atomic_id, _node, atomic_definition_ids
 from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output, _print_own_parameters
 from .layout import _frame_area, _inside, graph_objects_summary, object_lines
@@ -446,9 +448,20 @@ def _describe_function_node(found: _FunctionDefinition) -> None:
         print(line)
 
 
-def _output_to_read(node: SDNode, output: str | None) -> SDProperty:
+def _gives_a_value(prop: SDProperty) -> bool:
+    """Whether an output gives one value instead of an image: a Value Processor's, a library graph's such as
+    constant_float's, or an output node's that a value feeds."""
+    return _type(prop).getId() in _VALUE_TYPES
+
+
+def _output_shown(node: SDNode, prop: SDProperty) -> str:
+    """How the tools name the output they read: '<id> <kind>.<output>'."""
+    return '%s %s.%s' % (node.getIdentifier(), node_kind(node), prop.getId())
+
+
+def _output_to_read(node: SDNode, output: str | None, values: bool = False) -> SDProperty:
     """A node's output named `output`, or without a name the one taken by default, said when the node has others. A name
-    the node lacks is refused."""
+    the node lacks is refused, and so is an output giving a value instead of an image, unless `values`."""
     outs = {p.getId(): p for p in node.getProperties(SDPropertyCategory.Output)}
     if (output and output not in outs) or not outs:
         raise RuntimeError(  # its node named, as node_stats(against=...) reads two (REVIEW.md HLP-255)
@@ -457,38 +470,64 @@ def _output_to_read(node: SDNode, output: str | None) -> SDProperty:
     if not output and len(outs) > 1:
         output, how = _default_output(node, list(outs))
         print(_output_note(how))
-    return outs[output or next(iter(outs))]
+    read = outs[output or next(iter(outs))]
+    if _gives_a_value(read) and not values:
+        raise RuntimeError(
+            '%s gives one value (%s), not an image, so it has no pixels. node_stats gives the value, without region, '
+            'points and against' % (_output_shown(node, read), _type(read).getId())
+        )
+    return read
 
 
-def _with_node_texture(
-    g: SDSBSCompGraph, node: SDNode, output: str | None, use: Callable[[SDTexture, SDProperty], None]
+def _with_computed_output[T](
+    g: SDSBSCompGraph,
+    node: SDNode,
+    read: SDProperty,
+    held: Callable[[], T | None],
+    use: Callable[[T], None],
+    named: str | None = None,
+    feeds_nothing: bool = False,
 ) -> None:
-    """Compute the graph and call use(texture, output_property) for one node output. Designer
-    computes the nodes that feed an output node and may skip others (GUIDE.md), so a temporary
+    """Compute the graph and call use() with what the node's output `read` holds, as held() gives it: None while it
+    holds nothing. Designer computes the nodes that feed an output node and may skip others (GUIDE.md), so a temporary
     output node is attached when needed and removed afterwards. With the graph open in the editor and an output node
     in it, the first compute after attaching sometimes gave no texture right after another node was measured this way,
     and the next compute gave it (9 times in 9): so a second compute, only then (REVIEW.md HLP-100). That came from the
     plugin starting the job at once after the one before; it now waits first (REVIEW.md PLG-38), and the second compute
-    stays as a defence."""
-    read = _output_to_read(node, output)
-    g.compute()
-    texture = _texture(node, read)
-    if texture is not None:
-        use(texture, read)
-        return
+    stays as a defence. With `feeds_nothing`, for a node the caller made, the output node is attached at once: a compute
+    without it may not give the node's image, and took about 1.1 s in a graph with an output node (REVIEW.md HLP-463).
+    An error calls the node `named`, or `node <id>`."""
+    if not feeds_nothing:
+        g.compute()
+        found = held()
+        if found is not None:
+            use(found)
+            return
+
+    def attached() -> None:
+        temp_output = _new_node(g, 'sbs::compositing::output')
+        node.newPropertyConnectionFromId(read.getId(), temp_output, 'inputNodeOutput')
+        for _ in range(2):  # the second only when the first gave none (the docstring)
+            g.compute()
+            found = held()
+            if found is not None:
+                break
+        if found is None:
+            raise RuntimeError(
+                '%s produced no %s (are its inputs connected?)'
+                % (named or 'node %s' % node.getIdentifier(), 'value' if _gives_a_value(read) else 'texture')
+            )
+        use(found)
+
+    _leaving_no_node(g, attached)
+
+
+def _leaving_no_node(g: SDSBSCompGraph, work: Callable[[], None]) -> None:
+    """Runs `work`, then deletes the nodes it added to `g`, also after an error or an abort."""
     before = {n.getIdentifier() for n in _nodes(g)}
     try:
         try:
-            temp_output = _new_node(g, 'sbs::compositing::output')
-            node.newPropertyConnectionFromId(read.getId(), temp_output, 'inputNodeOutput')
-            for _ in range(2):  # the second only when the first gave none (the docstring)
-                g.compute()
-                texture = _texture(node, read)
-                if texture is not None:
-                    break
-            if texture is None:
-                raise RuntimeError('node %s produced no texture (are its inputs connected?)' % node.getIdentifier())
-            use(texture, read)
+            work()
         finally:
             _delete_new_nodes(g, before)
     except BaseException:
@@ -497,6 +536,22 @@ def _with_node_texture(
         # HLP-177)
         _delete_new_nodes(g, before)
         raise
+
+
+def _with_node_texture(
+    g: SDSBSCompGraph,
+    node: SDNode,
+    output: str | None,
+    use: Callable[[SDTexture, SDProperty], None],
+    named: str | None = None,
+    feeds_nothing: bool = False,
+) -> None:
+    """Call use(texture, output_property) for one node output, computed (_with_computed_output, `named` and
+    `feeds_nothing` too). An output giving a value is refused (_output_to_read)."""
+    read = _output_to_read(node, output)
+    _with_computed_output(
+        g, node, read, lambda: _texture(node, read), lambda texture: use(texture, read), named, feeds_nothing
+    )
 
 
 def _delete_new_nodes(g: SDSBSCompGraph, before: set[str]) -> None:
@@ -532,38 +587,62 @@ def save_node_output(
     def use(texture: SDTexture, prop: SDProperty) -> None:
         texture.save(out_path)
         size = texture.getSize()
-        print('%s %s.%s %dx%d %s' % (node_id, node_kind(node), prop.getId(), size.x, size.y, texture.getPixelFormat()))
+        print('%s %dx%d %s' % (_output_shown(node, prop), size.x, size.y, texture.getPixelFormat()))
 
     _with_node_texture(g, node, output, use)
 
 
-def dump_node_pixels(
-    node_id: str, out_path: str, identifier: str | SDSBSCompGraph | None = None, output: str | None = None
-) -> None:
-    """Write the node's raw pixel buffer to out_path and print its layout as JSON (for node_stats)."""
+class _Layout(TypedDict):
+    """A raw pixel buffer's layout, as the server decodes it (server_tools/measure.py, _Layout)."""
+
+    width: int
+    height: int
+    pitch: int
+    bpp: int
+    format: str
+
+
+def _write_pixels(texture: SDTexture, path: str) -> _Layout:
+    """Writes the texture's raw pixel buffer to `path`, and returns its layout."""
     import ctypes
+
+    size = texture.getSize()
+    pitch = texture.getRowPitch()
+    with open(path, 'wb') as f:
+        f.write(ctypes.string_at(texture.getPixelBufferAddress(), pitch * size.y))
+    return {
+        'width': size.x,
+        'height': size.y,
+        'pitch': pitch,
+        'bpp': texture.getBytesPerPixel(),
+        'format': str(texture.getPixelFormat()).split('.')[-1],
+    }
+
+
+def dump_node_pixels(
+    node_id: str,
+    out_path: str,
+    identifier: str | SDSBSCompGraph | None = None,
+    output: str | None = None,
+    values: bool = False,
+) -> None:
+    """Write the node's raw pixel buffer to out_path and print its layout as JSON (for node_stats). For an output giving
+    a value, print its type and the value, unrounded, as JSON when `values` is given. Without `values` it is refused."""
     import json
 
     g = find_graph(identifier)
     node = _node(g, node_id)
+    read = _output_to_read(node, output, values)
+    shown = _output_shown(node, read)
 
-    def use(texture: SDTexture, prop: SDProperty) -> None:
-        size = texture.getSize()
-        pitch = texture.getRowPitch()
-        with open(out_path, 'wb') as f:
-            f.write(ctypes.string_at(texture.getPixelBufferAddress(), pitch * size.y))
-        print(
-            'PIXELS='
-            + json.dumps(
-                {
-                    'width': size.x,
-                    'height': size.y,
-                    'pitch': pitch,
-                    'bpp': texture.getBytesPerPixel(),
-                    'format': str(texture.getPixelFormat()).split('.')[-1],
-                    'node': '%s %s.%s' % (node_id, node_kind(node), prop.getId()),
-                }
-            )
-        )
+    def print_value(value: SDValue) -> None:
+        print('VALUE=' + json.dumps({'node': shown, 'type': _type(read).getId(), 'value': fmt(value, raw=True)}))
 
-    _with_node_texture(g, node, output, use)
+    if _gives_a_value(read):
+        _with_computed_output(g, node, read, lambda: node.getPropertyValue(read), print_value)
+        return
+
+    def write_pixels(texture: SDTexture) -> None:
+        print('PIXELS=' + json.dumps({**_write_pixels(texture, out_path), 'node': shown}))
+
+    _with_computed_output(g, node, read, lambda: _texture(node, read), write_pixels)

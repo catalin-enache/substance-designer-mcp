@@ -32,6 +32,7 @@ What a copy leaves out:
 from .copied_constants import _Constant, _Constants, _said_of, constant_in_place_of, constants_for
 from .core import (
     Callable,
+    Collection,
     Json,
     SDGraph,
     SDGraphObject,
@@ -158,14 +159,18 @@ def _same(copy: SDNode, pid: str) -> SDProperty:
     return cast(SDProperty, copy.getPropertyFromId(pid, SDPropertyCategory.Input))
 
 
-def _copy_parameters(node: SDNode, copy: SDNode, constants: _Constants) -> tuple[dict[str, int], list[str]]:
+def _copy_parameters(
+    node: SDNode, copy: SDNode, constants: _Constants, without: Collection[str] = ()
+) -> tuple[dict[str, int], list[str]]:
     """Gives `copy`, as new, the functions of `node`'s parameters, `constants` in them, then the inheritance and the value
-    of each: the module docstring says why in that order. Returns the functions made, each with its count of nodes, and
-    what isn't copied."""
+    of each: the module docstring says why in that order. The parameters `without` are left as new. Returns the functions
+    made, each with its count of nodes, and what isn't copied."""
     functions: dict[str, int] = {}
     undone: list[str] = []
     for prop, fg in _functions_of(node, strict=True):
         pid = prop.getId()
+        if pid in without:
+            continue
         held = _same(copy, pid)
         if _takes_no_function(copy, held):
             undone.append('the function on %s, where Designer takes none: the copy has its value' % pid)
@@ -173,7 +178,7 @@ def _copy_parameters(node: SDNode, copy: SDNode, constants: _Constants) -> tuple
             where = '%s.%s' % (copy.getIdentifier(), pid)
             functions[pid] = _copy_function(fg, _new_function_graph(copy, held, where), constants)
     for prop in node.getProperties(SDPropertyCategory.Input):
-        if prop.isConnectable():
+        if prop.isConnectable() or prop.getId() in without:
             continue
         held = _same(copy, prop.getId())
         if isinstance(node, SDSBSCompNode) and not isinstance(_type(prop), SDTypeArray):

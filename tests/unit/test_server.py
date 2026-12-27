@@ -651,6 +651,7 @@ _ANY_LENGTH = {
     ('describe_graph', 'node_ids'),
     ('export_outputs', 'outputs'),
     ('fit_to_reference', 'parameters'),
+    ('node_stats', 'steps'),
     ('open_graph', 'node_ids'),
     ('preview_maps', 'names'),
     ('render_sbs', 'outputs'),
