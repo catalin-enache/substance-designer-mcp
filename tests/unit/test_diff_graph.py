@@ -621,9 +621,27 @@ SETTINGS: dict[str, tuple[Callable[[ET.Element], object], str]] = {
 }
 
 
+NAMED = {  # where the setting changed is one of the two
+    "label 'Amount' -> 'Wear'": "label 'Wear', group 'Wear'",
+    "group 'Wear' -> 'Edges'": "label 'Amount', group 'Edges'",
+}
+
+
 @pytest.mark.parametrize(('change', 'said'), SETTINGS.values(), ids=SETTINGS)
 def test_each_setting_of_an_input_shows(tmp_path: Path, change: Callable[[ET.Element], object], said: str) -> None:
-    assert changed(tmp_path, change) == ['~ graph input amount: ' + said]
+    # with the label and the group the user sees, as they are now
+    assert changed(tmp_path, change) == [
+        '~ graph input amount (%s): %s' % (NAMED.get(said, "label 'Amount', group 'Wear'"), said)
+    ]
+
+
+def test_a_changed_input_labelled_as_its_identifier_and_in_no_group_goes_by_its_identifier(tmp_path: Path) -> None:
+    first, second = package(), package()
+    for root in (first, second):
+        one(graph_input(root, 'amount'), 'attributes/label').set('v', 'amount')
+        one(graph_input(root, 'amount'), 'group').set('v', '')
+    one(graph_input(second, 'amount'), 'defaultValue')[0].set('v', '0.5')
+    assert lines(tmp_path, first, second) == ['~ graph input amount: default 0.25 -> 0.5']
 
 
 def test_a_dropdowns_choices_show_and_its_copies_of_the_default_do_not(tmp_path: Path) -> None:

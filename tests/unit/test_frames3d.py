@@ -436,7 +436,7 @@ LAST_DRAWN = ' when last drawn'
 
 def _no_panel(helpers: types.ModuleType) -> None:
     def reached(*args: object) -> NoReturn:
-        raise AssertionError('the Parameters panel reached')
+        raise AssertionError('the Properties panel reached')
 
     for name in ('_3d_dock', '_visible_dock', '_menu_action'):
         vars(helpers)[name] = reached

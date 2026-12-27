@@ -1,7 +1,7 @@
 """describe_graph of a function (describe_function): a node's, found as set_function finds it (_function_parameter),
-with what feeds each input value it reads (_input_values); or a function graph of the package (_function_graph, which
-open_graph opens too). And the line naming the package's function graphs in describe_graph of a graph
-(_function_graphs_line).
+with the graph's inputs it reads (_graph_inputs_read) and what feeds each input value it reads (_input_values); or a
+function graph of the package (_function_graph, which open_graph opens too). And the line naming the package's function
+graphs in describe_graph of a graph (_function_graphs_line).
 
 A node's function on a $ parameter that isn't Absolute, which set_function would make Absolute, gets a line after the
 first saying so (_inherited_read). On $outputsize and $format, the line also says what that changes: the function's
@@ -69,6 +69,7 @@ from .functions import (
     _typed,
 )
 from .graph_inputs import _driving_graph, _functions_of, _fx_map_graph, _graph_inputs, _has_output, _names_read
+from .labels import _label_and_group, _label_text, _parameter_at
 
 
 class _FunctionRead(_Held):
@@ -170,14 +171,15 @@ def _describe_fx_map(
     g: SDSBSCompGraph, node_id: str, fx_graph: SDGraph, node_ids: list[str] | None, limit: int
 ) -> None:
     """describe_function of the FX-Map node node_id, its graph fx_graph: a line with its graph's node count and root;
-    a line for each of the node's input values that its functions read, and what feeds it (_input_values_read); unless
-    node_ids picks some of the nodes, FX_MAP_READ=<json> (_fx_map_read); then the nodes, only `node_ids`' when given,
-    `limit` at most, as describe_graph lists a graph's."""
+    a line for the graph's inputs that its functions read (_graph_inputs_read); one for each of the node's input values
+    that they read, and what feeds it (_input_values_read); unless node_ids picks some of the nodes, FX_MAP_READ=<json>
+    (_fx_map_read); then the nodes, only `node_ids`' when given, `limit` at most, as describe_graph lists a graph's."""
     inner, root = _nodes(fx_graph), _fx_map_root(fx_graph)
     held = 'root %s' % root if root else 'no root'
     node = _node(g, node_id)
     print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, _graph_name(g), _counted(len(inner), 'node'), held))
-    for line in sorted({line for n in inner for _, fg in _functions_of(n) for line in _input_values_read(fg, node)}):
+    read = {name for n in inner for _, fg in _functions_of(n) for name in _names_read(fg)}
+    for line in [*_graph_inputs_read(g, read), *_input_values_read(read, node)]:
         print(line)
     if not node_ids:
         import json
@@ -272,8 +274,9 @@ def _function_graph_read(g: SDSBSCompGraph, function: str) -> tuple[str, SDGraph
 
 def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str | None) -> SDGraph | None:
     """Prints the first lines of describe_function of node node_id's function on `parameter`: its nodes and its output
-    node, then the input values it reads. Returns it; None, saying so, when the parameter has none or an empty one, or
-    when it can't be read. Any parameter's, also of a type set_function refuses to build (REVIEW.md HLP-244)."""
+    node, then the graph's inputs and the input values it reads. Returns it; None, saying so, when the parameter has
+    none or an empty one, or when it can't be read. Any parameter's, also of a type set_function refuses to build
+    (REVIEW.md HLP-244)."""
     # a node with none of its own may be one to describe in its graph, a call without node_id (REVIEW.md SRV-218)
     node, prop, kind = _function_parameter(
         g,
@@ -281,7 +284,7 @@ def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str |
         parameter,
         ', or describe the node in its graph: describe_graph(node_ids=[%r]), with no node_id' % node_id,
     )
-    where = '%s.%s' % (node_id, prop.getId())
+    where = _parameter_at(node_id, prop)
     try:
         fg: SDGraph | None = node.getPropertyGraph(prop)
     except (Exception, APIException) as e:  # not "no function": one may be there (REVIEW.md HLP-245)
@@ -291,7 +294,8 @@ def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str |
         print('%s has %s' % (where, 'no function' if fg is None else 'an empty function'))
         return None
     print('%s, %s, in graph %s: %s' % (where, _FUNCTION_OF[kind], _graph_name(g), _contents(fg, g.getPackage())))
-    for line in [*_inherited_read(node, prop), *_input_values_read(fg, node)]:
+    read = _names_read(fg)
+    for line in [*_inherited_read(node, prop), *_graph_inputs_read(g, read), *_input_values_read(read, node)]:
         print(line)
     return fg
 
@@ -383,11 +387,21 @@ def _function_node_line(n: SDNode, shared: Collection[str]) -> str:
     return '%s -> %s%s' % (line, _types(n), _links_text(n))
 
 
-def _input_values_read(fg: SDGraph, node: SDNode) -> list[str]:
-    """A line for each input value (#name) the get_* nodes of `fg` read, a function of `node` or of a node inside the
-    FX-Map `node`, and what feeds it (_input_values): so a function left reading a value of another type, or nothing,
-    shows. Designer reads one fed another type wrongly, raising nothing (GUIDE.md, Input values)."""
-    names = {name for name in _names_read(fg) if name.startswith('#')}
+def _graph_inputs_read(g: SDSBSCompGraph, names: Collection[str]) -> list[str]:
+    """A line naming the inputs of `g` among `names`, the names a function reads (_names_read), each with its label and
+    its group (_label_text), which the function's text and nodes don't give. None where no input has either."""
+    read = {p.getId(): _label_text(*_label_and_group(g, p)) for p in _graph_inputs(g) if p.getId() in names}
+    if not any(read.values()):
+        return []
+    return ['reads graph inputs ' + ', '.join('%r%s' % (name, naming) for name, naming in sorted(read.items()))]
+
+
+def _input_values_read(read: Collection[str], node: SDNode) -> list[str]:
+    """A line for each input value (#name) among `read`, and what feeds it (_input_values): so a function left reading a
+    value of another type, or nothing, shows. `read`: the names (_names_read) that a function of `node` reads, or those
+    of the nodes inside the FX-Map `node`. Designer reads one fed another type wrongly, raising nothing (GUIDE.md, Input
+    values)."""
+    names = {name for name in read if name.startswith('#')}
     if not names:
         return []
     values, fed = _input_values(node)

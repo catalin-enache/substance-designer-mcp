@@ -68,7 +68,7 @@ such as `defaultdict[str, Any](int)`, nor one that comes in implicitly, such as 
 or a `dict`, `list` or `tuple` whose items' types say less than is known, that it holds and could be narrower is
 narrowed in the same change.
 Reviewers report what is left in the functions a branch's diff adds or changes, and anywhere in a whole-project review
-(`.claude/agents/reviewer.md`, What to hunt for).
+(`.claude/agents/code-reviewer.md`, What to hunt for).
 
 **Strings of code** (`tests/unit/test_selftest_safety.py` checks the self-test's and the server's modules). A string of
 several lines is written `dedent("""...""")` (`textwrap`), not joined pieces with `\n`; the server's own calls into the

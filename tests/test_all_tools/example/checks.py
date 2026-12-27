@@ -37,6 +37,16 @@ async def check_the_curvature_takes_the_format_of_its_normals(ctx: Ctx) -> None:
     )
 
 
+async def check_the_planks_listing_says_they_feed_the_base_colour(ctx: Ctx) -> None:
+    """The listing of the example's frame of the wood planks says that a node of it feeds the base colour's frame, which
+    two fresh Claudes denied to the user, having read that frame alone."""
+    t = text(await ctx.c('describe_graph', {'graph': EXAMPLE_GRAPH, 'frame': 'K: wood planks'}))
+    fed = [
+        line for line in t.splitlines() if re.search(r"  feeds outside: .*\(frame '[^']*[Bb]ase colou?r[^']*'\)", line)
+    ]
+    check('describe_graph', "frame: the wood planks' nodes feed the base colour", bool(fed), t[-1200:])
+
+
 async def run(ctx: Ctx) -> None:
     c, scratch = ctx.c, ctx.scratch
     # --- README's full example: examples/build_dwarf_trimsheet.py, renamed so it can't touch
@@ -108,6 +118,7 @@ async def run(ctx: Ctx) -> None:
         t = text(await c('open_graph', {'graph': EXAMPLE_GRAPH, 'frame': 'K: wood planks'}))
         m = re.search(r'zoom (\d+)%', t)
         check('open_graph', 'a large frame zooms out to fit', m is not None and 5 < int(m.group(1)) < 100, t)
+        await check_the_planks_listing_says_they_feed_the_base_colour(ctx)
         await c('open_graph', {'graph': EXAMPLE_GRAPH})  # so you can see it
         t = text(
             await c('export_outputs', {'graph': EXAMPLE_GRAPH, 'output_dir': os.path.join(scratch, 'example_maps')})

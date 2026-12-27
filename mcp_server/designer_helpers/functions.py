@@ -91,6 +91,7 @@ from .graph_inputs import (
     _take_back_function,
 )
 from .kept_text import _keep_text
+from .labels import _parameter_at
 from .layout import _free_comments
 
 
@@ -159,6 +160,7 @@ class _Target(TypedDict):
     node: str
     definition: str  # the node's, such as sbs::compositing::blend
     parameter: str
+    named: str  # the parameter as a line names it, on its node and with its label (_parameter_at)
     kind: _Kind
     value: _Typed  # the parameter's
     colorswitch: bool | None  # a Pixel Processor's
@@ -180,6 +182,7 @@ class _Reach(TypedDict):
 
     where: str
     parameter: str
+    caller: str  # the parameter as a line names it, after `where` and with its label (_parameter_at)
     kind: _Kind
     definition: str
     images: list[bool] | None
@@ -193,8 +196,8 @@ class _ResourceTarget(TypedDict):
     package: str  # that package, as _package_name says it
     function: str  # its name in `functions`: its identifier, or its address while another shares that
     functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
-    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
-    fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
+    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/ then _parameter_at's text
+    fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/ then the same
     graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file (_graph_parameter_callers)
     reaching: list[_Reach]  # each node's function calling it, directly or through others: what it samples reaches it
     held: _Held | None  # as _Target's
@@ -237,6 +240,7 @@ def _target_of(
         'node': str(node_id),
         'definition': _definition_id(node),
         'parameter': prop.getId(),
+        'named': _parameter_at(node_id, prop),
         'kind': kind,
         'value': value,
         'colorswitch': colorswitch,
@@ -307,7 +311,7 @@ def function_target(
     """Prints FUNCTION_TARGET=<json>, the target of a function as set_function builds it (_target_of). Refuses a
     parameter where no function works, one it has already included (_refuse_a_function)."""
     node, prop, target = _target_of(_graph_to_edit(identifier), node_id, parameter, held)
-    _refuse_a_function(node, prop, '%s.%s' % (target['node'], target['parameter']))
+    _refuse_a_function(node, prop, target['named'])
     print('FUNCTION_TARGET=' + json.dumps(target))
 
 
@@ -389,11 +393,11 @@ def _functions_read(pkg: SDPackage) -> dict[str, _Resource]:
 
 def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tuple[list[str], list[str], list[_Reach]]:
     """What calls the function graph `name`: the package's function graphs, by name, then each function on a
-    node of its compositing graphs, as graph/node.parameter; and apart, each on an FX-Map's inner node, as
-    graph/node/inner.parameter, which set_function can't reach (REVIEW.md HLP-239). Then both kinds of function, calling
-    it directly or through others, each with its node's definition, and with a processor's input images, which what it
-    samples reads (REVIEW.md SRV-199). Nothing calls one the package doesn't have yet, so its graphs aren't searched
-    then."""
+    node of its compositing graphs, as graph/ then _parameter_at's text, with the label; and apart, each on an
+    FX-Map's inner node, as graph/node/ then the same, which set_function can't reach (REVIEW.md HLP-239).
+    Then both kinds of function, calling it directly or through others, each with its node's definition, and with a
+    processor's input images, which what it samples reads (REVIEW.md SRV-199). Nothing calls one the package doesn't
+    have yet, so its graphs aren't searched then."""
     if name not in functions:
         return [], [], []
     found = [f for f, r in functions.items() if name in r['calls']]
@@ -413,12 +417,14 @@ def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tupl
                 if shared is None:  # read at the first caller, as it walks every open package
                     shared = _shared_names(graphs)
                 at = '%s/%s' % (_graph_name(g, shared), within)
+                caller = _parameter_at(at, p)
                 if name in calls:
-                    direct.append('%s.%s' % (at, p.getId()))
+                    direct.append(caller)
                 reaching.append(
                     {
                         'where': at,
                         'parameter': p.getId(),
+                        'caller': caller,
                         'kind': _function_kind(n, p),
                         'definition': _definition_id(n),
                         'images': _images(n, p),
@@ -579,7 +585,7 @@ def set_function(identifier: str | SDSBSCompGraph | None, target: _Target, funct
     """Build `function` (function_compiler.Function) as the function of `target`, which must be as function_target gave
     it: nothing is built otherwise."""
     g = _graph_to_edit(identifier)
-    where = '%s.%s' % (target['node'], target['parameter'])
+    where = target['named']
     node, prop, now = _target_of(g, target['node'], target['parameter'], target['held'] is not None)
     if _as_sent(now) != target:
         raise RuntimeError('%s changed since set_function read it; nothing was built: call set_function again' % where)

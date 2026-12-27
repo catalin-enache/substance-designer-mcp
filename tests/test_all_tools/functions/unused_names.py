@@ -8,7 +8,7 @@ from project_constants import Json
 from test_all_tools.common import Ctx, Ops, ToolArgs, check, near, pixel_values, refs, refused, text
 from test_all_tools.functions.cases import COLUMNS, GREY, SIZE, columns
 from test_all_tools.functions.kept_texts import AS_LIST
-from test_all_tools.functions.results import at, built, expression_shown
+from test_all_tools.functions.results import PER_PIXEL, at, built, expression_shown
 
 LEAN = dedent("""\
     total = 0.0
@@ -75,7 +75,7 @@ async def check_a_name_the_result_doesnt_use(ctx: Ctx) -> None:
             t,
         )
 
-    warning = WARNING % (pp + '.perpixel', SPARE_NAMES)
+    warning = WARNING % ('%s.%s' % (pp, PER_PIXEL), SPARE_NAMES)
     lines = text(await c('set_function', {'expression': SPARE, **function})).splitlines()
     check('set_function', "names what the result doesn't use", lines[-1] == warning, str(lines))
     check('set_function', 'builds no node for them', lines[0] == built(pp, LEAN), str(lines))

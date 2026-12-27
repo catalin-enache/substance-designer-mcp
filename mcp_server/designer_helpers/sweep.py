@@ -38,6 +38,7 @@ from .graph_inputs import (
     _refuse_no_output,
     _saved_function_on,
 )
+from .labels import _parameter_at
 
 
 class _Tried(NamedTuple):
@@ -67,15 +68,15 @@ def _parameter_to_try(
         )
     driven = _driving_graph(cast(SDNode, target), prop) if node_id != 'graph' else None
     if driven is not None:
-        _refuse_a_function(cast(SDNode, target), prop, '%s.%s' % (node_id, param))
-        _refuse_no_output(driven, node_id, param)
-        _refuse_no_input(g, driven, node_id, param)
+        where = _parameter_at(node_id, prop)
+        _refuse_a_function(cast(SDNode, target), prop, where)
+        _refuse_no_output(driven, where)
+        _refuse_no_input(g, driven, where)
         raise RuntimeError(
-            '%s.%s is driven by a graph input or function; %s the graph input '
+            '%s is driven by a graph input or function; %s the graph input '
             'instead (node_id="graph", param=<input id>, see list_graph_inputs)%s%s'
             % (
-                node_id,
-                param,
+                where,
                 verb,
                 _offset_note(target, prop),
                 # a function, which set_function replaces (REVIEW.md HLP-230)
@@ -188,9 +189,9 @@ def _parameter_to_fit(g: SDSBSCompGraph, node_id: str, param: str) -> _Tried:
     kind = _type(prop).getId()
     if kind not in ('float', 'int'):
         raise RuntimeError(
-            '%s.%s is of type %s, and fit_to_reference takes a parameter of one number, a float or an int. An hsl '
+            '%s is of type %s, and fit_to_reference takes a parameter of one number, a float or an int. An hsl '
             "node's hue, saturation and luminosity are such ones. Or drive this parameter, if not a colorswitch, from a "
-            'float graph input with set_function, and fit that input' % (node_id, param, kind)
+            'float graph input with set_function, and fit that input' % (_parameter_at(node_id, prop), kind)
         )
     return _before('%s.%s' % (node_id, param), target, prop, _absolute_on_set(param))
 

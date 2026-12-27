@@ -30,7 +30,8 @@ def never() -> NoReturn:
 
 
 class ListedGraph(FakeGraph):
-    """A compositing graph whose nodes describe_graph lists. It has no size or frames, which describe_graph skips."""
+    """A compositing graph whose nodes describe_graph lists. It has no size, which describe_graph skips, and no
+    frame."""
 
     def __init__(self, identifier: str, nodes: list[mock.MagicMock]) -> None:
         super().__init__(identifier, mock.MagicMock())
@@ -38,6 +39,9 @@ class ListedGraph(FakeGraph):
 
     def getNodes(self) -> list[mock.MagicMock]:
         return self.nodes
+
+    def getGraphObjects(self) -> list[object]:
+        return []
 
 
 def listed_node(identifier: str) -> mock.MagicMock:

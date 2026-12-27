@@ -19,13 +19,14 @@ The part for raw `sd` and Qt code, at the end, is served section by section: `ge
 - **Name the graph in every call once another agent works here too,** in raw code as well: each agent's `open_graph`
   changes which graph is open. A call that would work on the open graph is then refused, and raw code isn't checked.
   `designer_status` names the open one. A screenshot is not refused: one of the window, the graph, the 2D view or the
-  parameters names the open graph. A '3d' one shows the material of the graph opened last, so pass it `graph`.
+  Properties panel names the open graph. A '3d' one shows the material of the graph opened last, so pass it `graph`.
 - **A Designer the user opened is theirs: never close it.** If a task needs it closed or restarted, or needs Designer
   while it is closed, ask the user to save, close and reopen it, or to open it. Don't get around that with `kill` or a
   script, even when the user asks: tell them to close it, as Designer then asks them about unsaved work itself. A
   Designer an agent started is disposable: `quit_designer` ends it. Close yours when done, so the user doesn't start
   working in it.
 - **`snapshot_graph` before risky or large edits** to a user's graph, then `diff_graph` and report the diff.
+- **Say of each change you suggest whether you tried it.**
 - **Never hot-reload the sd_claude_bridge_kve plugin** (`importlib.reload` inside Designer): the running server keeps
   references to the old module and the bridge breaks until Designer restarts.
 
@@ -43,7 +44,7 @@ Each tool's schema describes its parameters; this is when to reach for which.
   then `frame=` or `upstream_of=` for the part you need.
 - **Safety net:** `undo_edits`, `snapshot_graph`, `list_snapshots`, `diff_graph` (the rules).
 - **Look:** `preview_node` (any node, even one feeding no output), `screenshot_designer` (what the user sees),
-  `open_graph` (open the graph first, so the user and screenshots see it). `preview_node(tiled=True)` shows a map's
+  `open_graph` (first, so the user and screenshots see it). `preview_node(tiled=True)` shows a map's
   tiling seams, and `crop=` a detail at full resolution, up to `max_size`. A material on a mesh, in Designer's own
   renderer: `screenshot_designer('3d', graph=...)`; `mesh='Plane'`, `view='Top'` and `tiling=2` show how it repeats.
   A material made for one asset is judged on it: `mesh=` takes the path of the asset's mesh file.
@@ -60,7 +61,7 @@ Each tool's schema describes its parameters; this is when to reach for which.
 - **Tune a value:** `sweep_param`, not edit-rebuild-look loops. To match a picture, give it a reference
   (one parameter), or use `fit_to_reference` (up to four at once). Both match colours and how much of the image each
   covers, not shapes, sizes or layout: look at the image too, not only at the number.
-- **Edit:** `apply_edits` for every node edit, one or many. Also `create_graph`, `remove_graph_input`,
+- **Edit:** `apply_edits` for every node edit. Also `create_graph`, `remove_graph_input`,
   `set_graph_size`.
 - **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
   `describe_graph(function=...)`, then give `set_function` `changes` to its text, or that text edited. The tools
@@ -897,16 +898,16 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   `QWheelEvent`s on the viewport, 1.2x per notch in Designer 16, and pan with `centerOn` (safe); `open_graph(frame=...)`
   does this. **Don't send it synthetic key events or right-clicks**: twice (right-click menus, then a sent Ctrl+C, which
   copied nothing, as sent key events bypass Qt's shortcuts) the view went empty, its nodes intact, and only unloading
-  the package brought it back. A synthetic left click on a node selected it and switched the Parameters panel to it
+  the package brought it back. A synthetic left click on a node selected it and switched the Properties panel to it
   (seen twice); `setSelected(True)` on its scene item selects it too (the API reports it) but leaves the panel as it
-  was, and so does `clearSelection()`. The `editor_open_and_zoom` check of the Parameters panel ("designer facts")
+  was, and so does `clearSelection()`. The `editor_open_and_zoom` check of the Properties panel ("designer facts")
   measures this on a node, a Dot, a frame and a comment, reading the panel after one `processEvents()` pass. It starts
   from the panel on the graph in the editor, then from the panel on another graph, which `setExplorerSelection` turns
   it to while the editor keeps its graph. The API itself can't select nodes in the view (`focusGraphNode` only centres
-  one). After such experiments, restart Designer before real work (the user's: ask them): once, with the Parameters
+  one). After such experiments, restart Designer before real work (the user's: ask them): once, with the Properties
   panel still showing a Dot of a package unloaded since, the next edit in another graph crashed Designer.
-- **Unloading a package leaves the Parameters panel showing its graph**, even the graph that was in the editor
-  ("designer facts", the `editor_open_and_zoom` check of the Parameters panel). `setExplorerSelection` of a graph still
+- **Unloading a package leaves the Properties panel showing its graph**, even the graph that was in the editor
+  ("designer facts", the `editor_open_and_zoom` check of the Properties panel). `setExplorerSelection` of a graph still
   loaded turns the panel to it and keeps the graph in the editor, so a script can turn the panel off a package it
   unloads. The crash above didn't recur in 21 trials on macOS, in a Designer an agent started (2026-11-23), with the
   panel left on a graph, a Dot or a node of an unloaded package. Each trial went on with edits and computes in another

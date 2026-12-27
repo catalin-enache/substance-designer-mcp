@@ -68,7 +68,8 @@ STILL_COMPUTING_SHOT = (
 )
 
 PANELS = ('window', 'graph', '2d', '3d', 'explorer', 'parameters', 'library', 'console')
-# Dock titles change with content ("dwarf_trimsheet", "Blend"), but their object names are stable
+# Dock titles change with content ("dwarf_trimsheet", "Blend"), but their object names are stable. On screen the
+# parameters' reads "Blend - PROPERTIES", or "PARAMETERS" while nothing is in it, as after a start (Designer 16.1.2)
 _PANEL_AREAS = {
     'explorer': 'areaA_',
     'graph': 'areaB_',

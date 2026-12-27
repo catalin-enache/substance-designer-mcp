@@ -26,21 +26,44 @@ class Input:
 
 
 class Parameter(Input):
-    """Stands for a node's parameter, which no connection reaches."""
+    """Stands for a node's parameter, which no connection reaches: its label, as Designer's Properties panel shows it,
+    its value, and its default, 0."""
+
+    def __init__(self, identifier: str, label: str = '', value: float = 0) -> None:
+        super().__init__(identifier)
+        self.label, self.value = label, value
 
     def isConnectable(self) -> bool:
         return False
 
+    def getLabel(self) -> str:
+        return self.label
+
+    def getDefaultValue(self) -> SimpleNamespace:
+        return SimpleNamespace(get=lambda: 0)
+
+
+class GraphInput(Parameter):
+    """Stands for a graph's input, with the group its Properties panel shows it in, '' for none."""
+
+    def __init__(self, identifier: str, label: str = '', group: str = '') -> None:
+        super().__init__(identifier, label)
+        self.group = group
+
+
+class Output(Input):
+    """Stands for a node's output."""
+
 
 class Connection:
-    """Stands for a connection into a node's input, read from that node's side: the other end is the node feeding it
-    (GUIDE.md, the scripting part)."""
+    """Stands for a connection of a node, read from that node's side: the other end is the node feeding it, for one into
+    an input, or the node it feeds, for one of an output (GUIDE.md, the scripting part)."""
 
-    def __init__(self, feeding: 'Node') -> None:
-        self.feeding = feeding
+    def __init__(self, other: 'Node') -> None:
+        self.other = other
 
     def getInputPropertyNode(self) -> 'Node':
-        return self.feeding
+        return self.other
 
     def getInputProperty(self) -> Input:
         return Input('unique_filter_output')
@@ -135,8 +158,9 @@ class Resource:
 
 class Node:
     """Stands for a node: its id, its definition (`kind`, under sbs::compositing unless it names its module), its
-    centre, the node connected into each of its inputs, its parameters' functions, the resource it refers to, and for
-    an output node its identifier and usages."""
+    centre, the node connected into each of its inputs, its parameters' functions, the resource it refers to, for an
+    output node its identifier and usages, and its parameters without a function, or with a label. `fed`: the nodes made
+    since that it is connected into, one for each connection."""
 
     def __init__(
         self,
@@ -148,10 +172,15 @@ class Node:
         resource: object = None,
         functions: dict[str, Body] | None = None,
         output: tuple[str, tuple[str, ...]] | None = None,
+        parameters: Sequence[Parameter] = (),
     ) -> None:
         self.identifier, self.inputs, self.x, self.y = identifier, inputs or {}, x, y
         self.kind, self.resource, self.functions, self.output = kind, resource, functions or {}, output
-        self.properties_read = self.functions_read = 0
+        self.parameters = parameters
+        self.properties_read = self.functions_read = self.outputs_read = 0
+        self.fed: list[Node] = []
+        for feeding in self.inputs.values():
+            feeding.fed.append(self)
 
     def getIdentifier(self) -> str:
         return self.identifier
@@ -167,11 +196,23 @@ class Node:
         return SimpleNamespace(getId=lambda: definition)
 
     def getProperties(self, category: object) -> list[Input]:
+        if (
+            category is sys.modules['sd'].SDPropertyCategory.Output
+        ):  # the one faked sd module (conftest's faked_helpers)
+            self.outputs_read += 1
+            return [Output('unique_filter_output')]
         self.properties_read += 1
-        return [Input(i) for i in self.inputs] + [Parameter(p) for p in self.functions]
+        labelled = {p.getId() for p in self.parameters}
+        driven = (Parameter(p) for p in self.functions if p not in labelled)
+        return [*(Input(i) for i in self.inputs), *driven, *self.parameters]
 
     def getPropertyConnections(self, prop: Input) -> list[Connection]:
+        if isinstance(prop, Output):
+            return [Connection(n) for n in self.fed]
         return [Connection(self.inputs[prop.getId()])]
+
+    def getPropertyValue(self, prop: Parameter) -> SimpleNamespace:
+        return SimpleNamespace(get=lambda: prop.value)
 
     def getPropertyFromId(self, identifier: str, category: object) -> None:
         """A call has no constant, the one property read so."""
@@ -254,8 +295,8 @@ def fake_graph_objects(monkeypatch: pytest.MonkeyPatch) -> None:
 class Graph:
     """Stands for a compositing graph: its nodes, in the graph's order, its frames, comments and pins in theirs, its
     package, which lists it (a package of its own unless given), its $outputsize, log2 of each side, and its folder in
-    the package ('fold/') or none (''). Without a size, describe_graph and the summary skip its line. The summary's
-    fixture sets the helpers' SDSBSCompGraph to this class."""
+    the package ('fold/') or none (''), and its inputs. Without a size, describe_graph and the summary skip its line.
+    The summary's fixture sets the helpers' SDSBSCompGraph to this class."""
 
     def __init__(
         self,
@@ -265,9 +306,10 @@ class Graph:
         package: Package | None = None,
         size: tuple[int, int] | None = None,
         folder: str = '',
+        inputs: Sequence[GraphInput] = (),
     ) -> None:
         self.nodes, self.objects, self.identifier, self.size = nodes, list(objects), identifier, size
-        self.folder = folder
+        self.folder, self.inputs = folder, inputs
         self.package = package or Package()
         self.package.resources.append(self)
 
@@ -279,6 +321,17 @@ class Graph:
             return None
         x, y = self.size
         return SimpleNamespace(get=lambda: SimpleNamespace(x=x, y=y))
+
+    def getProperties(self, category: object) -> list[Parameter]:
+        return [Parameter('$outputsize'), *self.inputs]
+
+    def getPropertyFromId(self, identifier: str, category: object) -> GraphInput | None:
+        return next((i for i in self.inputs if i.getId() == identifier), None)
+
+    def getPropertyAnnotationValueFromId(self, prop: GraphInput, key: str) -> SimpleNamespace | None:
+        """An input's group, the one annotation read so in the tests."""
+        assert key == 'group'
+        return SimpleNamespace(get=lambda: prop.group) if prop.group else None
 
     def getIdentifier(self) -> str:
         return self.identifier

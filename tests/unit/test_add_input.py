@@ -178,6 +178,7 @@ def test_a_refusal_comes_before_any_input_is_made(
 def test_expose_refuses_that_range_too(helpers: types.ModuleType, type_id: str, setting: str) -> None:
     # Designer's own words were SDApiError.InvalidValue
     g, node, prop = Graph(), mock.MagicMock(), mock.MagicMock()
+    prop.getId.return_value, prop.getLabel.return_value = 'p', ''
     prop.getType.return_value.getId.return_value = type_id
     node.getPropertyGraph.return_value = None
     vars(helpers).update(_node=lambda g, node_id: node, _parameter=lambda n, node_id, pid: prop)

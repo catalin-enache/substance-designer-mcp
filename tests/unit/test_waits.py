@@ -20,7 +20,7 @@ FOLDERS = (
     'plugin',
     'client',
     'examples',
-    *(os.path.join('tests', n) for n in ('test_all_tools', 'claude_code')),
+    *(os.path.join('tests', n) for n in ('test_all_tools', 'claude_code', 'qa_review')),
 )
 FILES = ('designer_preferences.py',)
 PLUGIN_FILE = 'plugin/%s/%s/__init__.py' % (PLUGIN, PLUGIN)

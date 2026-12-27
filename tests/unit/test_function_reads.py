@@ -194,19 +194,25 @@ def test_describing_a_node_with_no_function_of_its_own_names_node_ids(helpers: t
     )
 
 
+@pytest.mark.parametrize(
+    ('held', 'said'),
+    [([RuntimeError('unreadable')], ": its function couldn't be read (unreadable)"), ([None], ' has no function')],
+    ids=['unreadable', 'none'],
+)
 def test_a_nodes_function_that_cant_be_read_says_so(
-    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], held: list[RuntimeError | None], said: str
 ) -> None:
-    # "has no function" said of a function that couldn't be read, the agent would build over it (REVIEW.md HLP-245)
+    # "has no function" said of a function that couldn't be read, the agent would build over it (REVIEW.md HLP-245). The
+    # parameter has the label that the user sees, as in the graph's listing (HLP-465)
     node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'leveloutlow'
-    node.getPropertyGraph.side_effect = RuntimeError('unreadable')
+    prop.getId.return_value, prop.getLabel.return_value = 'opacitymult', 'Opacity'
+    node.getPropertyGraph.side_effect = held
     vars(helpers).update(
         find_graph=lambda identifier: mock.MagicMock(),
         _function_parameter=lambda g, n, p, other_way: (node, prop, 'parameter'),
     )
-    helpers.describe_function('G', '7', 'leveloutlow', None)
-    assert capsys.readouterr().out == "7.leveloutlow: its function couldn't be read (unreadable)\n"
+    helpers.describe_function('G', '7', 'opacitymult', None)
+    assert capsys.readouterr().out == '7.opacitymult (label "Opacity")%s\n' % said
 
 
 class _Method(enum.Enum):
@@ -244,7 +250,7 @@ class _Method(enum.Enum):
         ),
         ('$outputsize', _Method.Absolute, []),
         ('$randomseed', _Method.RelativeToParent, []),  # set_function leaves a seed's inheritance as it is
-        ('leveloutlow', _Method.RelativeToParent, []),
+        ('opacitymult', _Method.RelativeToParent, []),
     ],
     ids=[
         'an inherited $outputsize',
@@ -265,7 +271,7 @@ def test_a_function_on_a_parameter_set_function_makes_absolute_says_how_it_inher
 ) -> None:
     # set back with set_function, which makes it Absolute, an inherited $outputsize's function computed another size
     node, prop, g, fg = mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = parameter
+    prop.getId.return_value, prop.getLabel.return_value = parameter, 'Opacity'
     node.getPropertyGraph.return_value = fg
     node.getPropertyInheritanceMethod.side_effect = lambda p: method if p is prop else None
     g.getIdentifier.return_value = 'G'
@@ -275,11 +281,12 @@ def test_a_function_on_a_parameter_set_function_makes_absolute_says_how_it_inher
         SDSBSCompGraph=mock.MagicMock,  # g is one
         _function_parameter=lambda g, n, p, other_way: (node, prop, 'parameter'),
         _contents=lambda fg, pkg: '1 node, output node 5 const_int2 -> int2',
-        _input_values_read=lambda fg, node: ['reads #v: an input value of type float, with nothing connected'],
+        _input_values_read=lambda read, node: ['reads #v: an input value of type float, with nothing connected'],
     )
     faked_helpers._node_function_read(g, '7', parameter)
+    named = parameter if parameter.startswith('$') else parameter + ' (label "Opacity")'  # HLP-465
     assert capsys.readouterr().out.splitlines() == [
-        "7.%s, a parameter's function, in graph G: 1 node, output node 5 const_int2 -> int2" % parameter,
+        "7.%s, a parameter's function, in graph G: 1 node, output node 5 const_int2 -> int2" % named,
         *said,
         'reads #v: an input value of type float, with nothing connected',
     ]

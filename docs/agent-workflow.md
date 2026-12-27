@@ -1,10 +1,11 @@
 # Working with a lead agent and subagents
 
-This is how this repository has Claude Code work on a change. One **lead** agent talks with the user and drives four
-kinds of **subagents**, which research, build, review and run. This file is written for an agent asked to set up the
-same way of working in another repository, with the setup files listed at the end. It is updated in the change that
-alters the setup it tells (`.claude/rules/docs.md`, Keeping the docs current). Where this file and the setup's own
-files differ, the setup's files win: they are the rules, and this is the story of how they fit together.
+This is how this repository has Claude Code work on a change. One **lead** agent talks with the user and drives five
+kinds of **subagents**, which research, build, review, run, and try the product as its user would. This file is written
+for an agent asked to set up the same way of working in another repository, with the setup files listed at the end. It
+is updated in the change that alters the setup it tells (`.claude/rules/docs.md`, Keeping the docs current). Where
+this file and the setup's own files differ, the setup's files win: they are the rules, and this is the story of how
+they fit together.
 
 Nothing here is about this project's own domain. The setup is for changing code in any repository; only the examples
 come from this one.
@@ -15,8 +16,9 @@ come from this one.
 |---|---|---|---|---|
 | **Lead** (the main session) | Talks with the user, writes the plan, runs the loop, settles every review finding, writes REVIEW.md, commits on the branch | Fetch or search the web; read anything of unknown size; push or merge unasked | No | The user |
 | **Analyst** | Answers what needs reading across many files or the history; every web search, and the lead's web fetches | Edit, or run anything that writes | Yes | Whoever started it |
-| **Reviewer** | Reads a diff against a claim and reports suspicions, each with the code quoted and what would settle it | Run tests, probe, edit, read the plan | Yes | The lead |
+| **Code reviewer** | Reads a diff against a claim and reports suspicions, each with the code quoted and what would settle it | Run tests, probe, edit, read the plan | Yes | The lead |
 | **Developer** | Implements a step or fixes findings, test first, with its own test runs; may start analysts | Commit, write REVIEW.md or the plan, run the full suites | No | The lead |
+| **QA reviewer** | Plays a user of the product who works through Claude: settles the right answer to a question itself, asks a fresh Claude that knows nothing of the project, and judges what it answered. Only when the user asks | Read the code, fix anything, take the answer from its brief | No | The lead |
 | **Runner** | Runs the full suites when the user asks, a review's probes, and diagnoses a crashed or hung program | Change code or a committed file | No | The lead |
 
 The agents are defined in [.claude/agents/](../.claude/agents/). Each agent file holds its tools, its model, its
@@ -214,7 +216,7 @@ The lead's context is the scarce resource: it holds the conversation with the us
   its entries.
 - **Follow-up chains shrink when late fixes narrow claims.** A finding of the third generation or later of a chain,
   Low or Low-medium and only about tests or docs, is fixed by making the claim smaller, never by a new check
-  (`.claude/agents/reviewer.md`, Follow-up chains). The reviews here went 22, 14, then 7 findings before converging.
+  (`.claude/agents/code-reviewer.md`, Follow-up chains). The reviews here went 22, 14, then 7 findings before converging.
 - **Compare models before choosing one,** with the same brief and every suspicion settled, then count per model.
 - **Commits are the safety net.** The lead commits on the branch before each review and after each round of fixes. No
   agent has a write guard, so a mistaken write lands on committed work at worst. The plan is updated before each
@@ -232,7 +234,7 @@ Copy these files and adapt them. Keep the rules that are about the setup; replac
 | File | What to change |
 |---|---|
 | [AGENTS.md](../AGENTS.md) | Keep the opening's commit rule; in Working on this project, the tests first, the review of one's own work, Keep it simple, Rethink the design when fixes chain, and the paragraphs on PLAN.md and REVIEW.md; Running the tests, with its two stages; Delegating to subagents; and Deploying and diagnosing's pointer for an edited agent file. Replace the project's own rules and pointers, here those about the product, its guide, the IDE's tools and the live self-test, and list the new project's rules |
-| [.claude/agents/](../.claude/agents/) | The tools each agent may use (drop this project's own: here the IDE's and the product's), the models and effort, the commands each may run. Their descriptions and bodies hold this project's parts too: where the analyst looks, what the reviewer cites and hunts for, the developer's triage of a new tool and its section on the product, the runner's sections on what it runs and on diagnosing the product |
+| [.claude/agents/](../.claude/agents/) | The tools each agent may use (drop this project's own: here the IDE's and the product's), the models and effort, the commands each may run. Their descriptions and bodies hold this project's parts too: where the analyst looks, what the reviewer cites and hunts for, the developer's triage of a new tool and its section on the product, the runner's sections on what it runs and on diagnosing the product, and nearly all of the QA reviewer's file, with the command and the questions it uses |
 | [delegate](../.claude/skills/delegate/SKILL.md) and its [PLAN-TEMPLATE.md](../.claude/skills/delegate/PLAN-TEMPLATE.md) | Little: it is about the setup. Its passages about the product: the program a developer's brief lets it use, the user's program among what stops the loop, the runner's diagnosis of a program that crashed or hung, and the tools a developer's criteria name (the linter, lint and types) |
 | [project-code-review](../.claude/skills/project-code-review/SKILL.md) and its [TEMPLATE.md](../.claude/skills/project-code-review/TEMPLATE.md) | The finding prefixes, one per area of the new project; the probes in the product and the live checks; the product's guide as a reviewer's context; the unit tests it names; the examples from this project's reviews |
 | [address-review](../.claude/skills/address-review/SKILL.md), [cleanup-review](../.claude/skills/cleanup-review/SKILL.md) | The test commands and the kinds of tests; `address-review`'s live checks, its probes in the product and the facts it records in the product's guide; the examples |

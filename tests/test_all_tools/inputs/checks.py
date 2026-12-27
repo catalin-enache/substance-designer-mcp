@@ -643,6 +643,7 @@ async def run(ctx: Ctx) -> None:
     await check_what_designer_gives_a_new_input(ctx)
     await check_the_tools_say_when_a_function_computes_a_graphs_own_parameter(ctx)
     await check_a_diff_names_a_dollar_parameter_with_its_dollar(ctx)
+    await check_the_tools_name_an_input_as_the_user_sees_it(ctx)
 
 
 async def check_a_diff_shows_inputs_settings_and_presets(ctx: Ctx) -> None:
@@ -704,19 +705,22 @@ async def check_a_diff_shows_inputs_settings_and_presets(ctx: Ctx) -> None:
     if refused(await designer_script(c, 'inputs/settings_and_presets', **graph, **after)):
         return
     t = text(await c('diff_graph', {'against': 'saved', **graph}))
+    changed = (
+        'default 0.25 -> 0.5',
+        "label 'Amount' -> 'Strength'",
+        "description 'How much' -> 'How much\\nof it'",
+        "group 'Wear' -> 'Edges'",
+        'visibleIf \'input["on"]\' -> (not set)',
+        'widget slider -> angle',
+        'clamp True -> False',
+        'min 0 -> -1',
+        'max 1 -> 2',
+        'step 0.125 -> 0.25',
+    )
     expected = {
-        '~ graph input amount: default 0.25 -> 0.5',
-        "~ graph input amount: label 'Amount' -> 'Strength'",
-        "~ graph input amount: description 'How much' -> 'How much\\nof it'",
-        "~ graph input amount: group 'Wear' -> 'Edges'",
-        '~ graph input amount: visibleIf \'input["on"]\' -> (not set)',
-        '~ graph input amount: widget slider -> angle',
-        '~ graph input amount: clamp True -> False',
-        '~ graph input amount: min 0 -> -1',
-        '~ graph input amount: max 1 -> 2',
-        '~ graph input amount: step 0.125 -> 0.25',
-        '~ graph input mode: type int -> float',
-        '~ graph input on: label1 Yes -> On',
+        *("~ graph input amount (label 'Strength', group 'Edges'): " + said for said in changed),
+        "~ graph input mode (label 'Mode'): type int -> float",
+        "~ graph input on (label 'On'): label1 Yes -> On",
         "+ graph input flag: type bool, default 0, label 'Flag'",
         "+ graph input input: type colour image, default 0 0 0 0, isConnectable '1'",
         "+ graph input input_1: type grey image, default 0, isConnectable '1'",
@@ -726,6 +730,98 @@ async def check_a_diff_shows_inputs_settings_and_presets(ctx: Ctx) -> None:
     }
     differ = {line for line in t.strip().split('\n')[1:] if not line.startswith('+ node')} ^ expected
     check('diff_graph', "each setting of an input, an input's type, and presets", not differ, '%s | %s' % (differ, t))
+
+
+async def check_the_tools_name_an_input_as_the_user_sees_it(ctx: Ctx) -> None:
+    """The tools name a graph's input by its label and its group beside its identifier, and a library node's parameter
+    by its label where the identifier doesn't tell it: tile_generator's `Nb_X`, "Number X" to the user. Fresh Claudes
+    gave the user identifiers, names not on their screen."""
+    c, G = ctx.c, ctx.G
+    named = '(label "Rust Amount", group "Rust")'
+    t = text(
+        await c(
+            'apply_edits',
+            {
+                'ops': [
+                    {
+                        'op': 'add',
+                        'definition': 'tile_generator',
+                        'ref': 'tiles',
+                        'position': [0, 900],
+                        'params': {'Nb_Y': 5, 'Offset': 0.5},
+                    },
+                    {
+                        'op': 'expose',
+                        'node': 'tiles',
+                        'param': 'Nb_X',
+                        'input_id': 'Amount_2',
+                        'label': 'Rust Amount',
+                        'group': 'Rust',
+                        'default': 7,
+                    },
+                ],
+                **G,
+            },
+        )
+    )
+    tiles = refs(t)['tiles']
+    try:
+        t = text(await c('describe_graph', {'node_ids': [tiles], 'include_params': True, **G}))
+        check(
+            'describe_graph',
+            "include_params: a parameter's label, and an input's label and group",
+            '\n    Nb_X (label "Number X") <- graph input \'Amount_2\' %s\n' % named in t
+            and '\n    Nb_Y (label "Number Y") = 5\n' in t
+            and '\n    Offset = 0.5' in t,
+            t,
+        )
+        t = text(await c('describe_graph', {'summary': True, **G}))
+        line = line_starting(t, 'graph inputs')
+        check(
+            'describe_graph',
+            "summary: the graph's inputs by group, each with its label",
+            'in group "Rust": \'Amount_2\' "Rust Amount"' in line,
+            line or t,
+        )
+        reading = {'node_id': tiles, 'parameter': 'Offset', 'expression': 'float(Amount_2) * 0.1'}
+        if refused(await c('set_function', {**reading, **G})):
+            return
+        t = text(await c('describe_graph', {'node_id': tiles, 'parameter': 'Offset', **G}))
+        check(
+            'describe_graph',
+            "a function: the label and the group of the graph's inputs it reads",
+            "reads graph inputs 'Amount_2' %s\n" % named in t,
+            t,
+        )
+        r_ = await c('apply_edits', {'ops': [{'op': 'set', 'node': tiles, 'params': {'Nb_X': 3}}], **G})
+        check(
+            'apply_edits',
+            "set: the refusal of a parameter an input drives gives the input's label and group",
+            r_.is_error and "driven by graph input 'Amount_2' %s; set that instead" % named in text(r_),
+            text(r_),
+        )
+        await c('snapshot_graph', {'label': 'named', **G})
+        ops: Ops = [
+            {'op': 'set', 'node': 'graph', 'params': {'Amount_2': 9}},
+            {'op': 'set', 'node': tiles, 'params': {'Nb_Y': 6}},
+        ]
+        t = text(await c('apply_edits', {'ops': ops, **G}))
+        check(
+            'apply_edits',
+            'set: what it set, by its label too',
+            'graph.Amount_2 %s: 7 -> 9\n' % named in t and '%s.Nb_Y (label "Number Y"): 5 -> 6\n' % tiles in t,
+            t,
+        )
+        t = text(await c('diff_graph', {'against': 'named', **G}))
+        check(
+            'diff_graph',
+            "a changed input's label and group",
+            "~ graph input Amount_2 (label 'Rust Amount', group 'Rust'): default 7 -> 9" in t,
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': tiles}], **G})
+        await c('remove_graph_input', {'input_id': 'Amount_2', **G})
 
 
 async def check_expose_reads_the_input_by_the_id_designer_gives_it(ctx: Ctx) -> None:

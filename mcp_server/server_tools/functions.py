@@ -129,6 +129,7 @@ class _Target(TypedDict):
     node: str
     definition: str  # the node's, such as sbs::compositing::blend
     parameter: str
+    named: str  # the parameter as a line names it: '7.opacitymult (label "Opacity")'
     # a Pixel or Value Processor's own function, or a parameter's: set_function's node is never one inside an FX-Map,
     # whose kind, fxmap, is set_fx_map's (REVIEW.md TST-1188)
     kind: Kind
@@ -150,6 +151,7 @@ class _Reach(TypedDict):
 
     where: str
     parameter: str
+    caller: str  # the parameter as a line names it, after `where` and with its label
     kind: Kind
     definition: str
     images: list[bool] | None
@@ -163,8 +165,8 @@ class _ResourceTarget(TypedDict):
     package: str
     function: str  # its name in `functions`: its identifier, or its address while another shares that
     functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
-    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/node.parameter
-    fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/inner.parameter
+    callers: list[str]  # what calls it: function graphs by name, a node's function as graph/ then _parameter_at's text
+    fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/ then the same
     graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file, as graph.$parameter
     reaching: list[_Reach]  # each node's function calling it, directly or through others: what it samples reaches it
     held: Held | None  # as _Target's
@@ -282,7 +284,7 @@ def _given(
 
 def _refusal(target: _Target, function: Compiled) -> str | None:
     """Why the target can't take what `function` gives, or None when it can (a parameter's: _parameter_refusal)."""
-    where, result = '%s.%s' % (target['node'], target['parameter']), function['type']
+    where, result = target['named'], function['type']
     if target['kind'] == 'perpixel':
         if result in PIXEL:
             return None
@@ -436,7 +438,7 @@ def _unsampled_by_callers(function: str, reaching: list[_Reach], samples: list[i
     for r in reaching:
         if r['kind'] == 'fxmap':
             continue
-        caller = '%s.%s' % (r['where'], r['parameter'])
+        caller = r['caller']
         if r['images'] is None:
             lines.append(
                 '%s calls %s, which samples an input image, and %s: give %s another function with set_function.'
@@ -457,7 +459,7 @@ def _misread_by_callers(function: str, reaching: list[_Reach], variables: list[s
     for r in reaching:
         refused = next(((v, why) for v in variables if (why := variable_refusal(v, r['kind']))), None)
         if refused:
-            (variable, why), caller = refused, '%s.%s' % (r['where'], r['parameter'])
+            (variable, why), caller = refused, r['caller']
             lines.append(
                 '%s calls %s, which reads `%s`, and %s. Give %s another function with set_function.'
                 % (caller, function, variable, why, caller)
@@ -470,7 +472,7 @@ def _lost_by_callers(function: str, reaching: list[_Reach], compiled: Compiled) 
     the loop `compiled` holds gives no value."""
     lines = []
     for r in reaching:
-        called = '%s.%s calls %s' % (r['where'], r['parameter'], function)
+        called = '%s calls %s' % (r['caller'], function)
         lines.append(_lost(called, r['definition'], r['parameter'], compiled))
     return [line for line in lines if line]
 
@@ -636,7 +638,7 @@ def set_function(
     if inputs:
         raise ToolError("inputs are a function graph's: a node's function reads its graph's inputs." + NOTHING)
     target = _read_target(graph, node_id, parameter, changes is not None)
-    where, kind, images = '%s.%s' % (target['node'], target['parameter']), target['kind'], target['images']
+    where, kind, images = target['named'], target['kind'], target['images']
     types, functions, held = _types(target['inputs']), _callable(target['functions']), target['held']
     found = None if held is None else shown(held, types, functions, kind)
     expression, lines = _given(expression, changes, where, found)
@@ -648,7 +650,8 @@ def set_function(
     if refusal:
         raise ToolError(refusal + NOTHING)
     call = 'set_function(%r, %r, %r)' % (graph, target, compiled)
-    lines = [_edit(call, 'Claude: set function of ' + where).rstrip(), *lines]
+    label = 'Claude: set function of %s.%s' % (target['node'], target['parameter'])
+    lines = [_edit(call, label).rstrip(), *lines]
     if kind == 'perpixel':
         lines.append(SHOWN[(bool(target['colorswitch']), compiled['type'])])
     elif kind == 'function':

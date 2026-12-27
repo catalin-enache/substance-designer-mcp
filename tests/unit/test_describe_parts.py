@@ -20,6 +20,8 @@ def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) ->
         SDSBSCompGraph=Graph,
         _function_graphs_line=lambda package: 'function graphs of the package: f() -> float',
         _is_library_package=lambda package: package.getFilePath().startswith('/Designer/'),
+        _library_folder=lambda: '/Designer',
+        _library_names=lambda: {'clouds': ['/Designer/tiles.sbs', '/Designer/tiles_2.sbs']},
     )
     return faked_helpers
 
@@ -39,13 +41,13 @@ def chain(helpers: types.ModuleType) -> None:
 def test_a_walk_lists_the_node_then_what_feeds_it_nearest_first(
     helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # a, reached through b and through c, is listed once; e and f, which don't feed d, aren't
+    # a, reached through b and through c, is listed once; e and f, which don't feed d, aren't: b's line names e
     chain(helpers)
     helpers.describe_upstream('G', 'd', None, False, 400)
     assert capsys.readouterr().out == (
         'graph G: 6 nodes; upstream of d: 4 nodes, 2 steps back\n'
         'd blend @(0,0)  in: input1<-b.unique_filter_output, input2<-c.unique_filter_output\n'
-        'b blend @(0,0)  in: input1<-a.unique_filter_output\n'
+        'b blend @(0,0)  in: input1<-a.unique_filter_output  feeds outside: e blend\n'
         'c blend @(0,0)  in: input1<-a.unique_filter_output\n'
         'a blend @(0,0)\n'
     )
@@ -96,15 +98,11 @@ def test_an_instance_is_named_by_its_graphs_address_while_another_open_graph_has
         return kinds
 
     # Designer's library has 145 names more than once, most of them a node and its versions, each at one address in a
-    # package of its own. So they go by their name, but while a graph of the user's has it at another address
-    library = ['instance:clouds', 'instance:clouds', 'bitmap:wall']
+    # package of its own: its graphs go by their files then (test_library_subfolders.py)
+    library = ['instance:tiles.sbs/clouds', 'instance:tiles_2.sbs/clouds', 'bitmap:wall']
     assert listed(walls, tiles, versions) == ['instance:pkg:///v2/wall', *library]
-    users = Package('/p/clouds.sbs')
-    Graph([], identifier='clouds', package=users, folder='mine/')
-    library[:2] = ['instance:pkg:///clouds'] * 2
-    assert listed(walls, users) == ['instance:pkg:///v2/wall', *library]
     walls.resources = [in_v2, g]
-    assert listed(walls, users) == ['instance:wall', *library]
+    assert listed(walls) == ['instance:wall', *library]
 
 
 def test_the_names_that_open_graphs_share_are_read_once_for_all_the_nodes(helpers: types.ModuleType) -> None:
@@ -138,7 +136,9 @@ def test_a_walk_from_a_node_fed_by_none_lists_it_alone(
 ) -> None:
     chain(helpers)
     helpers.describe_upstream('G', 'a', None, False, 400)
-    assert capsys.readouterr().out == 'graph G: 6 nodes; upstream of a: 1 node, 0 steps back\na blend @(0,0)\n'
+    assert capsys.readouterr().out == (
+        'graph G: 6 nodes; upstream of a: 1 node, 0 steps back\na blend @(0,0)  feeds outside: b blend, c blend\n'
+    )
 
 
 def test_a_limit_keeps_the_nearest(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
@@ -223,14 +223,8 @@ def test_an_exact_title_wins_over_one_in_another_case_which_alone_is_refused_as_
     assert capsys.readouterr().out == ''
 
 
-def test_the_added_and_deleted_lines_walk_no_package(
-    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # a batch has one op per node, each its own call of these: 50 adds with 300 graphs open took 2.1 s, 1.6 s of it walks
-    walls = Package('/p/walls.sbs')
-    wall, _ = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
-    helpers._PM.getUserPackages.return_value = [walls]
-    [node] = instances(wall)
+def added_and_deleted(helpers: types.ModuleType, node: Node, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    """The first line of an add op that gives `node`, and that of its delete op."""
     g = mock.MagicMock()
     vars(helpers).update(
         _graph_to_edit=lambda graph_id: g,
@@ -241,7 +235,31 @@ def test_the_added_and_deleted_lines_walk_no_package(
     )
     helpers.add_node('G', 'walls')
     helpers.delete_nodes('G', ['1'])
-    said = capsys.readouterr().out.splitlines()
-    assert (said[0], said[-1]) == ('added 1 instance:wall @(0,0)', 'deleted 1 instance:wall')
     g.deleteNode.assert_called_once_with(node)
+    said = capsys.readouterr().out.splitlines()
+    return said[0], said[-1]
+
+
+def test_the_added_and_deleted_lines_walk_no_package(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a batch has one op per node, each its own call of these: 50 adds with 300 graphs open took 2.1 s, 1.6 s of it walks
+    walls = Package('/p/walls.sbs')
+    wall, _ = (Graph([], identifier='wall', package=walls, folder=folder) for folder in ('', 'v2/'))
+    helpers._PM.getUserPackages.return_value = [walls]
+    lines = added_and_deleted(helpers, instances(wall)[0], capsys)
+    assert lines == ('added 1 instance:wall @(0,0)', 'deleted 1 instance:wall')
     helpers._PM.getUserPackages.assert_not_called()
+
+
+def test_the_added_and_deleted_lines_say_which_library_graph_of_a_name_it_is(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-474. The user's packages are walked once for a batch
+    clouds = Graph([], identifier='clouds', package=Package('/Designer/tiles_2.sbs'))
+    lines = added_and_deleted(helpers, instances(clouds)[0], capsys)
+    assert lines == ('added 1 instance:tiles_2.sbs/clouds @(0,0)', 'deleted 1 instance:tiles_2.sbs/clouds')
+    bevel = Graph([], identifier='bevel', package=Package('/Designer/bevel.sbs'))
+    for _ in range(3):
+        assert added_and_deleted(helpers, instances(bevel)[0], capsys)[0] == 'added 1 instance:bevel @(0,0)'
+    helpers._PM.getPackages.assert_called_once_with()

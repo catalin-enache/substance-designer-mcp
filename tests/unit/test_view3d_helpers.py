@@ -1431,7 +1431,7 @@ def test_graph_is_refused_before_anything_changes_with_the_explorer_hidden(helpe
 
 
 def test_the_mesh_the_tiling_and_the_light_need_no_parameters_panel(helpers: types.ModuleType) -> None:
-    # through the state file: no Parameters panel, nor the material's or the environment's menu entries
+    # through the state file: no Properties panel, nor the material's or the environment's menu entries
     designer = Designer(helpers, hidden=('parameters',))
     set_up(helpers, mesh='Plane', tiling=2.0, environment='studio', environment_rotation=90.0)
     assert helpers._PANEL_AREAS['parameters'] not in designer.order

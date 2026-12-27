@@ -267,7 +267,7 @@ async def close_with(c: Call) -> int:
     return code
 
 
-async def _session(job: Callable[[Call, ClientSession], Awaitable[int]], port: int | None = None) -> int:
+async def _session[T](job: Callable[[Call, ClientSession], Awaitable[T]], port: int | None = None) -> T:
     """job over a fresh MCP server (server_params), so changes to server_tools/ and the helpers are in it."""
     async with stdio_client(server_params(port)) as (r, w), ClientSession(r, w) as s:
         await s.initialize()

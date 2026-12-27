@@ -109,11 +109,13 @@ def export_outputs(
 ) -> str:
     """Compute a graph inside Designer and save its output nodes' textures directly (no
     sbscooker/sbsrender), named after the output identifiers. Reflects the current, possibly
-    unsaved, state of the graph; the result names the graph. An exported height map was within a few 1/65535
-    steps of the cooked render (render_sbs) at a few pixels. Names in outputs that
-    match no output are listed, and so are outputs that computed no image or hold one value instead, such as a Value
-    Processor's. Two outputs with one identifier are refused (one file each). PIL reads a 16-bit grey PNG as I;16
-    (normalise by 65535), but a 16-bit RGBA one as 8-bit."""
+    unsaved, state of the graph; the result names the graph. It gives what Designer's 2D view shows. An
+    exported height map was within a few 1/65535 steps of the cooked render (render_sbs), which a published .sbsar
+    gives. In a graph whose size follows its parent, a library noise that computes a size inside it
+    (fractal_sum_base_2) was another noise in the cooked render. With the graph's size fixed (set_graph_size
+    with overridable=False), the two matched. Names in outputs that match no output are listed, and so are outputs that
+    computed no image or hold one value instead, such as a Value Processor's. Two outputs with one identifier are refused
+    (one file each). PIL reads a 16-bit grey PNG as I;16 (normalise by 65535), but a 16-bit RGBA one as 8-bit."""
     return _checked(
         _bridge(
             _helpers_call('export_outputs(%r, %r, %r, %r)' % (graph, _local_path(output_dir), outputs, file_format)),
@@ -159,6 +161,7 @@ def render_sbs(
     """Cook a .sbs in a temporary folder (or take a .sbsar) and render outputs to files named after
     the output nodes (graph_output when several graphs render, so same-named outputs don't collide, in a folder of
     output_dir named as the graph's own if it is in one).
+    It gives the published look, which can differ from what Designer shows: export_outputs says when.
     Use sbsar_info to list graphs/inputs/outputs. PIL reads its 16-bit PNGs as export_outputs says."""
     if not (SBSCOOKER and SBSRENDER):
         raise ToolError(

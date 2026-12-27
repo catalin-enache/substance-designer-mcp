@@ -1,10 +1,12 @@
 """Driving Claude Code: a `claude -p` process that gets its messages one after the other, with this repository's server as
-its only one and a stand-in for Designer (stand_in.py). Its flags and events were measured with version 2.1.336
-(2026-12-04).
+its only one. Its flags and events were measured with version 2.1.336 (2026-12-04).
 
-What is the user's stays out of it, but for the login and the model's use:
+`talk` drives any such session: it works in a folder of the run's own, with none of the user's settings, servers, skills
+or hooks. tests/qa_review calls it for a session on a real Designer.
 
-- it works in a folder of the run's own, with none of the user's settings, servers, skills or hooks;
+`converse` is this suite's session, on a stand-in for Designer (stand_in.py). What is the user's stays out of it, but
+for the login and the model's use:
+
 - the server has a home folder of the run's own, with the stand-in's token in it. So it never reads the user's token;
 - it may call three Designer tools beside get_guide, none of which starts or ends a Designer;
 - the folder that Claude Code makes for it under `projects` is moved into the run's own."""
@@ -17,28 +19,33 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import IO, NamedTuple, TypedDict, cast
 
 from claude_code import transcripts
 from claude_code.stand_in import StandIn
-from claude_code.transcripts import PREFIX, RAW_CODE, SERVER, Agent
+from claude_code.transcripts import PREFIX, RAW_CODE, SERVER, Agent, _Message
 from project_constants import TOKEN_FILE, Json
 from test_all_tools.common import SERVER as SERVER_SCRIPT
 
 TOOLS = ('get_guide', 'read_designer_log', 'describe_graph', RAW_CODE)
 LOG = ''.join('[INFO] line %d of the log\n' % number for number in range(1, 21))  # read_designer_log's
-ALLOWED = ['--allowedTools', 'Agent', 'SendMessage', *(PREFIX + tool for tool in TOOLS)]
-FLAGS = [
+FLAGS = [  # any session's
     '-p',
     '--verbose',
     '--input-format=stream-json',
     '--output-format=stream-json',
     '--strict-mcp-config',
     '--setting-sources=project',
+]
+OPTIONS = [  # this suite's
     '--tools=ToolSearch,Agent,SendMessage',
     '--max-budget-usd=4',  # a limit, several times what one session takes
+    '--allowedTools',
+    'Agent',
+    'SendMessage',
+    *(PREFIX + tool for tool in TOOLS),
 ]
 LIMIT_S = 900  # for one session: a limit, several times what one takes
 END_LIMIT_S = 30  # for its process to end, once asked
@@ -51,6 +58,13 @@ class Claude(NamedTuple):
     projects: str  # the folder of its transcripts
 
 
+class Server(NamedTuple):
+    """This repository's server, as a session has it."""
+
+    name: str  # in Claude Code, which its tools' names start with
+    environment: Mapping[str, str]
+
+
 class Conversation(NamedTuple):
     """What came of one session."""
 
@@ -59,14 +73,23 @@ class Conversation(NamedTuple):
     said: str  # its last answer
 
 
-class _Event(TypedDict, total=False):
+class _McpServer(TypedDict):
+    name: str
+    status: str
+
+
+class Event(TypedDict, total=False):
     """A line of the process's output."""
 
     type: str
     subtype: str
     session_id: str
     task_id: str
-    result: str
+    mcp_servers: list[_McpServer]  # an init's
+    message: _Message  # an assistant's or a user's
+    result: str  # a result's, and so are those below
+    is_error: bool
+    errors: list[str]
     total_cost_usd: float
 
 
@@ -97,32 +120,31 @@ def found() -> Claude:
     return Claude(command, projects)
 
 
-def converse(
-    claude: Claude, model: str, folder: Path, messages: Iterable[str], answer: str, more: Mapping[str, str]
-) -> Conversation:
-    """A session that gets `messages`, one after the other, in `folder`, which it makes. `answer` is what the stand-in gives
-    each call that reaches it, and `more` the environment variables of this session alone. Its transcripts are in
-    `folder` at the end."""
-    work, home, temp = (folder / name for name in ('work', 'home', 'temp'))
-    for made in (work, home, temp):
+def talk(
+    claude: Claude,
+    server: Server,
+    options: Sequence[str],
+    folder: Path,
+    messages: Iterable[str],
+    more: Mapping[str, str],
+    events: Path | None = None,
+) -> '_Session':
+    """A session that gets `messages`, one after the other, and has ended. It works in the folder `work` that this makes in
+    `folder`, empty, with `server` as its only one. Its errors are in `folder`'s errors.txt. `options` are the command's
+    beside FLAGS, and `more` the environment variables of this session alone. `events` is the file that gets the
+    process's output as it comes, for a caller that reads it."""
+    work, temp = folder / 'work', folder / 'temp'
+    for made in (work, temp):
         made.mkdir(parents=True)
-    (folder / 'designer.log').write_text(LOG, encoding='utf-8')
-    with StandIn(answer) as designer, open(folder / 'errors.txt', 'w', encoding='utf-8') as errors:
-        (home / os.path.basename(TOKEN_FILE)).write_text(designer.token, encoding='utf-8')
-        server = {
-            'command': sys.executable,
-            'args': [SERVER_SCRIPT],
-            'env': {
-                'HOME': str(home),
-                'USERPROFILE': str(home),  # what Windows has for it
-                'SD_BRIDGE_PORT': str(designer.port),
-                'SD_DESIGNER_LOG': str(folder / 'designer.log'),
-                'SD_SNAPSHOT_DIR': str(folder / 'snapshots'),
-            },
-        }
-        (folder / 'mcp.json').write_text(json.dumps({'mcpServers': {SERVER: server}}), encoding='utf-8')
+    config = folder / 'mcp.json'
+    command = {'command': sys.executable, 'args': [SERVER_SCRIPT], 'env': dict(server.environment)}
+    config.write_text(json.dumps({'mcpServers': {server.name: command}}), encoding='utf-8')
+    with (
+        open(folder / 'errors.txt', 'w', encoding='utf-8') as errors,
+        open(events, 'w', encoding='utf-8') if events else contextlib.nullcontext() as log,
+    ):
         process = subprocess.Popen(
-            [claude.command, *FLAGS, '--model', model, '--mcp-config', str(folder / 'mcp.json'), *ALLOWED],
+            [claude.command, *FLAGS, *options, '--mcp-config', str(config)],
             cwd=work,
             env={**environment(), 'CLAUDE_CODE_TMPDIR': str(temp), **more},
             stdin=subprocess.PIPE,
@@ -130,7 +152,7 @@ def converse(
             stderr=errors,
             encoding='utf-8',
         )
-        session = _Session(process)
+        session = _Session(process, log)
         limit = threading.Timer(LIMIT_S, process.terminate)
         limit.start()
         try:
@@ -143,15 +165,52 @@ def converse(
         finally:
             limit.cancel()
             _ended(process)
-            moved = _transcripts(Path(claude.projects), work)
+    return session
+
+
+def converse(
+    claude: Claude, model: str, folder: Path, messages: Iterable[str], answer: str, more: Mapping[str, str]
+) -> Conversation:
+    """A session of this suite (talk) in `folder`, which it makes. `answer` is what the stand-in gives each call that
+    reaches it. Its transcripts are in `folder` at the end."""
+    home = folder / 'home'
+    home.mkdir(parents=True)
+    (folder / 'designer.log').write_text(LOG, encoding='utf-8')
+    with StandIn(answer) as designer:
+        (home / os.path.basename(TOKEN_FILE)).write_text(designer.token, encoding='utf-8')
+        server = Server(
+            SERVER,
+            {
+                'HOME': str(home),
+                'USERPROFILE': str(home),  # what Windows has for it
+                'SD_BRIDGE_PORT': str(designer.port),
+                'SD_DESIGNER_LOG': str(folder / 'designer.log'),
+                'SD_SNAPSHOT_DIR': str(folder / 'snapshots'),
+            },
+        )
+        try:
+            session = talk(claude, server, ['--model', model, *OPTIONS], folder, messages, more)
+        finally:
+            moved = _transcripts(Path(claude.projects), folder / 'work')
     return Conversation(transcripts.read(moved), sum(session.costs.values()), session.said)
+
+
+def events_in(lines: Iterable[str]) -> Iterator[Event]:
+    """The events of a process's output, but for one cut short as the process was ended."""
+    for line in lines:
+        try:
+            event: Event = json.loads(line)
+        except ValueError:
+            continue
+        yield event
 
 
 class _Session:
     """The messages and the events of a Claude Code process."""
 
-    def __init__(self, process: subprocess.Popen[str]) -> None:
+    def __init__(self, process: subprocess.Popen[str], log: IO[str] | None = None) -> None:
         self.stdin, self.stdout = cast(IO[str], process.stdin), cast(IO[str], process.stdout)
+        self.log = log  # gets the output as it comes
         self.costs: dict[str, float] = {}  # by session: /clear starts another one, and the count again
         self.said = ''
         self.running: set[str] = set()  # its subagents
@@ -176,16 +235,18 @@ class _Session:
         for event in self._events():
             self._answered(event)
 
-    def _events(self) -> Iterator[_Event]:
-        """The events as they come, but for one cut short as the process was ended."""
-        for line in self.stdout:
-            try:
-                event: _Event = json.loads(line)
-            except ValueError:
-                continue
-            yield event
+    def _events(self) -> Iterator[Event]:
+        """The events as they come."""
+        return events_in(self._lines())
 
-    def _answered(self, event: _Event) -> bool:
+    def _lines(self) -> Iterator[str]:
+        for line in self.stdout:
+            if self.log:
+                self.log.write(line)
+                self.log.flush()
+            yield line
+
+    def _answered(self, event: Event) -> bool:
         """Takes in an event. Whether it ends an answer."""
         kind = event.get('subtype')
         if event['type'] == 'system' and kind == 'task_started':

@@ -48,7 +48,7 @@ def real_check(helpers: types.ModuleType) -> Callable[[mock.MagicMock], bool]:
     other tests)."""
     namespace: dict[str, object] = {'os': os, '_APP': helpers._APP, 'SDApplicationPath': mock.MagicMock()}
     tree = ast.parse(designer_helpers.source())
-    names = ('_is_library_package', '_is_library_file')
+    names = ('_is_library_package', '_library_folder', '_is_library_file')
     found = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in names]
     for function in found:
         function.returns = None
@@ -70,6 +70,14 @@ REFUSALS = [
         'a library graph by address',
         lambda h: closed(h).find_graph('pkg:///bevel'),
         "No user graph has the address 'pkg:///bevel', only a graph of Designer's library. ",
+    ),
+    *(
+        (  # REVIEW.md HLP-476
+            'a library graph as a listing names it: ' + name,
+            lambda h, name=name: closed(h).find_graph(name),
+            "No user graph has the address %r: '<file>.sbs/<graph>' names a graph of Designer's library. " % name,
+        )
+        for name in ('materials/pbr/bevel.sbs/bevel', 'instance:bevel.sbs/bevel')
     ),
     ('saving by name', lambda h: closed(h)._package_of('bevel'), BY_NAME),
     ('saving the open one by name', lambda h: h._package_of('bevel'), LIBRARY + " belongs to Designer's library; not "),

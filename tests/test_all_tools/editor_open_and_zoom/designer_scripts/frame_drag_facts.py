@@ -8,7 +8,7 @@ and puts them back. Prints `A dragged | <...>` and `B dragged | <...>`: whether 
 moved, by name.
 
 ARGS: graph, the self-test's graph. Once its package is unloaded, the script selects that graph in the Explorer, which
-turns the Parameters panel off the package (GUIDE.md, Designer UI), and prints `panel left | <the panel's title>`.
+turns the Properties panel off the package (GUIDE.md, Designer UI), and prints `panel left | <the panel's title>`.
 
 Measured by probes, not checked here (macOS, Designer 16.0.7, 2026-11-30, in Designers an agent started):
 - the edges at a unit's precision: with a frame at (0, 0), 2000 x 1200, a drag moved the nodes whose centre had x from

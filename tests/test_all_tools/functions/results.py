@@ -25,6 +25,12 @@ from function_text import same_function
 from test_all_tools.common import Ctx, Json, Ops, near, pixel_values, refs, text
 from test_all_tools.functions.parsing import ReadBack, ReadNode
 
+# parameters of Designer's nodes as the tools' lines name them, with the label the user sees; one read from its identifier
+# has none
+OPACITY, COLOUR_MODE = 'opacitymult (label "Opacity")', 'colorswitch (label "Color mode")'
+PER_PIXEL, VALUE_FUNCTION = 'perpixel (label "Per pixel function")', 'function (label "Value processor function")'
+QUADRANT_OPACITY = 'opacity (label "Color / luminosity")'  # of a node inside an FX-Map
+
 POINTS = [[0, 0], [3, 3], [5, 2]]  # pixels of the 8 px Pixel Processor: Z is 0, 0.98 and 0.85 there
 
 
@@ -45,7 +51,8 @@ def built(
     kind: Kind = 'perpixel' if parameter == 'perpixel' else 'function' if parameter == 'function' else 'parameter'
     function = compile_expression(expression, inputs or {}, functions, images=images, kind=kind)
     replaced = compile_expression(before, inputs or {}, images=images, kind=kind) if before else None
-    return '%s.%s: %s' % (node, parameter, outcome(function, replaced))
+    named = {'perpixel': PER_PIXEL, 'function': VALUE_FUNCTION, 'opacitymult': OPACITY}.get(parameter, parameter)
+    return '%s.%s: %s' % (node, named, outcome(function, replaced))
 
 
 def function_built(

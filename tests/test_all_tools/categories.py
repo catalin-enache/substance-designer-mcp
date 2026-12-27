@@ -85,7 +85,7 @@ CATEGORIES: list[Step] = [
     safeguards.run,  # 23 s: refusals and failure paths
     graph_edit_wire.run,  # 21 s: connect/move/disconnect/delete ops, execute_designer_code, describe_graph, preview_node
     # 16 s (2026-11-23, two scratch runs, with their server's start: 15.5 s, 16.7 s): open_graph,
-    # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Parameters panel,
+    # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Properties panel,
     # the selection getters and parentItem
     editor_open_and_zoom.run,
     # 15 s: set_graph_size, expose ops, list_graph_inputs, remove_graph_input, diff_graph on inputs, presets

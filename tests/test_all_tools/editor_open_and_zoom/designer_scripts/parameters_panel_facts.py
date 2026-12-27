@@ -1,5 +1,5 @@
-"""Runs inside Designer: what the Parameters panel shows as scene items of the graph view are selected with
-setSelected, and once their package is unloaded (checks.py, the designer facts of the Parameters panel), in a package of
+"""Runs inside Designer: what the Properties panel shows as scene items of the graph view are selected with
+setSelected, and once their package is unloaded (checks.py, the designer facts of the Properties panel), in a package of
 its own. ARGS: graph, the self-test's graph, which the script turns the panel to at the end.
 
 Items are selected as select_items.py selects them, since the API can't select (GUIDE.md, Designer UI). Each case
@@ -13,13 +13,22 @@ loop had run, read the same (measured 2026-11-23). The title is what the panel s
 One line per case: `<name> | editor=<the editor's graph> scene=<items selected> panel=<the panel's title>`. Then the
 script opens its graph again and unloads its package: the panel stays on that graph, and the script prints `the package
 unloaded | panel=<the panel's title>`. It then selects the self-test's graph in the Explorer, which turns the panel to
-it, and prints `panel left | <the panel's title>`. Never parentItem() (GUIDE.md, Designer UI)."""
+it, and prints `the title on screen | <the title bar's text>`, then `panel left | <the panel's title>`. Never
+parentItem() (GUIDE.md, Designer UI)."""
 
 from typing import TypedDict, cast
 
 import sd
 from PySide6.QtCore import QPointF
-from PySide6.QtWidgets import QApplication, QDockWidget, QGraphicsItem, QGraphicsScene, QGraphicsView, QMainWindow
+from PySide6.QtWidgets import (
+    QApplication,
+    QDockWidget,
+    QGraphicsItem,
+    QGraphicsScene,
+    QGraphicsView,
+    QLabel,
+    QMainWindow,
+)
 from sd.api.qtforpythonuimgrwrapper import QtForPythonUIMgrWrapper
 from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
 from sd.api.sdbasetypes import float2
@@ -122,4 +131,7 @@ finally:
     editor.setExplorerSelection(selftest)  # the panel off the package unloaded (the module docstring)
 settle()
 print('the package unloaded | panel=%s' % unloaded)
+print(
+    'the title on screen | %s' % ' '.join(label.text() for label in panel.titleBarWidget().findChildren(QLabel)).strip()
+)
 print('panel left | %s' % panel.windowTitle())

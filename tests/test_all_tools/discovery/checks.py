@@ -4,7 +4,20 @@ import os
 import re
 from textwrap import dedent
 
-from test_all_tools.common import ABORT_AT, Ctx, check, helper_lines, text
+from mcp.types import CallToolResult
+
+from test_all_tools.common import (
+    ABORT_AT,
+    IN_A_FOLDER,
+    INSTANCE,
+    Ctx,
+    Ops,
+    check,
+    helper_lines,
+    line_starting,
+    refused,
+    text,
+)
 
 # a package made and unloaded: what was listed before it, the one new, then as before (designer facts, the helpers'
 # _unload_new_packages relies on them: describe.py)
@@ -108,6 +121,189 @@ async def check_a_parameters_description_shows_the_characters_its_entities_stand
     )
 
 
+async def check_a_library_graph_is_found_by_its_name(ctx: Ctx) -> None:
+    """describe_node and apply_edits' add op take the name of a graph of Designer's library, alone or as describe_graph
+    gives it (`instance:arc_pavement`), whatever its package is called. A name that several have is refused, each named,
+    and one that none has as before. The refusal of describe_node, which works in a package of its own, says nothing of
+    the user's package. search_nodes finds the name as describe_graph gives it. The names are Designer 16's."""
+    c = ctx.c
+    graph = {'graph': 'mcp_selftest_library_names'}
+    if refused(await c('create_graph', {'name': graph['graph'], 'size_log2': 4})):
+        return
+    try:
+        head = 'library node arc_pavement (pattern_arc_pavement.sbs)'
+        for name in ('arc_pavement', 'instance:arc_pavement'):
+            t = text(await c('describe_node', {'definition': name}))
+            check('describe_node', "a library graph's name: " + name, t.startswith(head), t.splitlines()[0])
+            r = await c('apply_edits', {'ops': [{'op': 'add', 'definition': name, 'ref': 'n'}], **graph})
+            added = not r.is_error and ' instance:arc_pavement @' in text(r)
+            check('apply_edits', "add: a library graph's name: " + name, added, text(r).splitlines()[0])
+        t = text(await c('search_nodes', {'query': 'instance:arc_pavement'}))
+        found = "definition='pattern_arc_pavement.sbs/arc_pavement'" in t
+        check('search_nodes', 'a name as describe_graph gives it', found, t.splitlines()[0])
+
+        # clouds_2 is also a package's file, which the name alone still gives, as search_nodes' definition of it does
+        t = text(await c('describe_node', {'definition': 'clouds_2'}))
+        package = t.startswith('library node clouds_2 (clouds_2.sbs)')
+        check('describe_node', "a name that is a package's: that package's graph", package, t.splitlines()[0])
+        three = re.escape(
+            "3 graphs of Designer's library are named 'clouds_2': give the definition of one, 'clouds_2.sbs/clouds_2' "
+            "(hidden in the library), 'noise_clouds_2.sbs/clouds_2' (hidden in the library) or "
+            "'noise_clouds_2_v2.sbs/clouds_2'"
+        )
+        none = r"'%s' is neither an atomic node nor a library package \(\S.*[/\\]no_such_graph\.sbs\)"
+        alone, given = 'no_such_graph', 'instance:no_such_graph'
+        for name, why, refusal in (
+            ('instance:clouds_2', 'a name that three library graphs have: names each', three),
+            (alone, 'a name that nothing has: refused as before', none % alone),
+            (given, 'a name that nothing has, as describe_graph would give it: refused as before', none % given),
+        ):
+            read = await c('describe_node', {'definition': name})
+            added_too = await c('apply_edits', {'ops': [{'op': 'add', 'definition': name}], **graph})
+            for tool, r in (('describe_node', read), ('apply_edits', added_too)):
+                check(tool, why, r.is_error and re.search(refusal, text(r)) is not None, text(r))
+            check(
+                'describe_node',
+                'its refusal says nothing of a package: ' + name,
+                'modified' not in text(read),
+                text(read),
+            )
+    finally:
+        await c('close_package', {'graph_or_path': graph['graph']})
+
+
+async def check_a_name_that_the_users_graph_has_too_is_refused(ctx: Ctx) -> None:
+    """A library graph's name that a graph or a function graph of the user's has too is refused by describe_node and
+    apply_edits' add op, alone and as describe_graph gives an instance of either. The refusal names the user's and gives
+    the library's definition, which both tools take. A package's name alone, as search_nodes gives it, is taken too. The
+    names are Designer 16's (REVIEW.md HLP-469)."""
+    c, name = ctx.c, 'mcp_selftest_own_names'
+    graph = {'graph': name}
+    if refused(await c('create_graph', {'name': name, 'size_log2': 4})):
+        return
+    try:
+        code = ctx.helper_source + dedent("""
+            g = find_graph(%r)
+            own = SDSBSCompGraph.sNew(g.getPackage())
+            own.setIdentifier(%r)
+            g.newInstanceNode(own)
+        """) % (name, 'arc_pavement')
+        made = await c('execute_designer_code', {'code': code})
+        if refused(made) or refused(await c('set_function', {'function': 'bevel', 'expression': '0.5', **graph})):
+            return
+        listed = text(await c('describe_graph', graph))
+        check(
+            'describe_graph',
+            "an instance of the user's graph, by its name",
+            ' instance:arc_pavement @' in listed,
+            listed,
+        )
+
+        async def both(definition: str) -> list[tuple[str, CallToolResult]]:
+            add: Ops = [{'op': 'add', 'definition': definition}]
+            return [
+                ('describe_node', await c('describe_node', {'definition': definition})),
+                ('apply_edits', await c('apply_edits', {'ops': add, **graph})),
+            ]
+
+        # `taken`: the definitions that name the library's all the same, `bevel` as its package's file
+        for own, path, names, taken in (
+            ('arc_pavement', 'pattern_arc_pavement.sbs/arc_pavement', ('arc_pavement', 'instance:arc_pavement'), ()),
+            ('bevel', 'bevel.sbs/bevel', ('instance:bevel',), ('bevel',)),
+        ):
+            for given in names:
+                for tool, r in await both(given):
+                    mine = "%r may mean the user's own pkg:///%s in " % (given, own) in text(r)
+                    ok = r.is_error and mine and text(r).endswith('give its definition, %r' % path)
+                    check(tool, "a name that the user's has too: refused, giving the library's: " + given, ok, text(r))
+            for definition in (path, *taken):
+                for tool, r in await both(definition):
+                    check(tool, "the library's all the same: " + definition, not r.is_error, text(r).splitlines()[0])
+    finally:  # its graphs' names would change what the other checks' names give
+        await c('close_package', {'graph_or_path': name})
+
+
+# the library graph that each node of the graph %r instances, as describe_node's first line names it. No API of a tool's
+# is asked: it is what the names in a listing are held against
+INSTANCED = dedent("""
+    for n in find_graph(%r).getNodes():
+        used = n.getReferencedResource()
+        file, path = used.getPackage().getFilePath(), used.getUrl().partition('?')[0][len('pkg:///'):]
+        if file:
+            print(n.getIdentifier(), path, '(%%s)' %% os.path.basename(file))
+""")
+
+
+async def check_a_library_graphs_name_in_a_listing_gives_that_graph_again(ctx: Ctx) -> None:
+    """What describe_graph calls each instance of a library graph, given to describe_node, is that graph, and in an add
+    op makes another node of its kind. A name that no other graph has stays as it is, in a subfolder of the library or in
+    a group of its package. One that another library graph has, or a graph or a function graph of the user's, comes with
+    its package's file. The user's own graph is named as before. The names are Designer 16's (REVIEW.md HLP-474)."""
+    c, name = ctx.c, 'mcp_selftest_listed_names'
+    graph = {'graph': name}
+    if refused(await c('create_graph', {'name': name, 'size_log2': 4})):
+        return
+    try:
+        # the user's: a graph at the root, one in a folder, and a function graph
+        code = ctx.helper_source + IN_A_FOLDER % (name, 'mine', 'arc_pavement')
+        at_the_root = '\nSDSBSCompGraph.sNew(find_graph(%r).getPackage()).setIdentifier(%r)\n'
+        code += at_the_root % (name, 'swirl_grayscale')
+        code += INSTANCE % (name, 'mine/arc_pavement')
+        made = await c('execute_designer_code', {'code': code})
+        if refused(made) or refused(await c('set_function', {'function': 'bevel', 'expression': '0.5', **graph})):
+            return
+        names = {
+            'materials/pbr/bricks_001.sbs/bricks_001': 'bricks_001',
+            'constant_values.sbs/float/constant_float': 'constant_float',
+            'noise_clouds_2.sbs/clouds_2': None,  # three library graphs have it
+            'noise_clouds_2_v2.sbs/clouds_2': None,
+            'pattern_arc_pavement.sbs/arc_pavement': None,
+            'swirl.sbs/swirl_grayscale': None,
+            'bevel.sbs/bevel': None,
+        }
+        adds: Ops = [{'op': 'add', 'definition': definition} for definition in names]
+        kinds = ['instance:' + (short or definition) for definition, short in names.items()]
+        t = text(await c('apply_edits', {'ops': adds, **graph}))
+        added: list[str] = re.findall(r'(?m)^added \d+ (\S+) @', t)
+        check('apply_edits', "add: each library graph's name, with its file unless no other has it", added == kinds, t)
+
+        t = text(await c('describe_graph', graph))
+        listed: dict[str, str] = dict(re.findall(r'(?m)^(\d+) (instance:\S+) @', t))
+        own = 'instance:pkg:///mine/arc_pavement'
+        ok = sorted(listed.values()) == sorted([*kinds, own])
+        check('describe_graph', "each library graph's name, with its file unless no other has it", ok, t)
+        real = text(await c('execute_designer_code', {'code': ctx.helper_source + INSTANCED % name}))
+        instanced = {
+            node: used for node, _, used in (line.partition(' ') for line in real.splitlines() if ' (' in line)
+        }
+        for node, kind in listed.items():
+            if kind == own:
+                continue
+            t, used = text(await c('describe_node', {'definition': kind})), instanced.get(node)
+            check(
+                'describe_node',
+                'the name of a listing is its graph: ' + kind,
+                t.startswith('library node %s\n' % used),
+                t,
+            )
+        again: Ops = [{'op': 'add', 'definition': kind} for kind in kinds]
+        t = text(await c('apply_edits', {'ops': again, **graph}))
+        added = re.findall(r'(?m)^added \d+ (\S+) @', t)
+        check('apply_edits', 'add: the names of a listing give nodes of the same kinds', added == kinds, t)
+
+        t = text(await c('search_nodes', {'query': 'instance:pattern_arc_pavement.sbs/arc_pavement'}))
+        ok = "definition='pattern_arc_pavement.sbs/arc_pavement'" in t and len(t.strip().splitlines()) == 1
+        check('search_nodes', 'the name of a listing, with its file', ok, t)
+        t = line_starting(text(await c('describe_graph', {'summary': True, **graph})), 'dependency graphs')
+        ok = "noise_clouds_2_v2.sbs/clouds_2 x2 (Designer's library)" in t and "bricks_001 x2 (Designer's library)" in t
+        check('describe_graph', "summary: the dependency graphs by the listing's names", ok, t)
+        r = await c('describe_node', {'definition': own})
+        ok = r.is_error and 'is neither an atomic node nor a library package' in text(r)
+        check('describe_node', "the address of the user's own graph: not the library's of its name", ok, text(r))
+    finally:  # its graphs' names would change what the other checks' names give
+        await c('close_package', {'graph_or_path': name})
+
+
 async def run(ctx: Ctx) -> None:
     c = ctx.c
     # --- discovery
@@ -184,3 +380,6 @@ async def run(ctx: Ctx) -> None:
     await check_an_abort_unloading_describe_nodes_package_still_unloads_it(ctx)
     await check_a_parameters_description_shows_the_characters_its_entities_stand_for(ctx)
     await check_an_atomic_node_has_no_graph_behind_it(ctx)
+    await check_a_library_graph_is_found_by_its_name(ctx)
+    await check_a_name_that_the_users_graph_has_too_is_refused(ctx)
+    await check_a_library_graphs_name_in_a_listing_gives_that_graph_again(ctx)

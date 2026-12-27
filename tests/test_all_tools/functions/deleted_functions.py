@@ -28,7 +28,7 @@ from test_all_tools.common import (
 )
 from test_all_tools.functions.cases import GREY, SIZE, columns
 from test_all_tools.functions.kept_texts import column_of
-from test_all_tools.functions.results import all_near, at
+from test_all_tools.functions.results import PER_PIXEL, QUADRANT_OPACITY, VALUE_FUNCTION, all_near, at
 
 SHADE: ToolArgs = {'function': 'shade', 'inputs': {'x': 'float'}, 'expression': '# darker\nx * 0.5'}
 HELPER: ToolArgs = {'function': 'helper', 'inputs': {'x': 'float'}, 'expression': 'shade(x) + 0.25'}
@@ -70,10 +70,10 @@ async def check_a_function_graph_is_deleted_once_nothing_calls_it(ctx: Ctx) -> N
     column = column_of(text(await c('describe_graph', fx_map)))
     callers = [
         'helper',
-        '%s/%s.perpixel' % (name, nodes['pixels']),
-        '%s/%s.function' % (name, nodes['value']),
+        '%s/%s.%s' % (name, nodes['pixels'], PER_PIXEL),
+        '%s/%s.%s' % (name, nodes['value'], VALUE_FUNCTION),
         '%s/%s.outputcolor' % (name, nodes['colour']),
-        '%s/%s/%s.opacity' % (name, nodes['fx_map'], column),
+        '%s/%s/%s.%s' % (name, nodes['fx_map'], column, QUADRANT_OPACITY),
     ]
 
     async def there() -> tuple[str, str, str]:

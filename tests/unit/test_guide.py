@@ -831,7 +831,7 @@ MOVED_HOMES = {
     '.claude/skills/delegate/SKILL.md': (
         '| Agent | What to give it |',
         "**The loop is the lead's**",
-        '**The `analyst` and the `reviewer` only read, by their instructions:**',
+        '**The `analyst` and the `code-reviewer` only read, by their instructions:**',
         '**An agent that stops to ask**',
         '**A long run**',
         '**Pass `model` on an Agent call only when the user asks for another model for that run**',
@@ -863,7 +863,7 @@ BESIDE_AGENTS_MD = {
         'AGENTS.md and the rules and skills it points to are your authority',
         'the sibling, AGENTS.md, a rule or skill AGENTS.md points to, GUIDE.md or DECISIONS.md settles it',
     ),
-    '.claude/agents/reviewer.md': ('an AGENTS.md section, a rule or skill AGENTS.md points to, a GUIDE.md rule',),
+    '.claude/agents/code-reviewer.md': ('an AGENTS.md section, a rule or skill AGENTS.md points to, a GUIDE.md rule',),
     '.claude/skills/address-review/SKILL.md': (
         'a sentence of AGENTS.md, a rule or skill AGENTS.md points to, GUIDE.md or README.md that the fix made untrue',
         "A choice that AGENTS.md, a rule or skill AGENTS.md points to, or the code's comments already answer",
@@ -958,6 +958,25 @@ def test_the_core_routes_a_misbehaving_bridge_to_the_log() -> None:
     assert '**Diagnose:** `read_designer_log`' in flat(section(_parts()[0], '## Which tool for what'))
 
 
+def test_the_cores_rules_ask_to_say_of_each_change_suggested_whether_it_was_tried() -> None:
+    # the user, 2026-12-27: in the rules, which an agent that only answers a question also reads. At the end of the Loop,
+    # ten answers of a fresh Claude gave a tip that it hadn't tried, and none said so
+    rules = flat(section(_parts()[0], "## Rules that protect the user's work"))
+    assert ' - **Say of each change you suggest whether you tried it.** - ' in rules
+
+
+def test_our_texts_name_the_panel_as_designers_window_does() -> None:
+    # its title is `Blend - PROPERTIES` (the editor_open_and_zoom check of the panel). An agent repeats our name to the
+    # user, who looks for it on screen
+    old = re.compile(r'[Pp]arameters?[\s#]+panel')
+    assert len(repo_texts()) > 200, 'only %d files scanned' % len(repo_texts())
+    # ROADMAP.md's entries quote the old name
+    assert [name for name, text in repo_texts() if name != 'ROADMAP.md' and old.search(text)] == []
+    # the one place that explains the value `parameters`, and the title of the panel with nothing in it
+    said = _described('screenshot_designer', 'panel')
+    assert "'parameters' shows the Properties panel, titled PARAMETERS while nothing is in it" in said
+
+
 def test_export_outputs_says_which_map_was_measured_against_the_cooked_render() -> None:
     # REVIEW.md SRV-247: the `render` check compares the height map alone (tests/test_all_tools/render/checks.py), and
     # renders of an AO map differ far more (ROADMAP item 17)
@@ -965,6 +984,18 @@ def test_export_outputs_says_which_map_was_measured_against_the_cooked_render() 
     said = flat(tools['export_outputs'])
     assert 'An exported height map was within a few 1/65535 steps of the cooked render' in said
     assert 'Its textures are within' not in said
+
+
+def test_the_two_renders_say_when_a_published_material_looks_different_from_designer() -> None:
+    # the `render` check of a noise in a graph sized by its parent, then in one of a fixed size. The old sentence, on a
+    # height map alone, was read as true of any graph
+    _, tools = _tools()
+    said = flat(tools['export_outputs'])
+    assert "It gives what Designer's 2D view shows." in said
+    # by default, set_graph_size makes the size follow the parent (REVIEW.md SRV-485)
+    fixed = "With the graph's size fixed (set_graph_size with overridable=False)"
+    assert 'In a graph whose size follows its parent' in said and fixed in said
+    assert 'can differ from what Designer shows: export_outputs says when' in flat(tools['render_sbs'])
 
 
 def test_the_default_of_grayscale_conversion_advanced_is_given_once() -> None:
@@ -981,7 +1012,10 @@ def test_the_core_says_to_name_the_graph_once_several_agents_work() -> None:
     assert '**Name the graph in every call once another agent works here too,** in raw code as well' in rules
     assert '`designer_status` names the open one.' in rules
     # REVIEW.md SRV-340, TST-1222
-    assert 'A screenshot is not refused: one of the window, the graph, the 2D view or the parameters names the' in rules
+    assert (
+        'A screenshot is not refused: one of the window, the graph, the 2D view or the Properties panel names the'
+        in rules
+    )
     assert "A '3d' one shows the material of the graph opened last, so pass it `graph`" in rules
 
 

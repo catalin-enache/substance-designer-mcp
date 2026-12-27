@@ -420,7 +420,8 @@ UNDONE = (
     'and its package may still show as modified.' % ROLLED_BACK
 )
 # A read's (SessionStep): no edits of its own, but a temporary node added to the user's graph or a value set and put
-# back can leave the package marked modified (REVIEW.md SRV-268, SRV-270; DECISIONS.md, Library packages)
+# back can leave the package marked modified (REVIEW.md SRV-268, SRV-270; DECISIONS.md, Library packages). A read `apart`
+# from the user's packages says nothing: what its step held was its own
 READ_UNDONE = "Designer's Undo %s, and the package it worked in may still show as modified." % ROLLED_BACK
 NOT_LANDED = (
     "Designer's Undo of what the call had done before it failed was sent, but wasn't seen landing (%s): look with "
@@ -431,14 +432,16 @@ NOT_RUN = "The call's rollback couldn't run (%s)."  # why, after what a helper s
 
 class SessionStep(NamedTuple):
     """The undo step of one call this session wrapped (_with_undo): its name, the call's label and tag, whether it is an
-    edit's, whether undo_edits undid it, and the agent that made the call (guide_reading.py, Reader.agent). undo_edits
-    counts edits alone. A read's step (a temporary node added and removed, a value set and put back) changes nothing once
-    the call ends, so undo_edits undoes it on the way. A step undone counts again once a Redo lists it (designer_rollback.undo_session)."""
+    edit's, whether undo_edits undid it, the agent that made the call (guide_reading.py, Reader.agent), and whether it is
+    a read's that works only in a package it makes and unloads, apart from the user's. undo_edits counts edits alone. A
+    read's step (a temporary node added and removed, a value set and put back) changes nothing once the call ends, so
+    undo_edits undoes it on the way. A step undone counts again once a Redo lists it (designer_rollback.undo_session)."""
 
     name: str
     edit: bool
     undone: bool = False
     agent: object | None = None
+    apart: bool = False
 
 
 # The undo steps of the calls of all this session's agents, oldest first: every call _with_undo wraps, whether or not it
@@ -448,14 +451,14 @@ STEPS: list[SessionStep] = []
 STEPS_LOCK = threading.Lock()  # held to change STEPS, as two agents' calls run in two threads
 
 
-def _with_undo(code: str, label: str, edit: bool = True) -> str:
+def _with_undo(code: str, label: str, edit: bool = True, apart: bool = False) -> str:
     """The script that runs `code` in Designer as one undo step, named `label` and a tag of its own (new_tag), the
-    name remembered in STEPS with the calling agent (`edit` False for a read's call: SessionStep). If `code`
-    raises, once the step has committed (an undo inside its group does nothing), the script runs the rollback
-    (designer_rollback.py) in a scope of its own, prints what it did on a ROLLBACK_LINE of its own, after a newline,
-    and raises the error again. The SystemExit of sys.exit(), sys.exit(0) or sys.exit(None) is a normal end, as the
-    plugin's _run ends it too: it is raised again with no rollback. Any other exit is rolled back. How the step and the
-    rollback run:
+    name remembered in STEPS with the calling agent (`edit` False for a read's call, `apart` True for one in a package
+    of its own: SessionStep). If `code` raises, once the step has committed (an undo inside its group does nothing), the
+    script runs the rollback (designer_rollback.py) in a scope of its own, prints what it did on a ROLLBACK_LINE of its
+    own, after a newline, and raises the error again. The SystemExit of sys.exit(), sys.exit(0) or sys.exit(None) is a
+    normal end, as the plugin's _run ends it too: it is raised again with no rollback. Any other exit is rolled back. How
+    the step and the rollback run:
 
     - the step's transaction is opened and committed by sd's public SDHistoryUtils.newTransaction and
       commitTransaction, the functions UndoGroup calls, which raise on a refused open or commit. Nothing traced comes
@@ -480,7 +483,7 @@ def _with_undo(code: str, label: str, edit: bool = True) -> str:
       error's text can span several (PySide6's list signatures below: REVIEW.md SRV-258)."""
     tagged = label + new_tag()
     with STEPS_LOCK:
-        STEPS.append(SessionStep(tagged, edit, agent=_AGENT.get()))
+        STEPS.append(SessionStep(tagged, edit, agent=_AGENT.get(), apart=apart))
     return dedent("""\
         import builtins as _builtins
         import sys as _sys
@@ -518,8 +521,8 @@ def _failure(output: str, error: str, code: str = '') -> tuple[str, str]:
     newline (_with_undo), so a line of the script's own, or one it left unfinished, can't hide it (REVIEW.md SRV-255).
     `code` is the script sent, which names the call's step on its `_step = ...` line, opened with newTransaction:
 
-    - 'undone': that Designer's Undo took back the call's step (UNDONE; READ_UNDONE for a read's), and the step is
-      dropped from STEPS, as nothing is left to undo (REVIEW.md SRV-269);
+    - 'undone': that Designer's Undo took back the call's step (UNDONE; READ_UNDONE for a read's; nothing for a read's
+      apart from the user's packages), and the step is dropped from STEPS, as nothing is left to undo (REVIEW.md SRV-269);
     - 'not landed: <why>': to look before anything else (NOT_LANDED);
     - 'failed: <why>': the error as it was, then what a helper said stays changed, then why the rollback couldn't run
       (NOT_RUN);
@@ -536,7 +539,12 @@ def _failure(output: str, error: str, code: str = '') -> tuple[str, str]:
             step = next((step for step in reversed(STEPS) if '\n_step = %r\n' % step.name in code), None)  # the newest
             if step is not None:
                 STEPS.remove(step)
-        notes = [READ_UNDONE if step is not None and not step.edit else UNDONE]
+        if step is None or step.edit:
+            notes = [UNDONE]
+        elif step.apart:
+            notes = []
+        else:
+            notes = [READ_UNDONE]
     elif word == 'not landed':
         notes = [NOT_LANDED % why]
     elif word == 'failed':

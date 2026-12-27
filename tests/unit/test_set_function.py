@@ -48,6 +48,7 @@ def target(kind: Kind, parameter: str, value: _Typed, colorswitch: bool | None =
         'node': '7',
         'definition': DEFINITION[kind],
         'parameter': parameter,
+        'named': '7.' + parameter,
         'kind': kind,
         'value': value,
         'colorswitch': colorswitch,
@@ -95,6 +96,11 @@ class Faked:
 
         fake_bridge(monkeypatch, bridge)
         patch_server(monkeypatch, '_edit', edit)
+
+
+def unlabelled(parameter: str) -> mock.MagicMock:
+    """A node's parameter that Designer gives no label, `parameter` its identifier."""
+    return mock.MagicMock(**{'getId.return_value': parameter, 'getLabel.return_value': ''})
 
 
 def faked(monkeypatch: pytest.MonkeyPatch, read: _Target) -> Faked:
@@ -671,8 +677,7 @@ def test_the_target_names_its_graph_and_its_package(faked_helpers: types.ModuleT
     # with no graph given, the read and the build each take the editor's graph: a duplicate switched to between them,
     # its node ids the same, would get the function (REVIEW.md HLP-229)
     h = faked_helpers
-    node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'perpixel'
+    node, prop = mock.MagicMock(), unlabelled('perpixel')
     vars(h).update(
         _node=lambda g, node_id: node,
         _definition_id=lambda n: 'sbs::compositing::pixelprocessor',
@@ -697,8 +702,7 @@ def test_the_target_names_its_graph_and_its_package(faked_helpers: types.ModuleT
 
 def test_the_target_lists_the_nodes_input_values_and_only_those(faked_helpers: types.ModuleType) -> None:
     h = faked_helpers
-    node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'opacitymult'
+    node, prop = mock.MagicMock(), unlabelled('opacitymult')
     node.getProperties.return_value = [
         mock.MagicMock(**{'getId.return_value': pid}) for pid in ('opacitymult', 'source', '#v', '$outputsize', '#w')
     ]
@@ -733,8 +737,7 @@ def test_the_target_reads_what_feeds_its_input_values_and_what_a_value_processor
     faked_helpers: types.ModuleType,
 ) -> None:
     h = faked_helpers
-    node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'function'
+    node, prop = mock.MagicMock(), unlabelled('function')
     fed, empty, out = (mock.MagicMock(**{'getId.return_value': pid}) for pid in ('#v', '#u', 'unique_filter_output'))
     connections = {
         '#v': [connection('9', 'unique_filter_output', 'float4')],
@@ -783,8 +786,7 @@ def test_the_target_reads_which_input_images_are_connected(
     faked_helpers: types.ModuleType, kind: Kind, listed: list[tuple[str, int]], images: list[bool] | None
 ) -> None:
     h = faked_helpers
-    node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'perpixel' if kind == 'perpixel' else 'function'
+    node, prop = mock.MagicMock(), unlabelled('perpixel' if kind == 'perpixel' else 'function')
     # the input images, and an input value and a parameter beside them, which are none
     other = [image('#v', 1), mock.MagicMock(**{'getId.return_value': 'inputs', 'isConnectable.return_value': False})]
     node.getProperties.side_effect = lambda category: [*(image(*i) for i in listed), *other]
@@ -952,6 +954,41 @@ def test_the_build_replaces_the_old_nodes_once_the_new_output_is_set(
     assert capsys.readouterr().out == (
         '7.perpixel: built 5 function nodes, its output a float4; deleted the 1 node it replaced\n'
     )
+
+
+OPACITY = '7.opacitymult (label "Opacity")'  # as labels.py names it
+
+
+def test_the_build_names_the_parameter_as_the_read_did(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # REVIEW.md HLP-467: an agent tells the user of `opacitymult`, which their screen calls "Opacity"
+    read: _Target = {**PIXEL, 'named': OPACITY}
+    vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, read)
+    helpers.set_function('G', read, FUNCTION)
+    assert capsys.readouterr().out.startswith(OPACITY + ': built 5 function nodes, ')
+    with pytest.raises(RuntimeError, match='^%s changed since set_function read it' % re.escape(OPACITY)):
+        helpers.set_function('G', {**read, 'fed': {'#v': None}}, FUNCTION)
+
+
+def test_the_server_names_the_parameter_as_the_read_did(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md HLP-467, in the lines the server writes: a refusal, what the text leaves out, and a caller's
+    read: _Target = {**FLOAT, 'parameter': 'opacitymult', 'named': OPACITY}
+    fake = faked(monkeypatch, read)
+    assert server.set_function('d = 2; 0.5', node_id='7').splitlines()[1:] == [UNUSED % (OPACITY, '`d` (column 1)')]
+    [(_, label)] = fake.edits
+    assert label == 'Claude: set function of 7.opacitymult'  # the undo step's name, as undo_edits gives it
+    with pytest.raises(server.ToolError, match='^%s takes a float, and ' % re.escape(OPACITY)):
+        server.set_function('float2(0.5, 0.5)', node_id='7')
+    caller = 'G/' + OPACITY
+    reaching: list[_Reach] = [
+        {**reach('G/7', 'opacitymult', 'parameter', None, 'sbs::compositing::blend'), 'caller': caller}
+    ]
+    faked_resource(monkeypatch, resource_target({}, reaching=reaching))
+    [line] = server.set_function('sample(0, float2(0.5, 0.5))', function='paint').splitlines()[1:]
+    assert line.startswith('%s calls paint, which samples an input image' % caller)
+    [line] = server.set_function('$pos.x', function='paint').splitlines()[1:]
+    assert line.startswith('%s calls paint, which reads `$pos`' % caller)
 
 
 def test_the_build_keeps_the_text_once_the_old_nodes_are_deleted(helpers: types.ModuleType) -> None:
@@ -1129,7 +1166,7 @@ def test_a_function_a_file_holds_where_none_works_is_refused_and_kept(
 ) -> None:
     # `set` says to replace it with set_function, which built another one Designer ignores. The read refuses it, before
     # the expression's type is checked
-    read: _Target = {**PIXEL, 'parameter': parameter}
+    read: _Target = {**PIXEL, 'parameter': parameter, 'named': '7.' + parameter}
     vars(helpers)['_target_of'] = lambda g, node_id, parameter, held: (helpers.node, helpers.prop, read)
     helpers.prop.getId.return_value = parameter
     helpers.node.getDefinition.return_value.getId.return_value = definition
@@ -1165,7 +1202,7 @@ def test_every_function_on_a_parameter_is_made_by_one_helper() -> None:
 def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_helpers: types.ModuleType) -> None:
     # the same None in expose_param: the graph input it made goes too (REVIEW.md HLP-249)
     h = faked_helpers
-    g, node, prop = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+    g, node, prop = mock.MagicMock(), mock.MagicMock(), unlabelled('opacitymult')
     g.getPropertyFromId.return_value = None
     node.getPropertyGraph.return_value = None  # no function before
     node.newPropertyGraph.return_value = None
@@ -1186,11 +1223,11 @@ def test_expose_refuses_a_parameter_newpropertygraph_makes_no_function_on(faked_
 def test_expose_refuses_a_colorswitch_that_has_a_function(faked_helpers: types.ModuleType, has_output: bool) -> None:
     # before a graph input is made. An empty function was reused, so nothing refused it
     h = faked_helpers
-    g, node, prop, fg = (mock.MagicMock() for _ in range(4))
+    g, node, fg = (mock.MagicMock() for _ in range(3))
+    prop = unlabelled('colorswitch')
     g.getPropertyFromId.return_value = None
     node.getPropertyGraph.return_value = fg
     node.getDefinition.return_value.getId.return_value = 'sbs::compositing::uniform'
-    prop.getId.return_value = 'colorswitch'
     prop.getType.return_value.getId.return_value = 'bool'
     vars(h).update(
         _graph_to_edit=lambda identifier: g,
@@ -1225,10 +1262,10 @@ def test_a_value_for_a_parameter_with_a_function_where_none_works_says_to_delete
     # HLP-420: the answer was to set the graph input, which Designer ignores there, or to replace the function with
     # set_function, which refuses
     h = faked_helpers
-    g, node, prop = (mock.MagicMock() for _ in range(3))
+    g, node = mock.MagicMock(), mock.MagicMock()
+    prop = unlabelled(parameter)
     node.getDefinition.return_value.getId.return_value = definition
     node.getPropertyFromId.return_value = prop
-    prop.getId.return_value = parameter
     prop.isConnectable.return_value = False
     vars(h).update(
         _graph_to_edit=lambda identifier: g,
@@ -1399,7 +1436,14 @@ def resource_target(
 def reach(where: str, parameter: str, kind: Kind, images: list[bool] | None, definition: str | None = None) -> _Reach:
     """A node's function reaching a function graph, as the read prints it."""
     definition = definition or DEFINITION[kind]
-    return {'where': where, 'parameter': parameter, 'kind': kind, 'definition': definition, 'images': images}
+    return {
+        'where': where,
+        'parameter': parameter,
+        'caller': '%s.%s' % (where, parameter),
+        'kind': kind,
+        'definition': definition,
+        'images': images,
+    }
 
 
 def faked_resource(monkeypatch: pytest.MonkeyPatch, read: _ResourceTarget) -> Faked:
@@ -1983,14 +2027,14 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     other.package = mock.MagicMock(**{'getFilePath.return_value': '/library/functions.sbs'})
     wrap.nodes.append(instance_of(other))  # another package's: no call of this one, but it may draw a `rand`
     pp = processor('7', 'pixelprocessor')
-    perpixel = mock.MagicMock(**{'getId.return_value': 'perpixel'})
+    perpixel = unlabelled('perpixel')
     caller = mock.MagicMock(**{'getNodes.return_value': [instance_of(paint)]})
     # an FX-Map whose inner node 3's opacity calls paint too (REVIEW.md HLP-236)
     quadrant = 'sbs::fxmap::paramset'
     inner = mock.MagicMock(
         **{'getIdentifier.return_value': '3', 'getDefinition.return_value.getId.return_value': quadrant}
     )
-    opacity = mock.MagicMock(**{'getId.return_value': 'opacity'})
+    opacity = unlabelled('opacity')
     fx = mock.MagicMock(
         **{
             'getIdentifier.return_value': '9',
@@ -2061,7 +2105,7 @@ def test_the_read_gives_each_nodes_function_reaching_the_function_graph_with_its
     wrap = FakeFunction('wrap', (('uv', 'float2'),), 'float4')
     wrap.nodes = [instance_of(paint)]
     nodes = [processor('7', 'pixelprocessor'), processor('8', 'blend'), processor('9', 'pixelprocessor')]
-    perpixel, opacity = (mock.MagicMock(**{'getId.return_value': pid}) for pid in ('perpixel', 'opacity'))
+    perpixel, opacity = unlabelled('perpixel'), unlabelled('opacity')
     calls_wrap = mock.MagicMock(**{'getNodes.return_value': [instance_of(wrap)]})
     calls_nothing = mock.MagicMock(**{'getNodes.return_value': []})
     functions = {
@@ -2091,7 +2135,7 @@ def test_the_read_gives_each_fx_map_function_reaching_the_function_graph(package
     fx_map, quadrant = processor('5', 'fxmaps'), mock.MagicMock()
     quadrant.getIdentifier.return_value = '3'
     quadrant.getDefinition.return_value.getId.return_value = 'sbs::fxmap::paramset'
-    blendingmode = mock.MagicMock(**{'getId.return_value': 'blendingmode'})
+    blendingmode = unlabelled('blendingmode')
     calls_wrap = mock.MagicMock(**{'getNodes.return_value': [instance_of(wrap)]})
     g = holding(looped, wrap)
     g.nodes = [fx_map]

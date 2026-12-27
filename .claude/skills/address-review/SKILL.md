@@ -119,7 +119,7 @@ addressed in one go (the ones the user named, or the batch in the plan) are hand
       simple). Only then go on.
       When a sentence claims more than its test measures, prefer narrowing the sentence to writing a
       stronger test, unless the extra claim is something an agent needs in order to act. For an entry
-      marked generation 3 or later (`.claude/agents/reviewer.md`, Follow-up chains), narrowing the claim is
+      marked generation 3 or later (`.claude/agents/code-reviewer.md`, Follow-up chains), narrowing the claim is
       the fix. Don't add a new check for it.
 7. **Report the resolution, for the lead to assess and write in `REVIEW.md`** (the `project-code-review` skill,
    Resolving). Once it holds, the lead checks the box (`- [ ]` becomes `- [x]`) and adds the resolution under it.

@@ -14,11 +14,12 @@ holds, and how a changed agent file reaches the agents.
 | Agent | What to give it |
 |---|---|
 | `analyst` | A question whose answer means reading across many files or the git history: where something lives, how a flow works, what a change would touch, why a line is there. It returns a brief with `file:line` references. Every web search, and the lead's web fetches: documentation on the web (Claude Code's, Designer's, a library's). Also a conclusion of the lead's to check (below) |
-| `reviewer` | An area or a diff to review, through the `project-code-review` skill |
+| `code-reviewer` | An area or a diff to review, through the `project-code-review` skill |
 | `developer` | A unit of implementation with a run-observe-adjust loop: a step of PLAN.md named in the brief, part of a ROADMAP item, REVIEW.md findings, or the fixes a failed final check needs. One runs at a time: two would edit the same files (the user, 2026-11-19) |
+| `qa-reviewer` | Questions to ask a fresh Claude about a material, only when the user asks, since each one is a session on their Claude plan. The brief gives the questions (those of `tests/qa_review/questions.toml` by number, others with the path of their material), how many times to ask each, the most it may cost in US dollars, whether to settle all answers anew instead of taking the kept ones, and that the Designer on port 9877 is the agent's until it reports. The user's Designer is closed, and `/mcp` is reconnected before a run when the server's code changed in the session |
 | `runner` | The full suites once the user asks for them (the final check, but for docs changed alone, whose docs tests the lead runs itself: `.claude/rules/docs-tests.md`), chosen categories the user asks for, a review's probes (the `project-code-review` skill), and a Designer that crashed or hung |
 
-**The `analyst` and the `reviewer` only read, by their instructions:** their files say which commands their Bash may
+**The `analyst` and the `code-reviewer` only read, by their instructions:** their files say which commands their Bash may
 run, and no hook enforces it (DECISIONS.md, No agent has a write guard).
 
 **Pass `model` on an Agent call only when the user asks for another model for that run** (the user, 2026-11-20). The
@@ -87,13 +88,13 @@ user can take) ends with its report. The lead brings back the answer with SendMe
 its context: a new agent would have only its brief (the Agent tool's description). A round of fixes resumes the same
 developer while its context helps; a new step starts a new one.
 
-**A long run** of the developer or the runner gets a timer: one background command per run, started with the run,
-which ends after about 20 minutes. When the timer ends and the run is still going, the lead asks the agent for its
+**A long run** of the developer, the runner or the qa-reviewer gets a timer: one background command per run, started with
+the run, which ends after about 20 minutes. When the timer ends and the run is still going, the lead asks the agent for its
 status with SendMessage, tells the user, and starts the timer again. When the run ends first, the lead stops the timer
-with TaskStop. The developer and the runner have SendMessage only to answer that question, to `main`, in a line or two,
-then go on. Measured 2026-11-19: a runner told to answer `main` did, and its answer reached the lead within seconds.
-The lead's question moved the runner's foreground command to the background without stopping it. A background
-`sleep 120` woke the lead when it ended. A background command that waits for an end never looks for a process by a
+with TaskStop. These three have SendMessage only to answer that question, to `main`, in a line or two, then go on.
+Measured 2026-11-19: a runner told to answer `main` did, and its answer reached the lead within seconds. The lead's
+question moved the runner's foreground command to the background without stopping it. A background `sleep 120` woke the
+lead when it ended. A background command that waits for an end never looks for a process by a
 name in its command line (the `live-check` skill, Waiting for a background run).
 
 **What comes back is evidence, not a verdict:**

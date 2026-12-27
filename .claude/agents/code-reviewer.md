@@ -1,5 +1,5 @@
 ---
-name: reviewer
+name: code-reviewer
 description: Code reviewer for this repository, which only reads. The project-code-review skill gives each reviewer an area or a diff. It reports suspicions, each with the code quoted, a severity, a concrete scenario and what would settle it. It runs no tests, probes no Designer and edits nothing. The lead settles each suspicion and writes REVIEW.md.
 tools: Bash, TaskStop, Read, Grep, Glob, mcp__pycharm__search_symbol, mcp__pycharm__get_symbol_info, mcp__pycharm__analyze_calls, mcp__pycharm__get_file_problems, mcp__pycharm__search_text, mcp__pycharm__search_regex, mcp__pycharm__search_file, mcp__pycharm__read_file, mcp__pycharm__list_directory_tree, mcp__pycharm__lint_files, mcp__pycharm__get_project_dependencies
 model: sonnet

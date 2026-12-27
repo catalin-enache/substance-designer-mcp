@@ -80,7 +80,7 @@ def fields_back(described: str) -> bool:
 def perpixel_driver(described: str) -> str | None:
     """What describe_graph's text, with its parameters, says drives a Pixel Processor's perpixel: 'a function', "a
     function reading '$time'"...; None when it shows none."""
-    found = re.search(r'^\s*perpixel <- (.*)$', described, re.M)
+    found = re.search(r'^\s*perpixel\b.*? <- (.*)$', described, re.M)
     return found.group(1) if found else None
 
 

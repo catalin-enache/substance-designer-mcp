@@ -6,7 +6,7 @@ import types
 from pathlib import Path
 
 import pytest
-from describe_fakes import Body, Function, Graph, InFolder, Node, Package, calling
+from describe_fakes import Body, Function, Graph, InFolder, Node, Package, Parameter, calling
 
 from project_constants import Json
 
@@ -118,6 +118,22 @@ def test_a_caller_that_shares_its_name_is_seen_and_told_apart(
         helpers.delete_function(Graph([], package=pkg), 'shade')
     assert str(raised.value) == refusal(', '.join(calling_shade))
     assert functions_left(pkg) == ['shade', 'helper', 'helper']
+
+
+def test_a_caller_is_named_by_its_parameters_label_too(helpers: types.ModuleType) -> None:
+    # REVIEW.md HLP-467: the user finds the function to change by the label. The names of what the callers call don't
+    # need it
+    pkg = Package()
+    shade = InFolder('shade', pkg)
+    function = {'opacitymult': Body(calling(shade))}
+    g = Graph([Node('7', functions=function, parameters=[Parameter('opacitymult', 'Opacity')])], package=pkg)
+    caller = 'G/7.opacitymult (label "Opacity")'
+    with pytest.raises(RuntimeError) as raised:
+        helpers.delete_function(g, 'shade')
+    assert str(raised.value) == refusal(caller)
+    read = helpers._resource_target(g, 'shade')
+    assert read['callers'] == [caller]
+    assert [(r['caller'], r['where'], r['parameter']) for r in read['reaching']] == [(caller, 'G/7', 'opacitymult')]
 
 
 def test_the_callers_in_two_graphs_of_a_name_are_told_apart(helpers: types.ModuleType, tmp_path: Path) -> None:

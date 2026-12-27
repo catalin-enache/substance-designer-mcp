@@ -320,7 +320,7 @@ STATE = dedent("""
 
 
     def _sf_environment_shown():
-        # Environment > Edit properties: the Rotation Angle's degrees and the Exposure, as the Parameters panel shows
+        # Environment > Edit properties: the Rotation Angle's degrees and the Exposure, as the Properties panel shows
         # them once it built them, printed; then the panel turned back to the graph in the editor
         mw = _main_window()
         params = _visible_dock(mw, _PANEL_AREAS['parameters'])

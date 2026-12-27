@@ -13,19 +13,14 @@ chain of docked nodes by the host of the last docked node. The API doesn't say w
 counts by its own centre."""
 
 from .core import (
-    _APP,
     _MORE_HINT,
     _PM,
     _RAISE_LIMIT,
     APIException,
     Callable,
-    SDApplicationPath,
     SDNode,
-    SDPackage,
     SDProperty,
     SDPropertyCategory,
-    SDResource,
-    SDResourceFolder,
     SDSBSCompGraph,
     SDTexture,
     SDTypeEnum,
@@ -66,11 +61,14 @@ from .core import (
     os,
     re,
 )
+from .describe_feeds import _feeds_outside, _titled_frames
 from .describe_functions import _function_graphs_line
 from .edits import _VALUE_TYPES, _atomic_id, _node, atomic_definition_ids
 from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output, _print_own_parameters
+from .labels import _parameter_name
 from .layout import _frame_area, _inside, graph_objects_summary, object_lines
+from .library import _library_graph, _library_path
 
 
 def _output_tags_text(node: SDNode) -> str:
@@ -115,7 +113,8 @@ def describe_graph(
     """Lists a graph's nodes, and its frames, comments and package's function graphs (a function: describe_function).
     `hint` is what the line past `limit` says to do. `part`, what describe_frame and describe_upstream chose, lists those
     nodes instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes"). With `node_ids` or
-    `part`, the frames, comments and function graphs aren't listed."""
+    `part`, the frames, comments and function graphs aren't listed. A listing of fewer nodes than the graph's, one cut
+    by `limit` too, says what each feeds outside it (_feeds_outside)."""
     g = find_graph(identifier)
     nodes = _nodes(g)
     print('graph %s: %d nodes' % (_graph_name(g), len(nodes)) + ('; ' + part[0] if part else ''))
@@ -140,20 +139,26 @@ def describe_graph(
         if listed:
             print(listed)
     shared = _shared_by_instances(nodes)
+    count = len(nodes)
     nodes = part[1] if part else _focused(nodes, node_ids)
+    shown = {n.getIdentifier() for n in nodes[:limit]}
+    some = len(shown) < count
+    titled = _titled_frames(g) if some else []
     for n in nodes[:limit]:
         line = _node_head(n, shared)
         if node_kind(n, shared) == 'output':
             line += _output_tags_text(n)
-        print(line + _links_text(n))
+        print(line + _links_text(n) + (_feeds_outside(n, shown, titled, shared, bool(node_ids)) if some else ''))
         if include_params:
             for inner, prop, fg in _fx_map_functions(n):
                 if _has_output(fg):
-                    print('    FX-Map %s %s <- %s' % (inner.getIdentifier(), prop.getId(), _driver_text(g, fg)))
+                    print(
+                        '    FX-Map %s %s <- %s' % (inner.getIdentifier(), _parameter_name(prop), _driver_text(g, fg))
+                    )
                 else:
                     print(
                         '    FX-Map %s %s: a function with no output node, which drives nothing'
-                        % (inner.getIdentifier(), prop.getId())
+                        % (inner.getIdentifier(), _parameter_name(prop))
                     )
             for prop in n.getProperties(SDPropertyCategory.Input):
                 if prop.isConnectable():
@@ -162,26 +167,26 @@ def describe_graph(
                 if driven is not None and not _has_output(driven):
                     print(
                         '    %s = %r (its function has no output node and drives nothing)'
-                        % (prop.getId(), fmt(n.getPropertyValue(prop)))
+                        % (_parameter_name(prop), fmt(n.getPropertyValue(prop)))
                     )
                     continue
                 if driven is not None:
                     # the stored constant is hidden and unused while a function drives the value
-                    print('    %s <- %s' % (prop.getId(), _driver_text(g, driven)))
+                    print('    %s <- %s' % (_parameter_name(prop), _driver_text(g, driven)))
                     continue
                 value = n.getPropertyValue(prop)
                 default: Shown
                 if isinstance(value, SDValueArray):
                     # keys have no default (None, measured): a new node has none. A long list shows as its count in a
                     # listing of the graph, a frame or a walk; focused on its node by node_ids, every key
-                    count = value.getSize()
-                    cur, default = fmt(value) if count <= KEYS_SHOWN or node_ids else '<%d keys>' % count, ()
+                    keys = value.getSize()
+                    cur, default = fmt(value) if keys <= KEYS_SHOWN or node_ids else '<%d keys>' % keys, ()
                 else:
                     cur, default = fmt(value), fmt(prop.getDefaultValue())
                 if cur != default and not (
                     prop.getId() in ('$outputsize', '$pixelsize') and cur in ((0, 0), (1.0, 1.0))
                 ):
-                    print('    %s = %r' % (prop.getId(), cur))
+                    print('    %s = %r' % (_parameter_name(prop), cur))
     _more(nodes, limit, hint)
 
 
@@ -273,59 +278,6 @@ def describe_upstream(
     describe_graph(g, None, include_params, limit, hint=_RAISE_LIMIT, part=(part, nodes))
 
 
-def _library_path(name: str) -> tuple[str, str]:
-    """(package file, graph) of a library definition: '<file>[/<graph>]', in Designer's packages folder or a
-    subfolder, the file with or without its .sbs, the graph with its groups ('hbao', 'hbao.sbs/hbao',
-    'materials/pbr/bricks_001', 'constant_values/float/constant_float'). A definition comes from an agent, so
-    a file outside that folder is refused; the graph is looked up inside the package, which can't leave it
-    (measured: '../bevel', 'sbs://bevel.sbs', an absolute path all find nothing; REVIEW.md HLP-61)."""
-    pkg_dir = os.path.join(_APP.getPath(SDApplicationPath.DefaultResourcesDir), 'packages')
-    graph_id = ''
-    if '.sbs/' in name:
-        file_name, graph_id = name.split('.sbs/', 1)
-        file_name += '.sbs'
-    elif name.endswith('.sbs'):
-        file_name = name
-    else:  # the longest part naming a package (REVIEW.md HLP-60); none: what was looked for, for the refusal
-        file_name = name + '.sbs'
-        parts = name.split('/')
-        for i in range(len(parts), 0, -1):
-            candidate = '/'.join(parts[:i]) + '.sbs'
-            if os.path.exists(os.path.join(pkg_dir, candidate)):
-                file_name, graph_id = candidate, '/'.join(parts[i:])
-                break
-    path = os.path.normpath(os.path.join(pkg_dir, file_name))
-    root = os.path.realpath(pkg_dir)
-    try:
-        inside = os.path.commonpath([root, os.path.realpath(path)]) == root
-    except ValueError:  # another drive on Windows
-        inside = False
-    if not inside:
-        raise RuntimeError('%r is neither an atomic node nor a library package (outside %s)' % (name, pkg_dir))
-    return path, graph_id or os.path.splitext(os.path.basename(file_name))[0]
-
-
-def _load_library(path: str) -> SDPackage:
-    for p in _PM.getPackages():
-        if os.path.normpath(p.getFilePath() or '') == os.path.normpath(path):
-            return p
-    return _PM.loadUserPackage(path)
-
-
-def _library_graph(definition: str) -> SDResource:
-    """The library graph a definition names, for newInstanceNode. findResourceFromUrl finds a group too, and
-    newInstanceNode then says only NotSupported (measured; REVIEW.md HLP-63)."""
-    path, graph_id = _library_path(definition)
-    if not os.path.exists(path):
-        raise RuntimeError('%r is neither an atomic node nor a library package (%s)' % (definition, path))
-    res = _load_library(path).findResourceFromUrl(graph_id)
-    if res is None:
-        raise RuntimeError('graph %r not found in %s' % (graph_id, path))
-    if isinstance(res, SDResourceFolder):
-        raise RuntimeError('%r names a group of its package, not a graph' % definition)
-    return res
-
-
 def _slider_range(node: SDNode, prop_id: str) -> str:
     """'range a..b step c' from a library graph's input annotations ('' for atomic nodes,
     whose ranges the API doesn't expose)."""
@@ -363,7 +315,8 @@ def _short_description(prop: SDProperty) -> str:
 
 def describe_node(definition: str) -> None:
     """definition: atomic name ('levels' or 'sbs::compositing::levels'), library
-    '<package file>[/<graph id>]' (e.g. 'tile_generator', 'hbao.sbs/hbao', 'materials/pbr/bricks_001') or a function
+    '<package file>[/<graph id>]' (e.g. 'tile_generator', 'hbao.sbs/hbao', 'materials/pbr/bricks_001') or library
+    graph's name ('arc_pavement', 'instance:arc_pavement': _library_path), or a function
     node's definition ('sbs::function::add': _describe_function_node). A name that is neither an atomic node nor a
     library package, but a function node's kind as a function's listing gives it ('add'), is that function node. One
     that is both ('pow', 'passthrough') is the other node, and a last line names the function node."""

@@ -17,6 +17,7 @@ from test_all_tools.common import (
 )
 from test_all_tools.functions.cases import GREY
 from test_all_tools.functions.deleted_functions import POINTS, delete_function
+from test_all_tools.functions.results import PER_PIXEL
 from test_all_tools.functions.same_identifier import HELD, held_by_address, is_shaded, shade_and_its_caller
 
 GRAPH = 'mcp_selftest_function_address'
@@ -78,7 +79,11 @@ async def check_function_graphs_by_their_addresses(ctx: Ctx) -> None:
 
     # what calls each: the Pixel Processor calls the root one alone
     two: ToolArgs = {'inputs': {'x': 'float', 'k': 'float'}}
-    called = "pkg:///shade's inputs or output changed, and %s/%s.perpixel calls it: " % (GRAPH, pixels['node_id'])
+    called = "pkg:///shade's inputs or output changed, and %s/%s.%s calls it: " % (
+        GRAPH,
+        pixels['node_id'],
+        PER_PIXEL,
+    )
     more = 'helper(x) * 0.5 + k'
     t = await changes_only(
         ROOT, "the root one's address, and more inputs", {'function': ROOT, 'expression': more, **two}, more
@@ -113,7 +118,7 @@ async def check_function_graphs_by_their_addresses(ctx: Ctx) -> None:
 
     before = await held()
     r = await c('apply_edits', {'ops': [delete_function(ROOT)], **graph})
-    said = "%s isn't deleted, as it is still called by %s/%s.perpixel. " % (ROOT, GRAPH, pixels['node_id'])
+    said = "%s isn't deleted, as it is still called by %s/%s.%s. " % (ROOT, GRAPH, pixels['node_id'], PER_PIXEL)
     check(
         'apply_edits',
         'delete_function of the one of two that a node calls: refused',

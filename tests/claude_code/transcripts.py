@@ -51,6 +51,7 @@ class _Block(TypedDict, total=False):
 
 class _Message(TypedDict, total=False):
     id: str
+    model: str
     content: str | list[_Block]
 
 

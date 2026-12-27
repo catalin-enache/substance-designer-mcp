@@ -45,7 +45,9 @@ def describe_graph(
             description="Adds, for a graph's nodes, every parameter that differs from its default, and each one driven "
             "by a graph input or a function (`param <- graph input 'x'`, `param <- a function`); a function with no "
             "output node drives nothing and is noted beside the parameter's value; an FX-Map's inner functions are "
-            "listed too. A function's nodes always show their constant. A Gradient Map's keys or a Curve's points "
+            "listed too. In parentheses after an identifier come the label, and an input's group, that the user sees "
+            "in Designer: tell the user those. A parameter whose identifier reads as its label has none. A function's "
+            "nodes always show their constant. A Gradient Map's keys or a Curve's points "
             'past 16 show as their count, unless node_ids focuses on the node.'
         ),
     ] = False,
@@ -120,7 +122,8 @@ def describe_graph(
     summary: Annotated[
         bool,
         Field(
-            description="Gives an overview instead of the nodes, a line each: each output's identifier, node and usages, "
+            description="Gives an overview instead of the nodes, a line each: the graph's inputs by group, each with "
+            "its label, 50 at most; each output's identifier, node and usages, "
             "and the node feeding it; the count of each node type; each frame's node count, as frame lists them, and "
             "the nodes in none; the graphs instanced and their package; the package's function graphs, naming those "
             "no node's function calls, directly or through others; and the nodes feeding nothing, output nodes left "
@@ -130,13 +133,15 @@ def describe_graph(
         ),
     ] = False,
 ) -> str:
-    """List a graph's nodes: id, type (atomic name, instance:<graph>, bitmap:<image> or svg:<image>; a graph goes by
-    its address while one at another address has its name), position, an output node's identifier, label and usage, and
-    incoming connections (`input<-sourceNodeId.output`). For a whole
+    """List a graph's nodes: id, type (atomic name, instance:<graph>, bitmap:<image> or svg:<image>; a graph sharing
+    its name goes by its address if theirs differ, a library one by its definition), position, an output node's
+    identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`). In a listing of some of the
+    graph's nodes, one cut by limit too, a line ends with the nodes outside it that the node feeds, through Dots (`feeds
+    outside: 1590417 blend (frame 'Base colour')`): 4 at most, but every one with node_ids. For a whole
     graph, it also gives a line per frame, then per comment, and its package's function graphs, each with its inputs and
     its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
-    gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are written as JSON
-    writes a string. Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
+    gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are JSON strings.
+    Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
     aren't listed. It says when a function computes the graph's size, shown as stored, or another of the graph's own
     parameters, as last saved. With node_id or function, it shows a function instead: its node count and output node,
     then the text set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no
@@ -147,7 +152,8 @@ def describe_graph(
     the nodes as set_function's expression, when that text compiles back to the same nodes. Set back, it builds one get
     node of each name and leaves out the nodes feeding nothing the output reads, and a line says so when that changes
     the nodes. Otherwise a line says why, then the function's nodes follow in the graph's form, each with its constant
-    and its output's types. With list_nodes, they follow the text too. Each input value (#name) read by a node's
+    and its output's types. With list_nodes, they follow the text too. A line gives the labels and groups of the
+    graph's inputs that the function reads. Each input value (#name) read by a node's
     function, or by an FX-Map's functions, has a line saying what feeds it, so that one left reading another type, or
     nothing, shows. A function on a $ parameter, but $randomseed, says when the parameter isn't Absolute: set_function
     makes it Absolute, which changes what a function on $outputsize or $format computes. With node_id an FX-Map node and
@@ -291,11 +297,11 @@ def describe_node(
     definition: Annotated[
         str,
         Field(
-            description="Atomic name ('levels', 'blend', 'sbs::compositing::normal'), library package "
-            "'<file>[/<graph id>]' as found in Designer's packages folder or a subfolder ('tile_generator', "
-            "'hbao.sbs/hbao', 'materials/pbr/bricks_001'), or a function node's definition ('sbs::function::add', or "
-            "'add' as a function's listing gives it; a name another node has too, such as 'pow', gives that node, "
-            'then names the function node).'
+            description="Looked for in this order: an atomic node ('levels', 'sbs::compositing::normal'); a library "
+            "package's '<file>[/<graph id>]' in Designer's packages folder or a subfolder ('tile_generator', "
+            "'hbao.sbs/hbao', 'materials/pbr/bricks_001'); a function node ('sbs::function::add', or 'add' as a "
+            "function's listing gives it); a library graph's name ('arc_pavement'), refused when several have it, or a "
+            "graph of the user's too. After describe_graph's 'instance:', never an atomic or function node."
         ),
     ],
 ) -> str:
@@ -303,7 +309,7 @@ def describe_node(
     node, their slider ranges and descriptions. For a function node, every type each input and its output take."""
     # one undo step of its own, a read's: its temporary package and node, and the library package it opens, made 8 or 9
     # steps of Designer's own, which undo_edits took for someone else's (REVIEW.md SRV-265; core.py, SessionStep)
-    code = _with_undo(_helpers_call('describe_node(%r)' % definition), 'Claude: describe node', edit=False)
+    code = _with_undo(_helpers_call('describe_node(%r)' % definition), 'Claude: describe node', edit=False, apart=True)
     return _checked(_bridge(code, '<describe_node>', 60))
 
 
@@ -366,7 +372,7 @@ def _library_index() -> _LibraryIndex:
         return _LIBRARY_CACHE
     # one undo step of its own, a read's: with no compositing graph in the editor, list_atomic's temporary package made
     # 7 steps of Designer's own (REVIEW.md SRV-265's pattern; core.py, SessionStep)
-    code = _with_undo(_helpers_call('list_atomic()'), 'Claude: search nodes', edit=False)
+    code = _with_undo(_helpers_call('list_atomic()'), 'Claude: search nodes', edit=False, apart=True)
     lines = _checked(_bridge(code, '<search_nodes>', 60)).splitlines()
     resources = next(l.split('=', 1)[1] for l in lines if l.startswith('RESOURCES_DIR='))
     atomic = [l.split('=', 1)[1] for l in lines if l.startswith('ATOMIC=')]
@@ -424,6 +430,7 @@ def search_nodes(
     result says how many hidden graphs do. Results show the `definition` to pass to describe_node and, but a function
     node's, to apply_edits' add op."""
     index = _library_index()
+    query = query.removeprefix('instance:')  # a graph's name as describe_graph gives it, `instance:arc_pavement`
     words = [w.lower() for w in query.split()]
 
     def matches(text: str) -> bool:
@@ -444,7 +451,7 @@ def search_nodes(
             out.append((rank(short), 'atomic   %-28s definition=%r' % (short, short)))
     hidden = 0
     for e in index['entries']:
-        haystack = ' '.join((e['file'], e['graph'], e['label'], e['category'], e['description']))
+        haystack = ' '.join((e['file'] + '/' + e['url'], e['label'], e['category'], e['description']))
         if e['hidden'] and not include_hidden:
             hidden += matches(haystack)
             continue

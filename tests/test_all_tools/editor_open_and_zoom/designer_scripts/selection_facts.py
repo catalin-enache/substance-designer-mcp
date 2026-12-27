@@ -9,7 +9,7 @@ position, a frame's title, size and colour, a comment's node. The editor is left
 once the graph's view is gone.
 
 ARGS: graph, the self-test's graph. Once its package is unloaded, the script selects that graph in the Explorer, which
-turns the Parameters panel off the package without opening a graph in the editor (GUIDE.md, Designer UI), and prints
+turns the Properties panel off the package without opening a graph in the editor (GUIDE.md, Designer UI), and prints
 `panel left | <the panel's title>`."""
 
 from typing import TypedDict, cast

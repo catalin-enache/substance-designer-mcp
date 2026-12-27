@@ -206,7 +206,8 @@ def screenshot_designer(
         Field(
             description="window, graph, 2d, 3d, explorer, parameters, library or console. 'graph' is the node view "
             "alone (no title bar or toolbars). '3d' returns the 3D view's own render (material on the mesh). Inside "
-            "'window' the 3D area doesn't show the render."
+            "'window' the 3D area doesn't show the render. 'parameters' shows the Properties panel, titled PARAMETERS "
+            'while nothing is in it.'
         ),
     ] = 'window',
     max_size: Annotated[
@@ -388,7 +389,7 @@ def screenshot_designer(
     the light, shader_model and aov, and says what it set (stopped partway, the steps it began). After the render it
     puts the user's 3D view back and says so, so each call starts from the view the user left. A view that showed a
     graph's outputs gets the editor's graph's back after each load, on the materials that showed them, through the
-    Explorer: this selects that graph there, expanding its package, and turns the Parameters panel to it. The camera,
+    Explorer: this selects that graph there, expanding its package, and turns the Properties panel to it. The camera,
     the mesh, the tiling, the height scale, the tessellation, the light and the shader model go through Designer's
     default 3D state file, which the call writes and puts back. When the view hadn't settled within 3 s after a step,
     or hadn't by the render since the window came back with no step restarting it, the result also gives the view's

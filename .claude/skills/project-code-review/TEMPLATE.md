@@ -122,7 +122,7 @@ in it. A cleanup empties the table at its end, and git keeps the rows (the `clea
   - **Fix.** …
   - **Resolution: done | not a bug | not reproducible | won't fix | moved to ROADMAP.md**.
     <!-- A finding that questions an earlier resolution adds "· follows ID, generation N" to its
-         title line (`.claude/agents/reviewer.md`, Follow-up chains). -->
+         title line (`.claude/agents/code-reviewer.md`, Follow-up chains). -->
 
     - **Test:** the test that reproduced it, and how it failed (or showed it doesn't happen); a live self-test check, in
       its scratch run.

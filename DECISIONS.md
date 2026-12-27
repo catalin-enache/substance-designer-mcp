@@ -126,12 +126,12 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
 
 - **No agent has a write guard: what each may change rests on its instructions.** The `developer`'s job is changing
   code, and the `runner` writes scratch scripts and probes, so a guard would block their work. The `analyst` and the
-  `reviewer` only read because their files tell them to, and no hook enforces it: "only instruct agents that only have
+  `code-reviewer` only read because their files tell them to, and no hook enforces it: "only instruct agents that only have
   to read to do so, without having to enforce them by a limiting hook" (the user, 2026-11-19). A hook that let only
   reading Bash commands through (`.claude/hooks/read_only_bash.py`) was dropped. Each of three reviews found another
   shell form around it, and it cost more than it protected. `.claude/agents/developer.md` says it never commits, runs
   no full suite and starts only `/simplify`'s cleanup agents and `analyst` agents; `.claude/agents/runner.md` says it changes none of the
-  repository's files; `analyst.md` and `reviewer.md` say they only read. A review doesn't report a missing guard, nor
+  repository's files; `analyst.md` and `code-reviewer.md` say they only read. A review doesn't report a missing guard, nor
   the developer's Agent tool reaching every agent type.
   Reopen if: an agent changes what its instructions forbid. (The user's decisions, 2026-11-18 and 2026-11-19.)
 
@@ -162,7 +162,7 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   or agent's own code is not checked (`GUIDE.md`, Nodes and graphs: Library graphs in a script).
   Reopen if: the user wants scripts restricted.
 - **A definition naming a function or another resource isn't told apart from a graph**
-  (`designer_helpers/describe.py`). The suggested fix would remove what works for bitmaps and SVGs. What
+  (`designer_helpers/library.py`). The suggested fix would remove what works for bitmaps and SVGs. What
   remains is a cryptic error, with nothing changed, on an id `search_nodes` never prints. Agreed with the
   user, 2026-11-02.
   Reopen if: such an id starts changing something, or `search_nodes` starts printing such ids.
@@ -267,7 +267,7 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   the text comes back. The self-test's clipboard checks keep only the user's text too. README says so. The user's
   decision, 2026-11-10.
   Reopen if: the user wants the whole clipboard kept, or the text is seen not to come back.
-- **After a 3D shot's set-up, the relink through the Explorer's menu leaves the Parameters panel on the graph, not on
+- **After a 3D shot's set-up, the relink through the Explorer's menu leaves the Properties panel on the graph, not on
   the node that was selected.** `screenshot_designer('3d', graph=...)` puts a graph's outputs on the mesh through the
   Explorer's "View Outputs In 3D View", and so does the relink after each load of the 3D view's state file, when the
   view showed a graph's outputs (how: `designer_helpers/scene3d.py`, `_relinked`). Selecting the graph in the Explorer
@@ -276,7 +276,7 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   Designer UI). Nothing in the graph changes, and one click on the node shows its parameters again. The user's
   decision, 2026-11-12, for the tiling; widened to the environment at their request, 2026-11-18; reworded for the
   relink on their word, 2026-11-26.
-  Reopen if: the user wants the selected node back, or the API gains a way to show a node in the Parameters panel.
+  Reopen if: the user wants the selected node back, or the API gains a way to show a node in the Properties panel.
 - **A 3D screenshot puts Designer's window on screen transparent, then back as it was.** The 3D view doesn't draw off
   screen (how the shot works around it: `_Screen`, `designer_helpers/shot3d.py`). The user chose a transparent,
   click-through window on screen over refusing the shot. On 2026-11-13 they first chose the window brought up visibly.

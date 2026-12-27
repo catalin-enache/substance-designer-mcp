@@ -30,7 +30,7 @@ paint. The rest was measured once.
   before the show, its UpdateRequest not come yet, read the count at rest at the first three paints, then asked.
 - With Display > Samples off, the label shows no count, only "Render Time". It changes at the next frame, not as the
   menu is toggled. The GPU Pathtracer counts on: 143 samples after 6 s.
-- The Rasterizer's Samples (Renderer > Edit settings, the Parameters panel's Rasterizer page), 8 by default, set to 4
+- The Rasterizer's Samples (Renderer > Edit settings, the Properties panel's Rasterizer page), 8 by default, set to 4
   stopped the count at 4. With its "Enable rasterizer accumulation antialiasing" off, each frame read 1 (2026-11-21,
   REVIEW.md HLP-211). At Samples 4, each wheel notch on screen drew 6 paints reading 4, 1, 1, 2, 3, 4, and hidden one
   UpdateRequest and no paint. With antialiasing off, each notch drew 3 or 4 paints on screen, each reading 1, and

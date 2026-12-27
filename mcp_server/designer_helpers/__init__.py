@@ -27,6 +27,8 @@ import types
 
 PARTS = (
     'core',
+    'labels',
+    'library',
     'describe',
     'waits',
     'engine',
@@ -53,6 +55,7 @@ PARTS = (
     'batch',
     'sweep',
     'layout',
+    'describe_feeds',
     'describe_summary',
     'files',
 )

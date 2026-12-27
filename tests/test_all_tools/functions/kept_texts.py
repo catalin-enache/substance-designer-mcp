@@ -42,7 +42,7 @@ from test_all_tools.functions.cases import (
     shown_by_outputs,
     wrong_maps,
 )
-from test_all_tools.functions.results import expression_shown
+from test_all_tools.functions.results import PER_PIXEL, QUADRANT_OPACITY, expression_shown
 
 FADE = dedent("""\
     # halves x, then takes a fifth off: each only below k
@@ -366,8 +366,8 @@ async def check_a_callers_text_is_shown_to_be_corrected(ctx: Ctx) -> None:
     column = column_of(t)
     said = text(changed)
     named = [
-        '%s/%s.perpixel calls it' % (graph['graph'], nodes[CALLING.name]),
-        '%s/%s/%s.opacity, in an FX-Map, calls it' % (graph['graph'], nodes[CALLING_INSIDE.name], column),
+        '%s/%s.%s calls it' % (graph['graph'], nodes[CALLING.name], PER_PIXEL),
+        '%s/%s/%s.%s, in an FX-Map, calls it' % (graph['graph'], nodes[CALLING_INSIDE.name], column, QUADRANT_OPACITY),
     ]
     check('set_function', "a function graph's new input: its callers named", all(n in said for n in named), said)
     functions = functions_of(listed, column)

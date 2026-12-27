@@ -21,7 +21,7 @@ from test_all_tools.functions.cases import (
 )
 from test_all_tools.functions.deleted_functions import delete_function
 from test_all_tools.functions.kept_texts import column_of, functions_of, node_list, with_opacity
-from test_all_tools.functions.results import expression_shown, forget_the_text, pixel_at
+from test_all_tools.functions.results import PER_PIXEL, expression_shown, forget_the_text, pixel_at
 
 GRAPH = 'mcp_selftest_changes'
 SHADE = dedent("""\
@@ -139,7 +139,7 @@ async def check_pieces_of_a_functions_text_are_changed(ctx: Ctx) -> None:
 
     said = text(await c('set_function', {'changes': IN_ACROSS, **across}))
     weights = ('weights = [0.1, 0.25, 0.4]', 'weights = [0.1, 0.15, 0.4]')
-    lines = HEADER % (nodes['across'] + '.perpixel', *weights)
+    lines = HEADER % ('%s.%s' % (nodes['across'], PER_PIXEL), *weights)
     check('set_function', "changes in a Pixel Processor's function: its lines changed", lines in said, said)
     check(
         'set_function', 'changes: and what set_function says of any', ': built ' in said and '; deleted' in said, said

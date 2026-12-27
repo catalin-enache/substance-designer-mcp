@@ -469,7 +469,7 @@ def test_the_helpers_give_the_function_held_as_the_server_reads_it(faked_helpers
 def unreadable(faked_helpers: types.ModuleType) -> tuple[types.ModuleType, mock.MagicMock]:
     """The helpers, and a node whose parameter's function can't be read: getPropertyGraph raises."""
     node, prop = mock.MagicMock(), mock.MagicMock()
-    prop.getId.return_value = 'opacity'
+    prop.getId.return_value, prop.getLabel.return_value = 'opacity', ''
     prop.isConnectable.return_value = False
     node.getIdentifier.return_value = '5'
     node.getProperties.return_value = [prop]

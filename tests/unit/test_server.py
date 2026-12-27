@@ -76,6 +76,14 @@ def _described(tool: str, name: str) -> str:
     return field.description or ''
 
 
+def test_one_description_says_in_which_order_a_definition_is_looked_for() -> None:
+    # REVIEW.md SRV-486, SRV-487: describe_node's and apply_edits' each said a part of the order, and more than was so
+    said = _described('describe_node', 'definition')
+    places = ["'levels'", "'tile_generator'", "'sbs::function::add'", "'arc_pavement'", "'instance:', never"]
+    assert said.startswith('Looked for in this order: ') and places == sorted(places, key=said.index)
+    assert "'instance:arc_pavement', as describe_node takes it)" in _described('apply_edits', 'ops')
+
+
 def test_server_starts_and_points_to_the_guide() -> None:
     instructions, tools = _tools()
     assert 'get_guide()' in instructions and 'get_guide' in tools

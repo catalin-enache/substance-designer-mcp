@@ -31,7 +31,7 @@ async def run(ctx: Ctx) -> None:
             {'ops': [{'op': 'add', 'definition': 'noise_clouds_2.sbs/clouds_2', 'params': {'scale': 4}}], **G},
         )
     )
-    check('apply_edits', 'add: library + param', 'instance:clouds_2' in t and '-> 4' in t, t)
+    check('apply_edits', 'add: library + param', 'instance:noise_clouds_2.sbs/clouds_2 @' in t and '-> 4' in t, t)
     added_id(t)
     added_id(
         text(

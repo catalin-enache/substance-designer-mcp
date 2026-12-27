@@ -92,7 +92,8 @@ Each op is a dict:
 {"op": "add_comment", "text": "...", "on"?: "lv", "position"?: [x, y]}
 {"op": "edit_comment", "comment": "<its text>", "on"?: "lv", "at"?: [x, y], "text"?: ..., "position"?: ...}
 {"op": "delete_comment", "comment": "<its text>", "on"?: "lv", "at"?: [x, y]}
-add: definition is atomic ('levels', 'blend') or library ('tile_generator', 'hbao.sbs/hbao', 'materials/pbr/bricks_001');
+add: definition is atomic ('levels', 'blend') or library ('tile_generator', 'hbao.sbs/hbao', 'materials/pbr/bricks_001',
+  'instance:arc_pavement', as describe_node takes it);
   position is the node's centre, by default to the right of the existing nodes; params as in set, and a bad one
   refuses the whole add, so no node is left.
 identifier, label, usage: an output node's, on add or set; a set op gives these or params. identifier is the exported

@@ -8,7 +8,7 @@ Re-running it closes the previous build (the package at OUT_SBS) and builds a fr
 build has unsaved changes, and leaves other packages with a graph of that name open (a copy saved elsewhere, an unsaved
 one). Re-running with the previous build open in an editor tab (an unload and a reload in one call) caused no crash in
 five tries, and the self-test's re-runs do it too. The self-test builds a copy with its `OUT_SBS = ...` and
-`GRAPH_ID = ...` lines rewritten, so keep each of those assignments on one line.
+`GRAPH_ID = ...` lines rewritten, and tests/qa_review one with the first, so keep each of those assignments on one line.
 
 The graph is laid out for reading: one titled frame per section (a frame per strip, then the
 height, normal/AO, base colour, roughness and output stages) whose description explains the

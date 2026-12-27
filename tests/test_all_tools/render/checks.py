@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from ast import literal_eval
+from base64 import b64decode
 from textwrap import dedent
 
 from server_tools.core import SBSRENDER
@@ -12,15 +13,20 @@ from server_tools.output import RENDER_FORMATS
 from test_all_tools.common import (
     TEST_GRAPH,
     Ctx,
+    Json,
     ToolArgs,
     _mean_png,
     check,
     designer_script,
+    exported_and_rendered,
     helpers_source,
     is_image,
+    picture,
     refused,
+    shown_by_output,
     text,
 )
+from test_all_tools.render.two_d_view import shown
 
 
 async def run(ctx: Ctx) -> None:
@@ -474,6 +480,7 @@ async def run(ctx: Ctx) -> None:
     await check_preview_maps_compares_a_folder_with_a_copy(ctx)
     await check_preview_maps_passes_a_graph_computed_again(ctx)
     await check_preview_maps_finds_a_map_a_parameter_changed(ctx)
+    await check_a_cooked_noise_differs_from_designers_in_a_graph_sized_by_its_parent(ctx)
 
 
 def _cooked(sbs: str, folder: str) -> str:
@@ -647,7 +654,7 @@ async def check_preview_maps_finds_a_map_a_parameter_changed(ctx: Ctx) -> None:
     before, after = os.path.join(ctx.scratch, 'floor_before'), os.path.join(ctx.scratch, 'floor_after')
     await c('export_outputs', {'graph': TEST_GRAPH, 'output_dir': before})
     t = text(await c('apply_edits', {'ops': [{'op': 'set', 'node': 'graph', 'params': {'floor': [0.6] * 4}}], **G}))
-    was = re.search(r'^graph\.floor: (.+) -> ', t, re.M)  # the set op's old -> new
+    was = re.search(r'^graph\.floor[^:]*: (.+) -> ', t, re.M)  # the set op's old -> new
     check('self-test', "the set op answers floor's value before it", was is not None, t)
     if was is None:
         return
@@ -659,7 +666,7 @@ async def check_preview_maps_finds_a_map_a_parameter_changed(ctx: Ctx) -> None:
         check(
             'self-test',
             'the compare_to check puts floor back as it was',
-            re.search(r'^graph\.floor: .* -> %s$' % re.escape(was.group(1)), back, re.M) is not None,
+            re.search(r'^graph\.floor[^:]*: .* -> %s$' % re.escape(was.group(1)), back, re.M) is not None,
             back,
         )
     t = text(await c('preview_maps', {'map_dir': after, 'compare_to': before}))
@@ -675,3 +682,51 @@ async def check_preview_maps_finds_a_map_a_parameter_changed(ctx: Ctx) -> None:
         re.search(r'^PASS  height: max %s/65535' % largest.group(1), t, re.M) is not None,
         t,
     )
+
+
+async def check_a_cooked_noise_differs_from_designers_in_a_graph_sized_by_its_parent(ctx: Ctx) -> None:
+    """The library's fractal_sum_base_2 computes a size inside it with the library's function non_square_output_size.
+    In a graph whose size follows its parent, the cooked render, which a .sbsar gives, follows that computation, and
+    Designer's own compute doesn't: export_outputs and the 2D view show one noise, render_sbs another. With the graph's
+    size fixed, all three show one (export_outputs' and render_sbs' docstrings)."""
+    import numpy as np
+    from PIL import Image
+
+    c = ctx.c
+    noise: dict[str, Json] = {
+        'op': 'add',
+        'definition': 'noise_fractal_sum_base.sbs/fractal_sum_base_2',
+        'ref': 'noise',
+        'params': {'MinLevel': 6, 'MaxLevel': 7},
+    }
+    for name, by_parent, said in (
+        ('mcp_selftest_fixed', False, 'a graph of a fixed size: one noise exported, cooked and in the 2D view'),
+        (
+            'mcp_selftest_by_parent',
+            True,
+            'a graph sized by its parent: the exported noise in the 2D view, another cooked',
+        ),
+    ):
+        graph = {'graph': name}
+        if refused(await c('create_graph', {'name': name, 'size_log2': 9})):
+            return
+        if refused(await c('apply_edits', {'ops': [noise, *shown_by_output('noise')], **graph})):
+            return
+        if refused(await c('set_graph_size', {'size_log2': 9, 'overridable': by_parent, **graph})):
+            return
+        folders = await exported_and_rendered(ctx, name)
+        if folders is None or refused(await c('open_graph', graph)):
+            return
+        shot = b64decode(picture(await c('screenshot_designer', {'panel': '2d', 'max_size': 500})))
+        exported, cooked = (np.array(Image.open(os.path.join(f, 'noise.png'))).astype(int) for f in folders)
+        worst = int(np.abs(exported - cooked).max())
+        in_view, cooked_in_view = (shown(shot, (side / 257).astype(np.uint8)) for side in (exported, cooked))
+        # 8/65535: what a parallel render differs by (above). A shot of the image matched 0.998, of the other noise 0.39
+        one, another = cooked_in_view > 0.9 and worst <= 8, cooked_in_view < 0.5 and worst > 6553
+        check(
+            'designer facts',
+            said,
+            in_view > 0.9 and (another if by_parent else one),
+            'export and render differ by %d/65535 at most; the 2D view matches the export %.3f, the render %.3f'
+            % (worst, in_view, cooked_in_view),
+        )

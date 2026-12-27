@@ -641,7 +641,7 @@ async def check_describe_graph_shows_an_fx_maps_graph_as_a_node_list(ctx: Ctx) -
     check(
         'describe_graph',
         "parameter: the function of an FX-Map node's own parameter",
-        own.startswith("%s.%s, a parameter's function" % (fx, OWN))
+        own.startswith('%s.%s (label "Roughness"), a parameter\'s function' % (fx, OWN))
         and own.endswith("as set_function's expression:\n" + OWN_FUNCTION),
         own,
     )
@@ -654,7 +654,7 @@ async def check_set_function_names_an_fx_maps_call_of_a_function_graph(ctx: Ctx,
     c, graph = ctx.c, ctx.G
     changed = await c('set_function', {**graph, 'function': TWICE, 'expression': 'float2(k, k)'})
     t = text(changed)
-    call = '%s/%s/%s.patternsuppl' % (graph['graph'], ids['fx'], ids['p'])
+    call = '%s/%s/%s.patternsuppl (label "Pattern variation")' % (graph['graph'], ids['fx'], ids['p'])
     check(
         'set_function',
         "a function graph an FX-Map's node calls, its output changed: the result names the call",

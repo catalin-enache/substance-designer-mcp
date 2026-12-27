@@ -13,3 +13,6 @@ __pycache__/
 
 # ruff (ruff.toml)
 .ruff_cache/
+
+# tests/qa_review's transcripts, which can hold the user's e-mail address, and the qa-reviewer's settled answers
+/temp/qa_review/

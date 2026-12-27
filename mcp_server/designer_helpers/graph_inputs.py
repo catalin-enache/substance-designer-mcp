@@ -35,6 +35,7 @@ from .core import (
     fmt,
 )
 from .edits import _make_value, _node, _parameter, _plain_value
+from .labels import _input_label_text, _input_setting, _parameter_at
 
 _GETTERS = {
     'float': 'get_float1',
@@ -170,7 +171,8 @@ def expose_param(
     g = _graph_to_edit(identifier)
     node = _node(g, node_id)
     prop = _parameter(node, node_id, param)
-    _refuse_a_function(node, prop, '%s.%s' % (node_id, param))
+    where = _parameter_at(node_id, prop)
+    _refuse_a_function(node, prop, where)
     ptype = _type(prop)
     is_enum = isinstance(ptype, SDTypeEnum)
     type_id = _function_type_id(prop)
@@ -185,11 +187,11 @@ def expose_param(
         existing = None
     driven = _driving_graph(node, prop)
     if driven is not None:
-        _refuse_no_output(driven, node_id, param)
-        _refuse_no_input(g, driven, node_id, param)
+        _refuse_no_output(driven, where)
+        _refuse_no_input(g, driven, where)
         raise RuntimeError(
-            '%s.%s is already driven by a function; replacing it would lose that logic. Edit the function by hand, or %s.'
-            % (node_id, param, 'remove its graph input first' if _plain_binding(driven) is not None else _REPLACE)
+            '%s is already driven by a function; replacing it would lose that logic. Edit the function by hand, or %s.'
+            % (where, 'remove its graph input first' if _plain_binding(driven) is not None else _REPLACE)
         )
     from sd.api.sdvalueenum import SDValueEnum
     from sd.api.sdvalueint import SDValueInt
@@ -207,7 +209,7 @@ def expose_param(
     get: SDNode | None = None
     old_value = _value(node, prop)  # adding a function graph resets it to the default
     try:
-        fg = existing or _new_function_graph(node, prop, '%s.%s' % (node_id, param))
+        fg = existing or _new_function_graph(node, prop, where)
         get = _new_node(fg, 'sbs::function::' + getter)
         get.setInputPropertyValueFromId('__constant__', SDValueString.sNew(made))
         fg.setOutputNode(get, True)
@@ -218,8 +220,8 @@ def expose_param(
         g.deleteProperty(inp)  # don't leave an input that drives nothing
         raise
     print(
-        'exposed %s.%s as graph input %r (%s, default %r)%s'
-        % (node_id, param, made, type_id, fmt(g.getPropertyValue(inp)), _changed('id', input_id, made))
+        'exposed %s as graph input %r (%s, default %r)%s'
+        % (where, made, type_id, fmt(g.getPropertyValue(inp)), _changed('id', input_id, made))
     )
 
 
@@ -273,8 +275,7 @@ def _takes_no_function(node: SDNode, prop: SDProperty) -> str | None:
 
 
 def _refuse_a_function(node: SDNode, prop: SDProperty, where: str) -> None:
-    """Raise where no function works on `node`'s parameter `prop` (_takes_no_function), which messages name `where`
-    (node.parameter)."""
+    """Raise where no function works on `node`'s parameter `prop` (_takes_no_function), which messages name `where`."""
     why = _takes_no_function(node, prop)
     if why is None:
         return
@@ -284,9 +285,9 @@ def _refuse_a_function(node: SDNode, prop: SDProperty, where: str) -> None:
 
 
 def _new_function_graph(node: SDNode, prop: SDProperty, where: str) -> SDGraph:
-    """A new function graph on `node`'s parameter `prop`, which messages name `where` (node.parameter). Every function a
-    tool makes on a parameter is made here. Refuses, before the call, where none works (_refuse_a_function), and where
-    Designer makes none: sd types newPropertyGraph's result as optional, and a curve's or a gradient's parameters gave
+    """A new function graph on `node`'s parameter `prop`, which messages name `where`. Every function a tool makes on
+    a parameter is made here. Refuses, before the call, where none works (_refuse_a_function), and where Designer makes
+    none: sd types newPropertyGraph's result as optional, and a curve's or a gradient's parameters gave
     None (REVIEW.md HLP-244, HLP-249).
 
     It is made, deleted and made again, as deleting it puts the parameter back as a new node has it, its value and its
@@ -333,12 +334,13 @@ def _has_output(fg: SDGraph) -> bool:
     return len(fg.getOutputNodes()) > 0
 
 
-def _refuse_no_output(fg: SDGraph, node_id: str | None, param: str) -> None:
-    """Raise if this function graph has no output node, instead of calling it what drives the value."""
+def _refuse_no_output(fg: SDGraph, where: str) -> None:
+    """Raise if this function graph, on the parameter that messages name `where` (labels.py, _parameter_at), has no output
+    node, instead of calling it what drives the value."""
     if not _has_output(fg):
         raise RuntimeError(
-            '%s.%s has a function with no output node: it drives nothing, and this would replace it. Give it an output '
-            'node in Designer, %s, or delete it first (deletePropertyGraph in code).' % (node_id, param, _REPLACE)
+            '%s has a function with no output node: it drives nothing, and this would replace it. Give it an output '
+            'node in Designer, %s, or delete it first (deletePropertyGraph in code).' % (where, _REPLACE)
         )
 
 
@@ -354,7 +356,7 @@ def _reads_no_input(g: SDSBSCompGraph, fg: SDGraph) -> bool:
 
 
 def _driver_text(g: SDSBSCompGraph, fg: SDGraph) -> str:
-    """What drives a parameter with this function, as a tool says it."""
+    """What drives a parameter with this function, as a tool says it: a graph's input with its label and its group."""
     source = _plain_binding(fg)
     if source is None:
         return 'a function'
@@ -362,7 +364,7 @@ def _driver_text(g: SDSBSCompGraph, fg: SDGraph) -> str:
         return 'a function reading %r, which is not an input of this graph' % source
     if str(source).startswith(('$', '#')):
         return 'a function reading %r' % source
-    return 'graph input %r' % source
+    return 'graph input %r%s' % (source, _input_label_text(g, str(source)))
 
 
 # how a refusal offers set_function, in one wording, for a node's parameter (REVIEW.md HLP-231)
@@ -379,7 +381,7 @@ def _replacing(*refs: str) -> str:
     return _REPLACE if refs and not unreached else ''
 
 
-def _refuse_no_input(g: SDSBSCompGraph, fg: SDGraph, node_id: str | None, param: str) -> None:
+def _refuse_no_input(g: SDSBSCompGraph, fg: SDGraph, where: str) -> None:
     """Raise if this function reads a name that is no graph input, or one of Designer's own: there is nothing to set
     instead."""
     source = _plain_binding(fg)
@@ -387,13 +389,12 @@ def _refuse_no_input(g: SDSBSCompGraph, fg: SDGraph, node_id: str | None, param:
         return
     if _reads_no_input(g, fg):
         raise RuntimeError(
-            '%s.%s is driven by %s. Edit the function in Designer, %s, or delete it first (deletePropertyGraph in code).'
-            % (node_id, param, _driver_text(g, fg), _REPLACE)
+            '%s is driven by %s. Edit the function in Designer, %s, or delete it first (deletePropertyGraph in code).'
+            % (where, _driver_text(g, fg), _REPLACE)
         )
     if str(source).startswith(('$', '#')):
         raise RuntimeError(
-            '%s.%s is driven by %s. Edit the function in Designer, or %s.'
-            % (node_id, param, _driver_text(g, fg), _REPLACE)
+            '%s is driven by %s. Edit the function in Designer, or %s.' % (where, _driver_text(g, fg), _REPLACE)
         )
 
 
@@ -734,10 +735,7 @@ def list_graph_inputs(identifier: str | SDSBSCompGraph | None = None) -> None:
     for inp in inputs:
         notes = []
         for key in ('label', 'min', 'max', 'step', 'group'):
-            try:
-                v = fmt(g.getPropertyAnnotationValueFromId(inp, key))
-            except (Exception, APIException):
-                v = None
+            v = _input_setting(g, inp, key)
             if v not in (None, ''):
                 notes.append('%s=%r' % (key, v))
         print(

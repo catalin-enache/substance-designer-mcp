@@ -156,8 +156,7 @@ def _failing(monkeypatch: pytest.MonkeyPatch, state: str) -> None:
 @pytest.mark.parametrize(
     ('tool', 'args', 'says'),
     [
-        ('describe_node', {'definition': 'nope'}, 'READ_UNDONE'),  # the reads
-        ('preview_node', {'node_id': '1'}, 'READ_UNDONE'),
+        ('preview_node', {'node_id': '1'}, 'READ_UNDONE'),  # the reads
         ('node_stats', {'node_id': '1'}, 'READ_UNDONE'),
         ('sweep_param', {'node_id': '1', 'param': 'x', 'values': [1]}, 'READ_UNDONE'),
         ('apply_edits', {'ops': [{'op': 'move', 'node': '1', 'position': [0, 0]}]}, 'UNDONE'),  # an edit
@@ -170,6 +169,18 @@ def test_a_reads_failure_says_only_its_own_step_was_taken_back(
     _failing(monkeypatch, 'undone')
     said = _error(lambda: getattr(server, tool)(**args))
     assert said == 'RuntimeError: no such node. ' + getattr(server, says)
+
+
+@pytest.mark.parametrize('tool', ['describe_node', 'search_nodes'])
+def test_a_read_in_a_package_of_its_own_fails_with_its_error_alone(
+    steps: list[SessionStep], monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    # a refused describe_node said that "the package it worked in may still show as modified": it works in one it makes
+    # and unloads, never in the user's
+    patch_server(monkeypatch, '_LIBRARY_CACHE', {})
+    _failing(monkeypatch, 'undone')
+    assert _error(lambda: getattr(server, tool)('nope')) == 'RuntimeError: no such node'
+    assert steps == []  # its step, taken back, is forgotten all the same
 
 
 @pytest.mark.parametrize(('state', 'kept'), [('undone', False), ("not ours: 'Add Atomic Node'", True)])

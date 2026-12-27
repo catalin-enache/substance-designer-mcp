@@ -55,6 +55,9 @@ async def run(ctx: Ctx) -> None:
         and "No user graph is named 'bevel', only a graph of Designer's library" in text(r_),
         text(r_).strip()[-100:] + ' | loaded: %s' % (loaded if loaded is not None else why),
     )
+    r_ = await c('describe_graph', {'graph': 'instance:noise_clouds_2.sbs/clouds_2'})  # REVIEW.md HLP-476
+    ok = r_.is_error and "'<file>.sbs/<graph>' names a graph of Designer's library. While it is open in " in text(r_)
+    check('describe_graph', "a library graph's name in a listing: no user graph's either", ok, text(r_))
 
     # --- a node with several outputs (bevel: height, normal)
     bev = added_id(

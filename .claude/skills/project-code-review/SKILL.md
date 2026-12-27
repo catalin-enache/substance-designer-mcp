@@ -74,7 +74,7 @@ limitation, and what would check it. Code that is long or tedious to probe is no
   step 2 rechecks.
 - Either way, each reviewer's brief names the command that prints its diff, and the reviewer reads the diff from it:
   no pasted hunks, and no whole files to sweep for unrelated issues. Every diff command leaves PLAN.md out, and a
-  PLAN.md that `git status --short` lists is never read (`.claude/agents/reviewer.md`, Review blind). Only the
+  PLAN.md that `git status --short` lists is never read (`.claude/agents/code-reviewer.md`, Review blind). Only the
   REVIEW.md resolutions whose fix is in that diff are rechecked (step 2).
 - **A whole-project review**, or an area of it, only when the user asks for that.
 
@@ -99,7 +99,7 @@ not reproducible, won't fix, moved to ROADMAP.md), with a resolution line giving
 An ID cited in code, tests or docs but missing from `REVIEW.md` was usually removed by a cleanup. That alone isn't a
 dangling reference, so don't report it. When you need the entry, run `mcp_server/venv/bin/python scripts/review_lookup.py HLP-56`, from
 any folder of the repo. It prints the entry whether it is still in the file or was removed. If it can't, it says why:
-the ID never existed, a squash lost it, or the clone is shallow. `.claude/agents/reviewer.md` (Before reviewing) says
+the ID never existed, a squash lost it, or the clone is shallow. `.claude/agents/code-reviewer.md` (Before reviewing) says
 what a reviewer reports of that, and of an old resolution's commit hash that no longer resolves. New resolutions
 record no commit hash, because branches are squashed into main.
 
@@ -134,16 +134,16 @@ line of the review log, with the decision's title. An answer in `REVIEW.md` can 
 `DECISIONS.md` can't, beyond its **Reopen if**. A review never edits or removes a decision on its own (**Resolving**, below).
 
 1. **The reviewers read the existing `REVIEW.md`** before reviewing any code, so that nothing is reported twice, as
-   their rules say (`.claude/agents/reviewer.md`, Before reviewing). If it doesn't exist, the lead creates it first, as
+   their rules say (`.claude/agents/code-reviewer.md`, Before reviewing). If it doesn't exist, the lead creates it first, as
    **REVIEW.md: append or create** says, with its counters restored.
 2. **The reviewers recheck the resolved entries in scope** by reading (all of them for a whole-project review; for a
-   branch or a round, those whose fix is in the diff), as their rules say (`.claude/agents/reviewer.md`, Rechecking a
+   branch or a round, those whose fix is in the diff), as their rules say (`.claude/agents/code-reviewer.md`, Rechecking a
    resolution), and the lead settles what they report as in step 4. If a resolution isn't satisfactory, don't uncheck
    or rewrite the old entry: add a new finding (next free ID, in the severity it deserves) that names the old ID and
    says what is wrong with the resolution, and add one line under the old entry, if it is still in the file:
    `Questioned by <new ID> (<date>)`. Follow-up findings have their own rules: see **Follow-up chains** below.
-3. **Split the work by area** and start one reviewer per area as the `reviewer` agent. Its file,
-   `.claude/agents/reviewer.md`, holds its tools and its own rules: that it only reads, what it may run, what it reads
+3. **Split the work by area** and start one reviewer per area as the `code-reviewer` agent. Its file,
+   `.claude/agents/code-reviewer.md`, holds its tools and its own rules: that it only reads, what it may run, what it reads
    first, what it looks for, how it rechecks a resolution, rates a finding and marks a follow-up's generation, and how
    it reports. The brief doesn't send it to this skill. Give each reviewer:
    - its area: the files to read in full, or for a branch or a round the command that prints its diff (**Scope**);
@@ -207,7 +207,7 @@ line of the review log, with the decision's title. An answer in `REVIEW.md` can 
      instead (the `delegate` skill, The loop is the lead's);
    - a `DECISIONS.md` entry only for a decision of the user's that would stop reviewers raising the same finding
      again, never for a false finding (the `address-review` skill, Recording decisions);
-   - the reviewers' **Unspecified** items, what no doc decides (`.claude/agents/reviewer.md`): the user decides each,
+   - the reviewers' **Unspecified** items, what no doc decides (`.claude/agents/code-reviewer.md`): the user decides each,
      or leaves it open. The review log lists them.
 
    Add each once the user approves it. A cleanup of `REVIEW.md` moves nothing to either file (the `cleanup-review`
@@ -216,7 +216,7 @@ line of the review log, with the decision's title. An answer in `REVIEW.md` can 
 ## Follow-up chains
 
 A finding that questions a resolution starts or extends a chain, and why chains grow is in the reviewer's rules
-(`.claude/agents/reviewer.md`, Follow-up chains). Before 2a107b3, the seed chain HLP-22 → HLP-24 → HLP-25 → TST-39 →
+(`.claude/agents/code-reviewer.md`, Follow-up chains). Before 2a107b3, the seed chain HLP-22 → HLP-24 → HLP-25 → TST-39 →
 TST-40 → TST-44 → TST-48 ran seven generations, and the library-refusal message HLP-10 → HLP-14 → HLP-18 → HLP-20 →
 TST-26 → TST-27 ran six. So those rules mark each such finding with its generation, and limit what a late one's fix
 may do. The lead settles and writes what the reviewers report by those rules:

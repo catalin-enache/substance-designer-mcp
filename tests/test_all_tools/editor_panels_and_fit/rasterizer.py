@@ -1,8 +1,8 @@
 """The Rasterizer's settings for the 3D zoom's check of them (checks.py): set through Renderer > Edit settings, the
-Rasterizer's page of the Parameters panel, then the panel turned back to the graph in the editor by opening it again,
+Rasterizer's page of the Properties panel, then the panel turned back to the graph in the editor by opening it again,
 once it shows the page. Run inline with the helpers' text. Measured (2026-11-21, a Designer an agent started): the
 page lists "Samples" (a spin box) and "Enable rasterizer accumulation antialiasing" (a checkable button), neither
-with an object name; reading both and turning the panel back took 0.25 s. A spin box of the Parameters panel takes a
+with an object name; reading both and turning the panel back took 0.25 s. A spin box of the Properties panel takes a
 value only through its own valueChanged() (measured 2026-11-12 on the 3D material's Tiling). The shot itself never
 reads them (REVIEW.md HLP-215, the user's decision)."""
 
@@ -46,7 +46,7 @@ _SET = dedent("""
         _process_events()
     def setting():
         if not _until(lambda: None not in controls(), SETTLE_LIMIT):
-            raise RuntimeError("the Parameters panel's Rasterizer page showed no Samples or no antialiasing")
+            raise RuntimeError("the Properties panel's Rasterizer page showed no Samples or no antialiasing")
         samples, aa = controls()
         keep.extend([samples, aa])
         def said():

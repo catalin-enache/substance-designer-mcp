@@ -1,7 +1,7 @@
 """The project's subagents (`.claude/agents/`, ROADMAP item 102): each one parses and names only tools and skills that
 exist, and only the developer starts agents. The agents that only read get no tool that writes or drives Designer, and
 their Bash is for reading by their instructions alone (DECISIONS.md, No agent has a write guard). Every agent with Bash
-can stop a command moved to the background. The review skill starts its reviewers as the `reviewer` agent, and
+can stop a command moved to the background. The review skill starts its reviewers as the `code-reviewer` agent, and
 the `delegate` skill's routing names every agent."""
 
 import asyncio
@@ -42,7 +42,7 @@ DESIGNER = 'mcp__substance-designer__'
 WHOLE_SERVERS = {'mcp__pycharm__*', DESIGNER + '*'}
 
 # Every agent, and whether it only reads. A new agent file fails here until its job is decided.
-ONLY_READS = {'analyst': True, 'reviewer': True, 'developer': False, 'runner': False}
+ONLY_READS = {'analyst': True, 'code-reviewer': True, 'developer': False, 'qa-reviewer': False, 'runner': False}
 READING_AGENTS = sorted(name for name, reads in ONLY_READS.items() if reads)
 
 Fields = dict[str, str | list[str]]
@@ -105,8 +105,8 @@ def test_an_agent_parses_and_lists_its_tools(name: str) -> None:
         assert isinstance(value, str) and value, '%s: no %s' % (name, key)
         assert ': ' not in value, "%s: a ': ' in %s would end the plain YAML value" % (name, key)
     # the user's choice (ROADMAP item 102): the runner moved from xhigh to high, the analyst, the developer and the
-    # reviewer at xhigh (the user, 2026-11-26, who moved the analyst back to xhigh). A model without the level "falls
-    # back to the highest supported level at or below the one you set" (Claude Code's docs, model-config)
+    # code-reviewer at xhigh (the user, 2026-11-26, who moved the analyst back to xhigh). A model without the level
+    # "falls back to the highest supported level at or below the one you set" (Claude Code's docs, model-config)
     assert fields['effort'] == ('high' if name == 'runner' else 'xhigh'), fields['effort']
 
 
@@ -133,10 +133,10 @@ def test_an_agent_that_only_reads_gets_only_tools_that_read(name: str) -> None:
 
 @pytest.mark.parametrize('name', sorted(ONLY_READS))
 def test_only_the_agents_of_long_runs_can_answer_the_lead(name: str) -> None:
-    # the `delegate` skill (A long run): the developer and the runner answer the lead's question on their status, and
-    # nothing else
+    # the `delegate` skill (A long run): the developer, the runner and the qa-reviewer answer the lead's question on
+    # their status, and nothing else
     tools = _tools(_agents()[name])
-    assert ('SendMessage' in tools) == (name in ('developer', 'runner')), name
+    assert ('SendMessage' in tools) == (name in ('developer', 'runner', 'qa-reviewer')), name
     if 'SendMessage' in tools:
         assert 'SendMessage is for that answer only' in _body(name), name
         # REVIEW.md AGT-68: a question that doesn't name its sender would leave the agent to guess its `to`
@@ -146,6 +146,12 @@ def test_only_the_agents_of_long_runs_can_answer_the_lead(name: str) -> None:
 def _delegate_paragraph(label: str) -> str:
     """The paragraph of the `delegate` skill that starts at the bold `label`, flat."""
     return flat(skill('delegate').split(label, 1)[1].split('\n\n')[0])
+
+
+def test_the_delegate_skill_says_to_reconnect_before_the_qa_reviewer_runs() -> None:
+    # its own Designer tools go through the session's server, which runs the code as it was when it started
+    [row] = [line for line in skill('delegate').splitlines() if line.startswith('| `qa-reviewer`')]
+    assert "`/mcp` is reconnected before a run when the server's code changed in the session" in row
 
 
 def test_the_delegate_skill_says_how_an_edited_agent_file_reaches_an_agent() -> None:
@@ -183,7 +189,7 @@ def test_a_finding_moved_to_roadmap_md_has_its_wording_and_stops_the_loop() -> N
     story = flat(story_md())
     assert '- a finding to move to ROADMAP.md instead of a fix' in story
     assert 'and the findings they moved to ROADMAP.md' in story
-    assert "**Moved to ROADMAP.md:** does the item it names cite the finding's ID?" in flat(agent('reviewer'))
+    assert "**Moved to ROADMAP.md:** does the item it names cite the finding's ID?" in flat(agent('code-reviewer'))
     # TEMPLATE.md's lists of the wordings: test_review_lookup.py, WORDINGS
 
 
@@ -217,7 +223,7 @@ def test_the_users_rules_of_2026_11_20_keep_their_wording() -> None:
     assert 'A developer skips this step: its brief is the plan.' not in address
     assert "It also recaps the won't fixes the user agreed during the loop" in review
     # "sonnet by default and I ask you when to override with opus"
-    assert _agents()['reviewer']['model'] == 'sonnet'
+    assert _agents()['code-reviewer']['model'] == 'sonnet'
     assert 'only when the user asks for another model for that run' in _delegate_paragraph('**Pass `model`')
     # "let sonnet be the default until reviews converge and when you are about to say the reviews converged (5 - 7 low
     # findings) run another round with all opus instead of sonnet (you do the override when you call them)", then "run
@@ -336,7 +342,7 @@ def test_the_rules_agents_md_gave_every_agent_reach_the_agents_whose_files_load_
     designer = flat(section(agent('developer'), '## Designer'))
     assert 'the `live-check` skill, When a Designer crashed or hung' in designer
     assert '`.claude/rules/waits.md`' in designer
-    assert '`.claude/rules/docs.md`, Writing docs and comments' in _body('reviewer')
+    assert '`.claude/rules/docs.md`, Writing docs and comments' in _body('code-reviewer')
     probe = flat(skill('live-check')).split('**How a probe runs,**')[1].split('**When the final check fails,**')[0]
     assert '`.claude/rules/waits.md`' in probe
     # the runner reaches How a probe runs, and the crash procedure, only through the skill its file preloads (REVIEW.md
@@ -390,13 +396,13 @@ def _review_skill_step_3() -> str:
     )
 
 
-def test_the_review_skill_starts_its_reviewers_as_the_reviewer_agent() -> None:
+def test_the_review_skill_starts_its_reviewers_as_the_code_reviewer_agent() -> None:
     # ROADMAP item 102: step 3 says what the lead gives each reviewer; the reviewer's own rules (no tests, no probes,
     # the report format, the quoted code) are in its agent file, once
     step = flat(_review_skill_step_3())
-    assert 'the `reviewer` agent' in step and '`.claude/agents/reviewer.md`' in step
+    assert 'the `code-reviewer` agent' in step and '`.claude/agents/code-reviewer.md`' in step
     assert 'report format' not in step and 'must quote' not in step
-    reviewer = _body('reviewer')
+    reviewer = _body('code-reviewer')
     for rule in ('runs no tests and no probes', 'the code, quoted', 'Drop only what reading disproves'):
         assert rule in reviewer, rule
 
@@ -408,7 +414,8 @@ def _diff_commands(text: str) -> list[str]:
 
 def test_every_diff_command_the_review_skill_gives_leaves_plan_md_out() -> None:
     # REVIEW.md TST-580: a reviewer reads its diff from the command its brief names, and never reads PLAN.md, the lead's
-    # own account of the work (`reviewer.md`, Review blind). TST-593: the lead copies the template's Scope example too
+    # own account of the work (`code-reviewer.md`, Review blind). TST-593: the lead copies the template's Scope example
+    # too
     scope = skill('project-code-review').split('\n## Scope\n')[1].split('\n## ')[0]
     template = read('.claude', 'skills', 'project-code-review', 'TEMPLATE.md')
     for where, text in (("the skill's Scope", scope), ('TEMPLATE.md', template)):
@@ -433,7 +440,7 @@ def test_a_step_is_quoted_as_the_user_approved_it() -> None:
     # whole-branch briefs added them by hand. The `delegate` skill's brief and the reviewer's file say so too
     later = 'Where two texts differ, the later one stands.'
     assert "The user's later instructions that change a step join it, each quoted word for word with its date." in step
-    assert later in step and later in _body('reviewer')
+    assert later in step and later in _body('code-reviewer')
     brief = flat(section(skill('delegate'), '## The brief'))
     assert "the claim is the text the user approved, with the user's later dated instructions that change it" in brief
 
@@ -442,7 +449,7 @@ def test_a_reviewer_needs_only_its_file_and_its_brief() -> None:
     # ROADMAP item 102: the reviewer's own rules (what it looks for, how it rechecks a resolution, rates a finding and
     # marks a follow-up's generation) are in its file alone, so a reviewer doesn't read the review skill, which is the
     # lead's procedure
-    reviewer, review = _body('reviewer'), flat(skill('project-code-review'))
+    reviewer, review = _body('code-reviewer'), flat(skill('project-code-review'))
     for rule in (
         'the more specific the better',
         'does the fix address the cause it names',
@@ -459,17 +466,85 @@ def test_a_reviewer_needs_only_its_file_and_its_brief() -> None:
 
 
 def test_the_review_skill_names_the_reviewers_rules_by_file_and_section() -> None:
-    # REVIEW.md TST-599: "their rules: step 3" read as a step of reviewer.md, which has none
+    # REVIEW.md TST-599: "their rules: step 3" read as a step of code-reviewer.md, which has none
     review = flat(skill('project-code-review'))
     assert re.findall(r'rules(?::|\s+say)?\s*\(?step\s+\d', review) == []
-    reviewer = headings(agent('reviewer'))
+    reviewer = headings(agent('code-reviewer'))
     for name in ('Before reviewing', 'Rechecking a resolution', 'Follow-up chains'):
-        assert '(`.claude/agents/reviewer.md`, %s)' % name in review, name
+        assert '(`.claude/agents/code-reviewer.md`, %s)' % name in review, name
         assert '## %s' % name in reviewer, name
+
+
+def test_the_qa_reviewer_settles_an_answer_before_it_asks_and_asks_only_for_the_user() -> None:
+    # the user, 2026-12-27: a judge that trusts names, or an answer it was handed, finds nothing. Each session it asks
+    # costs the user's plan, and a transcript can hold their e-mail address
+    body = _body('qa-reviewer')
+    for rule in (
+        'You work only when the user asked for it',
+        'You read no code of this project, fix nothing',
+        'before you ask it',
+        'Take nothing from the brief as the answer',
+        '--budget <dollars>',  # else the user's limit is seen only once it is spent
+        # REVIEW.md AGT-162: the share of one run, whichever question it asks
+        'divided by the runs still to ask, those of every question',
+        "A session whose price isn't known, or lacks a part, counts at its `--budget`",
+        'at the average so far',  # AGT-165: one session at its cap doesn't end the run
+        # AGT-174: with one run a question, one dear question ended it
+        'If every run so far reached its budget, stop and report',
+        # AGT-159, AGT-160: three verdicts that two judges give alike
+        '**Right:**',
+        '**Partly right:**',
+        '**Wrong:**',
+        'something was changed that nobody asked for',
+        # three of its own remarks, 2026-12-27: it couldn't tell which of these count
+        'every claim that a user would act on',
+        'A hint on where a node sits, the reason given for an action and an optional tip count too',
+        "A `settled`'s own rule replaces its kind's",
+        # AGT-166: the guide asks Claude for a comment on what it builds, and the kept file may lack the change
+        "Comments, frames and places of the nodes that Claude itself added or changed don't count",
+        'If the file lacks the change, judge by `What changed in the material:`',
+        'its runs right, partly right, wrong, asked back and without an answer',  # AGT-164
+        # AGT-161, AGT-170: --then sends its message whatever the new session answers first. One that changed the material
+        # at once, then again, left only the last state
+        'Ask again, into another folder and another text file',
+        'It is a new session',
+        "judge it as a whole, the reply being the user's second message",
+        # what the ten questions of 2026-12-27 showed. A judge called an identifier like `Amount_2` partly right,
+        # `Nb_X` right
+        'differs from the label in more than case, spaces and punctuation',
+        # three right answers first looked wrong, through a mask of the other tool
+        'Make it with the tool that made those renders',
+        # its session's server had started before the branch's last change of a tool
+        'may run an older server than the fresh Claude',
+        "by its path from the repository's root, never an absolute one",
+        # AGT-175: mypy reads temp/, but for the folders whose name starts with a dot
+        'your own scripts go in `<results>/.scripts/`',
+        # a run asked again counts once among the runs asked for, and its price is spent all the same
+        'outside the count of the runs asked for, but its cost is in the total',
+        # settling took longer than asking. What it was settled on tells when it no longer holds
+        '`temp/qa_review/settled/<material>.md`',
+        "Designer's version",
+        '`shasum -a 256`',
+        '"<name>.sbs" "<name>.resources" dependencies -type f',  # AGT-171: every file that is copied
+        'unless the brief asks for all to be settled anew',
+        'a build gives new ones',
+        '`<name>.resources`',  # TST-1519
+        'macOS',  # TST-1518
+        'It is no agent of this project',  # AGENTS.md: only the developer starts agents
+        'Never copy a transcript out of the results folder',
+        '`quit_designer`',
+    ):
+        assert rule in body, rule
+    # the command it runs, and the questions it asks, are there
+    named: set[str] = set(re.findall(r'(?:tests/qa_review|examples)(?:/[\w.]+)?', agent('qa-reviewer')))
+    # the last two build its public materials: a kept answer holds while they are the same
+    scripts = {'tests/qa_review/materials.py', 'examples/build_dwarf_trimsheet.py'}
+    assert named == {'tests/qa_review', 'tests/qa_review/questions.toml', *scripts}
+    assert all(Path(ROOT, name).exists() for name in named)
 
 
 def test_the_delegate_skill_says_what_to_give_each_agent() -> None:
     # a new agent file fails here until the lead's routing table has a row for it, and a row for no agent fails too.
     # The section's prose names each agent as well, so only the rows count (REVIEW.md TST-571)
     routing = section(skill('delegate'), '## Which agent for what')
-    assert set(re.findall(r'^\| `(\w+)` \|', routing, re.M)) == set(ONLY_READS)
+    assert set(re.findall(r'^\| `([^`]+)` \|', routing, re.M)) == set(ONLY_READS)

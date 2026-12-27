@@ -1,6 +1,6 @@
 """Runs inside Designer: opens a node's own graph in the editor, a Pixel Processor's function or an FX-Map's graph, as a
 person does. No API opens one (GUIDE.md, Designer UI). The script clicks the node in the graph view, which turns the
-Parameters panel to it, then the panel's button for that graph. It waits for the button to show, and for the editor's
+Properties panel to it, then the panel's button for that graph. It waits for the button to show, and for the editor's
 graph to be the node's own. Prints PRESSED=<the button's text>.
 
 ARGS: position, the node's, in the graph open in the editor; button, the button's object name, or its text for one with
@@ -66,7 +66,7 @@ for kind, held in ((QEvent.Type.MouseButtonPress, left), (QEvent.Type.MouseButto
     QApplication.sendEvent(
         view.viewport(), QMouseEvent(kind, point, shown_at, left, held, Qt.KeyboardModifier.NoModifier)
     )
-button = until("the Parameters panel shows the node's button", shown_button)
+button = until("the Properties panel shows the node's button", shown_button)
 text = button.text()
 button.click()
 until("the node's own graph is open", lambda: not isinstance(ui.getCurrentGraph(), SDSBSCompGraph))

@@ -45,7 +45,6 @@ from .core import (
     os,
     re,
 )
-from .describe import _library_graph
 from .graph_inputs import (
     _NOT_REPLACED,
     _PROGRAMS,
@@ -61,6 +60,8 @@ from .graph_inputs import (
     _refuse_no_output,
     _saved_function_on,
 )
+from .labels import _input_label_text, _parameter_at, _parameter_name
+from .library import _library_graph
 
 
 def _target(g: SDSBSCompGraph, node_id: str | None) -> SDSBSCompNode | SDSBSCompGraph:
@@ -350,14 +351,15 @@ def set_params(graph_id: str | SDSBSCompGraph | None, node_id: str | None, param
         driven = _driving_graph(cast(SDNode, target), prop) if not is_graph else None
         if driven is not None:
             # setting it would cut the parameter loose from its graph input or function
-            _refuse_a_function(cast(SDNode, target), prop, '%s.%s' % (node_id, pid))
-            _refuse_no_output(driven, node_id, pid)
-            _refuse_no_input(g, driven, node_id, pid)
+            where = _parameter_at(node_id, prop)
+            _refuse_a_function(cast(SDNode, target), prop, where)
+            _refuse_no_output(driven, where)
+            _refuse_no_input(g, driven, where)
             if _plain_binding(driven) is None:  # a function, which no graph input stands for (REVIEW.md HLP-230)
-                raise RuntimeError('%s.%s is driven by a function; %s' % (node_id, pid, _REPLACE))
+                raise RuntimeError('%s is driven by a function; %s' % (where, _REPLACE))
             raise RuntimeError(
-                "%s.%s is driven by %s; set that instead (a set op on node 'graph')%s"
-                % (node_id, pid, _driver_text(g, driven), _offset_note(target, prop))
+                "%s is driven by %s; set that instead (a set op on node 'graph')%s"
+                % (where, _driver_text(g, driven), _offset_note(target, prop))
             )
         _refuse_bad_size_on_input(target, prop, [value])
         checked.append((pid, prop, _make_value(prop, value)))
@@ -368,7 +370,8 @@ def set_params(graph_id: str | SDSBSCompGraph | None, node_id: str | None, param
         if is_graph and _saved_function_on(g, pid):
             said = _NOT_REPLACED if fmt(target.getPropertyValue(prop)) == fmt(new_value) else _REPLACED
         target.setPropertyValue(prop, new_value)
-        print('%s.%s: %r -> %r%s' % (node_id or 'graph', pid, before, fmt(target.getPropertyValue(prop)), said))
+        name = pid + _input_label_text(g, pid) if is_graph else _parameter_name(prop)
+        print('%s.%s: %r -> %r%s' % (node_id or 'graph', name, before, fmt(target.getPropertyValue(prop)), said))
 
 
 def atomic_definition_ids(g: SDSBSCompGraph) -> set[str]:
@@ -498,8 +501,8 @@ def add_node(
     existing = _nodes(g)
     node = _resolve_definition(g, definition)
     position = _place(node, position, existing)
-    # an instance by its graph's identifier alone: whether others share it takes a walk of every open package, and a batch
-    # has one add per node (30 ms each with 300 graphs open, 10 the rest of the add)
+    # (): an add makes an atomic node or an instance of a library graph, which the names that the user's graphs share
+    # don't change
     print('added %s %s @(%d,%d)' % (node.getIdentifier(), node_kind(node, ()), position[0], position[1]))
     print('outputs:', [p.getId() for p in node.getProperties(SDPropertyCategory.Output)])
     if params:
@@ -617,7 +620,9 @@ def delete_nodes(graph_id: str | SDSBSCompGraph | None, node_ids: list[str]) -> 
     g = _graph_to_edit(graph_id)
     nodes = [(nid, _node(g, nid)) for nid in node_ids]  # every id found before anything is deleted
     for nid, node in nodes:
-        kind = node_kind(node, ())  # as in add_node
+        # an instance of the user's graph by its identifier alone: whether others share it takes a walk of every open
+        # package, 30 ms with 300 graphs open, and a batch may delete many
+        kind = node_kind(node, ())
         g.deleteNode(node)
         print('deleted %s %s' % (nid, kind))
 

@@ -155,7 +155,7 @@ def test_a_call_of_one_of_the_two_is_listed_by_its_address(
             'perpixel',
         ),
         _inherited_read=lambda node, prop: [],
-        _input_values_read=lambda fg, node: [],
+        _input_values_read=lambda read, node: [],
         _driving_graph=lambda n, prop, strict: n.getPropertyGraph(prop),
         _has_output=lambda fg: True,
         _input_values=lambda node: ([], {}),

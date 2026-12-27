@@ -343,7 +343,7 @@ def test_a_finding_lost_in_a_squash_prints_nothing_but_its_number_isnt_reused(tm
         os.path.join(SKILLS, 'project-code-review', 'SKILL.md'),  # the REVIEW.md rules moved out of AGENTS.md
         'REVIEW.md',
         os.path.join(SKILLS, 'project-code-review', 'TEMPLATE.md'),
-        os.path.join('.claude', 'agents', 'reviewer.md'),  # the reviewer's rules moved out of the review skill
+        os.path.join('.claude', 'agents', 'code-reviewer.md'),  # the reviewer's rules moved out of the review skill
         os.path.join(SKILLS, 'address-review', 'SKILL.md'),
     ),
 )

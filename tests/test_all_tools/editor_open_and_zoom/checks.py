@@ -1,5 +1,5 @@
 """The editor: open_graph's targets and zoom, screenshot_designer('graph') with crops, describe_graph's reading of the
-editor's selection, the graph views as graphs open, the Parameters panel as setSelected selects and a package is
+editor's selection, the graph views as graphs open, the Properties panel as setSelected selects and a package is
 unloaded, parentItem() on the graph view's items, a node's comment as its node moves and goes, a node's body as
 getGraphNodeBBox gives it and apply_edits' comment below it and frame around it, behind the Home screen too, a comment's
 scene item, the comments of a column of nodes 200 apart, and the nodes a frame's drag moves."""
@@ -56,7 +56,7 @@ async def check_a_small_rect_is_fitted_near_100(ctx: Ctx) -> None:
 
 async def run(ctx: Ctx) -> None:
     """open_graph targets and zoom, the graph screenshot with crops, describe_graph of the editor's selection, and
-    add_comment's spot below a node's body, with the Designer facts of the graph views, the Parameters panel,
+    add_comment's spot below a node's body, with the Designer facts of the graph views, the Properties panel,
     parentItem, a node's comment, a node's body, the selection getters and a frame's drag."""
     c, G, clouds, slope = ctx.c, ctx.G, ctx.clouds, ctx.slope
     # --- editor + screenshots
@@ -369,7 +369,7 @@ WHAT_THE_PANEL_SHOWS = {
 
 async def check_set_selected_leaves_the_parameters_panel_alone(ctx: Ctx) -> None:
     """setSelected on a node's, a Dot's, a frame's and a comment's scene item, and clearSelection(), leave the
-    Parameters panel on what it showed, and unloading a package leaves the panel on its graph (GUIDE.md, Designer UI).
+    Properties panel on what it showed, and unloading a package leaves the panel on its graph (GUIDE.md, Designer UI).
     The script reads the panel in a package of its own, from the panel on the graph in the editor, then from the panel
     on another graph, which the Explorer's selection turns it to. It unloads the package with its graph in the editor,
     which leaves no graph there. Then it selects the self-test's graph in the Explorer, which turns the panel to it."""
@@ -377,23 +377,25 @@ async def check_set_selected_leaves_the_parameters_panel_alone(ctx: Ctx) -> None
     t = text(await designer_script(c, 'editor_open_and_zoom/parameters_panel_facts', graph=TEST_GRAPH))
     expect(
         t,
-        'setSelected and clearSelection() leave the Parameters panel as it was (GUIDE.md, Designer UI)',
+        'setSelected and clearSelection() leave the Properties panel as it was (GUIDE.md, Designer UI)',
         WHAT_THE_PANEL_SHOWS,
     )
     expect(
         t,
-        'unloading a package leaves the Parameters panel on its graph, and setExplorerSelection of a graph still loaded '
+        'unloading a package leaves the Properties panel on its graph, and setExplorerSelection of a graph still loaded '
         'turns it to that graph (GUIDE.md, Designer UI)',
         {'the package unloaded': 'panel=%s' % PANEL_GRAPH, 'panel left': TEST_GRAPH},
     )
+    # the name our texts give the panel. The dock's own title, `panel=` above, holds only what the panel shows
+    expect(t, "the panel's title on screen ends with PROPERTIES", {'the title on screen': TEST_GRAPH + ' - PROPERTIES'})
 
 
 def _panel_left(t: str, script: str) -> None:
     """The script's line `panel left | <title>`: once it has unloaded its package, it selects the self-test's graph in
-    the Explorer, which turns the Parameters panel off that package, as the Parameters panel check measures (GUIDE.md,
+    the Explorer, which turns the Properties panel off that package, as the Properties panel check measures (GUIDE.md,
     Designer UI)."""
     left = said(t, 'panel left')
-    check('self-test', '%s leaves the Parameters panel on the self-test graph' % script, left == TEST_GRAPH, left)
+    check('self-test', '%s leaves the Properties panel on the self-test graph' % script, left == TEST_GRAPH, left)
 
 
 async def check_parent_item_hands_a_scene_item_to_python(ctx: Ctx) -> None:

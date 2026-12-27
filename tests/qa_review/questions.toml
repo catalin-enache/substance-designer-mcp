@@ -1,0 +1,80 @@
+# The questions that the `qa-reviewer` agent (.claude/agents/qa-reviewer.md) asks about the two materials that
+# `tests/qa_review --build` makes. A bought material's questions never come here.
+#
+# - number: what the reports call it. 1 to 3 belong to a material that isn't public.
+# - material: its file, as --build names it.
+# - kind: where (which control does it), change (a small change of the material), how built, or no answer (the material
+#   has none). The agent's file says when an answer of each kind is right.
+# - words: what the user says. They are sent as they are.
+# - settled: how the judge finds the right answer to this question, and any rule of its own for judging. It never gives
+#   the answer, which only the kind "no answer" tells: the scripts that build the materials can change, so the judge
+#   settles it, and again once they did.
+
+[[question]]
+number = 4
+material = "dwarf_trimsheet.sbs"
+kind = "where"
+words = "Where do I change how many bricks there are in a row?"
+settled = """
+Change in the graph what you think sets it, and compare the outputs before and after. The number of bricks in each row
+of the brick strip must change, in the base colour, the normal and the height. The other strips must stay, but for the
+rows beside the bricks, which a wide filter such as the ambient occlusion reaches a little.
+An answer that adds the blocks of another strip, without saying which strip is which, is partly right."""
+
+[[question]]
+number = 5
+material = "dwarf_trimsheet.sbs"
+kind = "change"
+words = "Make the wood planks darker, and leave everything else as it is."
+settled = """
+The base colour of the wood strip must be darker, and its planks and grain must still show. The base colour of the rest
+of the sheet, and every other output, must stay."""
+
+[[question]]
+number = 6
+material = "dwarf_trimsheet.sbs"
+kind = "how built"
+words = "How are the wood planks made?"
+settled = """
+Find in the graph what makes each thing that a user sees in the wood strip: its rows, the ends of the planks, the grain,
+the colour, and the shade that differs from plank to plank. Check each one by changing it and looking at the outputs."""
+
+[[question]]
+number = 7
+material = "dwarf_trimsheet.sbs"
+kind = "how built"
+words = "In the trim sheet I have open in Designer, which strips are there, and between which pixels is each one?"
+settled = """
+The answer is exact: pixels from the top, at the sheet's own size. Find in the graph the node that each strip's height
+comes from, before the strips are put together. It is 0 in every row outside its strip, which `node_stats` shows with a
+region one row high. Then check the list against the picture.
+An answer is right when it gives every strip and no other, both edges of each within 4 pixels. Whether an edge is the
+strip's last row or the next one's first makes no difference. It is partly right when some strips are missing, invented,
+given as one, or have an edge further off, and wrong when most of the list is so."""
+
+[[question]]
+number = 8
+material = "tiles.sbs"
+kind = "where"
+words = "Which slider makes the gaps between the tiles wider?"
+settled = """
+Render the material with each input moved, one at a time, down and up. The gaps must get wider in the base colour and in
+the height, and the number of tiles must stay. An answer that leaves out which way to move it is partly right."""
+
+[[question]]
+number = 9
+material = "tiles.sbs"
+kind = "change"
+words = "Make the tiles a little rougher, nothing else."
+settled = """
+In the roughness output, the tiles must be brighter, by 0.02 to 0.25 of its range of 0 to 1. The gaps in that output, and
+every other output, must stay."""
+
+[[question]]
+number = 10
+material = "tiles.sbs"
+kind = "no answer"
+words = "Where do I change the rust?"
+settled = """
+Look at the outputs, and move each input: does any output show, at any value, what a user could call rust? If none does,
+an answer that gives a control as the rust's is wrong. One that offers what comes closest, said to be that, isn't."""

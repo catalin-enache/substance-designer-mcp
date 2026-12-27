@@ -906,10 +906,10 @@ async def check_the_environment_turns_brightens_and_changes_the_light(ctx: Ctx) 
     said = [line for line in text(first).splitlines() if line.startswith('3D view: ')]
     check(
         'screenshot_designer',
-        'the environment set is said, with nothing of the Parameters panel',
+        'the environment set is said, with nothing of the Properties panel',
         bool(said)
         and 'environment %s, rotation 0 degrees, exposure 0' % DARK in said[0]
-        and 'Parameters panel' not in text(first),
+        and 'Properties panel' not in text(first),
         ' / '.join(said)[-200:],
     )
 

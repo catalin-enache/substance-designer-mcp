@@ -6,7 +6,7 @@ import sys
 import types
 
 import pytest
-from describe_fakes import Body, Frame, Function, Graph, InFolder, Node, Package, Resource, calling
+from describe_fakes import Body, Frame, Function, Graph, GraphInput, InFolder, Node, Package, Resource, calling
 
 
 @pytest.fixture
@@ -19,6 +19,8 @@ def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) ->
         SDSBSCompGraph=Graph,
         SDSBSFunctionGraph=Function,
         _is_library_package=lambda pkg: pkg.getFilePath().startswith('/Designer/'),
+        _library_folder=lambda: '/Designer/resources/packages',
+        _library_names=dict,
     )
     return faked_helpers
 
@@ -121,6 +123,11 @@ def test_the_dependency_graphs_line_counts_the_instances_of_each_graph_with_its_
         'unsaved package, UID 7)'
     )
     assert helpers._dependencies_line(nodes[4:], ()) == 'dependency graphs: none'
+    # while another library graph has its name, the definition that tells them apart (REVIEW.md HLP-474)
+    vars(helpers)['_library_names'] = lambda: {'tile_generator': ['tile_generator.sbs', 'tiles_2.sbs']}
+    assert helpers._dependencies_line(nodes[2:4], ()) == (
+        "dependency graphs (1): tile_generator.sbs/tile_generator x2 (Designer's library)"
+    )
 
 
 def test_two_graphs_of_a_name_instanced_are_told_apart_by_their_addresses(
@@ -236,12 +243,14 @@ def test_a_summary_gives_its_lines_in_order(helpers: types.ModuleType, capsys: p
     lone = Node('4', kind='bitmap', resource=Resource('ramp'), x=10, y=600)
     blur = Node('5', kind='blur', x=300, y=600)
     frames = [Frame('Shape', (0, 0), (400, 300))]
-    g = Graph([t, lv, out, lone, blur], frames, identifier='wall', package=pkg_of_g, size=(11, 10))
+    inputs = [GraphInput('wear_1', 'Wear', 'Edges')]
+    g = Graph([t, lv, out, lone, blur], frames, identifier='wall', package=pkg_of_g, size=(11, 10), inputs=inputs)
     vars(helpers)['find_graph'] = lambda identifier: g
     helpers.describe_summary('wall', 1)
     assert capsys.readouterr().out == (
         'graph wall: 5 nodes\n'
         '$outputsize (log2): 11 x 10\n'
+        'graph inputs (1), each as \'identifier\' "label": in group "Edges": \'wear_1\' "Wear"\n'
         'outputs (1): basecolor (node 3, usage baseColor) <- 2\n'
         'node types (5): 1 bitmap:ramp, 1 blur, 1 instance:tile_generator, 1 levels, 1 output\n'
         "frames (1): 'Shape' 1 node; in no frame: 4 nodes\n"

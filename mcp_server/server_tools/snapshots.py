@@ -11,7 +11,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
-from collections.abc import Callable, Container, Iterator, Mapping
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from dataclasses import replace
 from typing import Annotated, NamedTuple, TypedDict, cast
 
@@ -619,10 +619,13 @@ def _changed(name: str, old: _Value, new: _Value, shown: str = '%s %s -> %s') ->
 
 
 def _changed_items(
-    what: str, old: Mapping[str, Mapping[str, _Value]], new: Mapping[str, Mapping[str, _Value]]
+    what: str,
+    old: Mapping[str, Mapping[str, _Value]],
+    new: Mapping[str, Mapping[str, _Value]],
+    naming: Sequence[str] = (),
 ) -> list[str]:
     """The lines on the items, each `what`, that were added or are gone, each with its values, and on the values changed
-    in the others."""
+    in the others, each named with its values of `naming` as they are now, but an empty text and its name again."""
     out = []
     for name in sorted({*old, *new}):
         a, b = old.get(name), new.get(name)
@@ -630,10 +633,12 @@ def _changed_items(
             values = ['%s %s' % (key, value) for key, value in (a or b or {}).items() if isinstance(value, str)]
             out.append('%s %s %s: %s' % ('+' if a is None else '-', what, name, ', '.join(values) or 'no values'))
             continue
+        given = ', '.join('%s %s' % (key, b[key]) for key in naming if b.get(key) not in (None, "''", repr(name)))
+        item = '%s %s' % (what, name) + (' (%s)' % given if given else '')
         for key in {**a, **b}:
             va, vb = a.get(key, '(not set)'), b.get(key, '(not set)')
             if va != vb:
-                out.extend(_changed('%s %s: %s' % (what, name, key) if key else '%s %s' % (what, name), va, vb))
+                out.extend(_changed('%s: %s' % (item, key) if key else item, va, vb))
     return out
 
 
@@ -667,7 +672,8 @@ def _diff_models(old: _GraphModel, new: _GraphModel, show_positions: bool) -> tu
             moved += 1
             if show_positions:
                 out.append('~ node %s %s: moved %s -> %s' % (i, b['kind'], a['pos'], b['pos']))
-    out.extend(_changed_items('graph input', old['inputs'], new['inputs']))
+    # by the name and the group the user sees too, as describe_graph names one (designer_helpers/labels.py)
+    out.extend(_changed_items('graph input', old['inputs'], new['inputs'], ('label', 'group')))
     out.extend(_changed_items('preset', old['presets'], new['presets']))
     for name in sorted(set(old['size']) | set(new['size'])):
         va, vb = old['size'].get(name, 'None'), new['size'].get(name, 'None')

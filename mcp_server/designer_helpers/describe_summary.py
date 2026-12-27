@@ -3,6 +3,7 @@ the graph's nodes (_summary_reads) reads each node's inputs once, the pass's cos
 one getProperties(Input) of every node took 0.55 to 0.73 s, and one getPropertyGraph of each of its 4,585
 non-connectable inputs 0.17 to 0.19 s in all (measured by probes, not checked; macOS, Designer 16.0.7, 2026-11-30).
 
+- **Graph inputs:** by group, each with its label, as the user sees them in Designer (labels.py's docstring).
 - **Frames:** a frame holds the nodes whose centre lies in its rectangle, as describe_graph(frame=) lists them
   (describe.py's docstring). Two frames of one title are each counted, where frame= refuses the title.
 - **Dependency graphs:** the compositing graphs the nodes instance, with their package. A bitmap's or an SVG's image
@@ -31,6 +32,7 @@ from .core import (
     _annotation_text,
     _feeding,
     _graph_name,
+    _instanced_name,
     _is_library_package,
     _nodes,
     _output_nodes,
@@ -45,8 +47,11 @@ from .core import (
 from .describe import _print_size
 from .function_nodes import _package_functions
 from .functions import _calls, _counted
-from .graph_inputs import _functions_of, _fx_map_functions
+from .graph_inputs import _functions_of, _fx_map_functions, _graph_inputs
+from .labels import _label_and_group, _quoted
 from .layout import _frame_rects, _inside
+
+INPUTS_SHOWN = 50  # the most graph inputs the summary names; list_graph_inputs lists every one, with its value
 
 
 def describe_summary(identifier: str | None, limit: int = 400) -> None:
@@ -59,6 +64,7 @@ def describe_summary(identifier: str | None, limit: int = 400) -> None:
     _print_size(g)
     shared = _shared_by_instances(nodes)
     for line in (
+        _graph_inputs_line(g),
         _outputs_line(_output_nodes(g)),
         _kinds_line(nodes, shared),
         _frames_line(g, nodes),
@@ -106,6 +112,22 @@ def _listed(name: str, items: list[str], separator: str = ', ', limit: int | Non
     return '%s (%d): %s' % (name, count, separator.join(items)) if items else '%s: none' % name
 
 
+def _graph_inputs_line(g: SDSBSCompGraph) -> str:
+    """The first INPUTS_SHOWN inputs of `g`, the others counted, by group, in the order each group first comes: each
+    one's identifier, then its label unless it is the same."""
+    inputs = _graph_inputs(g)
+    if not inputs:
+        return 'graph inputs: none'
+    groups: dict[str, list[str]] = {}
+    for inp in inputs[:INPUTS_SHOWN]:
+        label, group = _label_and_group(g, inp)
+        groups.setdefault(group, []).append(repr(inp.getId()) + (' ' + _quoted(label) if label else ''))
+    shown = ['in %s: %s' % ('group ' + _quoted(k) if k else 'no group', ', '.join(v)) for k, v in groups.items()]
+    if len(inputs) > INPUTS_SHOWN:
+        shown.append('... %d more (list_graph_inputs)' % (len(inputs) - INPUTS_SHOWN))
+    return 'graph inputs (%d), each as \'identifier\' "label": %s' % (len(inputs), '; '.join(shown))
+
+
 def _outputs_line(outputs: list[SDNode]) -> str:
     """Each output node's identifier, its own id, its usages, and the node feeding it."""
     shown = []
@@ -139,15 +161,15 @@ def _frames_line(g: SDSBSCompGraph, nodes: list[SDNode]) -> str:
 
 
 def _dependencies_line(nodes: list[SDNode], shared: Collection[str]) -> str:
-    """Each compositing graph the nodes instance (_graph_name, given `shared`), how many times, and its package: Designer's
-    library or its file. The most instanced first, a tie by name."""
+    """Each compositing graph the nodes instance (_instanced_name, given `shared`), how many times, and its package:
+    Designer's library or its file. The most instanced first, a tie by name."""
     counts: dict[tuple[str, str], int] = {}
     for n in nodes:
         graph = n.getReferencedResource()
         if isinstance(graph, SDSBSCompGraph):
             pkg = graph.getPackage()
             where = "Designer's library" if _is_library_package(pkg) else _package_name(pkg)
-            key = (_graph_name(graph, shared), where)
+            key = (_instanced_name(graph, shared), where)
             counts[key] = counts.get(key, 0) + 1
     return _listed(
         'dependency graphs',

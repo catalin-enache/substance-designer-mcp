@@ -274,6 +274,7 @@ def test_only_what_names_a_graph_reads_a_graphs_identifier() -> None:
     own = {
         '_is_named',  # whether it is a name given
         '_graph_name',
+        '_instanced_name',  # a library graph's, which it compares with the library's names and the user's
         '_shared_names',
         '_shown_as',  # a function graph's, which it compares with the package's other function graphs
         '_refuse_unsaved_dependencies',  # the graphs of a package never saved, told by its UID

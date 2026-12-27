@@ -8,7 +8,7 @@ parentItem() left the node's item Designer's (measured 2026-11-23). Prints `owne
 Python owns the node's item before and after parentItem(), and `node items | before=<n> after=<n>`.
 
 ARGS: graph, the self-test's graph. Once its package is unloaded, the script selects that graph in the Explorer, which
-turns the Parameters panel off the package (GUIDE.md, Designer UI), and prints `panel left | <the panel's title>`."""
+turns the Properties panel off the package (GUIDE.md, Designer UI), and prints `panel left | <the panel's title>`."""
 
 import gc
 from typing import TypedDict, cast

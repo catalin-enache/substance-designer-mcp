@@ -180,6 +180,7 @@ async def run(ctx: Ctx) -> None:
     await check_a_move_from_the_origin_shows_both_positions(ctx)
     await check_describe_graph_lists_the_nodes_in_a_frame(ctx)
     await check_describe_graph_lists_what_feeds_a_node(ctx)
+    await check_a_part_listed_says_what_it_feeds_outside(ctx)
     await check_describe_graph_summarises_the_graph(ctx)
     await check_frames_added_edited_and_deleted_by_ops(ctx)
     await check_nodes_refits_a_frame_after_its_nodes_moved(ctx)
@@ -330,6 +331,65 @@ async def check_describe_graph_lists_what_feeds_a_node(ctx: Ctx) -> None:
         await c('apply_edits', {'ops': [{'op': 'delete', 'node': branch}], **G})
 
 
+async def check_a_part_listed_says_what_it_feeds_outside(ctx: Ctx) -> None:
+    """A listing of some nodes says what each feeds outside it: the node fed, with its frame, or an output with its
+    identifier; through Dots, as the user follows a portal; and nothing for a whole graph's listing. Two fresh Claudes
+    read a frame alone, and told the user that it doesn't reach the base colour, which it did."""
+    c, G = ctx.c, ctx.G
+    t = text(
+        await c(
+            'apply_edits',
+            {
+                'ops': [
+                    {'op': 'add', 'definition': 'blur', 'ref': 'a', 'position': [0, 3000]},
+                    {'op': 'add', 'definition': 'blur', 'ref': 'b', 'position': [300, 3000]},
+                    {'op': 'add', 'definition': 'passthrough', 'ref': 'sends', 'position': [0, 3600]},
+                    {'op': 'add', 'definition': 'passthrough', 'ref': 'receives', 'position': [900, 3600]},
+                    {'op': 'add', 'definition': 'blur', 'ref': 'tint', 'position': [1200, 3000]},
+                    {
+                        'op': 'add',
+                        'definition': 'output',
+                        'ref': 'out',
+                        'position': [1800, 3000],
+                        'identifier': 'rough',
+                    },
+                    {'op': 'connect', 'from': 'a', 'to': 'b', 'input': 'input1'},
+                    {'op': 'connect', 'from': 'a', 'to': 'sends', 'input': 'input'},
+                    {'op': 'connect', 'from': 'sends', 'to': 'receives', 'input': 'input'},
+                    {'op': 'connect', 'from': 'receives', 'to': 'tint', 'input': 'input1'},
+                    {'op': 'connect', 'from': 'b', 'to': 'out', 'input': 'inputNodeOutput'},
+                    {'op': 'add_frame', 'title': 'Planks', 'nodes': ['a', 'b']},
+                    {'op': 'add_frame', 'title': 'Colour', 'nodes': ['tint']},
+                ],
+                **G,
+            },
+        )
+    )
+    n = refs(t)
+    try:
+        tint, rough = "%s blur (frame 'Colour')" % n['tint'], "%s output 'rough'" % n['out']
+        for what, args, said in (
+            ('frame', {'frame': 'Planks'}, {'a': tint, 'b': rough}),
+            ('node_ids', {'node_ids': [n['a']]}, {'a': "%s blur (frame 'Planks'), %s" % (n['b'], tint)}),
+            ('upstream_of', {'upstream_of': n['out']}, {'out': '', 'b': '', 'a': tint}),
+            ('the whole graph', {}, dict.fromkeys(n, '')),
+        ):
+            t = text(await c('describe_graph', {**args, **G}))
+            fed = {ref: line_starting(t, node + ' ').partition('  feeds outside: ')[2] for ref, node in n.items()}
+            listed = {ref: fed[ref] for ref in n if line_starting(t, n[ref] + ' ')}
+            check('describe_graph', 'what a node feeds outside the listing: %s' % what, listed == said, t)
+        t = text(await c('describe_graph', {'limit': 1, **G}))
+        check(
+            'describe_graph',
+            'what a node feeds outside the listing: one cut by limit',
+            '  feeds outside: %s ' % ctx.slope in line_starting(t, ctx.clouds + ' '),
+            t,
+        )
+    finally:
+        await c('apply_edits', {'ops': [{'op': 'delete', 'node': node} for node in n.values()], **G})
+        await delete_frames(c, 'Planks', 'Colour')
+
+
 async def check_a_move_from_the_origin_shows_both_positions(ctx: Ctx) -> None:
     """Designer writes no position for a node at (0, 0): diff_graph read none there, and a move from it showed as
     'moved  -> ...' (ROADMAP item 63)."""
@@ -387,7 +447,8 @@ async def check_describe_graph_summarises_the_graph(ctx: Ctx) -> None:
             'describe_graph',
             'summary: the node types',
             line_starting(t, 'node types')
-            == 'node types (5): 1 blur, 1 instance:clouds_2, 1 instance:slope_blur_grayscale_2, 1 levels, 1 output',
+            == 'node types (5): 1 blur, 1 instance:noise_clouds_2.sbs/clouds_2, 1 instance:slope_blur_grayscale_2, '
+            '1 levels, 1 output',  # three library graphs are named clouds_2
             t,
         )
         frames = line_starting(t, 'frames')
@@ -401,7 +462,8 @@ async def check_describe_graph_summarises_the_graph(ctx: Ctx) -> None:
             'describe_graph',
             "summary: the library graphs instanced, from Designer's library",
             line_starting(t, 'dependency graphs')
-            == "dependency graphs (2): clouds_2 x1 (Designer's library), slope_blur_grayscale_2 x1 (Designer's library)",
+            == "dependency graphs (2): noise_clouds_2.sbs/clouds_2 x1 (Designer's library), slope_blur_grayscale_2 x1 "
+            "(Designer's library)",
             t,
         )
         check(

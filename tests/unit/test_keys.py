@@ -230,6 +230,7 @@ def _parameter_line(
     on `node_ids` if given: the parameter's line, '' when none is listed."""
     prop = mock.MagicMock()
     prop.getId.return_value = 'gradientrgba'
+    prop.getLabel.return_value = 'Gradient RGBA'
     prop.isConnectable.return_value = False
     node = mock.MagicMock()
     node.getIdentifier.return_value = '7'

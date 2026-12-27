@@ -4,6 +4,7 @@ other parts use these)."""
 # `X as X`: the other parts import these from here (mypy counts only explicit re-exports); the parts
 # share one namespace, so each name is imported once, here
 import contextlib as contextlib
+import functools as functools
 import html as html
 import json as json
 import math as math
@@ -101,13 +102,18 @@ def _is_library_package(pkg: SDPackage) -> bool:
     return _is_library_file(pkg.getFilePath())
 
 
+def _library_folder() -> str:
+    """The folder of Designer's library packages."""
+    return os.path.join(_APP.getPath(SDApplicationPath.DefaultResourcesDir), 'packages')
+
+
 def _is_library_file(file: str) -> bool:
     """Whether `file` is one of Designer's own: anywhere under the library folder Designer reports (30 of Designer 16's
     are in subfolders; REVIEW.md HLP-57), both paths resolved. The folders are compared too, not only their names: macOS
     finds a file in any letter case, and realpath keeps the letters given (REVIEW.md HLP-451)."""
     if not file:
         return False
-    lib = os.path.realpath(os.path.join(_APP.getPath(SDApplicationPath.DefaultResourcesDir), 'packages'))
+    lib = os.path.realpath(_library_folder())
     folder = os.path.realpath(file)
     try:
         if os.path.commonpath([os.path.normcase(lib), os.path.normcase(folder)]) == os.path.normcase(lib):
@@ -291,6 +297,9 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
         if _graphs_named(identifier, library=True):
             called = 'has the address' if by_address else 'is named'
             raise _library_refusal("No user graph %s %r, only a graph of Designer's library" % (called, identifier))
+        if '.sbs/' in identifier:  # as a listing may name a library graph (_instanced_name; REVIEW.md HLP-476)
+            form = "'<file>.sbs/<graph>' names a graph of Designer's library"
+            raise _library_refusal('No user graph has the address %r: %s' % (identifier, form))
         raise RuntimeError(
             'No graph of the open user packages has the address %r.' % identifier
             if by_address
@@ -515,6 +524,53 @@ def _shown_keys(item_id: str, keys: list[dict[str, Shown]]) -> tuple[Shown, ...]
     return tuple(points)
 
 
+@functools.cache  # for one job, as each runs the helpers anew
+def _library_names() -> dict[str, list[str]]:
+    """{identifier: the package file of each graph of Designer's library that has it}, hidden graphs too. One pass over
+    the text of the files, loading no package: 0.10 s over Designer 16's 549, against 2.7 s to parse them all. 145 of
+    its 841 names are of several graphs, five at most (measured 2026-12-27)."""
+    names: dict[str, list[str]] = {}
+    held = (os.path.join(at, file) for at, _, files in os.walk(_library_folder()) for file in files)
+    for path in sorted(os.path.normpath(p) for p in held if p.endswith('.sbs')):
+        with open(path, 'rb') as f:
+            found: list[bytes] = re.findall(rb'<graph>\s*<identifier v="([^"]*)"', f.read())
+            for name in found:
+                names.setdefault(name.decode(), []).append(path)
+    return names
+
+
+@functools.cache  # for one job
+def _users_names() -> dict[str, list[str]]:
+    """{identifier: each graph and function graph that has it and isn't Designer's}, as its address and its package,
+    such as 'pkg:///moss in /work/mine.sbs': a text, as a later op of a batch may delete the function graph. Of every
+    package Designer holds: one that an open package uses may not be open itself."""
+    names: dict[str, list[str]] = {}
+    for p in _PM.getPackages():
+        for r in [] if _is_library_package(p) else p.getChildrenResources(True):
+            if isinstance(r, (SDSBSCompGraph, SDSBSFunctionGraph)):
+                names.setdefault(r.getIdentifier(), []).append('%s in %s' % (_address(r), _package_name(p)))
+    return names
+
+
+def _library_definition(file: str, path: str) -> str:
+    """The definition of the graph at `path`, its groups included, in the library's package `file`, as describe_node and
+    apply_edits' add op take it: 'materials/pbr/fabric_002.sbs/Resources/stains'."""
+    return '%s/%s' % (os.path.relpath(file, _library_folder()).replace(os.sep, '/'), path)
+
+
+def _instanced_name(g: SDResource, shared: Collection[str] | None = None) -> str:
+    """The graph or the function graph that a node instances, as the tools print it. A graph of Designer's library by
+    its identifier, or by its definition while another graph of the library or one of the user's has that identifier:
+    both, after `instance:`, name it for describe_node and an add op (_library_path; REVIEW.md HLP-474). Any other by
+    _graph_name, given `shared`."""
+    if not isinstance(g, SDSBSCompGraph) or not _is_library_package(g.getPackage()):
+        return _graph_name(g, shared)
+    name = g.getIdentifier()
+    if len(_library_names().get(name, ())) < 2 and name not in _users_names():
+        return name
+    return _library_definition(g.getPackage().getFilePath(), _address(g).removeprefix('pkg:///'))
+
+
 def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:
     """The _shared_names of the graphs that `nodes` instance: `shared` of node_kind, read once for all of them."""
     return _shared_names([g for n in nodes if isinstance(g := n.getReferencedResource(), SDSBSCompGraph)])
@@ -522,7 +578,7 @@ def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:
 
 def node_kind(node: SDNode, shared: Collection[str] | None = None) -> str:
     """A node's kind, as the tools print it:
-    - 'instance:<graph>' for an instance of a graph or a function graph, named by _graph_name, given `shared`;
+    - 'instance:<graph>' for an instance of a graph or a function graph, named by _instanced_name, given `shared`;
     - 'bitmap:<resource>' or 'svg:<resource>' for a bitmap or an SVG node with its image, named by that image's
       resource, which the node refers to as an instance refers to its graph ("designer facts", the facts check of what
       a pass over a graph's nodes reads);
@@ -535,7 +591,7 @@ def node_kind(node: SDNode, shared: Collection[str] | None = None) -> str:
         return kind
     if kind in ('bitmap', 'svg'):
         return '%s:%s' % (kind, ref.getIdentifier())
-    return 'instance:' + _graph_name(ref, shared)
+    return 'instance:' + _instanced_name(ref, shared)
 
 
 # _node_head, _links_text, _focused and _more: how describe_graph lists a graph's nodes, or a function's
@@ -583,6 +639,13 @@ def _more(nodes: list[SDNode], limit: int, hint: str = _MORE_HINT) -> None:
     """The line saying how many of `nodes` are past `limit`, when some are, and `hint`: what to do about it."""
     if len(nodes) > limit:
         print('... %d more nodes (%s)' % (len(nodes) - limit, hint))
+
+
+def _fed(n: SDNode) -> list[SDNode]:
+    """The nodes that `n`'s outputs are connected into, a node fed twice listed twice."""
+    return [
+        _other_end(c)[0] for prop in n.getProperties(SDPropertyCategory.Output) for c in n.getPropertyConnections(prop)
+    ]
 
 
 def _other_end(connection: SDConnection) -> tuple[SDNode, SDProperty]:

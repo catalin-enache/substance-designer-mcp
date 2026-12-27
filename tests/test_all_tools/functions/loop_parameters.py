@@ -30,6 +30,7 @@ from test_all_tools.common import (
     text,
 )
 from test_all_tools.functions.cases import GREY
+from test_all_tools.functions.results import OPACITY
 
 A_GRAPH = 6  # the parameters measured in one graph: adding nodes got slower with those it held
 NO_VALUE = "a loop's value is lost there"  # in set_function's refusal
@@ -249,9 +250,10 @@ async def check_a_function_graph_given_a_loop_names_where_it_is_lost(ctx: Ctx) -
     given: ToolArgs = {'node_id': fx_map, 'fx_map': {'root': 'square', 'nodes': {'square': quadrant}}, **graph}
     if refused(await c('set_fx_map', given)):
         return
-    for parameter, function, before, loop, lost in (
-        ('blendingmode', 'mode', 'int(2)', LOOP % (0, 2, 1, 'n'), True),
-        ('opacitymult', 'opacity', '0.5', LOOP % (0.0, 2, 0.25, 'n'), False),
+    # `shown`: the parameter as a line names it, with the label Designer shows (REVIEW.md TST-1530)
+    for parameter, shown, function, before, loop, lost in (
+        ('blendingmode', 'blendingmode', 'mode', 'int(2)', LOOP % (0, 2, 1, 'n'), True),
+        ('opacitymult', OPACITY, 'opacity', '0.5', LOOP % (0.0, 2, 0.25, 'n'), False),
     ):
         call: ToolArgs = {'expression': function + '()', 'node_id': blend, 'parameter': parameter, **graph}
         if refused(await c('set_function', {'expression': before, 'function': function, **graph})):
@@ -259,7 +261,7 @@ async def check_a_function_graph_given_a_loop_names_where_it_is_lost(ctx: Ctx) -
         if refused(await c('set_function', call)):
             return
         t = text(await c('set_function', {'expression': loop, 'function': function, **graph}))
-        named = '%s.%s calls %s: ' % (blend, parameter, function) in t and NO_VALUE in t
+        named = '%s.%s calls %s: ' % (blend, shown, function) in t and NO_VALUE in t
         said = "a function graph given a loop %s a blend's %s calling it" % (
             'names' if lost else "doesn't name",
             parameter,
