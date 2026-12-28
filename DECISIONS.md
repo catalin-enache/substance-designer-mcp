@@ -161,10 +161,11 @@ entry, takes the user (the `address-review` skill (`.claude/skills/address-revie
   On purpose: the tools refuse such edits (`_graph_to_edit`, `designer_helpers/core.py`), and a person's
   or agent's own code is not checked (`GUIDE.md`, Nodes and graphs: Library graphs in a script).
   Reopen if: the user wants scripts restricted.
-- **A definition naming a function or another resource isn't told apart from a graph**
+- **A definition naming a resource that is neither a graph nor a function isn't told apart from a graph**
   (`designer_helpers/library.py`). The suggested fix would remove what works for bitmaps and SVGs. What
   remains is a cryptic error, with nothing changed, on an id `search_nodes` never prints. Agreed with the
-  user, 2026-11-02.
+  user, 2026-11-02. It ended for functions on 2026-12-28 (the user): `search_nodes` prints those of Designer's
+  library, `describe_node` describes them, and `apply_edits`' `add` refuses a function graph, saying why.
   Reopen if: such an id starts changing something, or `search_nodes` starts printing such ids.
 - **`preview_node` and `node_stats` count as reads on a library graph.** Their temporary output node can leave the package
   marked modified, with its content unchanged, so closing Designer may ask about it. Saving is refused for library packages,

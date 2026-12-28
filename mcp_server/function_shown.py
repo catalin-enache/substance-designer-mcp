@@ -9,8 +9,8 @@ other nodes or none, an input takes a name it binds, or the compiler itself chan
 the compiler's refusal, or other nodes. A text the compiler refuses is given all the same, to be corrected (the user,
 2026-12-23; REVIEW.md SRV-411): a loop's nodes have no other text, and set_function asks for the text again just when a
 function graph it calls changed. A text that compiles is given too when a call among the nodes finds no function graph
-(LOST_CALL), as in a file whose save lost it: given back, the text makes the call again (REVIEW.md SRV-447). In neither
-case does anything say that the nodes are those the text gave.
+(LOST_CALL), as in a file whose save lost it: given back, the text calls what it names now (REVIEW.md SRV-447, SRV-507).
+In neither case does anything say that the nodes are those the text gave.
 
 With any other text that gives other nodes, or none kept, it gives one written from the nodes, only when that one
 compiles back to the same nodes:
@@ -35,6 +35,8 @@ from function_text import FunctionTextError, function_text, same_function
 
 # Shown.outdated's reason for a text that still compiles, when an instance among the nodes read points at nothing
 LOST_CALL = 'a call in them finds no function graph, as after a save that lost it'
+# what such a text does, however the call was lost or written (REVIEW.md SRV-507)
+CALLS_NOW = "the text calls what it names now, in the package or in Designer's library."
 
 
 class Held(TypedDict):
@@ -73,8 +75,8 @@ def outdated_clause(refusal: str, nodes: str) -> str:
     `refusal`; `nodes` is how the line names them."""
     if refusal == LOST_CALL:
         return (
-            'no longer gives %s: %s. Given back, the text makes the call again. A change made to the nodes by hand since, '
-            "which can't be told, is then lost." % (nodes, LOST_CALL)
+            "no longer gives %s: %s. Given back, %s A change made to the nodes by hand since, which can't be told, is "
+            'then lost.' % (nodes, LOST_CALL, CALLS_NOW)
         )
     if refusal:
         return (

@@ -15,9 +15,10 @@ _function_kind as KIND (checks.py, WITH_HELPERS). ARGS: part, the facts it measu
 - `kind`: the helpers' kind of a Quadrant's, a Switch's and an Iterate's function;
 - `set_and_get`: a variable of the function's own, set in one node's function and read in a Quadrant below it;
 - `patterntype`: what a function on a Quadrant's patterntype is given, and what it reads;
-- `drawing`: a pattern's opacity at each depth, a Quadrant's four inputs, one Quadrant under two parents, the pixels a
-  square covers by its patternsize and frameoffset, a Switch's two children, an opacity stored and from a function, the
-  blending modes by their int in a colour and a grey FX-Map, the FX-Maps' hurst, and sampling the FX-Map's input image;
+- `drawing`: a pattern's opacity at each depth, by the depths below it and the FX-Map's hurst, a Quadrant's four inputs,
+  one Quadrant under two parents, the pixels a square covers by its patternsize and frameoffset, a Switch's two
+  children, an opacity stored and from a function, the blending modes by their int in a colour and a grey FX-Map, the
+  FX-Maps' hurst, and sampling the FX-Map's input image;
 - `undo_state` and `undo_edit`: the state of the FX-Map ARGS['node'] of the graph ARGS['graph'], before and after an
   edit inside its graph, which the check then undoes;
 - `listed`: an FX-Map, which describe_graph's check of the node list reads, added to the graph ARGS['graph'], with the
@@ -54,7 +55,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
-from itertools import product
+from itertools import pairwise, product
 from typing import Literal, NamedTuple, NotRequired, TypedDict, cast
 
 import sd
@@ -1143,6 +1144,23 @@ def measure_drawing(g: SDSBSCompGraph) -> None:
         function_on(q, 'opacity', sampled)
         placed(fg, root, q, DEPTH_1)
         samples[sampler] = fx
+    hurst = {shown(n.getPropertyValue(prop(n, 'hurst'))) for n in g.getNodes() if definition_of(n) == FX_MAP}
+    # three Quadrants of opacity 1, each under the one before it: each draws in the bottom-right quarter of its frame,
+    # its child in the top-left one. One more, under the root's output1, holds none. No two overlap
+    weighed: list[tuple[str, SDNode]] = []
+    for roughness, last in ((1.0, 'square'), (0.5, 'square'), (0.0, 'square'), (1.0, 'null')):
+        fx, fg, _ = fx_map(g)
+        set_value(fx, 'hurst', SDValueFloat.sNew(roughness))
+        nested = [
+            square(fg, (0.5, 0.5), frameoffset=SDValueFloat2.sNew(float2(off, off)), opacity=grey(1))
+            for off in (1 / 4, 1 / 8, 1 / 16)
+        ]
+        set_value(nested[2], 'patterntype', pattern(last))
+        for above, below in pairwise(nested):
+            link(below, above, 'output0')
+        link(square(fg, opacity=grey(1)), nested[0], 'output1')
+        fg.setOutputNode(nested[0], True)
+        weighed.append(('hurst %g, the deepest a %s' % (roughness, last), fx))
     pixels = Pixels(g)
     for place, label in (
         (ROOT, 'a pattern of opacity 1 at the root'),
@@ -1172,7 +1190,9 @@ def measure_drawing(g: SDSBSCompGraph) -> None:
     for label, fx, colour in blends:
         drew = pixels.at(fx, 32, 32)
         print('%s | %s' % (label, '%.3f, %.3f' % (drew[0], drew[3]) if colour else '%.3f' % drew[0]))
-    hurst = {shown(n.getPropertyValue(prop(n, 'hurst'))) for n in g.getNodes() if definition_of(n) == FX_MAP}
+    for label, fx in weighed:
+        drew = [pixels.at(fx, x, y)[0] for x, y in ((48, 48), (24, 24), (12, 12), (48, 16))]
+        print('patterns at depths 0, 1, 2 and 1, %s | %s' % (label, ', '.join('%.3f' % v for v in drew)))
     print("the FX-Maps' hurst, as made | %s" % ', '.join(sorted(hurst)))
     col = read_on(pixels, samples['samplecol'], scales[DEPTH_1], DEPTH_1)
     print(

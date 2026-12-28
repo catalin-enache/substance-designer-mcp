@@ -336,7 +336,8 @@ NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongl
         # instances
         (
             function(0, node('instance', 'float', 'other')),
-            "node 0 (instance): it calls `other`, which isn't one of the package's function graphs",
+            "node 0 (instance): it calls `other`, which isn't one of the package's function graphs, nor of the functions of "
+            "functions.sbs, functions_hash.sbs and 3d_functions.sbs in Designer's library",
         ),
         (
             function(1, V2, node('instance', 'float4', 'paint', uv=0)),

@@ -20,7 +20,7 @@ def _computed_steps(node_id: str, graph: str | None, names: list[str], folder: s
     """The steps `names` of the function of the Pixel Processor `node_id`, computed: what each is and where its values are,
     and what dump_steps printed. The pixels of read k are in <k>.raw in `folder`."""
     target: _Target = json.loads(_read('steps_target(%r, %r)' % (graph, node_id), 'FUNCTION_TARGET'))
-    inputs, functions = _types(target['inputs']), _callable(target['functions'])
+    inputs, functions = _types(target['inputs']), _callable(target)
     try:
         text = _text_of(target, inputs, functions)
         compiled = compile_steps(text, names, inputs, functions)

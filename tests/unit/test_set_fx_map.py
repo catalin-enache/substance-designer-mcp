@@ -452,6 +452,7 @@ TARGET: _FxMapTarget = {
     'inputs': {n: {'type': 'float', 'getter': 'get_float1'} for n in ('k', '#v')},  # the graph's, then the node's
     'fed': {'#v': {'end': '12.unique_filter_output', 'type': 'float'}},
     'functions': {},
+    'library': '/none',
     'types': TYPES_READ,
 }
 

@@ -56,6 +56,7 @@ def target(kind: Kind, parameter: str, value: _Typed, colorswitch: bool | None =
         'fed': {'#v': {'end': '9.unique_filter_output', 'type': 'float'}},
         'drives': [],
         'functions': {},
+        'library': '/none',  # a folder with none of the library's files
         'images': None if kind == 'parameter' else [],
         'held': None,
     }
@@ -1425,6 +1426,7 @@ def resource_target(
         'package': '/p/mine.sbs',
         'function': function,
         'functions': functions,
+        'library': '/none',
         'callers': callers or [],
         'fx_map_callers': fx_map_callers or [],
         'graph_callers': graph_callers or [],
@@ -1433,7 +1435,14 @@ def resource_target(
     }
 
 
-def reach(where: str, parameter: str, kind: Kind, images: list[bool] | None, definition: str | None = None) -> _Reach:
+def reach(
+    where: str,
+    parameter: str,
+    kind: Kind,
+    images: list[bool] | None,
+    definition: str | None = None,
+    inputs: list[str] | None = None,
+) -> _Reach:
     """A node's function reaching a function graph, as the read prints it."""
     definition = definition or DEFINITION[kind]
     return {
@@ -1443,6 +1452,7 @@ def reach(where: str, parameter: str, kind: Kind, images: list[bool] | None, def
         'kind': kind,
         'definition': definition,
         'images': images,
+        'inputs': inputs or [],
     }
 
 
@@ -1983,6 +1993,9 @@ class GraphOfNodes(FakeGraph):
     def getNodes(self) -> list[mock.MagicMock]:
         return self.nodes
 
+    def getProperties(self, category: object) -> list[mock.MagicMock]:
+        return [typed_property(pid, 'float') for pid in ('$outputsize', 'p', 'k')]
+
 
 @pytest.fixture
 def package(faked_helpers: types.ModuleType) -> types.ModuleType:
@@ -1996,6 +2009,7 @@ def package(faked_helpers: types.ModuleType) -> types.ModuleType:
         _new_type=lambda type_id: mock.MagicMock(**{'getId.return_value': type_id}),
         _type=lambda p: p.getType(),
         _make_value=lambda p, v: v,
+        _library_folder=lambda: '/library',
     )
     return h
 
@@ -2024,7 +2038,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
     wrap = FakeFunction('wrap', (('uv', 'float2'),), 'float4')
     wrap.nodes = [instance_of(paint)]
     other = FakeFunction('Pi', output='float')
-    other.package = mock.MagicMock(**{'getFilePath.return_value': '/library/functions.sbs'})
+    other.package = mock.MagicMock(**{'getFilePath.return_value': '/p/other.sbs'})
     wrap.nodes.append(instance_of(other))  # another package's: no call of this one, but it may draw a `rand`
     pp = processor('7', 'pixelprocessor')
     perpixel = unlabelled('perpixel')
@@ -2054,6 +2068,7 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
         'graph': 'pkg:///G',
         'package': '/p/mine.sbs',
         'function': 'paint',
+        'library': '/library',
         'functions': {
             'pi': {
                 'inputs': {},
@@ -2090,8 +2105,8 @@ def test_the_read_gives_the_packages_function_graphs_and_what_calls_the_one_set(
         'fx_map_callers': ['G/9/3.opacity'],
         'graph_callers': [],
         'reaching': [
-            reach('G/7', 'perpixel', 'perpixel', [True]),
-            reach('G/9/3', 'opacity', 'fxmap', None, quadrant),
+            reach('G/7', 'perpixel', 'perpixel', [True], inputs=['p', 'k']),  # the graph's own
+            reach('G/9/3', 'opacity', 'fxmap', None, quadrant, inputs=['p', 'k']),
         ],
         'held': None,  # read for `changes` alone
     }
@@ -2122,8 +2137,9 @@ def test_the_read_gives_each_nodes_function_reaching_the_function_graph_with_its
     read = package._resource_target(g, 'paint')
     assert read['callers'] == ['wrap']  # its own inputs are connected by wrap's call only
     assert read['reaching'] == [
-        reach('G/7', 'perpixel', 'perpixel', [True, False]),
-        reach('G/8', 'opacity', 'parameter', None, 'sbs::compositing::blend'),  # a parameter's function has none
+        reach('G/7', 'perpixel', 'perpixel', [True, False], inputs=['p', 'k']),
+        # a parameter's function has no image
+        reach('G/8', 'opacity', 'parameter', None, 'sbs::compositing::blend', inputs=['p', 'k']),
     ]
 
 
@@ -2145,7 +2161,8 @@ def test_the_read_gives_each_fx_map_function_reaching_the_function_graph(package
     )
     read = package._resource_target(g, 'looped')
     assert (read['callers'], read['fx_map_callers']) == (['wrap'], [])
-    assert read['reaching'] == [reach('G/5/3', 'blendingmode', 'fxmap', None, 'sbs::fxmap::paramset')]
+    quadrants = 'sbs::fxmap::paramset'
+    assert read['reaching'] == [reach('G/5/3', 'blendingmode', 'fxmap', None, quadrants, inputs=['p', 'k'])]
 
 
 def sampler(definition: str, index: int, mode: int) -> mock.MagicMock:
@@ -2515,3 +2532,13 @@ def test_a_call_builds_an_instance_node_of_the_function_graph(helpers: types.Mod
     instance = fg.newInstanceNode.return_value
     instance.setPropertyValue.assert_not_called()  # its constant names the graph: it has no __constant__
     assert sorted(c.args[2] for c in fg.newNode.return_value.newPropertyConnectionFromId.call_args_list) == ['k', 'uv']
+
+
+def test_a_call_of_a_library_function_builds_an_instance_node_of_the_librarys(helpers: types.ModuleType) -> None:
+    # its file is loaded for it, and one of the package's of the same name isn't taken
+    librarys = mock.MagicMock()
+    fg = mock.MagicMock()
+    vars(helpers)['_library_graph'] = {'functions.sbs/Math/oneminus': librarys}.__getitem__
+    nodes = [{'definition': 'instance', 'type': 'float', 'constant': 'functions.sbs/Math/oneminus', 'inputs': {}}]
+    helpers._build_nodes(fg, nodes, [(0.0, 0.0)], {'oneminus': mock.MagicMock()}, [])
+    fg.newInstanceNode.assert_called_once_with(librarys)

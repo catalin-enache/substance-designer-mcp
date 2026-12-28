@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 import designer_helpers
 from function_changes import changed_lines
 from function_compiler import DEFINITIONS, is_own_variable, without_own_hash
+from sbs_xml import text_at
 
 LISTED = 60  # at most so many lines on one function: a text's own diff, or its nodes
 _KEPT = designer_helpers.constant('kept_text', '_BUILT_FROM') + '\n'
@@ -65,12 +66,6 @@ class SavedFunction:
 
 
 NO_OUTPUT = 'no output node'
-
-
-def _v(el: ET.Element, path: str) -> str:
-    """The v of the element at `path` in `el`, '' for none."""
-    found = el.find(path)
-    return found.get('v', '') if found is not None else ''
 
 
 def _default(kind: str) -> str:
@@ -139,13 +134,13 @@ def saved_function(function: ET.Element, shared: Container[str] = ()) -> SavedFu
     fed: dict[str, list[tuple[str, str]]] = {}  # each input of a node that is connected, and the node feeding it
     reads: set[str] = set()
     for node in function.iterfind('paramNodes/paramNode'):
-        uid, kind = _v(node, 'uid'), _v(node, 'function')
+        uid, kind = text_at(node, 'uid'), text_at(node, 'function')
         labels[uid] = ('%s %s' % (kind, _constant(kind, node, shared))).rstrip()
         links = node.iterfind('connections/connection')
-        fed[uid] = sorted((_v(link, 'identifier'), _v(link, 'connRef')) for link in links)
+        fed[uid] = sorted((text_at(link, 'identifier'), text_at(link, 'connRef')) for link in links)
         if kind.startswith('get_'):
             reads.update(name.get('v', '') for name in node.iter('constantValueString'))
-    output = _v(function, 'rootnode')
+    output = text_at(function, 'rootnode')
     lines = {
         uid: ('output: ' if uid == output else '')
         + labels[uid]

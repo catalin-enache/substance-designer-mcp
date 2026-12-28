@@ -38,6 +38,7 @@ from .core import (
     _FunctionDefinition,
     _graph_name,
     _is_named,
+    _library_folder,
     _links_text,
     _more,
     _new_instance,
@@ -52,11 +53,13 @@ from .core import (
     _type_ids,
     _ui,
     _usage_names,
+    _users_names,
     _xy,
     cast,
     find_graph,
     fmt,
     html,
+    json,
     node_kind,
     os,
     re,
@@ -68,7 +71,7 @@ from .functions import _counted
 from .graph_inputs import _driver_text, _driving_graph, _fx_map_functions, _has_output, _print_own_parameters
 from .labels import _parameter_name
 from .layout import _frame_area, _inside, graph_objects_summary, object_lines
-from .library import _library_graph, _library_path
+from .library import _function_alone, _library_function, _library_node, _library_path
 
 
 def _output_tags_text(node: SDNode) -> str:
@@ -319,7 +322,10 @@ def describe_node(definition: str) -> None:
     graph's name ('arc_pavement', 'instance:arc_pavement': _library_path), or a function
     node's definition ('sbs::function::add': _describe_function_node). A name that is neither an atomic node nor a
     library package, but a function node's kind as a function's listing gives it ('add'), is that function node. One
-    that is both ('pow', 'passthrough') is the other node, and a last line names the function node."""
+    that is both ('pow', 'passthrough') is the other node, and a last line names the function node. A function of
+    Designer's library ('oneminus', 'functions.sbs/Functions/Math/oneminus') makes no node: the server describes it
+    (_name_library_function). A library graph's name that is a function's too ('clamp') is the graph, and a last line
+    names the function."""
     if definition.startswith('sbs::function::'):
         found = _function_definitions().get(definition)
         if found is None:
@@ -341,7 +347,10 @@ def describe_node(definition: str) -> None:
                 if twin is not None and not os.path.exists(path):
                     _describe_function_node(twin)
                     return
-                node = _new_instance(g, _library_graph(definition))  # _library_graph raises if it finds none
+                if librarys := _function_alone(definition):
+                    _name_library_function(librarys)
+                    return
+                node = _new_instance(g, _library_node(definition))  # _library_node raises if it finds none
                 print('library node %s (%s)' % (graph_id, os.path.basename(path)))
             else:
                 print('atomic node %s' % atomic_id)
@@ -370,6 +379,9 @@ def describe_node(definition: str) -> None:
                     )
             if twin is not None:  # pow, a library graph, passthrough, an atomic node (REVIEW.md SRV-205)
                 print("%s is a function node's kind too: describe_node(%r) describes that one" % (definition, function))
+            if librarys := _library_function(definition):  # clamp
+                also = "%s is a function of Designer's library too: describe_node(%r) describes that one"
+                print(also % (definition, librarys))
         finally:
             _unload_new_packages(before)
     except BaseException:
@@ -378,6 +390,25 @@ def describe_node(definition: str) -> None:
         # (REVIEW.md HLP-177)
         _unload_new_packages(before)
         raise
+
+
+class _FunctionNamed(TypedDict):
+    """What _name_library_function prints after LIBRARY_FUNCTION= (library_listing.FunctionNamed holds the same keys)."""
+
+    library: str
+    definition: str
+    users: list[str]
+
+
+def _name_library_function(definition: str) -> None:
+    """describe_node of the function `definition` of Designer's library, which the server describes from its file: the
+    line LIBRARY_FUNCTION=."""
+    named: _FunctionNamed = {
+        'library': _library_folder(),
+        'definition': definition,
+        'users': _users_names().get(definition.rpartition('/')[2], []),
+    }
+    print('LIBRARY_FUNCTION=' + json.dumps(named))
 
 
 def _describe_function_node(found: _FunctionDefinition) -> None:

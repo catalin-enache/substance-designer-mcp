@@ -2,6 +2,7 @@
 
 from .core import (
     _APP,
+    _FUNCTION_FILES,
     _PM,
     APIException,
     SDNode,
@@ -124,7 +125,8 @@ def _lost_calls_line(pkg: SDPackage) -> str:
     return (
         'WARNING: opened again, this file loses these calls of function graphs: %s. Give each caller its function again '
         "then: its expression with set_function, or with set_fx_map in an FX-Map, and in Designer for a graph's own "
-        "parameter. Both tools call only the package's own function graphs." % ', '.join(lost)
+        "parameter. Both tools call the package's own function graphs and those of %s, %s and %s in Designer's library, "
+        'and no others.' % (', '.join(lost), *_FUNCTION_FILES)
     )
 
 

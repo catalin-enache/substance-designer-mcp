@@ -68,6 +68,16 @@ from test_all_tools.functions.kept_texts import (
     node_list,
     with_opacity,
 )
+from test_all_tools.functions.library_calls import (
+    check_a_changed_function_graph_writes_a_graph_inputs_name,
+    check_a_deleted_functions_text_calls_what_it_names_now,
+    check_a_formula_calls_library_functions,
+    check_a_function_made_by_hand_reads_as_text,
+    check_a_library_function_computes_its_argument_after_it_writes,
+    check_a_library_function_writes_a_graph_inputs_name,
+    check_a_nodes_other_functions_read_what_one_wrote,
+    check_the_library_functions_read,
+)
 from test_all_tools.functions.lists import LIST_CASES, nearest_end, written
 from test_all_tools.functions.loop_parameters import (
     check_a_function_graph_given_a_loop_names_where_it_is_lost,
@@ -208,6 +218,14 @@ async def run(ctx: Ctx) -> None:
     await check_function_graphs_by_their_addresses(ctx)
     await check_function_graphs_built_under_one_identifier_compute_apart(ctx)
     await check_functions_that_run_together_compute_apart(ctx)
+    await check_a_formula_calls_library_functions(ctx)
+    await check_a_function_made_by_hand_reads_as_text(ctx)
+    await check_a_deleted_functions_text_calls_what_it_names_now(ctx)
+    await check_the_library_functions_read(ctx)
+    await check_a_library_function_computes_its_argument_after_it_writes(ctx)
+    await check_a_library_function_writes_a_graph_inputs_name(ctx)
+    await check_a_changed_function_graph_writes_a_graph_inputs_name(ctx)
+    await check_a_nodes_other_functions_read_what_one_wrote(ctx)
     await check_a_call_on_a_parameter_that_held_a_value_is_saved(ctx)
     await check_what_a_call_made_on_a_stored_value_computes_once_opened_again(ctx)
     await check_the_text_of_a_lost_call_makes_it_again(ctx)

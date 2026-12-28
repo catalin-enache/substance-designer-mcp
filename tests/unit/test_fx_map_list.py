@@ -331,6 +331,7 @@ def described(monkeypatch: pytest.MonkeyPatch, read: Read, list_nodes: bool = Fa
         **read,
         'inputs': {'f': {'type': 'float', 'getter': 'get_float1'}},
         'functions': {'paint': PAINT},
+        'library': '/none',
     }
     fake_bridge(monkeypatch, lambda code: HEAD + 'FX_MAP_READ=%s\n' % json.dumps(answer) + LISTING)
     result: str = server.describe_graph('G', node_id='8', list_nodes=list_nodes)
@@ -404,7 +405,8 @@ def test_a_kept_text_the_compiler_refuses_is_listed_to_be_corrected() -> None:
 
 
 def test_a_lost_calls_text_is_given_before_the_list_which_keeps_its_function() -> None:
-    # so that a list given back as it is builds nothing, and one given that text makes the call again (REVIEW.md SRV-447)
+    # so that a list given back as it is builds nothing, and one given that text calls what it names now, which may be
+    # the library's once the package's function graph is deleted (REVIEW.md SRV-447, SRV-507)
     text = 'part = half()\npart * f'
     listing = written(with_text(lost(text, 'fxmap')), INPUTS, HALF)
     fx_map, [line], [nodes] = listing[:3]
@@ -412,9 +414,9 @@ def test_a_lost_calls_text_is_given_before_the_list_which_keeps_its_function() -
     before, _, given = line.partition(' instead of {"kept": true}: ')
     assert before == (
         '1.patternrotation: the text its function was built from no longer gives its nodes: a call in them finds no '
-        'function graph, as after a save that lost it. Given back, the text makes the call again. A change made to the '
-        "nodes by hand since, which can't be told, is then lost. The list below keeps the function as Designer holds it. "
-        'Give it this text'
+        'function graph, as after a save that lost it. Given back, the text calls what it names now, in the package or in '
+        "Designer's library. A change made to the nodes by hand since, which can't be told, is then lost. The list below "
+        'keeps the function as Designer holds it. Give it this text'
     )
     assert json.loads(given) == text and nodes.startswith("The nodes of 1.patternrotation's function, as Designer")
     assert planned(fx_map, listing, ROTATION)['functions'] == []

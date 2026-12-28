@@ -552,7 +552,7 @@ Building a function graph, from The definitions on: "designer facts", the `funct
     set elsewhere, but not before the read, reads anything: one set to 0.7 in the arm an `ifelse` didn't take read 0.7.
     Set each name before it is read, on every path;
   - a function graph shares its variables with its caller: one setting its own `n` changed the caller's `n`. The
-    functions of one node's parameters share theirs too, and so do those of an FX-Map's nodes. There one name of two
+    functions of one node's parameters share theirs, in an FX-Map with the nodes below too. There one name of two
     types computed wrong values, and `sbscooker` refused the package (a probe, not a check). An input's id never holds a
     `.` (`y.1` becomes `y_1`), so a variable named with one is no input's.
 - **The while node:** `init` runs once. Then `cond` is read before each pass, and the `loop` runs until `cond` is
@@ -831,6 +831,27 @@ The facts of this section: "designer facts", the `functions` checks.
   `set_function`'s `function` makes or replaces a function graph so. `apply_edits`' `delete_function` deletes one, and
   is refused while it finds a caller: the op's text says which it doesn't see.
 
+- **Functions of Designer's library:** `functions.sbs`, `functions_hash.sbs` and `3d_functions.sbs` hold 278 function
+  graphs. An expression of `set_function` or `set_fx_map` calls them by name, so that takes no code. `search_nodes` finds
+  them, and `describe_node` describes one. On a compositing graph, `newInstanceNode` of one raises `InvalidArgument` and
+  makes no node ("designer facts", the `discovery` checks). The facts below are the `functions` checks of
+  `library_calls.py`:
+  - some of their inputs may be left unconnected, those the function tests with an `isdefined` node. It then takes a
+    value of its own, or reads a variable of its caller: `3d_sdf_sphere` without its `p_input` is computed at `p`. That
+    reads 0 when nothing sets it, in the function or in another that shares its variables (Functions, A function's own
+    variables, says which do, and what else it can read);
+  - one that the library hides may not compute what its name says: `Ln` gives the natural logarithm divided by e, and
+    `2d_sdf_circle` never reads its `position`;
+  - some set variables of their caller, as `3d_sdf_transform_offset` sets `p`. Given its `p_input`, it leaves `p` moved,
+    and a shape computed after it without its own `p_input` is moved too. Without its `p_input`, it puts `p` back;
+  - **in a node's function, a graph input of such a name gives the variable's value after the call,** and a wrong one in
+    the call's own arguments. So read the graph input into a variable of another name first, as the tools do in each
+    function they build. In another function computed later that shares the variables (Functions, A function's own
+    variables), the graph input gives the variable's value too. A function graph's own input keeps its value;
+  - **a call's argument is computed when the function called first reads that input.** `3d_sdf_transform_offset` sets
+    `p`, then reads its `sdf`: a shape given there that reads `p` is moved. A shape computed earlier in the function
+    isn't, as each node is computed once.
+
 ## FX-Maps
 
 The facts of this section: "designer facts", the `fx_maps` checks, the part measuring each in brackets.
@@ -888,7 +909,8 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   (`__constant__` the name, `value` the value), its `seqlast` the parameter's value. Functions of the nodes below read
   the name with a `get_float1`, and a name set nowhere reads 0. Measured with the read on a quadrant's `opacity`, and the
   `set` in a `switch`, a `numberadded` and a square's `opacity`. In a quadrant with no pattern, `branchoffset` and
-  `patterntype` passed it on, `opacity` and `patternsize` didn't.
+  `patterntype` passed it on, `opacity` and `patternsize` didn't. It goes downward only: a sibling doesn't read it (the
+  `functions` checks of `library_calls.py`), nor does an iterate's next copy (a probe, not a check).
 
 ## Designer UI (Qt)
 

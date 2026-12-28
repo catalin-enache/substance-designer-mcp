@@ -20,9 +20,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from project_constants import Json
+from sbs_xml import TYPES, graphs_in
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool
-from .discovery import _graphs_in
 
 SNAPSHOT_DIR = os.environ.get('SD_SNAPSHOT_DIR') or os.path.join(os.path.expanduser('~'), '.sd_mcp', 'snapshots')
 
@@ -297,7 +297,7 @@ def _v(el: ET.Element, path: str) -> str:
 def _xml_graph(root: ET.Element, address: str, where: str) -> ET.Element:
     """The <graph> element at this address in a parsed .sbs, which a message calls `where`. No other graph of its
     identifier will do: nothing tells that it is the one meant (REVIEW.md SRV-440)."""
-    found = dict(_graphs_in(root)).get(address.removeprefix('pkg:///'))
+    found = dict(graphs_in(root)).get(address.removeprefix('pkg:///'))
     if found is None:
         raise ToolError('graph %r not found in %s' % (address, where))
     return found
@@ -311,7 +311,7 @@ def _address_then(then: str, now: str, address: str) -> str:
     name = address.rpartition('/')[2]
 
     def namesakes(sbs: str) -> set[str]:
-        paths = (path for path, _ in _graphs_in(ET.parse(sbs).getroot()))
+        paths = (path for path, _ in graphs_in(ET.parse(sbs).getroot()))
         return {'pkg:///' + path for path in paths if path.rpartition('/')[2] == name}
 
     before = namesakes(then)
@@ -428,27 +428,8 @@ def _output_tags(output: ET.Element | None) -> dict[str, str]:
     return tags
 
 
-# How a .sbs names the type of an input, and of a function graph's output (measured in Designer 16.1.2; the images' in its
-# library)
-_TYPES = {
-    '1': 'colour image',
-    '2': 'grey image',
-    '4': 'bool',
-    '16': 'int',
-    '32': 'int2',
-    '64': 'int3',
-    '128': 'int4',
-    '256': 'float',
-    '512': 'float2',
-    '1024': 'float3',
-    '2048': 'float4',
-    '16384': 'string',
-    '65536': 'none',
-}
-
-
 def _type(el: ET.Element) -> str:
-    return _TYPES.get(_v(el, 'type'), 'type ' + _v(el, 'type')) if el.find('type') is not None else 'none'
+    return TYPES.get(_v(el, 'type'), 'type ' + _v(el, 'type')) if el.find('type') is not None else 'none'
 
 
 def _constant(holder: ET.Element | None) -> str | None:
@@ -496,7 +477,7 @@ def _shared_names(*files: str) -> _SharedNames:
     graphs, functions = set[str](), set[str]()
     for root in (ET.parse(file).getroot() for file in files):
         for tag, names in (('graph', graphs), ('function', functions)):
-            held = Counter(path.rpartition('/')[2] for path, _ in _graphs_in(root, tag=tag))
+            held = Counter(path.rpartition('/')[2] for path, _ in graphs_in(root, tag=tag))
             names.update(name for name, times in held.items() if times > 1)
     return _SharedNames(graphs, functions)
 
@@ -505,7 +486,7 @@ def _function_graphs(root: ET.Element, shared: Container[str]) -> dict[str, dict
     """The package's function graphs, by identifier, after its folders' for one in a folder. The function itself is
     under the key ''. `shared` as saved_function takes it."""
     found: dict[str, dict[str, _Value]] = {}
-    for path, graph in _graphs_in(root, tag='function'):
+    for path, graph in graphs_in(root, tag='function'):
         inputs = {_v(i, 'identifier'): _input_settings(i) for i in graph.iterfind('paraminputs/paraminput')}
         typed = ', '.join('%s %s' % (name, settings.pop('type')) for name, settings in inputs.items())
         values: dict[str, _Value] = {'inputs': '(%s)' % typed, 'output': _type(graph)}

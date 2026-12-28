@@ -6,7 +6,7 @@ only the calls' tree (`tree`)."""
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import pytest
 
@@ -72,16 +72,17 @@ def compiled(
     but `__constant__` by an earlier node, of a type the input lists; a definition's inputs listing several types (a
     vector's components aside) of one type, which its output takes when it lists several; a vector's two components
     adding up to its size; a constant exactly where the definition has a `__constant__`, of its type; every node
-    feeding the output. An instance node calls one of the function graphs `functions`: fed on each of its inputs, in
-    their order, by an earlier node of that input's type, it gives its output's type. A loop's nodes, `sequence` and
-    `while`, give their last input's type, and keep the rules of `keeps_the_rules_of_loops`. `images`, `defining` and
-    `kind` are compile_expression's."""
+    feeding the output. An instance node calls one of the function graphs `functions`: fed on each of its inputs, of
+    which it may leave out the optional ones, in their order, by an earlier node of that input's type, it gives its
+    output's type. A loop's nodes, `sequence` and `while`, give their last input's type, and keep the rules of
+    `keeps_the_rules_of_loops`. `images`, `defining` and `kind` are compile_expression's."""
     f = compile_expression(expression, inputs, functions, defining, images, kind)
     nodes = f['nodes']
     for k, n in enumerate(nodes):
         if n['definition'] == 'instance':
             resource = (functions or {})[str(n['constant'])]
-            assert list(n['inputs']) == list(resource.inputs), n
+            assert list(n['inputs']) == [i for i in resource.inputs if i in n['inputs']], n
+            assert {*resource.inputs} - {*n['inputs']} <= {*resource.optional}, n
             assert all(source < k and nodes[source]['type'] == resource.inputs[i] for i, source in n['inputs'].items())
             assert n['type'] == resource.output, n
             continue
@@ -172,7 +173,7 @@ def size(type_: str) -> int:
 def refused(
     expression: str,
     inputs: dict[str, str] = INPUTS,
-    functions: dict[str, Resource] | None = None,
+    functions: Mapping[str, Resource] | None = None,
     defining: str | None = None,
     images: bool = False,
     kind: Kind | None = None,
@@ -630,7 +631,7 @@ def test_an_input_of_a_type_no_function_reads_is_refused_only_when_read() -> Non
 UNKNOWN = '; the graph inputs are b, c, f, g, i, i2, i3, s, v2, v3'
 FUNCTIONS = (
     'abs, atan2, cartesian, ceil, clamp, cos, dot, exp, float, float2, float3, float4, floor, int, int2, int3, int4, '
-    'len, length, lerp, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
+    'len, length, lerp, library, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
 )
 GRAMMAR = ' is not part of the grammar'
 TOO_LARGE = ', the largest int Designer holds: a larger one wraps around to another int'

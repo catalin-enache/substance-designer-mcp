@@ -49,6 +49,7 @@ from .core import (
     _graph_to_edit,
     _graph_view_id,
     _is_named,
+    _library_folder,
     _new_instance,
     _new_node,
     _nodes,
@@ -93,6 +94,7 @@ from .graph_inputs import (
 from .kept_text import _keep_text
 from .labels import _parameter_at
 from .layout import _free_comments
+from .library import _library_graph
 
 
 class _Typed(TypedDict):
@@ -138,7 +140,8 @@ class _End(TypedDict):
 
 class _Resource(TypedDict):
     """A function graph of the package, as an expression calls it (function_compiler.Resource): its inputs by id, in
-    order; its output node's type, None without an output node of one type; the package's function graphs it calls;
+    order; its output node's type, None without an output node of one type; the package's function graphs it calls, and
+    those of Designer's library, by definition;
     the indices of its caller's input images it samples; Designer's variables it reads; whether it holds a loop,
     and whether it may draw a `rand`."""
 
@@ -170,6 +173,7 @@ class _Target(TypedDict):
     fed: dict[str, _End | None]  # what is connected into each input value, None for nothing
     drives: list[_End]  # the input values a Value Processor's output feeds, for its own function
     functions: dict[str, _Resource]  # the package's function graphs, by name (_package_functions)
+    library: str  # the folder of Designer's library packages, whose function graphs the server reads there itself
     # a processor's input images, input, input:1... up to the last one connected: whether each is; None for a parameter
     images: list[bool] | None
     held: _Held | None  # the function it has: None for none, and when the read isn't for `changes`
@@ -178,7 +182,7 @@ class _Target(TypedDict):
 class _Reach(TypedDict):
     """A node's function calling a function graph, directly or through others: the node as graph/node, or
     graph/node/inner inside an FX-Map, the parameter, the function's kind, the node's definition, and its input images as
-    _Target gives a processor's, None for any other's."""
+    _Target gives a processor's, None for any other's; and the ids of its graph's inputs."""
 
     where: str
     parameter: str
@@ -186,6 +190,7 @@ class _Reach(TypedDict):
     kind: _Kind
     definition: str
     images: list[bool] | None
+    inputs: list[str]
 
 
 class _ResourceTarget(TypedDict):
@@ -196,6 +201,7 @@ class _ResourceTarget(TypedDict):
     package: str  # that package, as _package_name says it
     function: str  # its name in `functions`: its identifier, or its address while another shares that
     functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
+    library: str  # as _Target's
     callers: list[str]  # what calls it: function graphs by name, a node's function as graph/ then _parameter_at's text
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/ then the same
     graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file (_graph_parameter_callers)
@@ -253,6 +259,7 @@ def _target_of(
             if connector.getId().startswith('#')
         ],
         'functions': _functions_read(g.getPackage()),
+        'library': _library_folder(),
         'images': _images(node, prop),
         'held': _held(fg, g.getPackage()) if fg else None,
     }
@@ -341,17 +348,17 @@ def _function_graph(g: SDSBSCompGraph, name: str) -> tuple[str, SDSBSFunctionGra
 
 
 def _calls(fg: SDGraph, pkg: SDPackage, functions: Collection[str]) -> list[str]:
-    """The function graphs of `pkg` that `fg`'s instance nodes call, by name, `functions` the names of them all
-    (_called)."""
+    """The function graphs that `fg`'s instance nodes call, those of `pkg` by name, `functions` the names of them all,
+    and those of Designer's library by definition (_called)."""
     return sorted({name for n in _nodes(fg) if _definition_id(n) == _INSTANCE and (name := _called(n, pkg, functions))})
 
 
 def _resource(fn: SDGraph, pkg: SDPackage, functions: Collection[str]) -> _Resource:
     """What a call of the function graph `fn` needs: its inputs, its output's type, what it calls, the input images it
     samples, Designer's variables it reads, whether it holds a loop, which is a while node, whoever made it, and whether
-    it may draw a `rand`: it holds one, or calls another package's function graph, whose nodes aren't read (REVIEW.md
-    SRV-475). A function graph has no output of its own: a call gives its output node's type (GUIDE.md,
-    Function graphs of the package)."""
+    it may draw a `rand`: it holds one, or calls a function graph of another package than Designer's library, whose
+    nodes aren't read (REVIEW.md SRV-475). A function graph has no output of its own: a call gives its output node's
+    type (GUIDE.md, Function graphs of the package)."""
     outputs = _output_nodes(fn)
     listed = _output_types(outputs[0]) if len(outputs) == 1 else []  # unread, it is no output of one type
     held = {_definition_id(n) for n in _nodes(fn)}
@@ -428,6 +435,7 @@ def _callers(pkg: SDPackage, name: str, functions: dict[str, _Resource]) -> tupl
                         'kind': _function_kind(n, p),
                         'definition': _definition_id(n),
                         'images': _images(n, p),
+                        'inputs': [i.getId() for i in _graph_inputs(g)],
                     }
                 )
     return found, inner, reaching
@@ -469,6 +477,7 @@ def _resource_target(g: SDSBSCompGraph, name: str, held: bool = False) -> _Resou
         'package': _package_name(pkg),
         'function': name,
         'functions': functions,
+        'library': _library_folder(),
         'callers': callers,
         'fx_map_callers': fx_map_callers,
         'graph_callers': _graph_parameter_callers(pkg, _address(fg)) if fg else [],
@@ -515,13 +524,15 @@ def _build_nodes(
     built: list[SDNode],
 ) -> None:
     """Builds `nodes` in `fg`, each fed by earlier ones, at `places`, an instance node of its function graph in
-    `functions`. Adds each to `built` as it is made, so that a failure leaves those made so far there."""
+    `functions`, the package's, or of one of Designer's library, whose file is loaded for it (_library_graph). Adds each
+    to `built` as it is made, so that a failure leaves those made so far there."""
     from sd.api.sdbasetypes import float2
 
     for n, (x, y) in zip(nodes, places, strict=True):
-        instance = n['definition'] == 'instance'  # its constant is the function graph's identifier
+        instance = n['definition'] == 'instance'  # its constant is the function graph's name, or its library definition
         if instance:
-            fnode = _new_instance(fg, functions[str(n['constant'])])
+            name = str(n['constant'])
+            fnode = _new_instance(fg, functions[name] if name in functions else _library_graph(name))
         else:
             fnode = _new_node(fg, 'sbs::function::%s' % n['definition'])
         built.append(fnode)

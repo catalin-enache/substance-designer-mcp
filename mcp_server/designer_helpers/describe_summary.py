@@ -8,6 +8,9 @@ non-connectable inputs 0.17 to 0.19 s in all (measured by probes, not checked; m
   (describe.py's docstring). Two frames of one title are each counted, where frame= refuses the title.
 - **Dependency graphs:** the compositing graphs the nodes instance, with their package. A bitmap's or an SVG's image
   is no graph, nor is an FX-Map's or a processor's own graph.
+- **Library functions:** the function graphs of Designer's library that the functions of the graph's nodes call,
+  directly or through the package's function graphs, by definition. Those that a library function calls itself aren't
+  named, nor are those that a function of the graph's own parameter calls (below).
 - **Function graphs:** the package's, then those no node's function calls, directly or through other function graphs.
   A node's function is a parameter's, a Pixel or Value Processor's own, or an FX-Map inner node's, on any compositing
   graph of the package. A function graph that only uncalled ones call is uncalled too (the functions check of
@@ -29,6 +32,7 @@ from .core import (
     SDProperty,
     SDPropertyCategory,
     SDSBSCompGraph,
+    SDSBSFunctionGraph,
     _annotation_text,
     _feeding,
     _graph_name,
@@ -59,7 +63,8 @@ def describe_summary(identifier: str | None, limit: int = 400) -> None:
     feeding nothing that are listed."""
     g = find_graph(identifier)
     nodes = _nodes(g)
-    read, called = _summary_reads(g, nodes)
+    pkg = g.getPackage()
+    read, called, elsewhere = _summary_reads(g, nodes)
     print('graph %s: %d nodes' % (_graph_name(g), len(nodes)))
     _print_size(g)
     shared = _shared_by_instances(nodes)
@@ -69,37 +74,39 @@ def describe_summary(identifier: str | None, limit: int = 400) -> None:
         _kinds_line(nodes, shared),
         _frames_line(g, nodes),
         _dependencies_line(nodes, shared),
-        _uncalled_line(g.getPackage(), called),
+        _library_functions_line(pkg, called),
+        _uncalled_line(pkg, called | elsewhere),
         _feeding_nothing_line(nodes, shared, read, limit),
     ):
         print(line)
 
 
-def _summary_reads(g: SDSBSCompGraph, nodes: list[SDNode]) -> tuple[set[str], set[str]]:
+def _summary_reads(g: SDSBSCompGraph, nodes: list[SDNode]) -> tuple[set[str], set[str], set[str]]:
     """One pass over `nodes`, those of `g`, each node's inputs read once: the ids of the nodes another node's input
-    reads, and the function graphs of g's package that a node's function calls directly, on any compositing graph of
-    the package. A package with no function graph has no function read, in g or its other graphs."""
+    reads, and the function graphs that a node's function calls directly (_called_by); then those called so on the other
+    compositing graphs of g's package. A package with no function graph has none of these others read."""
     pkg = g.getPackage()
     functions = _package_functions(pkg)
     read: set[str] = set()
     called: set[str] = set()
+    elsewhere: set[str] = set()
     for n in nodes:
         inputs = list(n.getProperties(SDPropertyCategory.Input))
         read.update(other.getIdentifier() for other in _feeding(n, inputs))
-        if functions:
-            called |= _called_by(n, pkg, functions, inputs)
+        called |= _called_by(n, pkg, functions, inputs)
     for other in pkg.getChildrenResources(True) if functions else []:
         if isinstance(other, SDSBSCompGraph) and not _same_graph(other, g):
             for n in _nodes(other):
-                called |= _called_by(n, pkg, functions)
-    return read, called
+                elsewhere |= _called_by(n, pkg, functions)
+    return read, called, elsewhere
 
 
 def _called_by(
     node: SDNode, pkg: SDPackage, functions: Collection[str], inputs: list[SDProperty] | None = None
 ) -> set[str]:
-    """The function graphs of `pkg` that `node`'s functions call directly: its parameters', a processor's own, and an
-    FX-Map's inner nodes'. `functions`: the names of the package's (_package_functions). `inputs`: the node's input properties, when the caller has read them already."""
+    """The function graphs that `node`'s functions call directly, of `pkg` and of Designer's library (_calls): its
+    parameters', a processor's own, and an FX-Map's inner nodes'. `functions`: the names of the package's
+    (_package_functions). `inputs`: the node's input properties, when the caller has read them already."""
     own = [fg for _, fg in _functions_of(node, inputs)] + [fg for _, _, fg in _fx_map_functions(node)]
     return {name for fg in own for name in _calls(fg, pkg, functions)}
 
@@ -181,20 +188,34 @@ def _dependencies_line(nodes: list[SDNode], shared: Collection[str]) -> str:
     )
 
 
+def _reached(called: set[str], pkg: SDPackage, functions: dict[str, SDSBSFunctionGraph]) -> set[str]:
+    """`called`, with what those of `pkg`'s function graphs among them, `functions` (_package_functions), call, directly
+    or through others: other function graphs of the package, and library functions, by definition."""
+    reached: set[str] = set()
+    waiting = list(called)
+    while waiting:
+        name = waiting.pop()
+        if name not in reached:
+            reached.add(name)
+            waiting += _calls(functions[name], pkg, functions) if name in functions else []
+    return reached
+
+
+def _library_functions_line(pkg: SDPackage, called: set[str]) -> str:
+    """The functions of Designer's library among `called` and what the function graphs of `pkg` there call (_reached)."""
+    functions = _package_functions(pkg)
+    return _listed(
+        "library functions called by its nodes' functions", sorted(_reached(called, pkg, functions) - set(functions))
+    )
+
+
 def _uncalled_line(pkg: SDPackage, called: set[str]) -> str:
     """How many function graphs `pkg` has, and those that neither `called` nor the function graphs they call, directly
     or through others, include."""
     functions = _package_functions(pkg)
     if not functions:
         return 'function graphs: none'
-    reached: set[str] = set()
-    waiting = list(called)
-    while waiting:
-        name = waiting.pop()
-        if name in functions and name not in reached:
-            reached.add(name)
-            waiting += _calls(functions[name], pkg, functions)
-    uncalled = ', '.join(sorted(set(functions) - reached)) or 'none'
+    uncalled = ', '.join(sorted(set(functions) - _reached(called, pkg, functions))) or 'none'
     return "function graphs (%d), called by no node's function: %s" % (len(functions), uncalled)
 
 

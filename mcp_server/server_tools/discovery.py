@@ -1,22 +1,23 @@
 """Finding and understanding nodes and graphs: describe_graph, describe_node, search_nodes."""
 
-import html
 import json
 import os
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator
-from typing import Annotated, TypedDict, cast
+from typing import Annotated, TypedDict
 
 from fx_map_list import Read, listed, written
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from function_compiler import Kind
+from function_compiler import Kind, unread_files
 from function_shown import Held, outdated_clause, shown
+from library_functions import library_functions, library_texts
+from library_listing import HIDDEN, FunctionNamed, described, signature
+from sbs_xml import flat, graphs_in, text_at
 
 from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
-from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _callable, _Resource, _Typed, _types
+from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _Callable, _callable, _Typed, _types
 
 NAMED_NODES = ('node_ids', 'node_id', 'parameter', 'function')  # describe_graph's ways of naming the nodes to list
 # its ways of choosing what to list that each refuse those and the others, checked in this order, and what each does
@@ -125,7 +126,9 @@ def describe_graph(
             description="Gives an overview instead of the nodes, a line each: the graph's inputs by group, each with "
             "its label, 50 at most; each output's identifier, node and usages, "
             "and the node feeding it; the count of each node type; each frame's node count, as frame lists them, and "
-            "the nodes in none; the graphs instanced and their package; the package's function graphs, naming those "
+            "the nodes in none; the graphs instanced and their package; the functions of Designer's library that the "
+            "nodes' functions call, directly or through the package's function graphs, each with its file; the "
+            "package's function graphs, naming those "
             "no node's function calls, directly or through others; and the nodes feeding nothing, output nodes left "
             "out, up to limit. A function graph named so may still be used by a function on the graph's own "
             "parameter, whose calls aren't looked at. Not with node_ids, node_id, parameter, function, include_params, "
@@ -147,7 +150,7 @@ def describe_graph(
     then the text set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no
     longer compiles is
     shown too, after a line giving the compiler's reason: correct it before giving it back. So is one whose call lost
-    its function graph, as a save can do: given back, it makes the call again. Another that compiles to other
+    its function graph, as a save can do: given back, it calls what has that name now. Another that compiles to other
     nodes, as after a change by hand, isn't shown, and a line says so. Then, or with none kept, a text is written from
     the nodes as set_function's expression, when that text compiles back to the same nodes. Set back, it builds one get
     node of each name and leaves out the nodes feeding nothing the output reads, and a line says so when that changes
@@ -225,24 +228,22 @@ def describe_graph(
     return _checked(_bridge(_helpers_call(call), timeout=60))
 
 
-class _FunctionRead(Held):
+class _FunctionRead(Held, _Callable):
     """What describe_function prints after FUNCTION_READ= (designer_helpers/describe_functions.py, which prints the
     same keys): the function, None when set_function can't set it back; and the inputs, the package's function graphs
     and the kind compile_expression takes, as set_function's own read gives them."""
 
     inputs: dict[str, _Typed]
-    functions: dict[str, _Resource]
     kind: Kind | None  # None for a function graph's
     defining: str | None  # the function graph's name, as `functions` has it; None for a node's function
 
 
-class _FxMapRead(Read):
+class _FxMapRead(Read, _Callable):
     """What describe_function prints after FX_MAP_READ= for an FX-Map node (designer_helpers/describe_functions.py,
     which prints the same keys): its graph (fx_map_list.Read), and what its functions read and call: the graph's inputs,
     the FX-Map node's input values, by #name, and the package's function graphs."""
 
     inputs: dict[str, _Typed]
-    functions: dict[str, _Resource]
 
 
 # the line before what a function shows when the text kept in it no longer compiles to its nodes, ended by
@@ -269,7 +270,7 @@ def _function_described(answer: str, list_nodes: bool) -> str:
         return answer
     read: _FunctionRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
-    inputs, functions = _types(read['inputs']), _callable(read['functions'])
+    inputs, functions = _types(read['inputs']), _callable(read)
     text, line, outdated = shown(read, inputs, functions, read['kind'], read['defining'])
     if outdated is not None:
         head += OUTDATED % outdated_clause(outdated, 'these nodes') + '\n'
@@ -287,7 +288,7 @@ def _fx_map_described(answer: str, found: re.Match[str], list_nodes: bool) -> st
     text to be corrected."""
     read: _FxMapRead = json.loads(found.group(1))
     head, listing = answer[: found.start()], answer[found.end() :]
-    fx_map, lines, kept_nodes, _ = written(read, _types(read['inputs']), _callable(read['functions']))
+    fx_map, lines, kept_nodes, _ = written(read, _types(read['inputs']), _callable(read))
     nodes = '\n%s\n%s%s' % (LISTED, listing, ''.join(kept_nodes)) if list_nodes else ''
     return head + ''.join(line + '\n' for line in lines) + AS_LIST + '\n' + listed(fx_map) + nodes
 
@@ -301,16 +302,25 @@ def describe_node(
             "package's '<file>[/<graph id>]' in Designer's packages folder or a subfolder ('tile_generator', "
             "'hbao.sbs/hbao', 'materials/pbr/bricks_001'); a function node ('sbs::function::add', or 'add' as a "
             "function's listing gives it); a library graph's name ('arc_pavement'), refused when several have it, or a "
-            "graph of the user's too. After describe_graph's 'instance:', never an atomic or function node."
+            "graph of the user's too; a function of Designer's library, by its name ('ease_in_quad') or its definition "
+            "('functions.sbs/Functions/Math/oneminus'). After describe_graph's 'instance:', never an atomic or function "
+            'node.'
         ),
     ],
 ) -> str:
     """Show a node type's connectors and parameters (ids, types, labels, defaults, enum values), and for a library
-    node, their slider ranges and descriptions. For a function node, every type each input and its output take."""
+    node, their slider ranges and descriptions. For a function node, every type each input and its output take. For a
+    function of Designer's library, which is no node, how a formula calls it, its inputs, which of them a call may leave
+    out, its output, the variables it writes, and those it reads without testing them first."""
     # one undo step of its own, a read's: its temporary package and node, and the library package it opens, made 8 or 9
     # steps of Designer's own, which undo_edits took for someone else's (REVIEW.md SRV-265; core.py, SessionStep)
     code = _with_undo(_helpers_call('describe_node(%r)' % definition), 'Claude: describe node', edit=False, apart=True)
-    return _checked(_bridge(code, '<describe_node>', 60))
+    answer = _checked(_bridge(code, '<describe_node>', 60))
+    found = re.search(r'^LIBRARY_FUNCTION=(\{.*\})$', answer, re.M)
+    if not found:
+        return answer
+    read: FunctionNamed = json.loads(found.group(1))
+    return described(read)
 
 
 class _LibraryEntry(TypedDict):
@@ -339,27 +349,11 @@ class _LibraryIndex(TypedDict, total=False):
 
 
 _LIBRARY_CACHE: _LibraryIndex = {}
-
-
-def _graphs_in(
-    element: ET.Element, groups: tuple[str, ...] = (), tag: str = 'graph'
-) -> Iterator[tuple[str, ET.Element]]:
-    """(the graph's path through its groups, the graph) for every graph under element, or with `tag` 'function' for
-    every function graph."""
-    for child in element:
-        ident = child.find('identifier')
-        name = cast(str, ident.get('v')) if ident is not None else None
-        if child.tag == tag:
-            if name is not None:
-                yield '/'.join((*groups, name)), child
-        else:
-            yield from _graphs_in(child, (*groups, name) if child.tag == 'group' and name else groups, tag)
-
-
-def _flat(description: str) -> str:
-    """A description of Designer's, its HTML tags taken out, then its entities read as the characters they stand for
-    (REVIEW.md HLP-246), on one line."""
-    return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', description or ''))).strip()
+# the line before the functions of Designer's library that search_nodes lists
+LIBRARY_FUNCTIONS = (
+    "Functions of Designer's library, no nodes: a formula of set_function or set_fx_map calls them as below, where ? marks "
+    'an input that a call may leave out. describe_node says more of one.'
+)
 
 
 def _raise(error: OSError) -> None:
@@ -394,22 +388,16 @@ def _library_index() -> _LibraryIndex:
             root = ET.parse(os.path.join(pkg_dir, file_name)).getroot()
         except ET.ParseError:
             continue
-        for url, g in _graphs_in(root):
-            attrs = g.find('attributes')
-
-            def attr(tag: str) -> str:
-                el = attrs.find(tag) if attrs is not None else None  # noqa: B023 (called in this iteration only)
-                return cast(str, el.get('v')) if el is not None else ''  # .sbs value elements carry v
-
+        for url, g in graphs_in(root):
             entries.append(
                 {
                     'file': file_name,
                     'graph': url.rsplit('/', 1)[-1],
                     'url': url,
-                    'label': attr('label'),
-                    'category': attr('category'),
-                    'description': attr('description'),
-                    'hidden': (attr('hideInLibrary') or '0') == '1',
+                    'label': text_at(g, 'attributes/label'),
+                    'category': text_at(g, 'attributes/category'),
+                    'description': text_at(g, 'attributes/description'),
+                    'hidden': text_at(g, 'attributes/hideInLibrary') == '1',
                 }
             )
     _LIBRARY_CACHE.update({'entries': entries, 'atomic': atomic, 'functions': functions, 'pkg_dir': pkg_dir})
@@ -419,16 +407,23 @@ def _library_index() -> _LibraryIndex:
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def search_nodes(
     query: Annotated[str, Field(description='Words in the query must all match.')],
-    limit: Annotated[int, Field(description='Caps how many results are listed (the rest are counted).')] = 30,
+    limit: Annotated[
+        int,
+        Field(description='Caps how many nodes, and how many library functions, are listed (the rest are counted).'),
+    ] = 30,
     include_hidden: Annotated[
-        bool, Field(description='Also the graphs Designer hides from its library (helpers, some materials).')
+        bool,
+        Field(description='Also the graphs and functions Designer hides from its library (helpers, some materials).'),
     ] = False,
 ) -> str:
     """Find node types by name, label, category or description, across atomic nodes,
-    Designer's whole library of compositing graphs (not just loaded packages; not its function graphs),
-    its ready-made materials included, and Designer's function nodes (sbs::function::*). When nothing else matches, the
+    Designer's whole library of compositing graphs (not just loaded packages),
+    its ready-made materials included, and Designer's function nodes (sbs::function::*). When no node matches, the
     result says how many hidden graphs do. Results show the `definition` to pass to describe_node and, but a function
-    node's, to apply_edits' add op."""
+    node's, to apply_edits' add op. Then, apart, the functions of Designer's library that match by name, group, label or
+    description, such as easings, random numbers, colour conversions and 3D shapes (SDFs), each as a formula of
+    set_function or set_fx_map calls it, with its inputs' and its output's types:
+    `ease_in_quad(input: float) -> float`. The result says how many hidden ones match too."""
     index = _library_index()
     query = query.removeprefix('instance:')  # a graph's name as describe_graph gives it, `instance:arc_pavement`
     words = [w.lower() for w in query.split()]
@@ -458,7 +453,7 @@ def search_nodes(
         if matches(haystack):
             base = e['file'][:-4]
             definition = base if e['url'] == base.rsplit('/', 1)[-1] else '%s/%s' % (e['file'], e['url'])
-            desc = _flat(e['description'])
+            desc = flat(e['description'])
             name = e['label'] or e['graph']
             out.append(
                 (
@@ -470,7 +465,7 @@ def search_nodes(
     for f in index['functions']:
         short = f['definition'].removeprefix('sbs::function::')
         if matches(' '.join((short, f['definition'], f['label'], f['description']))):
-            desc = _flat(f['description'])
+            desc = flat(f['description'])
             out.append(
                 (
                     min(rank(short), rank(f['label'])),
@@ -478,15 +473,34 @@ def search_nodes(
                     % (short, f['definition'], f['label'], ('  ' + desc[:90]) if desc else ''),
                 )
             )
-    if not out:
-        # not "no match" for what Designer ships, only hides from its library (REVIEW.md SRV-55). Only here: half
-        # its graphs are hidden, so next to results this came on 24 of 25 queries (SRV-58)
-        also = ' %d hidden graph(s) match too: include_hidden=True' % hidden if hidden else ''
-        return 'No node types match %r.%s' % (query, also)
+    library, texts = library_functions(index['pkg_dir']), library_texts(index['pkg_dir'])
+    called: list[tuple[int, str]] = []
+    hidden_functions = 0
+    for definition, text in texts.items():
+        if not matches(' '.join((definition, text.label, text.description, text.group))):
+            continue
+        if text.hidden and not include_hidden:
+            hidden_functions += 1
+            continue
+        line = signature(definition, library[definition]) + ('  ' + HIDDEN if text.hidden else '')
+        line += '  ' + text.description[:90] if text.description else ''
+        called.append((min(rank(definition.rpartition('/')[2]), rank(text.label)), line))
+    # not "no match" for what Designer ships, only hides from its library (REVIEW.md SRV-55). Only with no node: half its
+    # graphs are hidden, so next to results this came on 24 of 25 queries (SRV-58)
+    also = ' %d hidden graph(s) match too: include_hidden=True' % hidden if hidden else ''
+    neither = '' if called else ", nor do functions %s Designer's library" % ('of' if include_hidden else 'shown in')
+    parts = [_best(out, limit) if out else 'No node types match %r%s.%s' % (query, neither, also)]
+    if called:
+        parts.append(LIBRARY_FUNCTIONS + '\n' + _best(called, limit))
+    if hidden_functions:  # next to results too: a fifth of the functions are hidden, not half (REVIEW.md SRV-499)
+        parts.append("%d hidden function(s) of Designer's library match too: include_hidden=True" % hidden_functions)
+    if unread := unread_files(library):
+        parts.append("Files of Designer's library that can't be read: " + ', '.join(unread))
+    return '\n\n'.join(parts)
 
-    def rank_of(item: tuple[int, str]) -> int:
-        return item[0]
 
-    lines = [line for _, line in sorted(out, key=rank_of)]
+def _best(found: list[tuple[int, str]], limit: int) -> str:
+    """The lines of `found`, each with its rank, by rank: the first `limit`, then how many more there are."""
+    lines = [line for _, line in sorted(found, key=lambda item: item[0])]
     more = '' if len(lines) <= limit else '\n... %d more (refine the query or raise limit)' % (len(lines) - limit)
     return '\n'.join(lines[:limit]) + more

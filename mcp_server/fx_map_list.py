@@ -18,7 +18,7 @@ graph has none. A node holds:
   given unchanged, so it stays as Designer holds it (REVIEW.md SRV-411). A parameter with a function lists no value: the
   function computes it. A function no expression writes is KEPT, kept as Designer holds it: a line says why, and its
   nodes are listed with list_nodes (REVIEW.md SRV-304). So is one with a lost call (function_shown.LOST_CALL), whose
-  line gives the text that makes the call again: the list given back as it is still builds nothing (SRV-447). A function
+  line gives the text to give instead: the list given back as it is still builds nothing (SRV-447). A function
   with no output node drives nothing, so its parameter lists its value too. A function whose nodes would change, built
   again from its expression, gets a line saying how, as describe_graph says it of a node's function (REVIEW.md SRV-303,
   SRV-319).
@@ -208,8 +208,8 @@ class Written(NamedTuple):
 def written(read: Read, inputs: Mapping[str, str], functions: Mapping[str, Resource]) -> Written:
     """The node list of the FX-Map's graph `read`, its functions written as set_function's expressions reading
     `inputs`, the graph's and the FX-Map node's input values ({id or #name: type}, as the compiler reads them), and
-    calling the package's function graphs `functions`. A function of the kind fxmap samples the FX-Map node's
-    input images (the fx_maps checks, check_what_an_fx_map_draws)."""
+    calling the function graphs `functions`, the package's and the library's. A function of the kind fxmap samples the
+    FX-Map node's input images (the fx_maps checks, check_what_an_fx_map_draws)."""
     lines: list[str] = []
     kept_nodes: list[str] = []
     found: dict[str, Shown] = {}

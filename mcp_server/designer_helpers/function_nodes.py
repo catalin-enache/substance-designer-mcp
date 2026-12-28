@@ -14,6 +14,8 @@ from .core import (
     TypedDict,
     _address,
     _definition_id,
+    _is_library_file,
+    _library_definition,
     _nodes,
     _other_end,
     _output_nodes,
@@ -102,8 +104,8 @@ def _nodes_read(fg: SDGraph, nodes: list[SDNode], pkg: SDPackage) -> _NodesRead 
 
 def _constant_read(n: SDNode, pkg: SDPackage, functions: Collection[str]) -> Shown:
     """Node n's __constant__, its floats as Designer holds them in 32 bits (GUIDE.md, Functions: Reading one
-    back); an instance's, which has none, the name of the function graph of `pkg` it calls (_called, given `functions`), or the
-    URL of another package's, which names none of `pkg`'s; None for a node with neither."""
+    back); an instance's, which has none, the function graph it calls: one of `pkg`'s or of Designer's library as _called
+    names it, given `functions`, another package's by its URL, which names none of those; None for a node with neither."""
     if _definition_id(n) == _INSTANCE:
         ref = n.getReferencedResource()
         return _called(n, pkg, functions) or (ref.getUrl() if ref is not None else None)
@@ -112,13 +114,18 @@ def _constant_read(n: SDNode, pkg: SDPackage, functions: Collection[str]) -> Sho
 
 
 def _called(n: SDNode, pkg: SDPackage, functions: Collection[str]) -> str | None:
-    """The function graph of `pkg` the instance node n calls, by its name in `functions`, the names of the
-    package's (_package_functions). None for an instance of another package's function graph, such as one of Designer's library."""
+    """The function graph the instance node n calls: one of `pkg` by its name in `functions`, the names of the package's
+    (_package_functions), and one of Designer's library by its definition, such as
+    functions.sbs/Functions/Math/oneminus, as the server's compiler names both. None for an instance of another package's
+    function graph."""
     ref = n.getReferencedResource()
-    if isinstance(ref, SDSBSFunctionGraph) and _package_name(ref.getPackage()) == _package_name(pkg):
+    if not isinstance(ref, SDSBSFunctionGraph):
+        return None
+    if _package_name(ref.getPackage()) == _package_name(pkg):
         name = ref.getIdentifier()
         return name if name in functions else _address(ref)
-    return None
+    file = ref.getPackage().getFilePath()
+    return _library_definition(file, _address(ref).removeprefix('pkg:///')) if _is_library_file(file) else None
 
 
 def _package_functions(pkg: SDPackage) -> dict[str, SDSBSFunctionGraph]:

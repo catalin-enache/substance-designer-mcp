@@ -1,7 +1,7 @@
 """Two functions that run together, each holding a loop, with one name in two types (REVIEW.md SRV-408): Designer shares
-a loop's variables between the parameters of a node, between the nodes of an FX-Map, and with the function graphs a
-function calls. With the names they were given first, the ones without a hash of their text and type, such maps were
-wrong, and sbscooker refused two of them."""
+a loop's variables between the parameters of a node, between a node of an FX-Map and those below it, and with the function
+graphs a function calls. With the names they were given first, the ones without a hash of their text and type, such maps
+were wrong, and sbscooker refused two of them."""
 
 from textwrap import dedent
 

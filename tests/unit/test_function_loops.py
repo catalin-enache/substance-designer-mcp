@@ -233,7 +233,8 @@ def test_the_cap_is_the_number_of_passes(passes: str, cap: int) -> None:
 
 
 # what runs together shares its variables: a function and the function graphs it calls, the functions of a node's
-# parameters, and those of an FX-Map's nodes (REVIEW.md SRV-404, SRV-405, SRV-408). So the names of two functions differ:
+# parameters, and in an FX-Map those of a node and of the nodes below it (REVIEW.md SRV-404, SRV-405, SRV-408). So the
+# names of two functions differ:
 def test_two_texts_share_no_variable() -> None:
     # one that starts like the other, of the same names
     source = 'x = k\na = [k, 0.5]\nfor i in range(2):\n    x = x + a[i]\nx'

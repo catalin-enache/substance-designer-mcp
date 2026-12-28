@@ -213,30 +213,68 @@ def test_one_pass_reads_each_nodes_inputs_once_and_the_calls_of_every_graph_of_t
     g = Graph([a, b, pp, fx, out], package=pkg)
     Graph([Node('x', functions={'opacitymult': Body(calling(f_other))})], identifier='other', package=pkg)
     Graph([Node('y', functions={'opacitymult': Body(calling(f_namesake))})], package=pkg, folder='v2/')
-    read, called = helpers._summary_reads(g, g.getNodes())
+    read, called, elsewhere = helpers._summary_reads(g, g.getNodes())
     assert read == {'a', 'b', 'pp'}
-    assert called == {*names}
+    assert (called, elsewhere) == ({'f_param', 'f_pp', 'f_fx'}, {'f_other', 'f_namesake'})
     assert [n.properties_read for n in g.getNodes()] == [1, 1, 1, 1, 1]
 
 
-def test_a_pass_reads_no_function_in_a_package_with_no_function_graph(helpers: types.ModuleType) -> None:
-    # the function graphs line then says none, whatever the functions call: neither g's nor another graph's are read
+ONEMINUS = 'functions.sbs/Functions/Math/oneminus'
+SPHERE = '3d_functions.sbs/3d_sdf_sphere'
+
+
+@pytest.fixture
+def library() -> dict[str, Function]:
+    """Two functions of Designer's library, by definition."""
+    found: dict[str, Function] = {}
+    for definition in (ONEMINUS, SPHERE):
+        file, _, path = definition.partition('/')
+        folder, _, name = path.rpartition('/')
+        package = Package('/Designer/resources/packages/' + file)
+        found[definition] = InFolder(name, package, folder=folder and folder + '/')
+    return found
+
+
+def test_a_pass_reads_only_the_graphs_own_functions_in_a_package_with_no_function_graph(
+    helpers: types.ModuleType, library: dict[str, Function]
+) -> None:
+    # they may call the library's. The function graphs line says none, whatever another graph's call: none is read
     pkg = Package()
     a = Node('a', kind='uniform')
-    b = Node('b', {'input1': a}, kind='levels', functions={'leveloutlow': Body([])})
-    elsewhere = Node('x', functions={'opacitymult': Body([])})
+    b = Node('b', {'input1': a}, kind='levels', functions={'leveloutlow': Body(calling(library[ONEMINUS]))})
+    elsewhere = Node('x', functions={'opacitymult': Body(calling(library[SPHERE]))})
     g = Graph([a, b], package=pkg)
     Graph([elsewhere], identifier='other', package=pkg)
-    assert helpers._summary_reads(g, g.getNodes()) == ({'a'}, set())
-    assert (b.functions_read, elsewhere.properties_read, elsewhere.functions_read) == (0, 0, 0)
+    assert helpers._summary_reads(g, g.getNodes()) == ({'a'}, {ONEMINUS}, set())
+    assert (elsewhere.properties_read, elsewhere.functions_read) == (0, 0)
 
 
-def test_a_summary_gives_its_lines_in_order(helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    # the graph's size, and the limit cutting the nodes feeding nothing (REVIEW.md HLP-359)
+def test_the_library_functions_line_names_those_the_graphs_functions_reach(
+    helpers: types.ModuleType, library: dict[str, Function]
+) -> None:
+    # directly, or through the package's function graphs. Those that a function graph nothing here calls uses aren't
+    pkg = Package()
+    sphere = Function('f_sphere', pkg, [library[SPHERE]])
+    Function('f_outer', pkg, [sphere])
+    assert helpers._library_functions_line(pkg, {ONEMINUS, 'f_outer'}) == (
+        "library functions called by its nodes' functions (2): %s, %s" % (SPHERE, ONEMINUS)
+    )
+    assert helpers._library_functions_line(pkg, {ONEMINUS}) == (
+        "library functions called by its nodes' functions (1): " + ONEMINUS
+    )
+    assert helpers._library_functions_line(pkg, set()) == "library functions called by its nodes' functions: none"
+
+
+def test_a_summary_gives_its_lines_in_order(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], library: dict[str, Function]
+) -> None:
+    # the graph's size, and the limit cutting the nodes feeding nothing (REVIEW.md HLP-359). A function graph that only
+    # another graph's node calls isn't uncalled (TST-1539)
     tiles = Graph([], identifier='tile_generator', package=Package('/Designer/resources/packages/tile_generator.sbs'))
     pkg_of_g = Package()
-    f_used = Function('f_used', pkg_of_g)
+    f_used = Function('f_used', pkg_of_g, [library[ONEMINUS]])
     Function('f_unused', pkg_of_g)
+    f_elsewhere = Function('f_elsewhere', pkg_of_g)
     t = Node('1', kind='sbscompgraph_instance', resource=tiles, x=10, y=10)
     lv = Node('2', {'input1': t}, kind='levels', x=600, y=10, functions={'levelinlow': Body(calling(f_used))})
     out = Node('3', {'inputNodeOutput': lv}, kind='output', output=('basecolor', ('baseColor',)), x=900, y=10)
@@ -245,6 +283,8 @@ def test_a_summary_gives_its_lines_in_order(helpers: types.ModuleType, capsys: p
     frames = [Frame('Shape', (0, 0), (400, 300))]
     inputs = [GraphInput('wear_1', 'Wear', 'Edges')]
     g = Graph([t, lv, out, lone, blur], frames, identifier='wall', package=pkg_of_g, size=(11, 10), inputs=inputs)
+    calls_of_other = {'x': Body(calling(library[SPHERE])), 'y': Body(calling(f_elsewhere))}
+    Graph([Node('6', functions=calls_of_other)], identifier='other', package=pkg_of_g)
     vars(helpers)['find_graph'] = lambda identifier: g
     helpers.describe_summary('wall', 1)
     assert capsys.readouterr().out == (
@@ -255,6 +295,7 @@ def test_a_summary_gives_its_lines_in_order(helpers: types.ModuleType, capsys: p
         'node types (5): 1 bitmap:ramp, 1 blur, 1 instance:tile_generator, 1 levels, 1 output\n'
         "frames (1): 'Shape' 1 node; in no frame: 4 nodes\n"
         "dependency graphs (1): tile_generator x1 (Designer's library)\n"
-        "function graphs (2), called by no node's function: f_unused\n"
+        "library functions called by its nodes' functions (1): functions.sbs/Functions/Math/oneminus\n"
+        "function graphs (3), called by no node's function: f_unused\n"
         'nodes feeding nothing (2): 4 bitmap:ramp, ... 1 more (raise limit)\n'
     )

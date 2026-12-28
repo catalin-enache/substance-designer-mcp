@@ -16,6 +16,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from pydantic import Field
 
+from sbs_xml import graphs_in
+
 from .core import (
     SBSCOOKER,
     SBSRENDER,
@@ -30,7 +32,6 @@ from .core import (
     _local_path,
     _tool,
 )
-from .discovery import _graphs_in
 from .image_reading import _integer_scale, _open_image
 from .map_comparison import _compared_maps
 from .measure import _crop_box, _fitted, _sheet
@@ -281,7 +282,7 @@ def _default_parent_sizes(sbs_path: str) -> dict[str, int]:
     except ET.ParseError:
         return {}
     sizes: dict[str, int] = {}
-    for graph, g in _graphs_in(root):
+    for graph, g in graphs_in(root):
         for option in g.iter('option'):
             name = option.find('name')
             if name is not None and name.get('v') == 'defaultParentSize':

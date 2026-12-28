@@ -136,10 +136,20 @@ def test_a_function_with_no_text_to_change_is_refused(found: Shown | None, why: 
 
 
 @pytest.mark.parametrize(
-    'outdated', ['line 4, column 23: unknown name `tint`', LOST_CALL], ids=['refused', 'a lost call']
+    ('outdated', 'calls'),
+    [
+        ('line 4, column 23: unknown name `tint`', ''),
+        # not in the past, as the function calls it from now on (REVIEW.md SRV-508)
+        (
+            LOST_CALL,
+            ' A call in the old nodes found no function graph: the text calls what it names now, in the package or in '
+            "Designer's library.",
+        ),
+    ],
+    ids=['refused', 'a lost call'],
 )
 def test_a_text_that_no_longer_gives_the_nodes_is_changed_and_a_change_by_hand_said_not_to_be_known(
-    outdated: str,
+    outdated: str, calls: str
 ) -> None:
     # refused, it gives no nodes to compare the function's with (REVIEW.md SRV-427), and a lost call differs in any case
     # (SRV-447)
@@ -151,7 +161,7 @@ def test_a_text_that_no_longer_gives_the_nodes_is_changed_and_a_change_by_hand_s
         '-    total = total + k * tint.x',
         '+    total = total + k * 0.1',
         "f: its text no longer gave its nodes, so whether they were changed by hand since couldn't be told. The function is "
-        'built from its text, which holds no such change.',
+        'built from its text, which holds no such change.' + calls,
     ]
 
 

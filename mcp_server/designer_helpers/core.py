@@ -558,17 +558,24 @@ def _library_definition(file: str, path: str) -> str:
     return '%s/%s' % (os.path.relpath(file, _library_folder()).replace(os.sep, '/'), path)
 
 
+# the files of the library whose function graphs a formula calls, as the server reads them (library_functions.FILES)
+_FUNCTION_FILES = ('functions.sbs', 'functions_hash.sbs', '3d_functions.sbs')
+
+
 def _instanced_name(g: SDResource, shared: Collection[str] | None = None) -> str:
     """The graph or the function graph that a node instances, as the tools print it. A graph of Designer's library by
     its identifier, or by its definition while another graph of the library or one of the user's has that identifier:
-    both, after `instance:`, name it for describe_node and an add op (_library_path; REVIEW.md HLP-474). Any other by
-    _graph_name, given `shared`."""
-    if not isinstance(g, SDSBSCompGraph) or not _is_library_package(g.getPackage()):
+    both, after `instance:`, name it for describe_node and an add op (_library_path; REVIEW.md HLP-474). A function
+    graph of the library so too, but by its definition if any library graph has its identifier, or if its file isn't one
+    of _FUNCTION_FILES. Any other by _graph_name, given `shared`."""
+    if not isinstance(g, (SDSBSCompGraph, SDSBSFunctionGraph)) or not _is_library_package(g.getPackage()):
         return _graph_name(g, shared)
     name = g.getIdentifier()
-    if len(_library_names().get(name, ())) < 2 and name not in _users_names():
-        return name
-    return _library_definition(g.getPackage().getFilePath(), _address(g).removeprefix('pkg:///'))
+    definition = _library_definition(g.getPackage().getFilePath(), _address(g).removeprefix('pkg:///'))
+    graphs = len(_library_names().get(name, ()))
+    a_graph = isinstance(g, SDSBSCompGraph)
+    alone = graphs < 2 if a_graph else not graphs and definition.partition('/')[0] in _FUNCTION_FILES
+    return name if alone and name not in _users_names() else definition
 
 
 def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:

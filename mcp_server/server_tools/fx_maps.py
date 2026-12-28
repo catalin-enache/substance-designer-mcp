@@ -30,6 +30,7 @@ from function_compiler import (
     Resource,
     compile_expression,
 )
+from library_functions import shared_variables
 
 from .core import Graph, JsonObject, _edit, _sentence, _tool
 from .discovery import _FxMapRead
@@ -96,7 +97,7 @@ randominherited;
 - "functions": {parameter: set_function's expression, its loops and lists too}, computing that parameter, whose value \
 is then left out; or {"changes": [{"old": ..., "new": ...}]}, set_function's changes; or \
 {"kept": true} for one describe_graph lists so, kept as Designer holds it. One that lost a call takes the text its line \
-gives instead, which makes the call again.
+gives instead, which calls what has that name now.
 A function reads, as measured on a quadrant's opacity, a switch's switch and an iterate's numberadded:
 - $depth: the quadrants above its node, 0 at the root; a switch and an iterate add none. $depthpow2: 1 / 2^$depth;
 - $number: the copy of the nearest iterate above, 0 to numberadded - 1, and 0 below none. An iterate's own function \
@@ -120,8 +121,9 @@ draws each channel of its opacity times its fourth, its alpha. In a grey one, a 
 first three components, and one from a function its fourth. blendingmode: addsub adds each pattern's colour times \
 its alpha (in grey, the value it draws) to what is drawn below it, and in colour its alpha goes over what is drawn; \
 max and alphablend drew alike in every case measured: in colour, the pattern over what is drawn, by its alpha; in \
-grey, the larger. With the FX-Map node's hurst at 1, as made, a pattern of opacity 1 drew 1 at the root, \
-0.5 at depth 1 and 0.333 at depth 2."""
+grey, the larger. The FX-Map node's hurst h, 1 as made, weights each pattern: one at $depth d draws h^d / (1 + h + \
+... + h^D) of what its opacity gives, D being the greatest $depth of any quadrant reached from the root, drawn or not. \
+So at 1 every pattern draws 1 / (D + 1). At 0 this doesn't hold: each drew in full."""
 
 
 class _FxMapTarget(_FxMapRead):
@@ -166,11 +168,11 @@ def _compiled(
     change: FunctionSet, target: _FxMapTarget, inputs: Mapping[str, str], functions: Mapping[str, Resource]
 ) -> Compiled | None:
     """The function `change` sets, None when it deletes one, compiled with the kind fxmap: it reads `inputs`, the
-    graph's and the FX-Map node's input values, and calls the package's function graphs `functions`, as the compiler
-    takes them, and samples the FX-Map node's input images, as describe_graph compiles it back (fx_map_list.written).
-    Raises ToolError when the compiler refuses it, when it gives another type than its parameter takes, when it holds a
-    loop or reads an input value where that gives no value, or when an input value it reads has nothing connected, or
-    another type."""
+    graph's and the FX-Map node's input values, and calls the function graphs `functions`, the package's and the
+    library's, as the compiler takes them, and samples the FX-Map node's input images, as describe_graph compiles it
+    back (fx_map_list.written). Raises ToolError when the compiler refuses it, when it gives another type than its
+    parameter takes, when it holds a loop or reads an input value where that gives no value, or when an input value it
+    reads has nothing connected, or another type."""
     pid, expression = change['parameter'], change['expression']
     if expression is None:
         return None
@@ -240,7 +242,7 @@ def set_fx_map(
     result doesn't use, which get no nodes, as set_function does. A list of new names given to an existing FX-Map
     rebuilds it: its result keeps none."""
     target: _FxMapTarget = json.loads(_read('fx_map_target(%r, %r)' % (graph, node_id), 'FX_MAP_TARGET'))
-    inputs, functions = _types(target['inputs']), _callable(target['functions'])
+    inputs, functions = _types(target['inputs']), _callable(target)
     try:
         plan: Plan = planned(fx_map, written(target, inputs, functions), target['types'])
     except ListError as e:
@@ -252,6 +254,8 @@ def set_fx_map(
         compiled.append({'node': change['node'], 'parameter': change['parameter'], 'function': function})
         lines += change['changed']
         if function is not None:
+            shared = shared_variables(function, inputs, functions, None)
+            lines += ['%s.%s: %s' % (change['node'], change['parameter'], line) for line in shared]
             lines += _warnings(change, function)
     built: _FxPlan = {**plan, 'functions': compiled}
     done = _edit('set_fx_map(%r, %r, %r)' % (graph, target, built), 'Claude: set FX-Map %s' % node_id).rstrip()

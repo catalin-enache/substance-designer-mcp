@@ -2,6 +2,7 @@
 item 41), or by the graph's name, as describe_graph gives it. And search_nodes, which finds them. Real files in a
 temporary folder; the live self-test uses Designer's own."""
 
+import json
 import os
 import sys
 import types
@@ -10,8 +11,11 @@ from unittest import mock
 
 import pytest
 from describe_fakes import Function, Graph, InFolder, Node, Package
+from test_set_function import fields
 
 from conftest import fake_bridge, patch_server, server
+from library_functions import FILES
+from library_listing import FunctionNamed
 
 
 def _graph(ident: str, label: str, hidden: bool = False) -> str:
@@ -27,6 +31,10 @@ def _graph(ident: str, label: str, hidden: bool = False) -> str:
 
 def _group(ident: str, *inside: str) -> str:
     return '<group><identifier v="%s"/><content>%s</content></group>' % (ident, ''.join(inside))
+
+
+def _function(ident: str) -> str:
+    return '<function><identifier v="%s"/></function>' % ident
 
 
 def _sbs(*inside: str) -> str:
@@ -64,6 +72,8 @@ FUNCTIONS = (
 
 @pytest.fixture
 def index(monkeypatch: pytest.MonkeyPatch, resources: Path) -> None:
+    for file in FILES:  # which a search names when it can't read them
+        (resources / 'packages' / file).write_text(_sbs())
     patch_server(monkeypatch, '_LIBRARY_CACHE', {})
     fake_bridge(
         monkeypatch, lambda code: 'RESOURCES_DIR=%s\nATOMIC=sbs::compositing::levels\n%s' % (resources, FUNCTIONS)
@@ -368,6 +378,28 @@ def test_a_library_graphs_name_in_a_listing_gives_that_graph_again(
     assert helpers._library_path('instance:' + listed) == (path, graph)
 
 
+# the same for a function graph of the library, which a function's node calls. `users` holds a graph named hbao
+CALLED = [
+    ('functions.sbs', 'Functions/Math/oneminus', 'oneminus', 'no graph has its name'),
+    ('functions.sbs', 'Functions/bricks_001', 'functions.sbs/Functions/bricks_001', 'a library graph has it'),
+    ('functions.sbs', 'hbao', 'functions.sbs/hbao', "one of the user's has it"),
+    ('pbr_render.sbs', 'vec3_rotation', 'pbr_render.sbs/vec3_rotation', "a formula can't call it by its name"),
+]
+
+
+@pytest.mark.usefixtures('users')
+@pytest.mark.parametrize(('file', 'function', 'listed', 'why'), CALLED, ids=[c[3] for c in CALLED])
+def test_a_library_functions_name_in_a_listing_is_its_own_or_its_definition(
+    helpers: types.ModuleType, resources: Path, file: str, function: str, listed: str, why: str
+) -> None:
+    # never the address that _graph_name gives a graph of the user's, `pkg:///Functions/Math/oneminus`
+    folder, _, name = function.rpartition('/')
+    package = Package(os.path.join(str(resources), 'packages', file))
+    node = Node('1', kind='function::instance', resource=InFolder(name, package, folder=folder and folder + '/'))
+    for shared in (None, (), {name}):
+        assert helpers.node_kind(node, shared) == 'instance:' + listed, why
+
+
 @pytest.mark.usefixtures('users')
 def test_the_users_own_graph_is_listed_by_its_name_or_its_address(helpers: types.ModuleType) -> None:
     # whatever the library has, and a function graph's call by its name too
@@ -455,6 +487,141 @@ def test_a_name_is_looked_for_once_in_a_call(helpers: types.ModuleType, resource
     found = helpers._library_path('stains')
     (resources / 'packages' / STAINS[0]).unlink()
     assert helpers._library_path('stains') == found and found[1] == STAINS[1]
+
+
+@pytest.fixture
+def functions(resources: Path) -> None:
+    """The library's functions, one of them named as its graph hbao, and those of a file no formula calls. The library
+    has no functions_hash.sbs, and its 3d_functions.sbs is broken, as a later Designer's may be."""
+    packages = resources / 'packages'
+    (packages / 'functions.sbs').write_text(
+        _sbs(_group('Functions', _group('Math', _function('oneminus')), _function('hbao')), _function('Uniform_[A,B['))
+    )
+    (packages / '3d_functions.sbs').write_text('no XML')
+    (packages / 'pbr_render.sbs').write_text(_sbs(_function('vec3_rotation')))
+
+
+ONEMINUS = 'functions.sbs/Functions/Math/oneminus'
+# (definition, the library function it names or None, why)
+FUNCTION_NAMES = [
+    ('oneminus', ONEMINUS, 'its identifier'),
+    ('instance:oneminus', ONEMINUS, 'as a listing gives it'),
+    (ONEMINUS, ONEMINUS, 'its definition'),
+    ('instance:' + ONEMINUS, ONEMINUS, 'its definition, as a listing gives it'),
+    ('functions/Functions/Math/oneminus', ONEMINUS, 'its definition without the extension, as a graph may have'),
+    ('Uniform_[A,B[', 'functions.sbs/Uniform_[A,B[', 'in no group'),
+    ('hbao', 'functions.sbs/Functions/hbao', "a graph's too"),
+    ('Oneminus', None, 'another case'),
+    ('Math/oneminus', None, 'part of its definition'),
+    ('functions.sbs/Functions/Math', None, 'its group'),
+    ('vec3_rotation', None, 'in a file no formula calls'),
+    ('pbr_render.sbs/vec3_rotation', None, "that file's, by its definition"),
+    ('3d_sdf_sphere', None, "in a file that can't be read"),
+]
+
+
+@pytest.mark.usefixtures('functions')
+@pytest.mark.parametrize(('name', 'definition', 'why'), FUNCTION_NAMES, ids=[n[2] for n in FUNCTION_NAMES])
+def test_a_name_or_a_definition_names_a_library_function(
+    helpers: types.ModuleType, name: str, definition: str | None, why: str
+) -> None:
+    assert helpers._library_function(name) == definition, why
+
+
+def test_the_helpers_look_for_functions_in_the_files_the_server_reads(helpers: types.ModuleType) -> None:
+    assert helpers._FUNCTION_FILES == FILES
+
+
+@pytest.mark.usefixtures('functions', 'users')
+@pytest.mark.parametrize('definition', ['oneminus', ONEMINUS, 'instance:oneminus'])
+def test_describe_node_names_the_library_function_to_the_server(
+    helpers: types.ModuleType,
+    resources: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    definition: str,
+) -> None:
+    # which describes it from its file (library_listing.py): no package of the library is loaded
+    _lookup_finding(helpers, object(), monkeypatch)
+    vars(helpers)['_load_library'] = None
+    helpers.describe_node(definition)
+    said = capsys.readouterr().out
+    assert said.startswith('LIBRARY_FUNCTION=')
+    library = os.path.join(str(resources), 'packages')
+    assert json.loads(said.partition('=')[2]) == {'library': library, 'definition': ONEMINUS, 'users': []}
+
+
+def test_the_library_function_is_printed_as_the_server_reads_it(helpers: types.ModuleType) -> None:
+    # the helpers can't import the server's type, so they hold their own (REVIEW.md HLP-478)
+    assert fields(helpers._FunctionNamed) == fields(FunctionNamed)
+
+
+@pytest.mark.usefixtures('users')
+def test_the_users_own_of_a_library_functions_name_are_named_with_it(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    helpers._name_library_function('functions.sbs/Functions/hbao')
+    assert json.loads(capsys.readouterr().out.partition('=')[2])['users'] == ['pkg:///hbao in /work/mine.sbs']
+
+
+@pytest.mark.usefixtures('functions')
+def test_describe_node_of_a_name_that_a_graph_and_a_function_have_tells_both(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _lookup_finding(helpers, object(), monkeypatch)
+    helpers.describe_node('hbao')
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == 'library node hbao (hbao.sbs)'
+    assert lines[-1] == (
+        "hbao is a function of Designer's library too: describe_node('functions.sbs/Functions/hbao') describes that one"
+    )
+
+
+@pytest.mark.usefixtures('functions')
+@pytest.mark.parametrize(
+    ('definition', 'call'),
+    [('oneminus', ONEMINUS), (ONEMINUS, ONEMINUS), ('functions.sbs/Functions/hbao', 'functions.sbs/Functions/hbao')],
+)
+def test_adding_a_library_function_as_a_node_is_refused_saying_how_it_is_called(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch, definition: str, call: str
+) -> None:
+    # newInstanceNode of one raises InvalidArgument on a compositing graph and makes no node (the discovery category).
+    # No package of the library is loaded for it
+    _lookup_finding(helpers, object(), monkeypatch)
+    vars(helpers)['_load_library'] = None
+    with pytest.raises(RuntimeError) as raised:
+        helpers._resolve_definition(mock.MagicMock(), definition)
+    assert str(raised.value) == (
+        "%r is a function of Designer's library, which makes no node: call it in a formula of set_function or set_fx_map, "
+        'as library("%s", ...). describe_node(%r) gives its inputs' % (definition, call.rpartition('/')[2], call)
+    )
+
+
+@pytest.mark.usefixtures('functions')
+def test_a_name_that_a_graph_and_a_function_have_adds_the_graph(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = object()
+    _lookup_finding(helpers, found, monkeypatch)
+    g = mock.MagicMock()
+    helpers._resolve_definition(g, 'hbao')
+    g.newInstanceNode.assert_called_once_with(found)
+
+
+@pytest.mark.parametrize('call', ['describe_node', '_resolve_definition'])
+def test_a_function_of_a_file_no_formula_calls_is_refused_as_a_node(
+    helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    _lookup_finding(helpers, InFolder('vec3_rotation', Package()), monkeypatch)
+    vars(helpers)['SDSBSFunctionGraph'] = Function
+    args = (mock.MagicMock(),) if call == '_resolve_definition' else ()
+    (Path(helpers._library_folder()) / 'pbr_render.sbs').write_text(_sbs(_function('vec3_rotation')))
+    with pytest.raises(RuntimeError) as raised:
+        getattr(helpers, call)(*args, 'pbr_render.sbs/vec3_rotation')
+    assert str(raised.value) == (
+        "'pbr_render.sbs/vec3_rotation' names a function graph, which makes no node. Of Designer's library, a formula "
+        'calls only those of functions.sbs, functions_hash.sbs and 3d_functions.sbs'
+    )
 
 
 class FakeFolder:

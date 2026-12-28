@@ -13,7 +13,8 @@ from unittest import mock
 import pytest
 
 from conftest import FakeGraph, fake_bridge, fake_package, full_disk, patch_server, server, two_graphs
-from server_tools import discovery, snapshots
+from sbs_xml import graphs_in
+from server_tools import snapshots
 
 
 def test_each_of_two_graphs_of_a_name_is_given_by_its_address_and_found_by_it_in_its_file(
@@ -359,7 +360,7 @@ def test_set_link_display_goes_by_the_address_of_the_graph_found_first(
         *(['open_graph(graph_in_file(%r, %r), function=None)' % (sbs, 'pkg:///' + shown)] if shown else []),
     ]
     assert said.startswith('1 of 1 selected link(s) changed to portal in %s (of 1 links in the graph)' % address)
-    graphs = discovery._graphs_in(ET.parse(sbs).getroot())
+    graphs = graphs_in(ET.parse(sbs).getroot())
     assert [at for at, graph in graphs if graph.find('.//displayType') is not None] == [path]
     [copy] = (tmp_path / 'snaps' / 'wall').glob('*.sbs')  # the file as it was on disk
     assert snapshots._read_note(str(copy))['graph'] == address

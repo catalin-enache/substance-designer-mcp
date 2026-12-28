@@ -292,6 +292,13 @@ def test_a_function_on_a_parameter_set_function_makes_absolute_says_how_it_inher
     ]
 
 
+class _Package(str):
+    """A package, by its name, as the helpers' _package_name is faked to give it: its file."""
+
+    def getFilePath(self) -> str:
+        return '/%s/maths.sbs' % self
+
+
 class _FunctionGraph:
     """A function graph, as the helpers' isinstance checks take one: its identifier, URL and package."""
 
@@ -304,8 +311,8 @@ class _FunctionGraph:
     def getUrl(self) -> str:
         return 'pkg:///%s?dependency=2' % self.identifier
 
-    def getPackage(self) -> str:
-        return self.package
+    def getPackage(self) -> _Package:
+        return _Package(self.package)
 
 
 def _function_node(
@@ -353,6 +360,8 @@ def reading(faked_helpers: types.ModuleType) -> types.ModuleType:
         _package_name=lambda pkg: pkg,
         _package_functions=lambda pkg: {'paint': _FunctionGraph('paint', pkg)},
         _functions_read=lambda pkg: {'paint': paint},
+        _library_folder=lambda: '/library',
+        _is_library_file=lambda file: file.startswith('/library/'),
     )
     return faked_helpers
 
@@ -371,9 +380,10 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
     k = _function_node('5', 'get_float1', 'k')
     third = _function_node('6', 'const_float1', 0.3333333432674408)  # float32's 1/3, not fmt's 4 decimals
     own = _function_node('7', 'instance', calls=_FunctionGraph('paint', 'mine'), inputs={'k': k})
-    other = _function_node('8', 'instance', calls=_FunctionGraph('paint', 'library'), inputs={'k': third})
-    added = _function_node('9', 'add', inputs={'a': own, 'b': other})
-    g, fg = _graph_of([k, third, own, other, added], added)
+    other = _function_node('8', 'instance', calls=_FunctionGraph('paint', 'another'), inputs={'k': third})
+    librarys = _function_node('10', 'instance', calls=_FunctionGraph('paint', 'library'), inputs={'k': other})
+    added = _function_node('9', 'add', inputs={'a': own, 'b': librarys})
+    g, fg = _graph_of([k, third, own, other, librarys, added], added)
     vars(reading)['_kept_text'] = lambda read: 'k / 3' if read is fg else None
     read = reading._function_read(g, fg, None, None, 'paint')
     assert read['function'] == {
@@ -384,14 +394,16 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
             {'definition': 'instance', 'type': 'float', 'constant': 'paint', 'inputs': {'k': 0}},
             # another package's function graph, by its URL: none of this package's has that name
             {'definition': 'instance', 'type': 'float', 'constant': 'pkg:///paint?dependency=2', 'inputs': {'k': 1}},
-            {'definition': 'add', 'type': 'float', 'constant': None, 'inputs': {'a': 2, 'b': 3}},
+            # one of Designer's library, by its definition, as the compiler names it
+            {'definition': 'instance', 'type': 'float', 'constant': 'maths.sbs/paint', 'inputs': {'k': 3}},
+            {'definition': 'add', 'type': 'float', 'constant': None, 'inputs': {'a': 2, 'b': 4}},
         ],
-        'output': 4,
+        'output': 5,
         'samples': [],
         'variables': [],
         'text': 'k / 3',  # as its comment keeps it, which the server compiles and compares (ROADMAP item 154)
     }
-    assert read['ids'] == ['5', '6', '7', '8', '9'] and read['why'] is None
+    assert read['ids'] == ['5', '6', '7', '8', '10', '9'] and read['why'] is None
     # a function graph's own inputs, as the package's function graphs give them
     assert (read['inputs'], list(read['functions']), read['kind']) == (
         {'k': {'type': 'float', 'getter': 'get_float1'}},
@@ -401,19 +413,26 @@ def test_a_function_graph_is_read_as_the_compiler_builds_its_nodes(reading: type
 
 
 @pytest.mark.parametrize(
-    ('called', 'may_draw'), [(None, False), ('mine', False), ('library', True)], ids=['none', 'its own', 'another']
+    ('called', 'may_draw', 'calls'),
+    [
+        (None, False, []),
+        ('mine', False, ['paint']),
+        ('library', False, ['maths.sbs/paint']),
+        ('another', True, []),
+    ],
+    ids=['none', 'its own', "the library's", 'another'],
 )
 def test_a_call_of_another_packages_function_graph_may_draw(
-    reading: types.ModuleType, called: str | None, may_draw: bool
+    reading: types.ModuleType, called: str | None, may_draw: bool, calls: list[str]
 ) -> None:
     # what it holds isn't read, and a step beside its `rand` was wrong, with nothing said (REVIEW.md SRV-475). One of the
-    # package's own is looked at through `calls`
+    # package's own is looked at through `calls`, and one of Designer's library by the server, which reads its file
     k = _function_node('5', 'get_float1', 'k')
     last = _function_node('6', 'instance', calls=_FunctionGraph('paint', called), inputs={'k': k}) if called else k
     _, fg = _graph_of([k, last], last)
     vars(reading).update(_graph_inputs=lambda fn: [], _names_read=lambda fn: {'k'})
     read = reading._resource(fg, 'mine', {'paint'})
-    assert (read['rand'], read['calls']) == (may_draw, ['paint'] if called == 'mine' else [])
+    assert (read['rand'], read['calls']) == (may_draw, calls)
 
 
 def test_an_empty_function_graph_is_described_by_its_first_lines_alone(
@@ -446,6 +465,7 @@ def test_a_nodes_function_is_read_with_set_functions_target(reading: types.Modul
     target = {
         'inputs': {'tint': {'type': 'ColorRGBA', 'getter': 'get_float4'}},
         'functions': {},
+        'library': '/none',
         'kind': 'parameter',
     }
     vars(reading)['_target_of'] = lambda g, node_id, parameter: (None, None, target)

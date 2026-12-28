@@ -422,14 +422,25 @@ async def check_what_each_parameters_function_returns(ctx: Ctx) -> None:
     expect(t, "what each parameter's function returns", lines)
 
 
+# patterns of opacity 1 at depths 0, 1 and 2, each under the one before it, and one more at depth 1 under the first
+# with h the hurst, h^depth / (1 + h + h^2), whether the deepest draws or not; at 0, each in full
+WEIGHED = {
+    'patterns at depths 0, 1, 2 and 1, hurst 1, the deepest a square': repeated('0.333', 4),
+    'patterns at depths 0, 1, 2 and 1, hurst 0.5, the deepest a square': '0.571, 0.286, 0.143, 0.286',
+    'patterns at depths 0, 1, 2 and 1, hurst 0, the deepest a square': repeated('1.000', 4),
+    'patterns at depths 0, 1, 2 and 1, hurst 1, the deepest a null': '0.333, 0.333, 0.000, 0.333',
+}
+
+
 async def check_what_an_fx_map_draws(ctx: Ctx) -> None:
     """What an FX-Map draws (part `drawing`), at depth 1 read in the top-left, top-right, bottom-left and bottom-right
-    quarters: a pattern of opacity 1 at each depth; a Quadrant's four inputs; one Quadrant under two parents,
-    drawn under each; the pixels a square covers by its patternsize and frameoffset, at depths 0 to 2 and under an
-    Iterate; a Switch with a child under each input, switch false then true; one opacity, stored and from a function, in
-    a colour and in a grey FX-Map; two copies of one Quadrant in each blendingmode, by its int, in a colour FX-Map and
-    in a grey one, their opacities from a function and their fourth components below 1 (BLENDS); the FX-Maps' hurst, as
-    made; and samplecol and samplelum in a Quadrant's function, reading the FX-Map's input image at $pos."""
+    quarters: a pattern of opacity 1 at each depth, alone and with others below it, by the FX-Map's hurst (WEIGHED); a
+    Quadrant's four inputs; one Quadrant under two parents, drawn under each; the pixels a square covers by its
+    patternsize and frameoffset, at depths 0 to 2 and under an Iterate; a Switch with a child under each input, switch
+    false then true; one opacity, stored and from a function, in a colour and in a grey FX-Map; two copies of one
+    Quadrant in each blendingmode, by its int, in a colour FX-Map and in a grey one, their opacities from a function and
+    their fourth components below 1 (BLENDS); the FX-Maps' hurst, as made; and samplecol and samplelum in a Quadrant's
+    function, reading the FX-Map's input image at $pos."""
     c = ctx.c
     t = text(await designer_script(c, 'fx_maps/fx_map_graphs', part='drawing'))
     expect(
@@ -440,6 +451,7 @@ async def check_what_an_fx_map_draws(ctx: Ctx) -> None:
             'a pattern of opacity 1 at depth 1, the root drawing none': repeated('0.500', 4),
             'a pattern of opacity 1 at depth 2, the two above drawing none': repeated('0.333', 5),
             "a pattern of opacity 1 in an Iterate's 4 copies": repeated('1.000', 4),
+            **WEIGHED,
             "Quadrants of opacity 0.25, 0.5, 0.75 and 1 under the root's output0 to output3": (
                 '0.250, 0.500, 0.750, 1.000'
             ),

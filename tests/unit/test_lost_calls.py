@@ -101,7 +101,8 @@ def test_the_open_packages_are_walked_once_for_all_the_calls_lost(
 LOSES = (
     'WARNING: opened again, this file loses these calls of function graphs: %s. Give each caller its function again then: '
     "its expression with set_function, or with set_fx_map in an FX-Map, and in Designer for a graph's own parameter. Both "
-    "tools call only the package's own function graphs."
+    "tools call the package's own function graphs and those of functions.sbs, functions_hash.sbs and 3d_functions.sbs in "
+    "Designer's library, and no others."
 )
 
 

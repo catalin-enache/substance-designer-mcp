@@ -39,6 +39,10 @@ columns stay the text's:
 - the package's function graphs, called by their identifier with their inputs in order, each built as an instance
   node (Resource). A function graph's own expression reads its inputs by id, and can't call itself, directly or
   through others;
+- the functions of Designer's library (library_functions.py), by a name that is neither of the grammar's nor of the
+  package's, or as `library("3d_sdf_sphere", 0.5)`, which takes any (_named_function). Their arguments are given in order,
+  then by their inputs' names, and an input that the function tests with an isdefined node may be left out (_given). The
+  variables they write are the caller's too: a graph input of such a name is read before them (_save_the_overwritten);
 - sample(index, pos) and sample_lum(index, pos), with filter= and wrap= by name (SAMPLE_MODES): a samplecol or
   samplelum node reading a Pixel or Value Processor's input image `index` at pos, or, in an FX-Map's function, the
   FX-Map node's (the fx_maps category, check_what_an_fx_map_draws). Only those functions have input images, and a
@@ -111,6 +115,7 @@ Processors; REVIEW.md SRV-476).
 import ast
 import contextlib
 import dataclasses
+import difflib
 import hashlib
 import keyword
 import math
@@ -288,8 +293,9 @@ type Constant = bool | int | float | str | tuple[int, ...] | tuple[float, ...]
 
 class Node(TypedDict):
     """A node to build: its definition (without `sbs::function::`), its output's type, its `__constant__` (None when
-    the definition has none) and, for each of its other inputs, the index of the node feeding it. An instance node of
-    the package's function graph has the definition `instance`, and that graph's identifier as its constant."""
+    the definition has none) and, for each of its other inputs, the index of the node feeding it. An instance node of a
+    function graph has the definition `instance`, and as its constant the graph's name in compile_expression's
+    `functions`."""
 
     definition: str
     type: str
@@ -322,11 +328,27 @@ class Compiled(Function):
     unused: list[str]
 
 
+class Event(NamedTuple):
+    """One thing a function of Designer's library does with what it shares with its caller: it reads its input `name`,
+    which computes the argument given there ('input'); it reads the variable `name` ('read'), only in a call that leaves
+    out its input `unless`, if one is named; or it writes the variable `name` ('write')."""
+
+    kind: Literal['input', 'read', 'write']
+    name: str
+    unless: str | None = None
+
+
 class Resource(NamedTuple):
-    """A function graph of the package, as an expression calls it: its inputs' ids and types, in the order a call gives
-    them; its output's type, None when it has no output node of one type; the package's function graphs it calls; the
-    indices of its caller's input images its own nodes sample; Designer's variables its own nodes read; whether they
-    hold a loop; whether a call may draw a `rand`, its own or of another package's function graph that it calls."""
+    """A function graph as an expression calls it, the package's or one of Designer's library: its inputs' ids and types,
+    in the order a call gives them; its output's type, None when it has no output node of one type; the function graphs
+    it calls; the indices of its caller's input images its own nodes sample; Designer's variables its own nodes read;
+    whether they hold a loop; whether a call may draw a `rand`, its own or of another package's function graph that it
+    calls. A library function's hold for those it calls too, so its `calls` are empty (library_functions.py). It alone has:
+    - `optional`, the inputs a call may leave out;
+    - `trace`, its events in the order Designer computes them, the first of each: a variable read after the function
+      wrote it isn't read from the caller;
+    - `unread`, why the server can't read it in Designer's files, None when it can. A call of one that can't be read is
+      refused with that reason."""
 
     inputs: dict[str, str]
     output: str | None
@@ -335,6 +357,9 @@ class Resource(NamedTuple):
     variables: tuple[str, ...] = ()
     loops: bool = False
     rand: bool = False
+    optional: tuple[str, ...] = ()
+    trace: tuple[Event, ...] = ()
+    unread: str | None = None
 
 
 class Part(NamedTuple):
@@ -377,14 +402,14 @@ def compile_expression(
     kind: Kind | None = None,
 ) -> Compiled:
     """The nodes `expression` compiles to, reading the graph inputs and the node's input values `inputs` ({id: type},
-    such as 'float2' or 'int'; an input value's id is its `#name`) and calling the package's function graphs
-    `functions`, by identifier, every name and type checked. One that shares its identifier is there by its address
-    (shared_refusal). `defining` is the function graph whose expression this is: then `inputs` are its own, and a call
-    reaching it again is refused. `images` says the function has input images to sample: a Pixel or Value Processor's,
-    an FX-Map's, which samples the FX-Map node's, or a function graph's, which samples its caller's. A parameter's
-    function has none. `kind` is a node's function's, or None for a function graph's own expression: a variable is
-    refused where REFUSED lists it for `kind`, read directly, and read through a call where it lists it for `kind` or
-    for None.
+    such as 'float2' or 'int'; an input value's id is its `#name`) and calling the function graphs `functions`, every
+    name and type checked: the package's by identifier, or by its address for one that shares its identifier
+    (shared_refusal), and those of Designer's library by definition (is_library). `defining` is the function graph whose
+    expression this is: then `inputs` are its own, and a call reaching it again is refused. `images` says the function
+    has input images to sample: a Pixel or Value Processor's, an FX-Map's, which samples the FX-Map node's, or a
+    function graph's, which samples its caller's. A parameter's function has none. `kind` is a node's function's, or
+    None for a function graph's own expression: a variable is refused where REFUSED lists it for `kind`, read directly,
+    and read through a call where it lists it for `kind` or for None.
     What the result doesn't use is named (Compiled) and gets no nodes. Raises ExpressionError on the first mistake, in
     such a name's value too, naming its place."""
     constants, below = _constants(expression)
@@ -504,6 +529,35 @@ def image_input(index: int) -> str:
     return 'input:%d' % index if index else 'input'
 
 
+LIBRARY = 'library'  # library("3d_sdf_sphere", 0.5) calls a function of Designer's library by any name
+
+
+def is_library(name: str) -> bool:
+    """Whether `name`, one the reads give a function graph, is the definition of a function of Designer's library, such as
+    functions.sbs/Functions/Math/oneminus, or a library file alone, functions.sbs, one that can't be read
+    (library_functions.py). The package's are identifiers, or addresses starting with pkg:///."""
+    return '.sbs' in name and not name.startswith('pkg:///')
+
+
+def called_by(name: str, functions: Mapping[str, Resource]) -> Collection[Resource]:
+    """The function graph `name` of `functions`, and those it calls, directly or through others."""
+    seen: dict[str, Resource] = {}
+    waiting = [name]
+    while waiting:
+        f = waiting.pop()
+        if f in seen or f not in functions:
+            continue
+        seen[f] = functions[f]
+        waiting.extend(seen[f].calls)
+    return seen.values()
+
+
+def written_by(name: str, functions: Mapping[str, Resource]) -> list[str]:
+    """The variables that a call of `name` writes, through those it calls too, in order."""
+    traces = (r.trace for r in called_by(name, functions))
+    return list(dict.fromkeys(e.name for trace in traces for e in trace if e.kind == 'write'))
+
+
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')  # a name an expression writes: a function graph's, an input's
 VALUE_NAME = re.compile(r'#[A-Za-z][A-Za-z0-9_]*')  # an input value's name, `#` and a letter first
 # a line declaring a constant: its name, then the constant. A copy's come above a text that may be indented as a whole
@@ -536,7 +590,7 @@ def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
     A tool given that identifier says to pass an address, which an expression can't write (_function_named,
     designer_helpers/functions.py)."""
     identifier = name.rpartition('/')[2]
-    same = [f for f in functions if f.endswith('/' + identifier)]
+    same = [f for f in functions if f.endswith('/' + identifier) and not is_library(f)]
     if not same:
         return None
     return 'the package has %d function graphs named %s: %s. Ask the user to delete or rename one in Designer' % (
@@ -544,6 +598,27 @@ def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
         identifier,
         ', '.join(same),
     )
+
+
+def called_bare(name: str, functions: Iterable[str], defining: str | None) -> bool:
+    """Whether a formula calls the function `name` of Designer's library as `name(...)`, not only as
+    library("name", ...): an expression can write the name, and none of the package's function graphs `functions`, nor
+    the one being defined, has it."""
+    return not (name_refusal(name, True) or shared_refusal(name, functions) or name in (*functions, defining))
+
+
+def library_call(name: str, arguments: Iterable[str], bare: bool) -> str:
+    """The text of a call of the function `name` of Designer's library: `name(...)` if `bare` (called_bare), else
+    library("name", ...)."""
+    if bare:
+        return '%s(%s)' % (name, ', '.join(arguments))
+    return '%s(%s)' % (LIBRARY, ', '.join(['"%s"' % name, *arguments]))
+
+
+def unread_files(functions: Mapping[str, Resource]) -> list[str]:
+    """Why each of the library's files among `functions`, kept there under its name alone, can't be read
+    (library_functions.py)."""
+    return [r.unread for name, r in functions.items() if r.unread and '/' not in name]
 
 
 def getter_of(type_: str) -> str:
@@ -570,8 +645,11 @@ ARITY = {
     'float': 1,
     'int': 1,
 }
-FUNCTIONS = sorted({*ARITY, *NUMBERS})
+FUNCTIONS = sorted({*ARITY, *NUMBERS, LIBRARY})
 BOOLS = {'true': True, 'false': False}
+CALL_OF = r'(?<![\w.])(%s)\s*\('  # a name a call starts with, whole
+UNQUOTED = r'\blibrary\s*\(\s*(%s)\s*[,)]'  # one given to library() without its quotes
+DIGIT_FIRST = r'\d+[A-Za-z_]\w*'  # a name starting with a digit, which Python reads as a number
 IN_A_CONSTANT = re.compile(r'\b(?:(?:%s)\s*\(|(?:%s)\b)' % ('|'.join(NUMBERS), '|'.join(BOOLS)))  # all it can name
 ARITHMETIC: dict[type[ast.operator], tuple[str, str]] = {
     ast.Add: ('add', '+'),
@@ -807,6 +885,23 @@ def _named(prefix: str, type_: str) -> str:
     return next(d for d, definition in DEFINITIONS.items() if d.startswith(prefix) and definition.output == (type_,))
 
 
+def _listed_inputs(resource: Resource) -> str:
+    """A function graph's inputs as a message lists them: 'uv float2, k float; k may be left out'."""
+    listed = ', '.join('%s %s' % i for i in resource.inputs.items())
+    if not resource.optional:
+        return listed
+    every = 1 < len(resource.inputs) == len(resource.optional)
+    return '%s; %s may be left out' % (listed, 'all' if every else joined_with(resource.optional, 'and'))
+
+
+def _takes(name: str, count: int, inputs: str) -> str:
+    """How many arguments `name` takes, and which `inputs`, a function graph's: 'paint takes 2 arguments (uv float2, k
+    float)'."""
+    takes = 'no arguments' if not count else '%d argument%s' % (count, '' if count == 1 else 's')
+    listed = ', then filter= and wrap= by name' if name in SAMPLES else ' (%s)' % inputs if inputs else ''
+    return '%s takes %s%s' % (name, takes, listed)
+
+
 def _nearest(types: tuple[str, ...], have: str) -> str | None:
     """The number type of `types` closest to `have`, by size, then kind: what a hint converts `have` to. It is no
     larger than `have`: a float made a vector would compute another value in dot, length and normalize."""
@@ -876,6 +971,7 @@ class _Compiler:
         # the type each name reads: an input's, or a constant's, which wins over the input of its name
         self.types = {**inputs, **{name: node['type'] for name, node in constants.items()}}
         self.functions = functions
+        self.library = {f.rpartition('/')[2]: f for f in functions if is_library(f)}  # definitions, by name
         self.defining = defining
         self.images = images
         self.kind = kind
@@ -883,6 +979,7 @@ class _Compiler:
         self.owner = 'the FX-Map node' if kind == 'fxmap' else 'the node'
         self.nodes: list[Node] = []
         self.fed: set[int] = set()  # those the function is built of, once compiled
+        self.saved: dict[str, _Variable] = {}  # the graph inputs a called function overwrites (_save_the_overwritten)
         self.gets: dict[str, _Built] = {}  # one get node per name read, in one step when the function holds a loop
         self.bound: dict[str, _Bound] = {}  # the names a statement can read
         # what the result uses (_needed). A loop's counter is read, and is no reader: nothing says it isn't used, as a
@@ -933,6 +1030,7 @@ class _Compiler:
         *bindings, last = statements
         bindings = self._kept_in(bindings)
         self.loops = any(isinstance(statement, ast.For) for statement in bindings)
+        self._save_the_overwritten([*bindings, last])
         for statement in bindings:
             self._statement(statement, 'gives a value before the last statement')
         if self._list_changed(last):
@@ -1046,11 +1144,12 @@ class _Compiler:
                 self.bound[name] = _Bound(kept, at)
                 self.at_passes.append((at_pass, kept))
         result = self._result()
-        whole = result
         if self.loops:
             kept = self._kept(self._unique('result'), result)
             whole = self._in_order(self.steps)
             result = self._get(kept.name, kept.type, result.at)
+        else:
+            whole = self._in_order([*self.steps, result])
         computed = self._components(result, range(_size(result.type)), everywhere=True, but={})
         types: dict[str, str] = {}
         together: list[_Piece] = []
@@ -1090,7 +1189,7 @@ class _Compiler:
         )
 
     def _draws(self, node: Node) -> bool:
-        called = self._called_by(str(node['constant'])) if node['definition'] == 'instance' else []
+        called = called_by(str(node['constant']), self.functions) if node['definition'] == 'instance' else ()
         return node['definition'] == 'rand' or any(f.rand for f in called)
 
     def _components(
@@ -1319,9 +1418,25 @@ class _Compiler:
             return ast.parse('\n'.join(read)).body
         except SyntaxError as e:
             where = self._place(e.lineno or 1, e.offset or 1)
-            raise ExpressionError(
-                '%s: %s%s%s' % (where, e.msg, self._for_after(e), self._value_before(e, where))
-            ) from None
+            hints = self._in_full(_code(e.text or '')), self._for_after(e), self._value_before(e, where)
+            raise ExpressionError('%s: %s%s' % (where, e.msg, ''.join(hints))) from None
+
+    def _in_full(self, text: str) -> str:
+        """What the refusal of `text` adds when it calls a function by a name no expression can write: one starting with
+        a digit, such as `3d_sdf_sphere(` or `library(3d_sdf_sphere,`, or one that holds brackets, the package's or the
+        library's. The package's function graph comes first, which no expression can call, but in library(), which calls
+        the library's. '' without one."""
+        own = [f.rpartition('/')[2] for f in self.functions if not is_library(f)]
+        odd = [re.escape(f) for f in (*own, *self.library) if not NAME.fullmatch(f)]
+        names = '|'.join((*odd, DIGIT_FIRST))
+        called = re.search(CALL_OF % names, text)
+        found = called or re.search(UNQUOTED % names, text)
+        if not found:
+            return ''
+        name = found[1]
+        if called and name in own:
+            return '; the package has a function graph %s, but %s' % (name, name_refusal(name, True))
+        return '; no expression can write the name `%s`: call it as library("%s", ...)' % (name, name)
 
     def _for_after(self, e: SyntaxError) -> str:
         """What the syntax error `e` adds when it is at a `for` that follows something on its line, such as `x = 0; for`,
@@ -1419,8 +1534,8 @@ class _Compiler:
     def _kept(self, name: str, value: _Built) -> _Variable:
         """The new variable `name`, set to `value`. A hash of its type and of the function's text ends its name, as
         Designer shares variables between the functions that run together: a function and the function graphs it calls,
-        the functions of one node's parameters, and those of an FX-Map's nodes. One name of two types there computed
-        wrong values, or made sbscooker refuse the package (REVIEW.md SRV-405, SRV-408).
+        the functions of one node's parameters, and in an FX-Map those of a node and of the nodes below it. One name of
+        two types there computed wrong values, or made sbscooker refuse the package (REVIEW.md SRV-405, SRV-408).
         - A function graph's identifier wouldn't do: the nodes keep the names when it is renamed (REVIEW.md SRV-404).
         - The type is there for one text built with inputs of other types.
         - Functions of one text and one type do share a name. It is harmless: each sets it before it reads it, and none
@@ -1774,6 +1889,8 @@ class _Compiler:
         if type_ not in READABLE:
             what = 'input value' if name.startswith('#') else 'input' if self.defining else 'graph input'
             raise self._error(node, "%s `%s` has type %s, which a function can't read" % (what, name, type_))
+        if name in self.saved:
+            return self._get(self.saved[name].name, type_, node)
         return self._get(name, type_, node)
 
     def _get(self, name: str, type_: str, at: ast.expr) -> _Built:
@@ -1836,23 +1953,29 @@ class _Compiler:
 
     def _call(self, node: ast.Call) -> _Value:
         if not isinstance(node.func, ast.Name) or self._is_variable(node.func) or self._is_value(node.func):
-            raise self._error(node, '`%s` is not part of the grammar' % self._text(node))
+            text = self._text(node)
+            raise self._error(node, '`%s` is not part of the grammar%s' % (text, self._in_full(text)))
         name = node.func.id
-        if node.keywords and name not in SAMPLES:
-            raise self._error(node, '`%s` names an argument: arguments are given by position' % self._text(node))
         for argument in node.args:
             if isinstance(argument, ast.Starred):
                 raise self._error(argument, '`%s` is not part of the grammar' % self._text(argument))
-        if name not in FUNCTIONS and (name in self.functions or name == self.defining):
-            return self._called(name, node)
-        if name not in FUNCTIONS:
+        called = self._named_function(node)
+        if called and is_library(called):
+            return self._called(called, node, self._given(called, node))
+        if name == LIBRARY:
+            raise self._not_in_the_library(node)
+        if not called and name not in FUNCTIONS:
             if refusal := shared_refusal(name, self.functions):
                 raise self._error(node, refusal)
-            callable_ = sorted(f for f in self.functions if f != self.defining)  # not the one being defined
+            # not the one being defined
+            callable_ = sorted(f for f in self.functions if f != self.defining and not is_library(f))
             package = '; the package has %s' % ', '.join(callable_) if callable_ else ''
-            raise self._error(
-                node, 'unknown function `%s`; the functions are %s%s' % (name, ', '.join(FUNCTIONS), package)
-            )
+            said = 'unknown function `%s`; the functions are %s%s%s'
+            raise self._error(node, said % (name, ', '.join(FUNCTIONS), package, self._nearest_in_the_library(name)))
+        if node.keywords and name not in SAMPLES:
+            raise self._error(node, '`%s` names an argument: arguments are given by position' % self._text(node))
+        if called:
+            return self._called(called, node, node.args)
         count = ARITY.get(name)
         if count is not None and len(node.args) != count:
             raise self._arity(name, node, count)
@@ -1878,14 +2001,101 @@ class _Compiler:
             return self._arithmetic('div', args[0], self._length(args[0], node), node)
         return self._apply(name, dict(zip(DEFINITIONS[name].inputs, args, strict=True)), node)
 
-    def _called(self, name: str, node: ast.Call) -> _Built:
-        """A call of the package's function graph `name`: an instance node, fed on each input by the argument in its
-        place, of that input's type. Refused when it reaches the function graph being defined, when the graph has no
-        output of one type, when the arguments don't match its inputs, or when it samples or reads, through the
-        function graphs it calls too, what this function can't (REFUSED)."""
+    def _named_function(self, node: ast.Call) -> str | None:
+        """The function graph that the call `node` names, as `functions` has it: the package's, or else the library's,
+        which library("name", ...) names whatever the package has, by its name or its definition. None for the grammar's
+        own functions, and for a name that no function graph has, or several of the package's."""
+        name = self._text(node.func)
+        if name == LIBRARY:
+            quoted = self._quoted_name(node) or ''
+            return quoted if quoted in self.library.values() else self.library.get(quoted)
+        if name in FUNCTIONS or shared_refusal(name, self.functions):
+            return None
+        return name if name in self.functions or name == self.defining else self.library.get(name)
+
+    def _quoted_name(self, node: ast.Call) -> str | None:
+        """The name in quotes that `node`, a call of library(), gives first; None without one."""
+        first = node.args[0] if node.args else None
+        return first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+
+    def _by_position(self, node: ast.Call) -> list[ast.expr]:
+        """The arguments that `node` gives by position, the name that library() calls left out."""
+        return node.args[self._text(node.func) == LIBRARY :]
+
+    def _not_in_the_library(self, node: ast.Call) -> ExpressionError:
+        """The refusal of `node`, a call of library() that names none of the library's functions."""
+        name = self._quoted_name(node)
+        if name is not None:
+            unknown = "unknown function `%s` of Designer's library%s"
+            return self._error(node, unknown % (name, self._nearest_in_the_library(name)))
+        example = '`%s` names no function: write library("oneminus", ...), its name in quotes'
+        return self._error(node, example % self._text(node))
+
+    def _nearest_in_the_library(self, name: str) -> str:
+        """The library's three functions of the names nearest to `name`, as a call writes each, and the files that can't be
+        read, which may hold it. '' without a library."""
+        cased = {f.lower(): f for f, definition in self.library.items() if not self.functions[definition].unread}
+        nearest = [cased[f] for f in difflib.get_close_matches(name.lower(), cased, cutoff=0)]
+        written = [f if called_bare(f, self.functions, self.defining) else 'library("%s", ...)' % f for f in nearest]
+        said = ''
+        if nearest:
+            near = "; the nearest of the %d functions of Designer's library are %s"
+            said = near % (len(cased), joined_with(written, 'and'))
+        if files := unread_files(self.functions):
+            said += "; files of Designer's library that can't be read: %s" % ', '.join(files)
+        return said
+
+    def _given(self, name: str, node: ast.Call) -> list[ast.expr | None]:
+        """The arguments that `node`, a call of the library's function `name`, gives its inputs, in their order: by
+        position, then by name. None for one left out, which only an optional one may be (Resource)."""
+        resource, said = self.functions[name], name.rpartition('/')[2]
+        if resource.unread:
+            why = "`%s` calls %s, a function of Designer's library that can't be read: %s"
+            raise self._error(node, why % (self._text(node), said, resource.unread))
+        ids = list(resource.inputs)
+        takes = _listed_inputs(resource)
+        by_position = self._by_position(node)
+        if len(by_position) > len(ids):
+            raise self._arity(said, node, len(ids), takes)
+        given: dict[str, ast.expr] = dict(zip(ids, by_position, strict=False))
+        for k in node.keywords:
+            if k.arg is None:
+                raise self._error(node, '`%s` is not part of the grammar' % self._text(node))
+            if k.arg not in ids:
+                none = '%s, and `%s` names none of them, `%s`'
+                raise self._error(node, none % (_takes(said, len(ids), takes), self._text(node), k.arg))
+            if k.arg in given:
+                raise self._error(node, '`%s` gives %s twice' % (self._text(node), k.arg))
+            given[k.arg] = k.value
+        missing = [i for i in ids if i not in given and i not in resource.optional]
+        if missing:
+            whats = _takes(said, len(ids), takes), self._text(node), joined_with(missing, 'and')
+            raise self._error(node, '%s, and `%s` leaves out %s' % whats)
+        return [given.get(i) for i in ids]
+
+    def _save_the_overwritten(self, statements: Sequence[ast.stmt]) -> None:
+        """Reads each graph input that `statements` name, and that a function they call writes a variable of its name,
+        before anything else runs, into a variable of the function's own, which every use then reads. Read by the call's
+        arguments or after it, the input would give another value, or none (the functions category,
+        check_a_library_function_writes_a_graph_inputs_name). A function graph's own inputs keep theirs (the same check)."""
+        if self.defining is not None:
+            return
+        nodes = [n for statement in statements for n in ast.walk(statement)]
+        called = [f for n in nodes if isinstance(n, ast.Call) and (f := self._named_function(n))]
+        written = {variable for f in called for variable in written_by(f, self.functions)}
+        for n in nodes:
+            if isinstance(n, ast.Name) and n.id in written and n.id in self.types and n.id not in self.saved:
+                self.saved[n.id] = self._kept(self._unique(n.id), self._input(n, n.id))
+
+    def _called(self, name: str, node: ast.Call, arguments: Sequence[ast.expr | None]) -> _Built:
+        """A call of the function graph `name`, the package's or the library's: an instance node, fed on each input by
+        the argument in its place, of that input's type, or by none for a None. Refused when it reaches the function
+        graph being defined, when the graph has no output of one type, when the arguments don't match its inputs, or
+        when it samples or reads, through the function graphs it calls too, what this function can't (REFUSED)."""
+        said = name.rpartition('/')[2]
         through = self._through(name)
         if through:
-            chain = 'calls %s itself' % name if len(through) == 1 else 'calls ' + ', which calls '.join(through)
+            chain = 'calls %s itself' % said if len(through) == 1 else 'calls ' + ', which calls '.join(through)
             others = '' if len(through) == 1 else ', through others either'
             raise self._error(node, "`%s` %s: a function can't call itself%s" % (self._text(node), chain, others))
         resource = self.functions[name]
@@ -1893,25 +2103,27 @@ class _Compiler:
             raise self._error(
                 node,
                 '`%s` calls %s, which has no output node of one type: give it its function with set_function first'
-                % (self._text(node), name),
+                % (self._text(node), said),
             )
-        if len(node.args) != len(resource.inputs):
-            raise self._arity(name, node, len(resource.inputs), ', '.join('%s %s' % i for i in resource.inputs.items()))
+        if len(arguments) != len(resource.inputs):
+            raise self._arity(name, node, len(resource.inputs), _listed_inputs(resource))
         samples, variables, _ = self._reached(name)
         if samples and not self.images:
             raise self._error(
                 node,
                 '`%s` calls %s, which samples input image %d, and %s'
-                % (self._text(node), name, max(samples), ONLY_PROCESSORS),
+                % (self._text(node), said, max(samples), ONLY_PROCESSORS),
             )
         for variable in sorted(variables):
             refusal = variable_refusal(variable, None) or variable_refusal(variable, self.kind)
             if refusal:
                 raise self._error(
-                    node, '`%s` calls %s, which reads `%s`, and %s' % (self._text(node), name, variable, refusal)
+                    node, '`%s` calls %s, which reads `%s`, and %s' % (self._text(node), said, variable, refusal)
                 )
         built: dict[str, _Built] = {}
-        for (input_id, type_), argument in zip(resource.inputs.items(), node.args, strict=True):
+        for (input_id, type_), argument in zip(resource.inputs.items(), arguments, strict=True):
+            if argument is None:
+                continue
             v = self._value(argument)
             if isinstance(v, _Literal):
                 v = self._typed(v, type_)
@@ -1923,11 +2135,8 @@ class _Compiler:
     def _arity(self, name: str, node: ast.Call, count: int, inputs: str = '') -> ExpressionError:
         """`node`, a call of `name`, given another number of arguments than its `count`; `inputs` are a function
         graph's, which the message lists."""
-        takes = 'no arguments' if not count else '%d argument%s' % (count, '' if count == 1 else 's')
-        listed = ', then filter= and wrap= by name' if name in SAMPLES else ' (%s)' % inputs if inputs else ''
-        return self._error(
-            node, '%s takes %s%s, and `%s` gives %d' % (name, takes, listed, self._text(node), len(node.args))
-        )
+        gives = '%s, and `%s` gives %d'
+        return self._error(node, gives % (_takes(name, count, inputs), self._text(node), len(self._by_position(node))))
 
     def _through(self, name: str) -> list[str] | None:
         """The function graphs from `name` to the one being defined, each calling the next: [name] when it is that one;
@@ -1951,21 +2160,9 @@ class _Compiler:
     def _reached(self, name: str) -> tuple[set[int], set[str], bool]:
         """What a call of the function graph `name` samples, the input images' indices, the variables it reads, and
         whether it holds a loop: its own, and those of the function graphs it calls, directly or through others."""
-        reached = self._called_by(name)
+        reached = called_by(name, self.functions)
         samples, variables = {i for r in reached for i in r.samples}, {v for r in reached for v in r.variables}
         return samples, variables, any(r.loops for r in reached)
-
-    def _called_by(self, name: str) -> Collection[Resource]:
-        """The function graph `name`, and those it calls, directly or through others."""
-        seen: dict[str, Resource] = {}
-        waiting = [name]
-        while waiting:
-            f = waiting.pop()
-            if f in seen or f not in self.functions:
-                continue
-            seen[f] = self.functions[f]
-            waiting.extend(seen[f].calls)
-        return seen.values()
 
     def _sample(self, name: str, node: ast.Call) -> _Built:
         """sample(index, pos) or sample_lum(index, pos), with filter= and wrap= by name: a samplecol or samplelum node,

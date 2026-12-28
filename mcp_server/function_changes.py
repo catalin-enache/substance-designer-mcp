@@ -18,7 +18,7 @@ from typing import TypedDict
 
 from pydantic import with_config
 
-from function_shown import Shown
+from function_shown import CALLS_NOW, LOST_CALL, Shown
 
 
 # A piece of the text, `old`, and what replaces it. Another key, or a value that is no text, is refused by its name. A
@@ -38,13 +38,14 @@ UNTOLD = (
     "%s: its text no longer gave its nodes, so whether they were changed by hand since couldn't be told. The function is "
     'built from its text, which holds no such change.'
 )
+LOST = ' A call in the old nodes found no function graph: ' + CALLS_NOW  # after it, for a lost call
 
 
 def changed(where: str, found: Shown | None, changes: Sequence[Change]) -> tuple[str, list[str]]:
     """The text of the function on `where` (`found`, None for no function) with `changes` made, each in the text the
     ones before it left; and the lines that say which of its lines changed, as a diff gives them, then UNTOLD for a text
-    the compiler refuses, or whose call was lost. Raises ChangeError on a function with no text to change, or a change
-    that can't be made."""
+    the compiler refuses, or whose call was lost, and LOST for a lost call. Raises ChangeError on a function with
+    no text to change, or a change that can't be made."""
     if found is None:
         raise ChangeError('%s: there is no function to change: give its whole expression' % where)
     if found.outdated == '':
@@ -62,7 +63,9 @@ def changed(where: str, found: Shown | None, changes: Sequence[Change]) -> tuple
             raise ChangeError('%s: changes[%d]: %s' % (where, k, why))
         text = text.replace(change['old'], change['new'])
     lines = ['%s: the lines of its text changed:' % where, *changed_lines(found.text, text)]
-    return text, [*lines, UNTOLD % where] if found.outdated else lines
+    if found.outdated:
+        lines.append(UNTOLD % where + (LOST if found.outdated == LOST_CALL else ''))
+    return text, lines
 
 
 def _refusal(text: str, change: Change, named: str) -> str | None:

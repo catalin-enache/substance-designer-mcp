@@ -121,8 +121,12 @@ that measures it:
     `output1` is read in its copies (check_what_an_fx_maps_variables_read);
   - `patternsize` and `frameoffset` (GUIDE.md, FX-Maps: Parameters), by the pixels a square covers at the root, at
     depths 1 and 2, and under an Iterate at the root and at depth 1 (2026-12-03);
-  - a pattern of opacity 1 drew 1 at the root and in an Iterate's copies, 0.5 at depth 1, and 0.333 at depth 2, the
-    Quadrants above drawing nothing;
+  - the weight of each pattern by `hurst` (the rule: server_tools/fx_maps.py, FX_MAP). Patterns of opacity 1 at depths
+    0, 1 and 2, each under the one before, and one more at depth 1 beside them drew 0.333 each at 1, with the deepest
+    drawing nothing too; 0.571, 0.286, 0.143 and 0.286 at 0.5; and 1 each at 0, where the rule would give 1 to the root
+    alone. A pattern alone drew 1 at the root and in an Iterate's copies, 0.5 at depth 1 and 0.333 at depth 2. What an
+    untaken input of a Switch and an Iterate of no copies hold counts as reached too, a Switch, an Iterate and a dot add
+    no depth, and `opacitymult` multiplies on top (a probe, not a check);
   - one Quadrant under two parents, an Iterate and a Switch, is drawn under each;
   - the opacity, one square of (0.1, 0.2, 0.9, 0.5) at the root:
     - in a colour FX-Map, stored or from a function alike, each channel is drawn times the fourth component, and alpha

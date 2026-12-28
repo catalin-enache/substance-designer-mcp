@@ -40,6 +40,7 @@ from .core import (
     _definition_id,
     _focused,
     _graph_name,
+    _library_folder,
     _links_text,
     _more,
     _node_head,
@@ -79,6 +80,7 @@ class _FunctionRead(_Held):
     # what compile_expression takes, as set_function's own read gives it (_target_of, _resource_target)
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
+    library: str
     kind: _Kind | None  # None for a function graph's
     defining: str | None  # the function graph's name, as `functions` has it; None for a node's function
 
@@ -111,6 +113,7 @@ class _FxMapRead(TypedDict):
     enums: dict[str, dict[str, int]]
     inputs: dict[str, _Typed]
     functions: dict[str, _Resource]
+    library: str  # the folder of Designer's library packages
 
 
 # what a node's function is, by its _Kind
@@ -215,6 +218,7 @@ def _fx_map_read(g: SDSBSCompGraph, node: SDNode, inner: list[SDNode], root: str
         'enums': enums,
         'inputs': {p.getId(): _typed(p) for p in [*_graph_inputs(g), *_input_values(node)[0]]},
         'functions': functions,
+        'library': _library_folder(),
     }
 
 
@@ -332,7 +336,14 @@ def _function_read(
     Without an output node, on a parameter set_function refuses, or when what it compiles with can't be read, no nodes,
     and why."""
     pkg = g.getPackage()
-    read: _FunctionRead = {**_held(fg, pkg), 'inputs': {}, 'functions': {}, 'kind': None, 'defining': function}
+    read: _FunctionRead = {
+        **_held(fg, pkg),
+        'inputs': {},
+        'functions': {},
+        'library': _library_folder(),
+        'kind': None,
+        'defining': function,
+    }
     if read['function'] is None:
         return read
     try:

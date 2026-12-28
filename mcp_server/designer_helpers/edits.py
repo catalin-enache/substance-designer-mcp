@@ -61,7 +61,7 @@ from .graph_inputs import (
     _saved_function_on,
 )
 from .labels import _input_label_text, _parameter_at, _parameter_name
-from .library import _library_graph
+from .library import _library_node
 
 
 def _target(g: SDSBSCompGraph, node_id: str | None) -> SDSBSCompNode | SDSBSCompGraph:
@@ -390,7 +390,7 @@ def _resolve_definition(g: SDSBSCompGraph, definition: str) -> SDNode:
     # Validate first: newNode() with an unknown id can hang Designer 15
     if atomic_id in atomic_definition_ids(g):
         return _new_node(g, atomic_id)
-    res = _library_graph(definition)
+    res = _library_node(definition)
     return _new_instance(g, res)  # the resource was found just above
 
 

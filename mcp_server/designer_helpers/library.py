@@ -1,13 +1,16 @@
 """Which graph of Designer's library a definition names, as describe_node and apply_edits' add op take it
-(server_tools/discovery.py's search_nodes gives it). No package is loaded to find it: the .sbs files are read."""
+(server_tools/discovery.py's search_nodes gives it), and which of its functions, which makes no node. No package is
+loaded to find it: the .sbs files are read."""
 
 from .core import (
+    _FUNCTION_FILES,
     _PM,
     ElementTree,
     Iterator,
     SDPackage,
     SDResource,
     SDResourceFolder,
+    SDSBSFunctionGraph,
     _function_definitions,
     _library_definition,
     _library_folder,
@@ -18,16 +21,18 @@ from .core import (
 )
 
 
-def _graphs_of(element: ElementTree.Element, groups: str = '') -> Iterator[tuple[str, ElementTree.Element]]:
+def _graphs_of(
+    element: ElementTree.Element, groups: str = '', tag: str = 'graph'
+) -> Iterator[tuple[str, ElementTree.Element]]:
     """(its path through its groups, itself) for every graph under `element` of a package's file, as search_nodes' index
-    reads them (server_tools/discovery.py, _graphs_in)."""
+    reads them (sbs_xml.py, graphs_in), or with `tag` 'function' for every function graph."""
     for child in element:
         ident = child.find('identifier')
         name = ident.get('v', '') if ident is not None else ''
-        if child.tag == 'graph':
+        if child.tag == tag:
             yield groups + name, child
         else:
-            yield from _graphs_of(child, '%s%s/' % (groups, name) if child.tag == 'group' and name else groups)
+            yield from _graphs_of(child, '%s%s/' % (groups, name) if child.tag == 'group' and name else groups, tag)
 
 
 def _library_graphs_named(name: str) -> list[tuple[str, str, bool]]:
@@ -137,4 +142,55 @@ def _library_graph(definition: str) -> SDResource:
         raise RuntimeError('graph %r not found in %s' % (graph_id, path))
     if isinstance(res, SDResourceFolder):
         raise RuntimeError('%r names a group of its package, not a graph' % definition)
+    return res
+
+
+@functools.cache  # for one job: 0.07 s over Designer 16.1's three files (measured 2026-12-28)
+def _library_functions() -> list[str]:
+    """The definitions of the function graphs of _FUNCTION_FILES, hidden ones too: each file and the function's path in
+    it. A file that can't be read, as a later Designer's may be, gives none: search_nodes names it."""
+    found: list[str] = []
+    for file in _FUNCTION_FILES:
+        try:
+            root = ElementTree.parse(os.path.join(_library_folder(), file)).getroot()
+        except (OSError, ElementTree.ParseError):
+            continue
+        found += ['%s/%s' % (file, path) for path, _ in _graphs_of(root, tag='function')]
+    return found
+
+
+def _library_function(name: str) -> str | None:
+    """The definition of the function of Designer's library that `name` names: its definition, the file with or without
+    its .sbs, or its identifier, either after `instance:` or not, as a listing gives a call of it (_instanced_name). No
+    two of the 278 of Designer 16.1 share an identifier. Three share a library graph's, `clamp` among them."""
+    name = name.removeprefix('instance:')
+    if '/' in name:
+        name = _library_definition(*_library_file(name))
+        if name.partition('/')[0] not in _FUNCTION_FILES:
+            return None  # the files not parsed for it
+    return next((d for d in _library_functions() if name in (d, d.rpartition('/')[2])), None)
+
+
+def _function_alone(definition: str) -> str | None:
+    """The library function that `definition` names (_library_function), None when a library graph has that name too."""
+    name = definition.removeprefix('instance:')
+    return None if '/' not in name and name in _library_names() else _library_function(name)
+
+
+def _library_node(definition: str) -> SDResource:
+    """The library graph a definition names (_library_graph), for a node of a compositing graph. Raises for a function
+    graph: newInstanceNode of one there makes no node and says only InvalidArgument ("designer facts", the discovery
+    check of a library function)."""
+    if function := _function_alone(definition):
+        raise RuntimeError(
+            "%r is a function of Designer's library, which makes no node: call it in a formula of set_function or "
+            'set_fx_map, as library("%s", ...). describe_node(%r) gives its inputs'
+            % (definition, function.rpartition('/')[2], function)
+        )
+    res = _library_graph(definition)
+    if isinstance(res, SDSBSFunctionGraph):
+        raise RuntimeError(
+            "%r names a function graph, which makes no node. Of Designer's library, a formula calls only those of %s and "
+            '%s' % (definition, ', '.join(_FUNCTION_FILES[:-1]), _FUNCTION_FILES[-1])
+        )
     return res

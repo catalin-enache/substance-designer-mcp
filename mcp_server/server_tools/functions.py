@@ -31,6 +31,7 @@ from function_compiler import (
     with_article,
 )
 from function_shown import Held, Shown, shown
+from library_functions import library_functions, overwritten_by_callers, shared_variables
 
 from .core import Graph, _bridge, _checked, _edit, _helpers_call, _sentence, _tool
 
@@ -71,6 +72,12 @@ the power x), lerp(a, b, x), dot, rand(max) (from 0 to max; in a Pixel Processor
 pixel), cartesian(rho, theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs \
 by identifier, such as paint(uv, 0.5), their arguments of their inputs' types, in order. A function graph can't call \
 itself, directly or through others.
+The functions of Designer's library (its functions.sbs, functions_hash.sbs and 3d_functions.sbs), by name, such as \
+oneminus(x), or as library("3d_sdf_sphere", 0.3, p_input=float3($pos, 0)), which takes any name, one that can't be \
+written or that a function above has too. search_nodes finds them, and describe_node describes one. Their arguments go \
+in order, or by their inputs' names, and some inputs may be left out: a call that leaves out another, gives too many or \
+names none of them is refused with the list. The result names the variables these functions write, which one computed \
+later can read, and those they read, untested, that nothing in the expression wrote.
 Sampling, in a Pixel or Value Processor's function, in set_fx_map's, and in the function graphs they call: \
 sample(index, pos) reads the node's input image index (0 for input, 1 for input:1...; in set_fx_map's, the FX-Map \
 node's, 0 for inputpattern) at pos, a float2 from (0, 0) at the top-left to (1, 1), as a \
@@ -108,7 +115,8 @@ class _End(TypedDict):
 
 class _Resource(TypedDict):
     """A function graph of the package, as the read gives it: its inputs by id, in a call's order; its output's type,
-    None without an output node of one type; the package's function graphs it calls; the indices of its caller's input
+    None without an output node of one type; the package's function graphs it calls, and those of Designer's library, by
+    definition; the indices of its caller's input
     images it samples; Designer's variables it reads; whether it holds a loop, and whether it may
     draw a `rand`."""
 
@@ -121,7 +129,15 @@ class _Resource(TypedDict):
     rand: bool
 
 
-class _Target(TypedDict):
+class _Callable(TypedDict):
+    """What a read says of the function graphs that a function can call: the package's, by name (the helpers'
+    _package_functions), and the folder that holds Designer's library packages."""
+
+    functions: dict[str, _Resource]
+    library: str
+
+
+class _Target(_Callable):
     """What the read gives (function_target, designer_helpers/functions.py, which prints the same keys)."""
 
     graph: str  # the graph's address
@@ -138,7 +154,6 @@ class _Target(TypedDict):
     inputs: dict[str, _Typed]  # the graph's, by id, and the node's input values, by #name
     fed: dict[str, _End | None]  # what is connected into each input value, None for nothing
     drives: list[_End]  # the input values a Value Processor's output feeds, for its own function
-    functions: dict[str, _Resource]  # the package's function graphs, by name (the helpers' _package_functions)
     # a processor's input images, input, input:1... up to the last one connected: whether each is; None for a parameter
     images: list[bool] | None
     held: Held | None  # the function it has: None for none, and when the read isn't for `changes`
@@ -147,7 +162,7 @@ class _Target(TypedDict):
 class _Reach(TypedDict):
     """A node's function calling a function graph, directly or through others: the node as graph/node, or
     graph/node/inner inside an FX-Map, the parameter, the function's kind, the node's definition, and its input images as
-    the read gives a processor's (_Target's images), None for any other's."""
+    the read gives a processor's (_Target's images), None for any other's; and the ids of its graph's inputs."""
 
     where: str
     parameter: str
@@ -155,16 +170,16 @@ class _Reach(TypedDict):
     kind: Kind
     definition: str
     images: list[bool] | None
+    inputs: list[str]
 
 
-class _ResourceTarget(TypedDict):
+class _ResourceTarget(_Callable):
     """What the read gives of a function graph of the package (function_resource_target, designer_helpers/
-    functions.py, which prints the same keys)."""
+    functions.py, which prints the same keys). `functions` holds this one too once it exists."""
 
     graph: str  # the address of the graph whose package holds it
     package: str
     function: str  # its name in `functions`: its identifier, or its address while another shares that
-    functions: dict[str, _Resource]  # the package's function graphs, by name, this one too once it exists
     callers: list[str]  # what calls it: function graphs by name, a node's function as graph/ then _parameter_at's text
     fx_map_callers: list[str]  # an FX-Map's inner node's functions calling it, as graph/node/ then the same
     graph_callers: list[str]  # functions on graphs' own parameters calling it, in the file, as graph.$parameter
@@ -252,9 +267,12 @@ def _types(inputs: dict[str, _Typed]) -> dict[str, str]:
     return {name: _function_type(typed) for name, typed in inputs.items()}
 
 
-def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
-    """The package's function graphs as the compiler calls them."""
-    return {
+def _callable(read: _Callable) -> dict[str, Resource]:
+    """The function graphs as the compiler calls them: Designer's library's, by definition, then the package's. One of
+    the package's that calls a library file's this server doesn't read may draw a `rand`, as nothing says it doesn't."""
+    library = library_functions(read['library'])
+    known = {*library, *read['functions']}
+    package = {
         name: Resource(
             _types(r['inputs']),
             r['output'],
@@ -262,10 +280,11 @@ def _callable(functions: dict[str, _Resource]) -> dict[str, Resource]:
             tuple(r['samples']),
             tuple(r['variables']),
             r['loops'],
-            r['rand'],
+            r['rand'] or not known.issuperset(r['calls']),
         )
-        for name, r in functions.items()
+        for name, r in read['functions'].items()
     }
+    return {**library, **package}
 
 
 def _given(
@@ -519,7 +538,7 @@ def _set_resource(
     call = 'function_resource_target(%r, %r, %r)' % (graph, function, changes is not None)
     target: _ResourceTarget = json.loads(_read(call, 'FUNCTION_RESOURCE'))
     function = target['function']
-    resources = _callable(target['functions'])
+    resources = _callable(target)
     before = resources.get(function)
     kept = before.inputs if before else {}
     given = inputs or kept  # none given: the ones it has
@@ -564,6 +583,10 @@ def _set_resource(
     lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])
     lines += _misread_by_callers(function, target['reaching'], compiled['variables'])
     lines += _lost_by_callers(function, target['reaching'], compiled)
+    lines += overwritten_by_callers(
+        function, compiled, resources, {r['caller']: r['inputs'] for r in target['reaching']}
+    )
+    lines += shared_variables(compiled, given, resources, function)
     return '\n'.join(lines + _unused(function, compiled))
 
 
@@ -624,9 +647,9 @@ def set_function(
     With `function` instead of `node_id`, it makes or replaces a function graph stored in the package, which any
     expression of the package then calls by name: the result gives its name, inputs and output's type, and names
     what calls it when its inputs or output changed, and each node's function calling it where a variable it reads
-    gives another value, such as `$pos` in a Value Processor's function, or where its loop's value is lost. If a function
-    graph it replaces fails to take its new inputs, Designer's Undo takes that step back while it is the newest, and
-    the error says so."""
+    gives another value, such as `$pos` in a Value Processor's function, where its loop's value is lost, or where a
+    graph input has the name of a variable it now writes. If a function graph it replaces fails to take its new
+    inputs, Designer's Undo takes that step back while it is the newest, and the error says so."""
     if bool(node_id) == bool(function):
         raise ToolError('%s%s.%s' % (NODE_OR_FUNCTION, ', not both' if node_id else '', NOTHING))
     if (expression is None) == (changes is None):
@@ -639,7 +662,7 @@ def set_function(
         raise ToolError("inputs are a function graph's: a node's function reads its graph's inputs." + NOTHING)
     target = _read_target(graph, node_id, parameter, changes is not None)
     where, kind, images = target['named'], target['kind'], target['images']
-    types, functions, held = _types(target['inputs']), _callable(target['functions']), target['held']
+    types, functions, held = _types(target['inputs']), _callable(target), target['held']
     found = None if held is None else shown(held, types, functions, kind)
     expression, lines = _given(expression, changes, where, found)
     try:
@@ -657,4 +680,5 @@ def set_function(
     elif kind == 'function':
         lines.append("The Value Processor's output is %s now." % with_article(compiled['type']))
     sampled = _unsampled(target['node'], images or [], compiled['samples'])
-    return '\n'.join(lines + _unconnected(target, compiled) + sampled + _unused(where, compiled))
+    shared = shared_variables(compiled, types, functions, None)
+    return '\n'.join(lines + _unconnected(target, compiled) + sampled + shared + _unused(where, compiled))

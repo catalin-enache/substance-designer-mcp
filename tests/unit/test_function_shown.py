@@ -258,6 +258,7 @@ def described(
         'why': why,
         'inputs': READ_INPUTS,
         'functions': functions or {},
+        'library': '/none',
         'kind': kind,
         'defining': defining,
     }
@@ -313,7 +314,7 @@ def test_describe_graph_shows_a_kept_text_the_compiler_refuses_to_be_corrected(m
     assert listed == refused + text + '\nIts nodes, as Designer holds them:\n' + LISTING
 
 
-def test_describe_graph_shows_the_text_that_makes_a_lost_call_again(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_describe_graph_shows_the_text_of_a_lost_call_and_what_it_calls_now(monkeypatch: pytest.MonkeyPatch) -> None:
     half: _Resource = {
         'inputs': {},
         'output': 'float',
@@ -326,8 +327,9 @@ def test_describe_graph_shows_the_text_that_makes_a_lost_call_again(monkeypatch:
     text = 'part = half()\npart * f'
     assert described(monkeypatch, lost(text), functions={'half': half}) == HEAD + (
         'The text it was built from is kept in it, but no longer gives these nodes: a call in them finds no function '
-        'graph, as after a save that lost it. Given back, the text makes the call again. A change made to the nodes by '
-        "hand since, which can't be told, is then lost.\nas set_function's expression:\n" + text
+        'graph, as after a save that lost it. Given back, the text calls what it names now, in the package or in '
+        "Designer's library. A change made to the nodes by hand since, which can't be told, is then lost.\n"
+        "as set_function's expression:\n" + text
     )
 
 

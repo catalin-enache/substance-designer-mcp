@@ -304,6 +304,115 @@ async def check_a_library_graphs_name_in_a_listing_gives_that_graph_again(ctx: C
         await c('close_package', {'graph_or_path': name})
 
 
+ONEMINUS = 'functions.sbs/Functions/Math/oneminus'
+CLAMP = 'functions.sbs/Functions/Math/clamp'
+CIRCLE = '3d_functions.sbs/2d_sdf_primitives/2d_sdf_circle'
+# newInstanceNode of the library's function oneminus on the graph %r: what it raises, and how many nodes it made
+AS_A_NODE = dedent("""
+    g = find_graph(%r)
+    function = _load_library(os.path.join(_library_folder(), 'functions.sbs')).findResourceFromUrl('Functions/Math/oneminus')
+    before = len(_nodes(g))
+    try:
+        g.newInstanceNode(function)
+        raised = 'nothing'
+    except APIException as e:
+        raised = str(e)
+    print('RAISED=%%s MADE=%%d' %% (raised, len(_nodes(g)) - before))
+""")
+
+
+async def check_a_library_function_is_found_described_and_refused_as_a_node(ctx: Ctx) -> None:
+    """search_nodes lists the functions of Designer's library after the nodes, as a formula calls them, `limit` counting
+    each list on its own. It counts those the library hides, and lists them on request. describe_node describes one by
+    its name, as a listing gives it or by its definition: how it is called, its inputs, what it does with variables, a
+    loop in it. Of clamp, a library graph's name too, it describes the graph and names the function. An add op refuses a
+    function, as Designer makes no node of one on a compositing graph. The names are Designer 16.1's."""
+    c = ctx.c
+    graph = {'graph': 'mcp_selftest_library_functions'}
+    if refused(await c('create_graph', {'name': graph['graph'], 'size_log2': 4})):
+        return
+    try:
+        for query, found in (
+            ('ease', '\nease_in_quad(input: float) -> float  '),
+            ('hsl', '\nhsl_offset(rgb: float3, hue: float, saturation: float, lightness: float) -> float3  '),
+            ('random', '\nlibrary("Uniform_[A,B[", '),
+            # the group the library shows it in, which its path hasn't (REVIEW.md SRV-510)
+            ('comparison', '\nEquality_Float2('),
+            (
+                'sphere sdf',
+                '\nlibrary("3d_sdf_sphere", radius?: float, center_position?: float3, p_input?: float3) -> ',
+            ),
+        ):
+            t = text(await c('search_nodes', {'query': query}))
+            _, header, functions = t.partition("\n\nFunctions of Designer's library, no nodes: ")
+            check(
+                'search_nodes', "the library's functions for %r, apart" % query, bool(header) and found in functions, t
+            )
+        t = text(await c('search_nodes', {'query': 'color', 'limit': 3}))
+        lists = t.split('\n\n')
+        counts = [len(part.splitlines()) for part in lists]  # the last part says how many hidden functions match
+        ends = all(part.endswith('raise limit)') for part in lists[:2])
+        check('search_nodes', 'limit counts the nodes and the functions apart', counts == [4, 5, 1] and ends, t)
+        circle = '\nlibrary("2d_sdf_circle", position: float3, radius?: float) -> float  (hidden in the library)'
+        for hidden in (False, True):  # nodes and functions shown match too
+            t = text(await c('search_nodes', {'query': 'circle', 'limit': 100, 'include_hidden': hidden}))
+            counted = "\n\n1 hidden function(s) of Designer's library match too: include_hidden=True" in t
+            what = 'lists the hidden functions' if hidden else 'counts the hidden functions'
+            check('search_nodes', what, ('2d_sdf_circle' in t, circle in t, counted) == (hidden, hidden, not hidden), t)
+
+        described = (
+            (
+                'oneminus',
+                'one by its name',
+                ('function of Designer\'s library %s "One minus": ' % ONEMINUS, 'as oneminus(x), or', '  x '),
+            ),
+            ('instance:oneminus', 'one as a listing gives it', ("function of Designer's library " + ONEMINUS,)),
+            (ONEMINUS, 'one by its definition', ("function of Designer's library " + ONEMINUS,)),
+            (
+                '3d_sdf_rock',
+                'its inputs left out, its variables and its loop',
+                (
+                    'function of Designer\'s library 3d_functions.sbs/3d_sdf_primitives/3d_sdf_rock "Rock": ',
+                    'as library("3d_sdf_rock", ',
+                    ', may be left out\n',
+                    '\nwhen the call leaves out p_input, reads the variable p, which another library function may write',
+                    '\nwrites the variables v_rock_max_iterations, ',
+                    '\nholds a loop',
+                ),
+            ),
+            (
+                'clamp',
+                "the library graph of that name, and the function's definition",
+                (
+                    'library node clamp (clamp.sbs)',
+                    "clamp is a function of Designer's library too: describe_node(%r) describes that one" % CLAMP,
+                ),
+            ),
+            (CLAMP, 'the function of that name', ("function of Designer's library " + CLAMP, 'as library("clamp", ')),
+            (
+                '2d_sdf_circle',
+                'one that the library hides',
+                ("function of Designer's library %s (hidden in the library)" % CIRCLE, 'as library("2d_sdf_circle", '),
+            ),
+        )
+        for definition, what, parts in described:
+            t = text(await c('describe_node', {'definition': definition}))
+            says = t.startswith(parts[0]) and all(part in t for part in parts)
+            check('describe_node', "of the library's functions, %s: %s" % (what, definition), says, t)
+
+        for definition in ('oneminus', 'instance:oneminus', ONEMINUS):
+            r = await c('apply_edits', {'ops': [{'op': 'add', 'definition': definition}], **graph})
+            why = "%r is a function of Designer's library, which makes no node: call it in a formula of " % definition
+            check(
+                'apply_edits', 'add: refuses a library function: ' + definition, r.is_error and why in text(r), text(r)
+            )
+        t = text(await c('execute_designer_code', {'code': ctx.helper_source + AS_A_NODE % graph['graph']}))
+        none = 'RAISED=SDApiError.InvalidArgument MADE=0' in t
+        check('designer facts', 'newInstanceNode of a library function on a compositing graph: no node', none, t)
+    finally:
+        await c('close_package', {'graph_or_path': graph['graph']})
+
+
 async def run(ctx: Ctx) -> None:
     c = ctx.c
     # --- discovery
@@ -383,3 +492,4 @@ async def run(ctx: Ctx) -> None:
     await check_a_library_graph_is_found_by_its_name(ctx)
     await check_a_name_that_the_users_graph_has_too_is_refused(ctx)
     await check_a_library_graphs_name_in_a_listing_gives_that_graph_again(ctx)
+    await check_a_library_function_is_found_described_and_refused_as_a_node(ctx)

@@ -30,11 +30,14 @@ What the text can't write (FunctionTextError):
   written back from them;
 - a node of a definition the grammar has no form for: passthrough, isdefined, const_string, and a sequence or a set in
   a function with no while;
-- a node with an input that has nothing connected;
+- a node with an input that has nothing connected, but for one that a function of Designer's library lets a call leave
+  out (function_compiler.Resource);
 - a node no path reaches from the output, which the text would drop;
 - a get node of a variable the function can't read (REFUSED) or the grammar doesn't know, of a name that isn't one of
   the inputs or that an expression can't write, or of a name another get node reads;
-- an instance of a function graph that isn't one of `functions`, or that is named like one of the grammar's functions;
+- an instance of a function graph that isn't one of `functions`, or of the package's that is named like one of the
+  grammar's functions. One of Designer's library is written by its name where that calls it, else as library("name", ...);
+- a call of a function of Designer's library that this server can't read in Designer's files;
 - a negative int, a neg node of an int (the grammar refuses both, as Designer computes them wrongly), and a float that
   isn't finite;
 - an atan2 node not fed by a vector2 or a const_float2 of its own, which atan2(y, x) builds;
@@ -50,7 +53,7 @@ refusal of a node no path reaches.
 import ctypes
 import itertools
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 
 from function_compiler import (
     ARITY,
@@ -65,10 +68,15 @@ from function_compiler import (
     Kind,
     Node,
     Resource,
+    called_bare,
+    is_library,
+    joined_with,
+    library_call,
     name_refusal,
     shared_refusal,
     variable_refusal,
 )
+from library_functions import FILES
 
 # Python's precedence, lowest first, as the text's parentheses follow it: a conditional, or, and, not, a comparison,
 # + and -, * / and %, unary -, then a name, a number, a call or a swizzle
@@ -101,6 +109,10 @@ MODES = {
 NO_FORM = "set_function's grammar has no form for this node"
 LOOP_NODES = "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
 NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongly'
+NOT_CALLED = (
+    "it calls `%%s`, which isn't one of the package's function graphs, nor of the functions of %s in Designer's library"
+    % joined_with(FILES, 'and')
+)
 ATAN2 = 'its input is fed by %s, and atan2(y, x) builds a vector2 or a const_float2 of its own there'
 
 
@@ -213,6 +225,7 @@ class _Writer:
         self.inputs = inputs
         self.functions = functions
         self.kind = kind
+        self.defining = defining
         self.taken = {*inputs, *functions, defining}  # the names a binding can't take
         self.uses = [0] * len(self.nodes)  # how many inputs each node feeds, of the nodes the output reads
         self.names: dict[int, str] = {}  # each node bound, and its name
@@ -258,7 +271,7 @@ class _Writer:
         self._connected(k, DEFINITIONS[definition].inputs)
         return form(self, k)
 
-    def _connected(self, k: int, ids: Mapping[str, object]) -> None:
+    def _connected(self, k: int, ids: Collection[str]) -> None:
         """Refuses node `k` unless each of `ids` but `__constant__` has a node connected."""
         missing = next((i for i in ids if i != '__constant__' and i not in self.nodes[k]['inputs']), None)
         if missing is not None:
@@ -442,20 +455,39 @@ class _Writer:
         return '%s(%s)' % (definition, ', '.join(arguments)), ATOM
 
     def _call(self, k: int) -> _Written:
-        """A call of the package's function graph, its arguments in its inputs' order. A bare number takes the type
-        of its input."""
+        """A call of a function graph, its arguments in its inputs' order: the package's by its name, one of Designer's
+        library by its name where that calls it, else as library("name", ...). Of the library's, an input left out isn't
+        written, and those after it are given by their names. A bare number takes the type of its input."""
         name = self.constants[k]
-        if not isinstance(name, str) or name not in self.functions:
-            raise self._refused(k, "it calls `%s`, which isn't one of the package's function graphs" % (name,))
-        refusal = shared_refusal(name, self.functions) or name_refusal(name, True)
+        if name is None:
+            raise self._refused(k, 'it calls a function graph that is gone')
+        name = str(name)
+        resource = self._resource(k, name)
+        types, sources = resource.inputs, self.nodes[k]['inputs']
+        self._connected(k, [i for i in types if i not in resource.optional])
+        given = [i for i in types if i in sources]
+        bare = {i for i in given if self._number_alone(sources[i], types[i])}
+        arguments = [
+            text if i == in_place else '%s=%s' % (i, text)
+            for i, in_place, (text, _) in zip(given, types, self._inputs(k, given, bare), strict=False)
+        ]
+        if is_library(name):
+            name = name.rpartition('/')[2]
+            return library_call(name, arguments, called_bare(name, self.functions, self.defining)), ATOM
+        return '%s(%s)' % (name, ', '.join(arguments)), ATOM
+
+    def _resource(self, k: int, name: str) -> Resource:
+        """The function graph `name` that node `k` calls. Refused when no expression can call it."""
+        file = name.partition('.sbs/')[0] + '.sbs'  # alone in `functions` when it can't be read (library_functions.py)
+        resource = self.functions.get(name) or (self.functions.get(file) if is_library(name) else None)
+        if resource is None:
+            raise self._refused(k, NOT_CALLED % name)
+        if resource.unread:
+            raise self._refused(k, "it calls %s, which can't be read: %s" % (name, resource.unread))
+        refusal = None if is_library(name) else shared_refusal(name, self.functions) or name_refusal(name, True)
         if refusal:
             raise self._refused(k, refusal)
-        types = self.functions[name].inputs
-        self._connected(k, types)
-        sources = self.nodes[k]['inputs']
-        bare = {i for i, t in types.items() if self._number_alone(sources[i], t)}
-        arguments = [text for text, _ in self._inputs(k, types, bare)]
-        return '%s(%s)' % (name, ', '.join(arguments)), ATOM
+        return resource
 
     def _refused(self, k: int, reason: str) -> FunctionTextError:
         return FunctionTextError(k, self.nodes[k]['definition'], reason)
