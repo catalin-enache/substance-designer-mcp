@@ -1643,10 +1643,10 @@ def test_a_pool_of_chosen_categories_judges_the_coverage_of_their_tools_only(
 def test_the_start_checks_go_to_a_category_that_starts_before_the_one_kept_for_last(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # REVIEW.md TST-265: undo comes before script_runner in the order, and SOLO starts it after every other
+    # REVIEW.md TST-265: undo comes before example in the order, and SOLO starts it after every other
     workers = pool(monkeypatch, tmp_path, lambda name, folder, port: part(name))
-    assert workers.run_pool(4, unit=False, only=['undo', 'script_runner']) == 0
-    assert [n for n in workers.started if n.startswith('--first')] == ['--first script_runner']
+    assert workers.run_pool(4, unit=False, only=['undo', 'example']) == 0
+    assert [n for n in workers.started if n.startswith('--first')] == ['--first example']
     alone = pool(monkeypatch, tmp_path / 'alone', lambda name, folder, port: part(name))
     assert alone.run_pool(4, unit=False, only=['undo']) == 0
     assert [n for n in alone.started if n.startswith('--first')] == ['--first undo'], 'with nothing else to take them'

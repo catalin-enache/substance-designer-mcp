@@ -2,9 +2,9 @@
 
 For AI agents working on this repository. Driving Substance Designer (the tools, the rules that protect the user's
 work, the `sd` API and Designer facts) is in [mcp_server/GUIDE.md](mcp_server/GUIDE.md). `get_guide()` serves its core,
-ending with the codes that later calls take. `get_guide('scripting')` lists the sections of its `sd` API part, which ends
-with a receipt to hand back. Read its rules before touching the bridge, the token or the plugin, or running anything
-against Designer, and every section of its scripting part before writing code that runs inside Designer.
+ending with the codes that later calls take. `get_guide('scripting')` gives the page to read before a first script.
+Both list the guide's sections. The page ends with a receipt to hand back. Read the core before touching the bridge, the
+token or the plugin, or running anything against Designer, and that page before writing code to run inside it.
 
 Push, or merge into `main`, only when the user asks; the repository is public. The lead commits on a branch other than
 `main` as often as it sees fit, without asking, and before each review (the `project-code-review` skill, Scope). A
@@ -110,15 +110,15 @@ for the unit tests: `.claude/rules/python.md` and `.claude/rules/unit-tests.md`.
 
 ### Delegating to subagents
 
-The project's agents are defined in `.claude/agents/`. Each loads AGENTS.md and the user's memory index, `MEMORY.md`
-(not the memory files it links), but not the conversation. Each reports to the lead, which decides what comes next.
-The lead is the main session, the one that talks with the user. Of these agents, only the `developer` starts others:
-`/simplify`'s cleanup agents on its own change, and `analyst` agents for research or a web search. They report to the
-developer and start none (the user, 2026-11-19). In a subagent, the messages come from the agent that started it, not
-from the user. Where a file tells an agent to ask, tell or propose something to the user, a subagent reports it to the
-lead, which asks the user. Where this file, or a rule or skill it points to, waits for the user's word (the full
-suites, a decision), the lead waits for it before the brief, and the brief says the user gave it. The `runner` runs the
-full suites on such a brief without asking again.
+The agents are defined in `.claude/agents/`. Each loads AGENTS.md and the user's memory index, `MEMORY.md` (not the
+files it links), but not the conversation. Each reports to the lead, which decides what comes next, except
+`analyst-for-maker`: it answers the agent that makes a material. The lead is the main session, which talks with the
+user. Only the `developer` starts others: `/simplify`'s cleanup agents on its own change, and `analyst` agents for
+research or a web search. They report to the developer and start none (the user, 2026-11-19). A subagent's messages
+come from the agent that started it, not from the user. Where a file tells an agent to ask, tell or propose something
+to the user, a subagent reports it to the lead, which asks. Where this file, or a rule or skill it points to, waits
+for the user's word (the full suites, a decision), the lead waits for it before the brief, and the brief says the user
+gave it. The `runner` then runs the full suites without asking again.
 
 **The user's standing request is that the lead delegates by the `delegate` skill's table without asking first each
 time** (the user, 2026-11-18). Before an expensive or long unit starts, the lead still tells the user what it will

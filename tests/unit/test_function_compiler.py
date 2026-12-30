@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping
 
 import pytest
 
+from conftest import BY_A_SCRIPT
 from function_compiler import (
     DEFINITIONS,
     EVERY_KIND,
@@ -629,11 +630,15 @@ def test_an_input_of_a_type_no_function_reads_is_refused_only_when_read() -> Non
 
 
 UNKNOWN = '; the graph inputs are b, c, f, g, i, i2, i3, s, v2, v3'
+ELSEWHERE = (
+    BY_A_SCRIPT % 'call a function graph of another .sbs file'
+)  # after a function that the call's name finds nowhere
 FUNCTIONS = (
     'abs, atan2, cartesian, ceil, clamp, cos, dot, exp, float, float2, float3, float4, floor, int, int2, int3, int4, '
     'len, length, lerp, library, log, log2, max, min, normalize, pow, pow2, rand, sample, sample_lum, sin, sqrt, tan'
 )
 GRAMMAR = ' is not part of the grammar'
+NAMED_FIRST = ': name it in a first line, `a: const = %s`, and read that name'
 TOO_LARGE = ', the largest int Designer holds: a larger one wraps around to another int'
 THE_VARIABLES = (
     '; the variables are $depth, $depthpow2, $number, $physicalsize, $pixelratio, $pos, $size, $sizelog2, $tiling, '
@@ -687,7 +692,7 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         ('$ pos', "column 1: `$` starts a variable's name, such as $pos"),
         ('f$pos', "column 2: `$` starts a variable's name, such as $pos"),
         ('$pos = f; $pos', "column 1: `$pos` is Designer's variable: it can't be bound"),
-        ('foo(f)', 'column 1: unknown function `foo`; the functions are ' + FUNCTIONS),
+        ('foo(f)', 'column 1: unknown function `foo`; the functions are ' + FUNCTIONS + ELSEWHERE),
         ('f.sin()', 'column 1: `f.sin()`' + GRAMMAR),
         ('$pos(f)', 'column 1: `$pos(f)`' + GRAMMAR),
         ('sqrt(f, g)', 'column 1: sqrt takes 1 argument, and `sqrt(f, g)` gives 2'),
@@ -779,7 +784,11 @@ NUMBER_TYPES = 'an int, int2, int3, int4, float, float2, float3 or float4'
         # Designer stores a larger one as another: 4294967296 as 0, so `i % 4294967296` divided by 0 (REVIEW.md SRV-422)
         ('i % 4294967296', 'column 5: `4294967296` is above 2147483647' + TOO_LARGE),
         ('int2(2147483648, 1)', 'column 6: `2147483648` is above 2147483647' + TOO_LARGE),
-        ("'a'", "column 1: `'a'`" + GRAMMAR),
+        # a constant's first line makes a text a value (REVIEW.md SRV-538)
+        ("'AB' if b else 'CD'", "column 1: `'AB'`" + GRAMMAR + NAMED_FIRST % "'AB'"),
+        ("x = 'AB'; x", "column 5: `'AB'`" + GRAMMAR + NAMED_FIRST % "'AB'"),
+        ('sqrt("AB")', 'column 6: `"AB"`' + GRAMMAR + NAMED_FIRST % '"AB"'),
+        ("b'AB'", "column 1: `b'AB'`" + GRAMMAR),
         ('None', 'column 1: `None`' + GRAMMAR),
         ('1j', 'column 1: `1j`' + GRAMMAR),
         ('lambda: 1', 'column 1: `lambda: 1`' + GRAMMAR),
@@ -1058,7 +1067,7 @@ def test_function_graphs_calling_each_other_in_a_loop_compile_a_call_to_one() ->
             'nope(f)',
             None,
             'column 1: unknown function `nope`; the functions are %s; the package has deep, flag, paint, pi, unset, '
-            'wrap' % FUNCTIONS,
+            'wrap%s' % (FUNCTIONS, ELSEWHERE),
         ),
         ('paint($pos, f)', 'paint', "column 1: `paint($pos, f)` calls paint itself: a function can't call itself"),
         # a new one, not in the package yet
@@ -1090,8 +1099,8 @@ def test_function_graphs_calling_each_other_in_a_loop_compile_a_call_to_one() ->
         (
             'nope(f)',
             'paint',
-            'column 1: unknown function `nope`; the functions are %s; the package has deep, flag, pi, unset, wrap'
-            % FUNCTIONS,
+            'column 1: unknown function `nope`; the functions are %s; the package has deep, flag, pi, unset, wrap%s'
+            % (FUNCTIONS, ELSEWHERE),
         ),
     ],
 )

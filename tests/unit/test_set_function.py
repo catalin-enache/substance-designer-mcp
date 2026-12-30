@@ -13,11 +13,12 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from test_server import _described, unnamed_functions
 
 import designer_helpers
 from conftest import FakeGraph, fake_bridge, patch_server, server, server_source
 from function_compiler import ExpressionError, Kind, Resource, compile_expression
-from server_tools.functions import EXPRESSION, _Reach, _Resource, _ResourceTarget, _Target, _Typed
+from server_tools.functions import _Reach, _Resource, _ResourceTarget, _Target, _Typed
 
 # the graph's inputs as the read gives them: a colour, read as a float4; an int; a string; a texture, which no function
 # reads. Then the node's input values, by their #name: a float, as a Value Processor connected into it gives
@@ -276,6 +277,18 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
     )
 
 
+# what the refusal of a float for a seed says, and the warning on a function computing one (REVIEW.md SRV-532,
+# SRV-533; measured by the live check check_what_a_seeds_function_gives)
+IN_A_SEED = (
+    "in a seed, Designer computes %s with the numbers' bits, not the numbers. Leave that out, in a condition too, and "
+    'choose between ints, such as int(1) if c < 2 else int(2), c being $number or a graph input'
+)
+A_SEEDS_INPUT: _Target = {  # a library node's input of the name that an FX-Map's seed has
+    **target('parameter', 'randomseed', {'type': 'int', 'getter': 'get_integer1'}),
+    'definition': 'sbs::compositing::sbscompgraph_instance',
+}
+
+
 @pytest.mark.parametrize(
     ('read', 'expression', 'refusal'),
     [
@@ -303,7 +316,21 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
         (
             INT,
             '1',
-            '7.$randomseed takes an int, and the expression gives a float: write int(c) for its result c. Nothing was '
+            '7.$randomseed takes an int, and the expression gives a float: %s. Nothing was built.'
+            % (IN_A_SEED % 'int() of a float'),
+        ),
+        (
+            INT,
+            'tint',
+            '7.$randomseed takes an int, and the expression gives a float4: %s. Nothing was built.'
+            % (IN_A_SEED % 'int() of a float'),
+        ),
+        # an int computed, which comes as its number there
+        (INT, 'mode + int(1)', None),
+        (
+            A_SEEDS_INPUT,
+            '1',
+            '7.randomseed takes an int, and the expression gives a float: write int(c) for its result c. Nothing was '
             'built.',
         ),
         (
@@ -332,7 +359,10 @@ def test_a_value_processor_refuses_a_string(monkeypatch: pytest.MonkeyPatch) -> 
         'a float3 for a colour',
         'an enum',
         'a float for an enum',
-        'a float for an int',
+        'a float for a seed',
+        'a float4 for a seed',
+        'an int computed for a seed',
+        "a float for a library node's input randomseed",
         'a float4 for a float',
         'a division of ints for a float',
         'a division of ints for an int2',
@@ -343,6 +373,62 @@ def test_a_parameter_takes_its_own_type(
 ) -> None:
     # Designer would connect another type and compute a wrong value (GUIDE.md, Functions: Types)
     assert refused(monkeypatch, read, expression) == refusal
+
+
+@pytest.mark.parametrize(
+    ('expression', 'computed'),
+    [
+        ('int(tint.x)', 'int() of a float'),
+        ('int2(tint.xy).x', 'int() of a float'),
+        ('int(1) if float(mode) < 2 else int(3)', 'float() of an int'),
+        ('int(1) if tint.x + 1 < 2 else int(3)', '+ of two floats'),
+        ('int(1) if (tint + 1).x < 2 else int(3)', '+ of two floats'),
+        ('x = 0.0\nfor i in range(2):\n    x = x + 1\nint(1) if x < 3 else int(3)', '+ of two floats'),
+        ('mode * int(3)', '* of an int'),
+        ('mode / int(2)', '/ of an int'),
+        ('mode % int(2)', '% of an int'),
+        # each once, in the order Designer computes them
+        ('int(tint.x) * mode + int(tint.y + 1)', 'int() of a float, * of an int and + of two floats'),
+    ],
+)
+def test_a_seeds_function_computing_with_bits_is_built_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, expression: str, computed: str
+) -> None:
+    # warned of, not refused (the user, 2026-12-29)
+    fake = faked(monkeypatch, INT)
+    said = server.set_function(expression, '7', '$randomseed')
+    warning = "Warning: 7.$randomseed: %s. What works: get_guide('FX-Map node lists')." % (IN_A_SEED % computed)
+    assert said.splitlines()[1:] == [warning] and len(fake.edits) == 1
+
+
+@pytest.mark.parametrize(
+    ('read', 'expression'),
+    [
+        (INT, 'int(1) if mode < 2 else int(2)'),  # as the warning says to write it
+        (INT, 'int(1) if tint.x * 3 / 2 - 1 < 0.5 else mode'),
+        (INT, 'int(1) if tint.x % 2 < 0.5 or mode == int(2) else mode + int(1) - int(2)'),
+        (INT, 'n = int(0)\nfor i in range(3):\n    n = n + i\nn'),
+        (INT, 'seeds = [10, 20]; seeds[mode]'),
+        (INT, 'int(3) * int(4)'),  # of constants, which Designer computes right
+        (ENUM, 'int(tint.x + 1)'),
+        (A_SEEDS_INPUT, 'int(tint.x + 1)'),
+    ],
+    ids=[
+        'a choice between ints by an int',
+        'a choice between ints by floats',
+        'sums of ints',
+        'a loop of ints',
+        'a list of ints',
+        'constants',
+        'another parameter',
+        "a library node's input randomseed",
+    ],
+)
+def test_a_function_computing_with_no_bits_gives_no_warning(
+    monkeypatch: pytest.MonkeyPatch, read: _Target, expression: str
+) -> None:
+    fake = faked(monkeypatch, read)
+    assert len(server.set_function(expression, '7', read['parameter']).splitlines()) == 1 == len(fake.edits)
 
 
 LOOP = 'n = 0\nfor i in range(2):\n    n = n + 1\n'
@@ -641,12 +727,10 @@ def test_a_refused_read_builds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fake.edits == []
 
 
-def test_the_grammars_truncating_example_divides_ints() -> None:
-    # number literals compile as floats where nothing says otherwise: `7 / 2` gave 3.5 (REVIEW.md SRV-216)
-    found = re.search(r'/ of two ints truncates \((.+?) is 3\)', EXPRESSION)
-    assert found is not None, 'the grammar gives no truncating example'
-    function = compile_expression(found.group(1), {})
-    assert function['type'] == 'int' and function['nodes'][function['output']]['definition'] == 'div'
+def test_the_description_names_each_function_of_the_grammar() -> None:
+    # beside the guide's section Expressions (test_guide.py)
+    topics = dict(re.findall(r'(?m)^(\w+): (.+)$', _described('set_function', 'expression')))
+    assert unnamed_functions(topics) == []
 
 
 # The helper's build, sd faked
@@ -1656,9 +1740,9 @@ def test_set_function_takes_a_node_or_a_function_graph(
         ),
         (
             'paint',
-            {'uv': 'string'},
-            "input `uv`: string is no type a function graph's input takes: give bool, int, int2, int3, int4, float, "
-            'float2, float3 or float4',
+            {'uv': 'texture'},
+            "input `uv`: texture is no type a function graph's input takes: give bool, int, int2, int3, int4, float, "
+            'float2, float3, float4 or string',
         ),
     ],
     ids=['a function', 'a cast', 'no name', 'an input no name', 'an input of another type'],
@@ -1685,58 +1769,60 @@ def test_a_function_graph_an_expression_could_not_call_is_changed_by_its_address
     assert label == 'Claude: set function graph clamp'
 
 
-def test_a_function_graph_gives_a_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a string can't be an input, so no expression gives one: only a person's function graph could
-    said = resource_refused(
-        monkeypatch,
-        resource_target(
-            {
-                'text': {
-                    'inputs': {},
-                    'output': 'string',
-                    'calls': [],
-                    'samples': [],
-                    'variables': [],
-                    'loops': False,
-                    'rand': False,
-                }
-            }
-        ),
-        'text()',
-    )
-    assert said == (
-        'paint: the expression gives a string, and a function graph gives a bool, an int to int4 or a float to float4. '
-        'Nothing was built.'
-    )
+def test_a_function_graph_takes_strings_and_gives_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    # as a text's `text` does (texts.py of the functions checks)
+    expression, inputs = 'a if k > 1 else b', {'a': 'string', 'b': 'string', 'k': 'int'}
+    fake = faked_resource(monkeypatch, resource_target({}))
+    server.set_function(expression, function='pick', inputs=inputs)
+    [(call, _)] = fake.edits
+    function = arguments(call)[3]
+    assert arguments(call)[2] == list(inputs.items()) and isinstance(function, dict)
+    assert function == compile_expression(expression, inputs, {}, 'pick', images=True)
+    assert function['type'] == 'string'
 
 
 CALLED = resource_target({'paint': PAINT}, callers=['G/7.perpixel', 'wrap'])
+RETYPED = ', of another type: its caller may then compute a wrong value, and the saved file may not render'  # SRV-537
 
 
 @pytest.mark.parametrize(
-    ('expression', 'inputs'),
-    [('float4(uv, 0, 1)', {'uv': 'float2'}), ('uv.x', None), ('float4(k, uv, 1)', {'k': 'float', 'uv': 'float2'})],
+    ('expression', 'inputs', 'retyped'),
+    [
+        ('float4(uv, 0, 1)', {'uv': 'float2'}, ''),
+        ('uv.x', None, RETYPED),
+        ('float4(k, uv, 1)', {'k': 'float', 'uv': 'float2'}, ''),
+    ],
     ids=['an input less', 'another output', 'the inputs in another order'],
 )
 def test_a_function_graph_whose_inputs_or_output_change_names_what_calls_it(
-    monkeypatch: pytest.MonkeyPatch, expression: str, inputs: dict[str, str] | None
+    monkeypatch: pytest.MonkeyPatch, expression: str, inputs: dict[str, str] | None, retyped: str
 ) -> None:
-    # Designer drops a call's connection into an input deleted or made again, which then reads 0, and the call takes
-    # the new output's type (GUIDE.md, Function graphs of the package)
+    # Designer drops a call's connection into an input deleted or made again, which then reads 0, or no text for a
+    # string, and the call takes the new output's type (GUIDE.md, Function graphs of the package)
     faked_resource(monkeypatch, CALLED)
     said = server.set_function(expression, function='paint', inputs=inputs)
     assert said.splitlines()[-1] == (
         "paint's inputs or output changed, and G/7.perpixel and wrap call it: give each its function again with "
-        'set_function, as a call reads 0 for an input it lost, and gives the new output.'
+        'set_function, as a call reads 0, or no text, for an input it lost, and gives the new output%s.' % retyped
     ), said
+
+
+def test_each_kind_of_caller_is_told_what_an_output_of_another_type_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    # REVIEW.md SRV-537: a node's function, an FX-Map's and one on a graph's own parameter
+    callers = resource_target(
+        {'paint': PAINT}, ['G/7.opacitymult'], ['G/9/3.opacity'], graph_callers=['wall.$outputsize']
+    )
+    faked_resource(monkeypatch, callers)
+    lines = server.set_function('uv.x', function='paint').splitlines()[1:]
+    assert ['gives the new output%s.' % RETYPED in line for line in lines] == [True] * 3, lines
 
 
 # what set_function says of an FX-Map's call, which set_fx_map reaches, building only a changed expression (REVIEW.md
 # HLP-239, SRV-315)
 FX_MAP_SAID = (
-    "paint's inputs or output changed, and G/9/3.opacity, in an FX-Map, calls it: a call reads 0 for an input it lost, "
-    "and gives the new output. Read each FX-Map with describe_graph, its node_id the id after the graph's, and give "
-    "set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
+    "paint's inputs or output changed, and G/9/3.opacity, in an FX-Map, calls it: a call reads 0, or no text, for an "
+    'input it lost, and gives the new output. Read each FX-Map with describe_graph, its node_id the id after the '
+    "graph's, and give set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
 )
 
 
@@ -1747,7 +1833,7 @@ FX_MAP_SAID = (
             ['G/7.perpixel'],
             [
                 "paint's inputs or output changed, and G/7.perpixel calls it: give each its function again with "
-                'set_function, as a call reads 0 for an input it lost, and gives the new output.',
+                'set_function, as a call reads 0, or no text, for an input it lost, and gives the new output.',
                 FX_MAP_SAID,
             ],
         ),
@@ -1773,8 +1859,8 @@ def test_a_call_from_a_graphs_own_parameter_is_named_to_look_at_in_designer(monk
     lines = server.set_function('float4(uv, 0, 1)', function='paint', inputs={'uv': 'float2'}).splitlines()
     assert lines[1:] == [
         "paint's inputs or output changed, and wall.$outputsize and wall.$format call it, in the package's file as last "
-        "saved: a call reads 0 for an input it lost, and gives the new output. No tool can give a graph's own parameter "
-        'its function again, so ask the user to look at it in Designer.'
+        "saved: a call reads 0, or no text, for an input it lost, and gives the new output. No tool can give a graph's own "
+        'parameter its function again, so ask the user to look at it in Designer.'
     ]
 
 
@@ -2486,8 +2572,8 @@ def test_an_input_not_made_leaves_an_existing_function_graph_with_its_new_functi
     assert (
         server.KEPT_LINE
         + (
-            'paint keeps its new function, and the inputs set so far: it reads 0 for an input not set, and a call of it '
-            'reads 0 for an input it lost\n'
+            'paint keeps its new function, and the inputs set so far: it reads 0, or no text, for an input not set, and '
+            'so does a call of it for an input it lost\n'
         )
         in capsys.readouterr().out
     )

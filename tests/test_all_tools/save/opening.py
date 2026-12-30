@@ -9,6 +9,7 @@ from textwrap import dedent
 from PIL import Image
 
 from test_all_tools.common import (
+    BY_A_SCRIPT,
     IN_A_FOLDER,
     TEST_GRAPH,
     Ctx,
@@ -269,7 +270,11 @@ async def check_open_package_refuses_what_isnt_a_package_it_can_read(ctx: Ctx) -
     for kind, path, why in (
         ('a folder', folder, 'There is no file %s, so nothing was opened.'),
         ('no such file', gone, 'There is no file %s, so nothing was opened.'),
-        ('a file that is no .sbs', archive, "%s isn't a .sbs file, so nothing was opened."),
+        (
+            'a .sbsar',
+            archive,
+            "%s isn't a .sbs file, so nothing was opened" + BY_A_SCRIPT % 'open a .sbsar' + '.',
+        ),
         ('a broken file', files['broken'], unread),
         ('a file of a newer format', files['newer'], unread),
     ):

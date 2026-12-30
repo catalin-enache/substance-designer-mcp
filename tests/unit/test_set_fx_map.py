@@ -5,6 +5,7 @@ FX-Maps (tests/test_all_tools/fx_maps)."""
 
 import copy
 import json
+import re
 import types
 import typing
 from collections.abc import Mapping
@@ -569,6 +570,14 @@ def test_a_function_sampling_the_fx_maps_input_image_is_built(monkeypatch: pytes
     [
         ({'opacity': 'nope + 1'}, '6.opacity: '),
         ({'patternrotation': 'float2(1, 2)'}, '6.patternrotation takes a float, and the expression gives a float2'),
+        (
+            {'imageindex': '$number'},
+            '6.imageindex takes an int, and the expression gives a float: write int(c) for its',
+        ),
+        (
+            {'randomseed': '$number'},
+            '6.randomseed takes an int, and the expression gives a float: in a seed, Designer computes int() of a float',
+        ),
     ],
 )
 def test_a_function_refused_changes_nothing(
@@ -679,20 +688,21 @@ MEASURED_VARIABLES = ('$number', '$depth', '$depthpow2', '$pos')  # the variable
 
 
 def reading(variable: str, getter: str | None) -> str:
-    """An expression reading `variable`, of the type a parameter's getter gives: an int, or a bool."""
-    read = '$pos.x' if variable == '$pos' else variable
+    """An expression reading `variable`, or calling rand, of the type a parameter's getter gives: an int, or a bool."""
+    read = {'$pos': '$pos.x', 'rand(max)': 'rand(4)'}.get(variable, variable)
     return 'int(%s)' % read if getter == 'get_integer1' else '%s > 0.5' % read
 
 
 @pytest.mark.parametrize(
     ('definition', 'pid', 'variable'),
-    [(d, pid, v) for d, by_pid in tool.WARNED.items() for pid in by_pid for v in MEASURED_VARIABLES],
+    [(d, pid, v) for d, by_pid in tool.WARNED.items() for pid in by_pid for v in (*MEASURED_VARIABLES, 'rand(max)')],
 )
 def test_a_function_reading_a_variable_where_it_gives_one_value_is_built_with_a_warning(
     monkeypatch: pytest.MonkeyPatch, definition: str, pid: str, variable: str
 ) -> None:
     # each parameter the fx_maps checks measured giving every copy and node the same value, each warning saying what to
-    # give instead (REVIEW.md SRV-311, SRV-313; the user, 2026-12-02: warn, not refuse)
+    # give instead (REVIEW.md SRV-311, SRV-313; the user, 2026-12-02: warn, not refuse). rand(max) is 0 there (the live
+    # check check_where_rand_gives_0_in_an_fx_map; the user, 2026-12-29)
     fake = faked(monkeypatch)
     node: dict[str, object] = {
         'type': TYPES[definition],
@@ -726,13 +736,20 @@ def test_each_check_a_warning_names_is_a_check_of_the_fx_maps_category() -> None
 
 
 def test_fx_maps_description_names_each_parameter_warned_of() -> None:
-    # the agent reads the warned set in fx_map's description, WARNED being its one other place (REVIEW.md SRV-313)
-    described = _described('set_fx_map', 'fx_map')
-    start = described.index('A function choosing between two values')
-    said = described[start : described.index('the result warns of it', start)]
+    # the agent reads the warned set in fx_map's description, and in the guide's section FX-Map node lists
+    # (test_guide.py), which says what is refused there (REVIEW.md SRV-313, SRV-410)
+    described = ' '.join(_described('set_fx_map', 'fx_map').split())
+    (said,) = re.findall(r"The first three don't vary on .+?\.", described)
     warned = {pid for by_pid in tool.WARNED.values() for pid in by_pid}
     assert {pid for pid in warned if pid not in said} == set()
-    assert 'On both sets a loop' in described and 'or an input value' in described  # refused there (REVIEW.md SRV-410)
+
+
+def test_fx_maps_description_names_each_parameter_of_a_node() -> None:
+    # PARAMETERS: those that the node_copies checks set in Designer
+    described = _described('set_fx_map', 'fx_map')
+    for kind, name in (('quadrant', "A quadrant's: "), ('switch', "A switch's: "), ('iterate', "An iterate's: ")):
+        said = re.split(r'\.\s|;', described.split(name, 1)[1], maxsplit=1)[0]
+        assert fresh('node_copies.fx_map').PARAMETERS[kind] <= set(re.findall(r'\w+', said)), kind
 
 
 def test_the_parameters_warned_of_are_those_measured_giving_one_value() -> None:
@@ -753,12 +770,14 @@ def test_the_parameters_warned_of_are_those_measured_giving_one_value() -> None:
         {'patternsize': 'float2($number / 4, 1)'},
         {'branchoffset': 'float2($number / 4, 0)'},
         {'patternsuppl': '$number'},
+        {'opacity': 'float4(0, 0, 0, rand(1))', 'patternrotation': 'rand(1)'},
     ],
 )
 def test_a_parameter_whose_function_gives_each_its_own_value_takes_it_with_no_warning(
     monkeypatch: pytest.MonkeyPatch, functions: dict[str, str]
 ) -> None:
-    # each copy's own $number returned there (the fx_maps checks, check_what_each_parameters_function_returns)
+    # each copy's own $number returned there (the fx_maps checks, check_what_each_parameters_function_returns), and a
+    # rand(1) of its own (check_rand_in_an_fx_maps_copies)
     fake = faked(monkeypatch)
     assert server.set_fx_map('9', leaf(**functions)) == BUILT
     assert len(fake.edits) == 1
@@ -919,6 +938,31 @@ def test_a_warned_function_given_back_unchanged_gives_no_warning(monkeypatch: py
         BUILT + '\nWarning: 6.randominherited'
     )
     assert len(fake.edits) == 2
+
+
+@pytest.mark.parametrize('definition', [QUADRANT, SWITCH, ITERATE])
+def test_a_seeds_function_computing_with_bits_is_built_with_one_warning(
+    monkeypatch: pytest.MonkeyPatch, definition: str
+) -> None:
+    # as set_function's (test_set_function.py, every operation), on each type's randomseed and on no other parameter,
+    # and none on a function given back as it is (the user, 2026-12-29: warn, not refuse)
+    fake = faked(monkeypatch)
+    text = 'int($number + 1)'
+    node = {'type': TYPES[definition], 'functions': {'randomseed': text}}
+    said = server.set_fx_map('9', {'root': LEAF_ID, 'nodes': {LEAF_ID: {'type': 'quadrant'}, 'new': node}})
+    assert re.fullmatch(
+        re.escape(BUILT)
+        + r'\nWarning: new\.randomseed: in a seed, Designer computes \+ of two floats and int\(\) of a '
+        r"float with .+ What works: get_guide\('FX-Map node lists'\)\.",
+        said,
+    )
+    assert server.set_fx_map('9', leaf(imageindex=text)) == BUILT
+    assert server.set_fx_map('9', leaf(randomseed='int(13) if $number < 32 else int(7932)')) == BUILT
+    function = compile_expression(text, {}, {}, images=True, kind='fxmap')
+    held = fx_node(QUADRANT, functions={'randomseed': read_of(function)})
+    faked(monkeypatch, {**TARGET, 'nodes': {LEAF_ID: held}})
+    assert server.set_fx_map('9', leaf(randomseed=text)) == BUILT
+    assert len(fake.edits) == 3
 
 
 def test_a_text_that_no_longer_compiles_given_back_as_listed_leaves_its_function(

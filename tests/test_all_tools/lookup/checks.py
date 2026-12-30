@@ -7,6 +7,7 @@ from test_all_tools.lookup.addresses import (
     check_a_graph_is_found_by_its_address,
     check_the_open_graph_of_a_dependency_is_told_from_its_listed_namesake,
 )
+from test_all_tools.lookup.library_reads import check_library_reads
 
 
 async def run(ctx: Ctx) -> None:
@@ -43,21 +44,20 @@ async def run(ctx: Ctx) -> None:
     check('create_graph', what, made[1].startswith('created graph %s (' % DUP_GRAPH), made[1])  # REVIEW.md HLP-449
     await check_a_graph_is_found_by_its_address(ctx)
     await check_the_open_graph_of_a_dependency_is_told_from_its_listed_namesake(ctx)
-    # bevel.sbs is loaded by now (describe_node): the check means something only then (REVIEW.md TST-97)
+    # bevel.sbs is loaded by now (describe_node): the checks mean something only then (REVIEW.md TST-97)
     loaded, why = await libs(c)
+    ready = loaded is not None and any(p.endswith('bevel.sbs') for p in loaded)
+    said = ' | loaded: %s' % (loaded if loaded is not None else why)
     r_ = await c('describe_graph', {'graph': 'bevel'})
-    check(
-        'describe_graph',
-        'library graphs are not user graphs',
-        loaded is not None
-        and any(p.endswith('bevel.sbs') for p in loaded)
-        and r_.is_error
-        and "No user graph is named 'bevel', only a graph of Designer's library" in text(r_),
-        text(r_).strip()[-100:] + ' | loaded: %s' % (loaded if loaded is not None else why),
-    )
-    r_ = await c('describe_graph', {'graph': 'instance:noise_clouds_2.sbs/clouds_2'})  # REVIEW.md HLP-476
-    ok = r_.is_error and "'<file>.sbs/<graph>' names a graph of Designer's library. While it is open in " in text(r_)
-    check('describe_graph', "a library graph's name in a listing: no user graph's either", ok, text(r_))
+    ok = ready and not r_.is_error and text(r_).startswith("graph bevel (Designer's library): ")
+    check('describe_graph', 'reads a library graph that Designer has loaded', ok, text(r_)[:200] + said)
+    r_ = await c('arrange_graph', {'graph': 'bevel'})
+    ok = ready and r_.is_error and "No user graph is named 'bevel', only a graph of Designer's library" in text(r_)
+    check('arrange_graph', 'library graphs are not user graphs', ok, text(r_).strip()[-100:] + said)
+    r_ = await c('arrange_graph', {'graph': 'instance:noise_clouds_2.sbs/clouds_2'})  # REVIEW.md HLP-476
+    ok = r_.is_error and "'<file>.sbs/<graph>' names a graph of Designer's library. describe_graph and " in text(r_)
+    check('arrange_graph', "a library graph's name in a listing: no user graph's either", ok, text(r_))
+    await check_library_reads(ctx)
 
     # --- a node with several outputs (bevel: height, normal)
     bev = added_id(

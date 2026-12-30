@@ -10,6 +10,7 @@ from test_function_text import function, node
 from test_library_calls import FUNCTIONS_READ, INPUTS, SPHERE, TWIST
 from test_types import designer_packages
 
+from conftest import BY_A_SCRIPT
 from function_compiler import Function, Node, Resource, called_bare, compile_expression
 from function_shown import shown
 from function_text import FunctionTextError, function_text, same_function
@@ -67,7 +68,7 @@ UNREAD = {
 }
 NOT_CALLED = (
     "it calls `%s`, which isn't one of the package's function graphs, nor of the functions of functions.sbs, "
-    "functions_hash.sbs and 3d_functions.sbs in Designer's library"
+    "functions_hash.sbs and 3d_functions.sbs in Designer's library" + BY_A_SCRIPT % 'call it'
 )
 
 

@@ -35,7 +35,8 @@ def execute_designer_code(
     ] = 'Claude: code',
     timeout_s: Timeout = 120,
 ) -> str:
-    """Run Python inside Substance Designer (full `sd` API) and return printed output and errors.
+    """Run Python inside Substance Designer and return printed output and errors. The code may do anything Designer's
+    Python API offers, whether or not a tool does it too.
     All changes form one undo step. If the code raises after it changed something,
     or a timeout or cancel_designer_job stops it, Designer's Undo takes that step back while it is the newest, and the
     error says so. sys.exit(), sys.exit(0) and sys.exit(None) end the code normally, its changes kept; any other exit
@@ -63,8 +64,8 @@ def run_designer_script(
         ),
     ] = None,
 ) -> str:
-    """Run a Python file inside Substance Designer; `__file__` is set to its absolute path.
-    Only this tool sets `ARGS`.
+    """Run a Python file inside Substance Designer; `__file__` is set to its absolute path. The script may do anything
+    Designer's Python API offers, whether or not a tool does it too. Only this tool sets `ARGS`.
     All changes form one undo step, named after the file and a tag of the call's own. If the script raises after it
     changed something, or a timeout or cancel_designer_job stops it, Designer's Undo takes that step back while it is the
     newest, and the error says so. sys.exit(), sys.exit(0) and sys.exit(None) end the script normally, its changes kept;

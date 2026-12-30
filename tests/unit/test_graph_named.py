@@ -30,7 +30,7 @@ NOT_CALLED = {
 # Their graph, left out, isn't the open one: every snapshot, every graph of the file, the 3D view as it is
 OTHER_DEFAULTS = {'list_snapshots', 'render_sbs', 'screenshot_designer'}
 # The tools that work on files alone
-NO_DESIGNER = {'analyze_reference', 'list_snapshots', 'preview_maps', 'render_sbs', 'sbsar_info'}
+NO_DESIGNER = {'analyze_reference', 'list_snapshots', 'preview_maps', 'render_sbs', 'sbsar_info', 'search_api'}
 # The parameters a call needs to get to Designer, beside those its tool requires
 NEEDED: dict[str, dict[str, Json]] = {
     'set_function': {'node_id': '1', 'expression': '1'},
@@ -56,7 +56,7 @@ def asked(monkeypatch: pytest.MonkeyPatch, faked_helpers: types.ModuleType) -> A
     """Each call is run in the helpers, where find_graph says the graph it is asked for, and finds none."""
     asked = Asked()
 
-    def find_graph(identifier: str | None = None) -> None:
+    def find_graph(identifier: str | None = None, library: bool = False) -> None:
         asked.graphs.append(identifier or None)
         raise RuntimeError('no graph here')
 
@@ -77,7 +77,7 @@ def asked(monkeypatch: pytest.MonkeyPatch, faked_helpers: types.ModuleType) -> A
 async def second_agent(client: Client) -> None:
     """Another agent of the session, which has read the guide and made a call."""
     [other] = await Agent.of(client, 1)
-    await other.sections()
+    await other.read_page()
 
 
 def test_every_tool_that_falls_back_to_the_open_graph_is_refused_once_a_second_agent_works(

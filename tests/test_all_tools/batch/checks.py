@@ -259,6 +259,7 @@ async def run(ctx: Ctx) -> None:
     await check_undo_edits_takes_a_reads_step_along_uncounted(ctx)
     await check_undo_edits_takes_describe_nodes_steps_along_uncounted(ctx)
     await check_undo_edits_takes_search_nodes_scan_along_uncounted(ctx)
+    await check_undo_edits_takes_library_reads_along_uncounted(ctx)
     await check_undo_edits_refuses_calls_beyond_the_steps_listed(ctx)
     await check_the_undo_list_shows_the_newest_steps_only(ctx)
     await check_a_timeout_never_leaves_a_calls_step_open(ctx)
@@ -1013,6 +1014,59 @@ async def check_undo_edits_takes_search_nodes_scan_along_uncounted(ctx: Ctx) -> 
         and 'PACKAGES=' in packages[0]
         and packages[0] == packages[1],
         ('' if same else 'the graph changed | ') + ' -> '.join(p.strip() for p in packages) + ' | ' + t.strip()[-300:],
+    )
+
+
+async def check_undo_edits_takes_library_reads_along_uncounted(ctx: Ctx) -> None:
+    """An edit, then describe_graph and list_graph_inputs, each of a graph of Designer's library that isn't loaded. Each
+    opens the graph's package, a step of Designer's own that made undo_edits refuse, now a tagged step of the read
+    (measured 2026-12-28). A second read of each makes no step. undo_edits() takes back the edit and both reads, marked
+    so, and nothing of the edit before them. The graph and the open packages are as before. The nodes a failure leaves
+    are deleted after."""
+    if ctx.was_running:
+        why = "loads packages of Designer's library, which a run in your Designer shouldn't"
+        skip('undo_edits', "a library graph's reads after an edit undone along as reads", why)
+        return
+    c, G = ctx.c, ctx.G
+    packages: list[str] = []
+    left: list[str] = []  # the first edit's node, then the nodes that the undo left
+    refused_reads: list[str] = []
+    before = positions(await described(ctx))
+    reads = (('describe_graph', 'edge_detect'), ('list_graph_inputs', 'constant_values.sbs/float/constant_float'))
+
+    def adds(definition: str, x: float) -> ToolArgs:
+        return {'ops': [{'op': 'add', 'definition': definition, 'position': [x, 1200]}], **G}
+
+    async def edits_read_undone() -> str:
+        left.append(added_id(text(await c('apply_edits', adds('levels', 2700)))))
+        packages.append(await call_text(ctx, 'execute_designer_code', {'code': PACKAGES}))
+        await c('apply_edits', adds('blur', 2400))
+        for tool, name in reads * 2:
+            r_ = await c(tool, {'graph': name})
+            refused_reads.extend([text(r_)[:200]] if r_.is_error else [])
+        t = await call_text(ctx, 'undo_edits', {})
+        packages.append(await call_text(ctx, 'execute_designer_code', {'code': PACKAGES}))
+        left.extend(set(positions(await described(ctx))) - set(before))
+        return t
+
+    t, _ = await compared(ctx, edits_read_undone)
+    check(
+        'undo_edits',
+        "a library graph's reads after an edit undone along as reads, that edit alone taken back, the packages as before",
+        not refused_reads
+        and not t.startswith(ERROR)
+        and re.findall(SAID_STEP + READ_MARK, t)
+        == [
+            ('Claude: list graph inputs', READ_SAID),
+            ('Claude: describe graph', READ_SAID),
+            ('Claude: apply 1 edits', ''),
+        ]
+        and len(left) == 2
+        and left[0] == left[1]
+        and len(packages) == 2
+        and 'PACKAGES=' in packages[0]
+        and packages[0] == packages[1],
+        '%s | left %s | %s | %s' % (' -> '.join(p.strip() for p in packages), left, refused_reads, t.strip()[-300:]),
     )
 
 

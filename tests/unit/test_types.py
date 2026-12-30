@@ -21,12 +21,12 @@ from docs_text import repo_files
 
 from conftest import ROOT, mypy_config, mypy_files
 from project_constants import PYTHON_VERSION
-from server_tools.lifecycle import DESIGNER_APP
+from server_tools.lifecycle import DESIGNER_APP, _designer_app
 
 
 def designer_packages() -> dict[str, str]:
     """{'sd': folder, 'PySide6': folder, 'shiboken6': folder} from the Designer install; {} without one."""
-    app = os.environ.get('SD_DESIGNER_APP') or DESIGNER_APP.get(sys.platform)
+    app = _designer_app()
     if not app or not os.path.exists(app):
         return {}
     root = app if os.path.isdir(app) else os.path.dirname(app)  # the macOS .app, or the folder of the .exe
@@ -157,7 +157,7 @@ def test_mypy_refuses_an_explicit_any(tmp_path: Path) -> None:
 
 def test_designer_packages_found_when_designer_is_installed() -> None:
     """The check above only covers the Designer-side code against the real sd API when the lookup works."""
-    app = os.environ.get('SD_DESIGNER_APP') or DESIGNER_APP.get(sys.platform)
+    app = _designer_app()
     if not app or not os.path.exists(app):
         pytest.skip('Designer is not installed here')
     found = designer_packages()

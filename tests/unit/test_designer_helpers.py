@@ -325,7 +325,7 @@ def test_a_part_taking_designers_names_is_refused_as_a_module_of_its_own() -> No
 
 
 def _sent_by_tools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The scripts two tools send to Designer: describe_graph (the helpers' start + call) and apply_edits (an edit,
+    """The scripts two tools send to Designer: save_package (the helpers' start + call) and apply_edits (an edit,
     the helpers' start + call wrapped in an undo group, as the argument of compile())."""
     sent: list[str] = []
 
@@ -334,7 +334,7 @@ def _sent_by_tools(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return 'ok'
 
     fake_bridge(monkeypatch, bridge)
-    server.describe_graph('g')
+    server.save_package('g')
     server.apply_edits([{'op': 'add', 'definition': 'levels'}], graph='g')
     return [sent[0], undone(sent[1])]
 
@@ -346,7 +346,7 @@ def test_tools_send_the_joined_parts_ahead_of_their_call(monkeypatch: pytest.Mon
     helpers = designer_helpers.source()
     expected = server._helpers_start(helpers) + '\n'
     for code in _sent_by_tools(monkeypatch):
-        assert code.startswith(expected) and code[len(expected) :].split('(')[0] in ('describe_graph', 'apply_edits')
+        assert code.startswith(expected) and code[len(expected) :].split('(')[0] in ('save_package', 'apply_edits')
     compile(helpers, 'designer_helpers', 'exec')
 
 

@@ -4,6 +4,14 @@ import os
 from textwrap import dedent
 
 from test_all_tools.common import Ctx, Json, check, text
+from test_all_tools.script_runner.short_page import (
+    check_a_script_can_change_a_graph_of_designers_library,
+    check_code_that_catches_base_exception_swallows_the_abort,
+    check_dir_and_help_say_what_the_api_takes,
+    check_the_guides_first_script_runs_as_it_stands,
+    check_undo_gives_back_what_a_deleted_input_took,
+    check_what_plain_calls_of_the_api_do,
+)
 
 # the modules a script lacks of those named (GUIDE.md, Nodes and graphs)
 LACKS = dedent("""\
@@ -59,6 +67,12 @@ async def run(ctx: Ctx) -> None:
     check('run_designer_script', 'ARGS is empty without args', 'ARGS={}' in t, t)
     await check_designers_python_has_no_numpy_and_no_pil(ctx)
     await check_designer_handles_no_event_while_a_script_runs(ctx)
+    await check_the_guides_first_script_runs_as_it_stands(ctx)
+    await check_dir_and_help_say_what_the_api_takes(ctx)
+    await check_code_that_catches_base_exception_swallows_the_abort(ctx)
+    await check_what_plain_calls_of_the_api_do(ctx)
+    await check_undo_gives_back_what_a_deleted_input_took(ctx)
+    await check_a_script_can_change_a_graph_of_designers_library(ctx)
 
 
 async def check_designers_python_has_no_numpy_and_no_pil(ctx: Ctx) -> None:

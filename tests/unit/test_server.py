@@ -7,11 +7,12 @@ import json
 import os
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import cast, get_args
+from typing import NamedTuple, cast, get_args
 
 import pytest
-from docs_text import guide_md, read
+from docs_text import flat, guide_md, read, section
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import CallToolResult, ToolAnnotations
@@ -28,7 +29,9 @@ from conftest import (
     selftest_sources,
     server,
     server_source,
+    undone,
 )
+from function_compiler import ARITY
 from project_constants import Json
 
 SERVER = os.path.join(ROOT, 'mcp_server', 'server.py')
@@ -36,6 +39,24 @@ SERVER = os.path.join(ROOT, 'mcp_server', 'server.py')
 # many), and of a tool's description when the tool loads at the session's start (its MCP docs, "Tool search for MCP
 # server authors")
 CLAUDE_CODE_LIMIT = 4096
+
+
+class Budget(NamedTuple):
+    """The most characters a large tool may be as served, its description and its parameters' schema, and the section of
+    GUIDE.md that holds what only a rarer call needs."""
+
+    characters: int
+    section: str
+
+
+# the tools whose descriptions were made short (test_a_large_tool_stays_within_its_budget)
+TOOL_BUDGETS = {
+    'apply_edits': Budget(5_500, 'Edit ops'),
+    'screenshot_designer': Budget(7_300, 'The 3D view'),
+    'set_function': Budget(5_500, 'Expressions'),
+    'describe_graph': Budget(4_500, 'Reading graphs'),
+    'set_fx_map': Budget(4_700, 'FX-Map node lists'),
+}
 
 
 async def _list_tools() -> tuple[str, dict[str, str]]:
@@ -81,7 +102,26 @@ def test_one_description_says_in_which_order_a_definition_is_looked_for() -> Non
     said = _described('describe_node', 'definition')
     places = ["'levels'", "'tile_generator'", "'sbs::function::add'", "'arc_pavement'", "'instance:', never"]
     assert said.startswith('Looked for in this order: ') and places == sorted(places, key=said.index)
-    assert "'instance:arc_pavement', as describe_node takes it)" in _described('apply_edits', 'ops')
+    # what the description of an add leaves out is in the guide
+    assert "'instance:arc_pavement', as `describe_node` takes it)" in flat(section(guide_md(), '## Edit ops'))
+
+
+def test_two_tools_alone_say_that_they_take_a_graph_of_the_library() -> None:
+    # the two whose helpers find one (test_library_refusal.py). Every other tool's `graph` says what it said before
+    _tools()
+    others = {
+        tool: _described(tool, 'graph')
+        for tool in PROPERTIES
+        if 'graph' in PROPERTIES[tool] and tool not in ('describe_graph', 'list_graph_inputs')
+    }
+    assert [tool for tool, said in others.items() if "Designer's library" in said] == []
+    # describe_graph's gives the usual form alone: the others are in the guide, Reading graphs (left_descriptions.py)
+    for tool, given in (
+        ('describe_graph', "('bevel')"),
+        ('list_graph_inputs', "('bevel', 'invert.sbs/invert_grayscale')"),
+    ):
+        said = _described(tool, 'graph')
+        assert said.startswith(others['apply_edits']) and "a graph of Designer's library" in said and given in said
 
 
 def test_server_starts_and_points_to_the_guide() -> None:
@@ -109,6 +149,20 @@ def test_no_tool_description_is_cut_by_claude_code() -> None:
     _, tools = _tools()
     long = {name: len(text) for name, text in tools.items() if len(text) > CLAUDE_CODE_LIMIT}
     assert not long, 'tool descriptions over %d characters: %s' % (CLAUDE_CODE_LIMIT, long)
+
+
+@pytest.mark.parametrize('name', TOOL_BUDGETS)
+def test_a_large_tool_stays_within_its_budget(name: str) -> None:
+    # a session loads a tool whole, its description and its parameters, and often never calls it. apply_edits was 15,269
+    # characters, the largest, when the user approved the shorter one on 2026-12-28. The other four were 7,768 to 12,563
+    # when they approved the shorter ones on 2026-12-29
+    budget = TOOL_BUDGETS[name]
+    (tool,) = (tool for tool in asyncio.run(server.server.list_tools()) if tool.name == name)
+    size = len(tool.description or '') + len(json.dumps(tool.input_schema))
+    assert size <= budget.characters, (
+        '%s: its description and parameters are %d characters as served, over their budget of %d: move what only a rarer '
+        'call needs to the section %s of GUIDE.md' % (name, size, *budget)
+    )
 
 
 def test_a_tools_description_is_its_docstring_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,6 +205,7 @@ HINTS: dict[str, Hints] = {
     'designer_status': (True, False, True, False),
     'read_designer_log': (True, False, True, False),
     'search_nodes': (True, False, True, False),
+    'search_api': (True, False, True, False),
     'describe_node': (True, False, True, False),
     'describe_graph': (True, False, True, False),
     'list_graph_inputs': (True, False, True, False),
@@ -349,18 +404,134 @@ def test_apply_edits_checks_the_node_fields_of_every_op() -> None:
         )
 
 
+def _forms() -> dict[str, tuple[set[str], set[str]]]:
+    """apply_edits op -> the fields its form needs, then those it can leave out ("?"), as the description of `ops` gives
+    them. Three forms give fields in words: `set` those of an output node, `add_input` and `edit_frame` those of an op
+    listed before them."""
+    forms: dict[str, tuple[set[str], set[str]]] = {}
+    # an op's line starts with {"op", and its next lines with a space
+    for m in re.finditer(r'^\{"op": "(\w+)".*(?:\n .*)*', _described('apply_edits', 'ops'), re.M):
+        form = flat(re.sub(r'(?<=: )\{[^{}]*\}', '', m.group(0)))  # without the names that `constants` holds
+        fields: list[tuple[str, str]] = re.findall(r'"(\w+)"(\??):', form)
+        needed = {name for name, mark in fields if not mark} - {'op'}
+        optional = {name for name, mark in fields if mark}
+        if instead := re.search(r' or, on an output node, (.+) instead$', form):
+            optional |= set(re.findall(r'"(\w+)"', instead.group(1)))
+        if others := re.search(r', and the optional fields of (\w+) but (\w+)\}$', form):
+            optional |= forms[others.group(1)][1] - {others.group(2)}
+        if changed := re.search(r', and the fields of (\w+) to change\}$', form):
+            optional |= set.union(*forms[changed.group(1)])
+        forms[m.group(1)] = needed, optional
+    return forms
+
+
 def test_apply_edits_ops_description_lists_every_op_and_field() -> None:
-    # the ops' grammar: an op's line starts with {"op", and its next lines with a space
-    doc = {
-        m.group(1): set(re.findall(r'"(\w+)"\??:', m.group(0))) - {'op'}
-        for m in re.finditer(r'^\{"op": "(\w+)".*(?:\n .*)*', _described('apply_edits', 'ops'), re.M)
+    forms, dispatched = _forms(), _dispatched_ops()
+    assert set(forms) == set(dispatched)
+    for kind, fields in dispatched.items():
+        assert set.union(*forms[kind]) == fields, "apply_edits %r: its form in ops' description" % kind
+
+
+def test_apply_edits_ops_description_marks_what_can_be_left_out() -> None:
+    needs, node_fields = _helpers_table('_NEEDS'), _helpers_table('_NODE_FIELDS')
+    needed = {
+        # those with a refusal of their own: the nodes, but the optional ones, and a move's position
+        kind: {*needs.get(kind, ()), *nodes} - {'nodes', 'on'} | ({'position'} if kind == 'move' else set())
+        for kind, nodes in node_fields.items()
     }
-    for kind, fields in _dispatched_ops().items():
-        assert kind in doc, "apply_edits op %r is not in ops' description" % kind
-        assert fields <= doc[kind], "apply_edits %r: fields %s not in ops' description" % (
-            kind,
-            sorted(fields - doc[kind]),
-        )
+    assert {kind: form for kind, (form, _) in _forms().items()} == needed
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        # REVIEW.md SRV-522: a caller in another package turns black, and only the guide said that the op misses it
+        "delete_function is refused while something in the package calls the function. It doesn't see callers in another "
+        'package.',
+        # REVIEW.md SRV-523: the result of deleting a node names no comment
+        'It moves with the node and is deleted with it.',
+        # REVIEW.md SRV-524: a colour from 0 to 255 is taken without a word
+        '"color"?: [r, g, b(, a)], each 0 to 1, "description"?',
+        # REVIEW.md SRV-525: the cases that the shorter sentences weren't true of
+        'expose makes a graph input that drives the parameter, from its current value unless default is given.',
+        'add_comment on a node goes below it, unless position places it.',
+        '"#name" makes a value for the functions of the to node, from an output that is a value, such as a Value '
+        "Processor's.",
+        # REVIEW.md SRV-526: a parameter's bad value shows only as its op runs, and a comment is looked for on a node id
+        "Each op's field names, and every node, frame, comment and position it gives, are checked before any op runs: a "
+        'mistake there refuses the whole call, and nothing changes.',
+        'A node is a ref, a node id or, for set, "graph": the graph itself. edit_comment\'s and delete_comment\'s on takes '
+        'a node id only.',
+        'add_frame needs nodes, and fits around them and their comments, or position and size.',
+    ],
+)
+def test_apply_edits_says_what_its_ops_dont_do(said: str) -> None:
+    assert said in flat('%s %s' % (server.apply_edits.__doc__, _described('apply_edits', 'ops')))
+
+
+@pytest.mark.parametrize(
+    'tool, parameter, said',
+    [
+        # an earlier sentence sent an agent to a randomseed function, which no copy needs, and another left out where rand
+        # gives 0 (REVIEW.md SRV-527, SRV-531)
+        (
+            'set_fx_map',
+            'fx_map',
+            "randominherited. rand(max) draws anew in each copy, but gives 0 on those five, and follows the graph's random "
+            'seed, with randominherited on, as made. It needs no randomseed.',
+        ),
+        # the warnings that its result gives, each kind
+        (
+            'set_fx_map',
+            None,
+            "they name what a function reads where it doesn't give each copy its own value, what a seed's function gets "
+            "wrong, and what its result doesn't use.",
+        ),
+        # an agent working in degrees would turn each square 360 times too far
+        ('set_fx_map', 'fx_map', 'patternrotation (float, in turns: 0.125 is 45 degrees), patternsuppl (float)'),
+        # REVIEW.md SRV-528: with a broken mesh file, each shot more takes 30 s and the clipboard
+        (
+            'screenshot_designer',
+            None,
+            "Shoot again with the same set-up when the result says so or says that the view hadn't settled, or when the "
+            "mesh or view you set is missing, but not when it says that a mesh file didn't import: that won't help.",
+        ),
+        # REVIEW.md SRV-529: only a view that showed a graph's outputs gets the editor's graph back
+        (
+            'screenshot_designer',
+            None,
+            "a view that showed a graph's outputs then shows those of the graph in the editor, and the Explorer and the "
+            'Properties panel may show another graph than before.',
+        ),
+        # REVIEW.md SRV-530: the sentences that said more than the tools do
+        ('screenshot_designer', None, "Off macOS, '3d' needs Designer's window on screen."),
+        (
+            'screenshot_designer',
+            'as_text',
+            "mesh, camera, light, shader model, and the values that tiling, the environment's options, height_scale, "
+            'tessellation and aov take.',
+        ),
+        (
+            'set_function',
+            'expression',
+            'An index out of range, below 0 too, gives the item at the nearest end, but for an int graph input below 0 in a '
+            'Pixel Processor.',
+        ),
+    ],
+)
+def test_a_shortened_description_says_no_more_than_its_tool_does(tool: str, parameter: str | None, said: str) -> None:
+    assert said in flat(_described(tool, parameter) if parameter else getattr(server, tool).__doc__)
+
+
+# where a text giving set_function's grammar by topic names the functions that aren't in its list of functions
+NAMED_APART = {'len': 'Lists', 'float': 'Types', 'int': 'Types', 'sample': 'Sampling', 'sample_lum': 'Sampling'}
+
+
+def unnamed_functions(topics: Mapping[str, str]) -> list[str]:
+    """The grammar's functions that `topics`, each topic's text, doesn't name in their place: the list of functions, or
+    NAMED_APART's topic. What stands in brackets is left out, as `rand(max)` names no `max` (REVIEW.md TST-1563)."""
+    bare = {topic: re.sub(r'\([^()]*\)', '', said) for topic, said in topics.items()}
+    return [name for name in ARITY if not re.search(r'\b%s\b' % name, bare[NAMED_APART.get(name, 'Functions')])]
 
 
 def test_relative_paths_are_resolved_here_not_in_designer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -887,7 +1058,7 @@ def test_open_graph_refuses_a_parameter_with_no_node_in_one_answer(
 )
 def test_describe_graph_sends_the_function_it_shows(sent: list[str], arguments: dict[str, Json], sent_as: str) -> None:
     call_tool('describe_graph', {'graph': 'g', **arguments})
-    assert sent and sent[0].rstrip('\n').endswith(sent_as), sent[-1:]
+    assert sent and undone(sent[0]).rstrip('\n').endswith(sent_as), sent[-1:]
 
 
 @pytest.mark.parametrize(
@@ -915,7 +1086,7 @@ def test_describe_graph_refuses_a_function_named_two_ways_before_designer(
 def test_selected_says_a_selected_link_is_not_read() -> None:
     # REVIEW.md SRV-243: with only a link selected, the result says nothing is (a link is in neither getter: GUIDE.md,
     # Designer UI, its designer facts check)
-    assert "a selected link isn't read" in _described('describe_graph', 'selected')
+    assert "A selected link isn't read." in _described('describe_graph', 'selected')
 
 
 FRAME_ALONE = (

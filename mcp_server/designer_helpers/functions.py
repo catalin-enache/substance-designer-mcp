@@ -22,9 +22,9 @@ empties the name in each get_* node that reads an input deleted, the new functio
 back before the rest are made, and so reads the input made again (REVIEW.md HLP-425).
 
 A failure while the inputs are set leaves an existing function graph with the new function and the inputs set so far. It
-reads 0 for an input not set, and a call of it reads 0 for an input it lost (measured in Designer 16.1.2). Its error
-says so unless the call's rollback takes its step back (server_tools/core.py, _failure). A new function graph is
-deleted."""
+reads 0, or no text, for an input not set, and so does a call of it for an input it lost (measured in Designer 16.1.2).
+Its error says so unless the call's rollback takes its step back (server_tools/core.py, _failure). A new function graph
+is deleted."""
 
 from .core import (
     _SIZE_UNIT,
@@ -713,8 +713,8 @@ def set_function_resource(
         else:  # the output node has moved: say what is left (REVIEW.md HLP-238), on a line of its own, which the server
             # shows only if the call's rollback didn't take it back (server_tools/core.py, _failure; REVIEW.md HLP-256)
             print(
-                'KEPT=%s keeps its new function, and the inputs set so far: it reads 0 for an input not set, and a '
-                'call of it reads 0 for an input it lost' % name
+                'KEPT=%s keeps its new function, and the inputs set so far: it reads 0, or no text, for an input not '
+                'set, and so does a call of it for an input it lost' % name
             )
         raise
     where = '%s(%s)' % (name, _shown([_input_of(p) for p in _graph_inputs(made)] if inputs is None else inputs))

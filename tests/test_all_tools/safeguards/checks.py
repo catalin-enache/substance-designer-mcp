@@ -24,8 +24,10 @@ from test_all_tools.common import (
 
 # what the refusal for Designer's library packages says to do (designer_helpers/core.py)
 LIBRARY_WAY = (
-    "While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
-    'snapshot_graph keeps a copy'
+    'describe_graph and list_graph_inputs read a library graph, by the definition search_nodes gives. To change one, copy '
+    "its .sbs file out of Designer's library folder and open the copy with open_package. While the graph is open in "
+    "Designer's editor (the user opens it, open_graph can't), the other read tools take its name, and snapshot_graph "
+    'keeps a copy'
 )
 
 

@@ -12,15 +12,17 @@ CURVES = ('curveluminance', 'curvered', 'curvegreen', 'curveblue', 'curvealpha')
 # keys.py's ramp at its pixels 0, 3, 5, 7, 10, 12 and 15, which read i/15, and each turned into 1 - x
 RAMP = ('0.000', '0.200', '0.333', '0.467', '0.667', '0.800', '1.000')
 RAMP_INVERTED = ('1.000', '0.800', '0.667', '0.533', '0.333', '0.200', '0.000')
+RAMP_HALVED = ('0.000', '0.100', '0.167', '0.233', '0.333', '0.400', '0.500')
 GREY_RAMP, GREY_INVERTED = 'LUM32F ' + ' '.join(RAMP), 'LUM32F ' + ' '.join(RAMP_INVERTED)
 RED_TO_BLUE = 'RGBA32F ' + ' '.join('%s/0.000/%s/1.000' % (RAMP_INVERTED[i], RAMP[i]) for i in range(7))
 ALL_RED = 'RGBA32F ' + ' '.join(['1.000/0.000/0.000/1.000'] * 7)
 
 
-def colour_ramp(*inverted: int) -> str:
-    """keys.py's colour ramp, (x, x, x, x), with the channels `inverted` (0 for R up to 3 for A) turned into 1 - x."""
+def colour_ramp(*changed: int, into: tuple[str, ...] = RAMP_INVERTED) -> str:
+    """keys.py's colour ramp, (x, x, x, x), with the channels `changed` (0 for R up to 3 for A) turned into 1 - x, or
+    into the ramp `into`."""
     return 'RGBA32F ' + ' '.join(
-        '/'.join((RAMP_INVERTED if channel in inverted else RAMP)[i] for channel in range(4)) for i in range(7)
+        '/'.join((into if channel in changed else RAMP)[i] for channel in range(4)) for i in range(7)
     )
 
 

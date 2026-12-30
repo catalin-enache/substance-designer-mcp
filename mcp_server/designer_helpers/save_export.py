@@ -2,6 +2,7 @@
 
 from .core import (
     _APP,
+    _BY_A_SCRIPT,
     _FUNCTION_FILES,
     _PM,
     APIException,
@@ -208,7 +209,8 @@ def open_package(path: str) -> None:
     another package opens as Designer holds it: its file isn't read again (REVIEW.md HLP-452). Refused: a file that isn't
     a .sbs, one of Designer's library, one that isn't there or that Designer can't read."""
     if not path.lower().endswith('.sbs'):
-        raise RuntimeError("%s isn't a .sbs file, so nothing was opened." % path)
+        by_a_script = _BY_A_SCRIPT % 'open a .sbsar' if path.lower().endswith('.sbsar') else ''
+        raise RuntimeError("%s isn't a .sbs file, so nothing was opened%s." % (path, by_a_script))
     if _is_library_file(path):
         raise _library_refusal("%s belongs to Designer's library; not opening it" % path)
     # Designer finds a package by any spelling of its file's path, through a link or in another case, and one loaded only
@@ -300,7 +302,7 @@ def close_package(identifier: str | None = None) -> None:
       package is loaded only as the instance's package's dependency (REVIEW.md HLP-392);
     - a package another open package uses, saved or not (the user's decision, 2026-12-11; REVIEW.md HLP-391). Unloaded,
       it would leave the user packages but stay loaded as that package's dependency (GUIDE.md, Packages and files;
-      REVIEW.md HLP-394, HLP-395).
+      REVIEW.md HLP-394, HLP-395). The user kept this a refusal, not a warning, on 2026-12-29.
 
     Each package is unloaded once, from one listing: unloading a package twice crashed Designer (describe.py,
     _unload_new_packages). Everything said is read before the first unload."""

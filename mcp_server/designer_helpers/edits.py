@@ -41,6 +41,7 @@ from .core import (
     _xy,
     cast,
     fmt,
+    math,
     node_kind,
     os,
     re,
@@ -233,7 +234,7 @@ def _new_keys(prop: SDProperty, item: SDTypeStruct, value: Json | Shown) -> SDVa
     keys = cast(SDValueArray, SDValueArray.sNew(item, 0))  # the casts: sNew's type allows None
     for given in _given_keys(prop.getId(), item.getId(), value):
         # a curve point's isLocked and broken flags are left as a new key has them, False: every point set comes out
-        # unlocked and unbroken, as the set text says (the lead's choice, the user, 2026-11-22)
+        # unlocked and unbroken, as GUIDE.md, Edit ops, says (the lead's choice, the user, 2026-11-22)
         key = cast(SDValueStruct, SDValueStruct.sNew(item))
         for member_id, member_value in given.items():
             # the cast: a TypedDict's items() gives its values as object; each is a float or a list of floats
@@ -242,21 +243,41 @@ def _new_keys(prop: SDProperty, item: SDTypeStruct, value: Json | Shown) -> SDVa
     return keys
 
 
-_UNIT = (0.0, 1.0)  # a key's position and midpoint, and a point's x
+def _warn_above_1(where: str, values: Sequence[SDValue]) -> None:
+    """Prints a warning if `values`, given to the parameter that `where` names, hold a Gradient Map's key or a Curve's
+    point above 1, naming the highest. It is no refusal, as Designer computes such a key. It reads its input up to 1
+    (measured), so what lies past 1 never shows, and 0..255 or percent may have been meant (the user, 2026-12-29)."""
+    at = [
+        fmt(cast(SDValueStruct, v.getItem(i)).getPropertyValueFromId('position'), raw=True)  # a number, or (x, y)
+        for v in values
+        if isinstance(v, SDValueArray)
+        for i in range(v.getSize())
+    ]
+    xs = (p[0] if isinstance(p, tuple) else p for p in at)
+    highest = max((x for x in xs if isinstance(x, float)), default=0.0)
+    if highest > 1:
+        kind = 'point at x' if isinstance(at[0], tuple) else 'key at'
+        print(
+            'WARNING: %s was given a %s %g. Designer computes only the part from 0 to 1. Were 0..255 or percent values '
+            'meant? Then divide them.' % (where, kind, highest)
+        )
 
 
-def _number(where: str, v: Json | Shown, bounds: tuple[float, float] | None = None) -> float:
-    """`v` as a float, a number or one written as a string (as the other parameters take them), within `bounds` when
-    given; refused naming `where` otherwise, and so is one that isn't finite (_finite). A bool is no number here: True
+def _number(where: str, v: Json | Shown, least: float = -math.inf, most: float = math.inf) -> float:
+    """`v` as a float, a number or one written as a string (as the other parameters take them), from `least` to
+    `most`; refused naming `where` otherwise, and so is one that isn't finite (_finite). A bool is no number here: True
     would be a position of 1."""
-    shown = '%s is a number%s, not %r' % (where, ' from %g to %g' % bounds if bounds else '', v)
+    said = (
+        ' from %g to %g' % (least, most) if most < math.inf else ' of %g or more' % least if least > -math.inf else ''
+    )
+    shown = '%s is a number%s, not %r' % (where, said, v)
     if isinstance(v, bool) or not isinstance(v, (int, float, str)):
         raise RuntimeError(shown)
     try:
         number = float(v)
     except ValueError:
         raise RuntimeError(shown) from None
-    if not _finite(number) or (bounds and not bounds[0] <= number <= bounds[1]):
+    if not _finite(number) or not least <= number <= most:
         raise RuntimeError(shown)
     return number
 
@@ -272,9 +293,9 @@ def _given_keys(pid: str, item_id: str, value: Json | Shown) -> list[_GivenKey]:
 
 
 def _gradient_key(where: str, key: Json | Shown) -> _GradientKey:
-    """A Gradient Map key, [position, [r, g, b(, a)]] or [position, [r, g, b(, a)], midpoint]: position and midpoint
-    from 0 to 1, the midpoint 0 when left out, as a new key has. A position below 0 makes every pixel the last key's
-    colour (measured), and one above 1 is no grey of a 0..1 input."""
+    """A Gradient Map key, [position, [r, g, b(, a)]] or [position, [r, g, b(, a)], midpoint]. The position is 0 or more,
+    as one below 0 makes every pixel the last key's colour (measured). One above 1 gets a warning (_warn_above_1). The
+    midpoint is from 0 to 1, and 0 when left out, as a new key has."""
     if not isinstance(key, (list, tuple)) or len(key) not in (2, 3):
         raise RuntimeError(
             '%s: a key is [position, [r, g, b(, a)]] or [position, [r, g, b(, a)], midpoint], not %r' % (where, key)
@@ -288,18 +309,17 @@ def _gradient_key(where: str, key: Json | Shown) -> _GradientKey:
     except RuntimeError:
         raise RuntimeError(wrong) from None
     return {
-        # above 1 is refused, though Designer computes it, to catch a 0..255 or percent mistake (the lead's choice, the
-        # user, 2026-11-22)
-        'position': _number(where + ': position', key[0], _UNIT),
+        'position': _number(where + ': position', key[0], 0),
         'value': rgba,
-        'midpoint': _number(where + ': midpoint', key[2], _UNIT) if len(key) == 3 else 0.0,
+        'midpoint': _number(where + ': midpoint', key[2], 0, 1) if len(key) == 3 else 0.0,
     }
 
 
 def _curve_point(where: str, key: Json | Shown) -> _CurvePoint:
     """A Curve point: [x, y], its handles put on the point, which joins the points by straight lines (a new key's
     handles, at (0, 0), bend the curve: measured); or [[x, y], [left x, y], [right x, y]], the handles absolute points.
-    x from 0 to 1, as one below 0 computes a wrong value at 0 (measured); y any number."""
+    x is 0 or more, as one below 0 computes a wrong value at 0 (measured). One above 1 gets a warning (_warn_above_1). y
+    is any number."""
     wrong = '%s: a point is [x, y] or [[x, y], [left x, y], [right x, y]], not %r' % (where, key)
     if not isinstance(key, (list, tuple)) or len(key) not in (2, 3):
         raise RuntimeError(wrong)
@@ -307,8 +327,7 @@ def _curve_point(where: str, key: Json | Shown) -> _CurvePoint:
     point = key[0] if handled else key
     if not isinstance(point, (list, tuple)) or len(point) != 2 or any(isinstance(c, (list, tuple)) for c in point):
         raise RuntimeError(wrong)
-    # x above 1 is refused, to catch a 0..255 or percent mistake (the lead's choice, the user, 2026-11-22)
-    position = [_number(where + ': x', point[0], _UNIT), _number(where + ': y', point[1])]
+    position = [_number(where + ': x', point[0], 0), _number(where + ': y', point[1])]
     if not handled:
         return {'position': position, 'left': position, 'right': position}
     handles = [
@@ -371,7 +390,9 @@ def set_params(graph_id: str | SDSBSCompGraph | None, node_id: str | None, param
             said = _NOT_REPLACED if fmt(target.getPropertyValue(prop)) == fmt(new_value) else _REPLACED
         target.setPropertyValue(prop, new_value)
         name = pid + _input_label_text(g, pid) if is_graph else _parameter_name(prop)
-        print('%s.%s: %r -> %r%s' % (node_id or 'graph', name, before, fmt(target.getPropertyValue(prop)), said))
+        where = '%s.%s' % (node_id or 'graph', name)
+        print('%s: %r -> %r%s' % (where, before, fmt(target.getPropertyValue(prop)), said))
+        _warn_above_1(where, [new_value])
 
 
 def atomic_definition_ids(g: SDSBSCompGraph) -> set[str]:
@@ -434,7 +455,7 @@ _SRGB_USAGES = {'baseColor', 'diffuse', 'emissive', 'specular'}  # colour maps; 
 
 def _check_output_name(g: SDSBSCompGraph, node_id: str | None, identifier: str) -> None:
     """Designer lets two outputs share an identifier (measured), and export_outputs then refuses them. By case too:
-    those file names are one file on a Mac or on Windows."""
+    those file names are one file on a Mac or on Windows. The user kept this a refusal, not a warning, on 2026-12-29."""
     for other in _output_nodes(g):
         name = _annotation_text(other, 'identifier')
         if other.getIdentifier() != node_id and name is not None and name.lower() == identifier.lower():

@@ -1,6 +1,6 @@
-"""Which graph of Designer's library a definition names, as describe_node and apply_edits' add op take it
-(server_tools/discovery.py's search_nodes gives it), and which of its functions, which makes no node. No package is
-loaded to find it: the .sbs files are read."""
+"""Which graph of Designer's library a definition names, as describe_node, apply_edits' add op, describe_graph and
+list_graph_inputs take it (server_tools/discovery.py's search_nodes gives it), and which of its functions, which makes no
+node. No package is loaded to find it: the .sbs files are read."""
 
 from .core import (
     _FUNCTION_FILES,
@@ -10,6 +10,7 @@ from .core import (
     SDPackage,
     SDResource,
     SDResourceFolder,
+    SDSBSCompGraph,
     SDSBSFunctionGraph,
     _function_definitions,
     _library_definition,
@@ -175,6 +176,27 @@ def _function_alone(definition: str) -> str | None:
     """The library function that `definition` names (_library_function), None when a library graph has that name too."""
     name = definition.removeprefix('instance:')
     return None if '/' not in name and name in _library_names() else _library_function(name)
+
+
+def _library_graph_to_read(name: str) -> SDSBSCompGraph | None:
+    """The compositing graph of Designer's library that `name` names (_library_path), for find_graph's `library`: its
+    package is loaded, unless Designer holds it already. None when no package of the library is so named. Raises for a
+    package without that graph, for a group and for a function graph.
+
+    A load leaves the package unmodified, and one Undo step of Designer's own, 'Open Package(s)', whatever other packages
+    it uses. Inside a tool's own undo step, it leaves that step alone, whose Undo unloads the package (measured
+    2026-12-28; the lookup and batch checks)."""
+    if os.path.isabs(name):  # a file of the user's, say: _library_file would refuse it as no library package
+        return None
+    if _function_alone(name) is None:
+        if not os.path.exists(_library_path(name)[0]):
+            return None
+        if isinstance(graph := _library_graph(name), SDSBSCompGraph):
+            return graph
+    raise RuntimeError(
+        "%r is no compositing graph of Designer's library, the kind read here. describe_node describes a function that a "
+        "formula calls, and a script can read any function's nodes" % name
+    )
 
 
 def _library_node(definition: str) -> SDResource:

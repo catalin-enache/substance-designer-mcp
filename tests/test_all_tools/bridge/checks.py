@@ -11,7 +11,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from textwrap import dedent
 from typing import cast
 
@@ -394,13 +394,13 @@ async def check_the_resource_serves_the_guide(ctx: Ctx) -> None:
 NO_CODE = 'the call needs a guide_code'
 UNKNOWN_CODE = 'this server never gave that guide_code'
 SPENT_CODE = 'that guide_code is already used'
-SCRIPTING_NOT_CONFIRMED = "you have not confirmed that you read the guide's scripting part"
+PAGE_NOT_CONFIRMED = "raw code needs the guide's page before a first script"
 
 
 async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
-    """A tool refuses without an unused code of the guide's core. One running code refuses until every section of the
-    scripting part was read with codes of one list, and its receipt handed back. Nothing reaches Designer before. None of
-    the refusals made here holds a code or the receipt, and cancel_designer_job needs no code. Two agents of one session,
+    """A tool refuses without an unused code of the guide's core. One running code refuses until the page before a first
+    script was read with a code of that list, and its receipt handed back. Nothing reaches Designer before. None of the
+    refusals made here holds a code or the receipt, and cancel_designer_job needs no code. Two agents of one session,
     one after the other: a session of its own, whose codes are passed by hand here, not by common.calls."""
     G_ = 'get_guide'
     SETS_MARK = 'import builtins; builtins._mcp_gate_ran = 1'
@@ -410,19 +410,18 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
         c = plain_calls(s)
         refusals: list[str] = []
 
-        async def refuses(name: str, tool: str, args: ToolArgs, *says: str, never: Sequence[str] = ()) -> None:
+        async def refuses(name: str, tool: str, args: ToolArgs, *says: str) -> None:
             res = await c(tool, args)
             t = text(res) if res.is_error else 'not refused: %s' % text(res)
             refusals.append(t)
-            unsaid = not any(kept in t for kept in never)
-            check(G_, name, bool(res.is_error) and all(said in t for said in says) and unsaid, t)
+            check(G_, name, bool(res.is_error) and all(said in t for said in says), t)
 
         await refuses(
             'a tool refuses without a code', 'list_snapshots', {'graph': 'no_such_graph'}, NO_CODE, 'get_guide()'
         )
         shot: ToolArgs = {'panel': 'graph', 'guide_code': 'zzzz9'}
         await refuses('an image tool refuses a code never given', 'screenshot_designer', shot, UNKNOWN_CODE)
-        await refuses('the scripting part needs a code', G_, {'part': 'scripting'}, NO_CODE)
+        await refuses('the page before a first script needs a code', G_, {'part': 'scripting'}, NO_CODE)
         res = await c('cancel_designer_job')
         check(G_, 'cancel_designer_job works without one', not res.is_error, text(res))
 
@@ -431,71 +430,48 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
         res = await c('designer_status', {'guide_code': codes.pop(0)})
         check(G_, 'a tool runs with a code of the core', not res.is_error, text(res))
         await refuses('a code works once', 'designer_status', {'guide_code': given[0]}, SPENT_CODE)
-        listed = text(await c('get_guide', {'part': 'scripting', 'guide_code': codes.pop(0)}))
-        sections = sections_in(listed)
-        quoted = [repr(section) for section in sections]
-        check(G_, 'the scripting part lists its sections', len(sections) > 1 and '\n## ' not in listed, listed[-150:])
+        page = text(await c('get_guide', {'part': 'scripting', 'guide_code': codes.pop(0)}))
+        sections = sections_in(page)
+        check(G_, 'the page before a first script lists the sections', len(sections) > 1, page[-150:])
+        try:
+            receipt = receipt_in(page)
+        except ValueError as e:  # the category's other checks still run
+            check(G_, 'the page before a first script ends with the receipt', False, str(e))
+            return
 
         def raw(code: str) -> ToolArgs:
             return {'code': code, 'guide_code': codes.pop(0)}
 
-        def scripting(**args: str) -> ToolArgs:
-            return {'part': 'scripting', 'guide_code': codes.pop(0), **args}
+        def part(name: str, **args: str) -> ToolArgs:
+            return {'part': name, 'guide_code': codes.pop(0), **args}
 
-        await refuses('refuses an unknown part', G_, {'part': 'nope', 'guide_code': codes.pop(0)}, 'scripting')
-        await refuses(
-            'refuses a section without the scripting part',
-            G_,
-            {'section': sections[0], 'guide_code': codes.pop(0)},
-            "get_guide('scripting', section=%r" % sections[0],
-        )
-        await refuses(
-            "refuses a section the guide doesn't have, giving the list", G_, scripting(section='nope'), *quoted
-        )
-        both = scripting(section=sections[0], receipt='scripting-0')
+        await refuses('refuses a part the guide lacks, giving the list', G_, part('nope'), *map(repr, sections))
+        both = part(sections[0], receipt=receipt)
         await refuses('refuses a receipt given with a section', G_, both, 'a call of its own')
-        await refuses('code refused, no section read yet', 'execute_designer_code', raw(SETS_MARK), *quoted)
-        for section in sections[1:]:
-            t = text(await c('get_guide', scripting(section=section.upper())))
-        check(
-            G_,
-            'a section ends with the one not read yet',
-            'Not read yet: %s' % quoted[0] in t.splitlines()[-1],
-            t[-150:],
-        )
+        t = text(await c('get_guide', part(sections[0].upper())))
+        served = t.startswith('## %s\n' % sections[0]) and 'receipt=' not in t
+        check(G_, 'a section is read by its name, whatever its capitals', served, t[-150:])
         await refuses(
-            'code refused with one section missing, naming it alone',
+            'code refused until the receipt of its page is handed back',
             'execute_designer_code',
             raw(SETS_MARK),
-            quoted[0],
-            never=quoted[1:],
+            PAGE_NOT_CONFIRMED,
         )
-        t = text(await c('get_guide', scripting(section=sections[0])))
-        try:
-            receipt = receipt_in(t)
-        except ValueError as e:  # a section above wasn't served: the category's other checks still run
-            check(G_, 'the last section read ends with the receipt', False, str(e))
-            return
-        not_handed_back = raw(SETS_MARK)
-        await refuses(
-            'code refused until its receipt is handed back',
-            'execute_designer_code',
-            not_handed_back,
-            SCRIPTING_NOT_CONFIRMED,
-        )
-        await refuses('refuses a receipt it never gave', G_, scripting(receipt='scripting-0'), 'scripting-0')
+        await refuses('refuses a receipt it never gave', G_, part('scripting', receipt='scripting-0'), 'scripting-0')
         t = text(await c('get_guide', {'receipt': receipt, 'guide_code': codes.pop(0)}))
-        check(G_, "the scripting part's receipt handed back, asks to tell the user", 'Tell the user' in t, t)
+        check(G_, 'the receipt handed back, it asks to tell the user', 'Tell the user' in t, t)
         t = text(await c('execute_designer_code', raw(READS_MARK)))
         check(G_, 'code runs once it is confirmed, and the refused code never ran', 'ran 0' in t, t)
         t = text(await c('execute_designer_code', raw('raise ValueError("boom")')))
         check(G_, "a failing script's error reaches the agent", 'boom' in t, t)
 
-        # another agent of the session, such as a subagent: a list of its own, which the sections don't count for
+        # another agent of the session, such as a subagent: a list of its own, which the page doesn't count for
         others = codes_in(text(await c('get_guide')))
         given += others
         for_other: ToolArgs = {'code': SETS_MARK, 'guide_code': others.pop(0)}
-        await refuses('what one agent read opens nothing to another', 'execute_designer_code', for_other, *quoted)
+        await refuses(
+            'what one agent read opens nothing to another', 'execute_designer_code', for_other, PAGE_NOT_CONFIRMED
+        )
 
         while codes:
             last = codes.pop(0)
@@ -510,7 +486,7 @@ async def check_the_guide_gates_the_tools(ctx: Ctx) -> None:
         codes = codes_in(text(await c('get_guide', {'last_code': last})))
         given += codes
         t = text(await c('execute_designer_code', raw(READS_MARK)))
-        check(G_, 'a new list for one used up, the scripting part still read', 'ran 0' in t, t)
+        check(G_, 'a new list for one used up, the page still read', 'ran 0' in t, t)
         # no code is a word, so a word of a refusal is none (tests/unit/test_guide_codes.py)
         gave = [t for t in refusals if receipt in t or {*re.findall(r'\w+', t)} & {*given}]
         check(G_, 'no refusal gives a code or the receipt away', not gave, '%d refusals; %s' % (len(refusals), gave))

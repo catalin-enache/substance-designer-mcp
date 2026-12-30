@@ -1492,10 +1492,14 @@ async def run(ctx: Ctx) -> None:
     # of one that isn't Absolute must put the inheritance back before the value (REVIEW.md HLP-26)
     # each switch on its own, on a node and on the graph (REVIEW.md TST-42)
     fact = text(await designer_script(c, 'measure/inheritance_resets', graph=TEST_GRAPH, node=lv))
-    # neither switch keeps the value set (1, 1 / 5), and back to inherited gives the default
+    # neither switch keeps the value set (1, 1 / 3 / 5), and back to inherited gives the default
     # (REVIEW.md TST-45)
-    kept_any = re.search(r'\(1, 1\)|SEED=\[[^]]*\b5\b', fact)
-    default_back = re.search(r'NODE_SIZE=\[\([^)]*\), \(0, 0\)\]', fact) and re.search(r'GRAPH_SEED=\[-?\d+, 0\]', fact)
+    kept_any = re.search(r'\(1, 1\)|FORMAT=\[[^]]*\b3\b|SEED=\[[^]]*\b5\b', fact)
+    default_back = (
+        re.search(r'NODE_SIZE=\[\([^)]*\), \(0, 0\)\]', fact)
+        and re.search(r'NODE_FORMAT=\[\d+, 0\]; set: 3', fact)
+        and re.search(r'GRAPH_SEED=\[-?\d+, 0\]', fact)
+    )
     check(
         'designer facts',
         "changing a parameter's inheritance doesn't keep its value, either way, node or graph (GUIDE.md)",

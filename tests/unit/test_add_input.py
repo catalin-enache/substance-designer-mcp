@@ -1,8 +1,9 @@
 """apply_edits' add_input, a graph input that drives nothing (designer_helpers/graph_inputs.py), and what it shares with
-expose, with sd faked. What Designer does with such an input: tests/test_all_tools/inputs/added_inputs.py."""
+expose, with sd faked; and how list_graph_inputs gives an overridable graph's default size. What Designer does with such an input: tests/test_all_tools/inputs/added_inputs.py."""
 
 import sys
 import types
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -195,3 +196,14 @@ def test_a_failure_once_the_input_is_made_deletes_it_and_no_other(helpers: types
     with pytest.raises(RuntimeError, match=r'takes whole numbers, not step 0\.5$'):
         add(helpers, g, 'a b', 'int', step=0.5)
     assert list(g.inputs) == ['a_b'] and g.deleted == ['a_b_1']
+
+
+@pytest.mark.parametrize(
+    ('width', 'said'), [(512, 'default 512 px'), (1, 'default 1 px'), (-(2**31), 'no default size set')]
+)
+def test_an_overridable_graph_with_no_default_size_is_said_to_have_none(
+    faked_helpers: types.ModuleType, width: int, said: str
+) -> None:
+    # list_graph_inputs said "default -2147483648 px" of slope_blur, as Designer gives for most graphs of its library
+    graph = SimpleNamespace(getDefaultParentSize=lambda: SimpleNamespace(x=width, y=width))
+    assert faked_helpers._default_size(graph) == said

@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from textwrap import dedent
 
 from test_all_tools.common import (
+    BY_A_SCRIPT,
     GRAPH_OF,
     POLL_S,
     TEST_GRAPH,
@@ -227,10 +228,10 @@ async def check_describe_graph_lists_the_editors_selection(ctx: Ctx) -> None:
         r_ = await c('describe_graph', {'selected': True, 'graph': 'mcp_selftest_elsewhere'})
         check(
             'describe_graph',
-            'selected refuses another graph, naming the one in the editor and open_graph',
+            'selected refuses another graph, naming the one in the editor and saying to have the user open the other',
             r_.is_error
             and "which is '%s', not 'mcp_selftest_elsewhere'" % TEST_GRAPH in text(r_)
-            and 'open_graph' in text(r_),
+            and "To read one in 'mcp_selftest_elsewhere', have the user open it there and select in it." in text(r_),
             text(r_),
         )
         r_ = await c('describe_graph', {'selected': True, 'node_ids': [clouds]})
@@ -256,9 +257,20 @@ async def check_describe_graph_lists_the_editors_selection(ctx: Ctx) -> None:
     )
 
 
+# after the helpers: selects the one node of the function graph in the editor by its scene item, as selection_facts.py does
+# in a graph
+SELECTED_IN_A_FUNCTION = dedent("""
+    window = _main_window()  # kept while its view is used (_graph_view)
+    for item in _graph_view(window).scene().items():
+        if item.flags() & QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable:
+            item.setSelected(True)
+    print('SELECTED=%s' % [n.getDefinition().getId() for n in _ui().getCurrentGraphSelectedNodes()])""")
+
+
 async def check_describe_graph_refuses_a_function_graph_in_front(ctx: Ctx) -> None:
     """describe_graph(selected=True) refuses plainly with a function graph of the package in the editor, which
-    openResourceInEditor makes the current graph (GUIDE.md, Designer UI)."""
+    openResourceInEditor makes the current graph (GUIDE.md, Designer UI). A script reads what is selected there, as the
+    refusal says."""
     c, G = ctx.c, ctx.G
     if refused(await c('set_function', {'function': 'selection_probe', 'expression': '1.0', **G})):
         return
@@ -269,9 +281,13 @@ async def check_describe_graph_refuses_a_function_graph_in_front(ctx: Ctx) -> No
             'describe_graph',
             'selected refuses plainly with a function graph in the editor',
             r_.is_error
-            and "The graph open in Designer's editor (selection_probe) is not a compositing graph" in text(r_),
+            and "The graph open in Designer's editor (selection_probe) is not a compositing graph" in text(r_)
+            and BY_A_SCRIPT % "read a function graph's" in text(r_),
             text(r_),
         )
+        t = text(await c('execute_designer_code', {'code': ctx.helper_source + SELECTED_IN_A_FUNCTION}))
+        what = 'getCurrentGraphSelectedNodes gives the node selected in a function graph'
+        check('designer facts', what, "SELECTED=['sbs::function::const_float1']" in t, t)
     finally:
         await c('open_graph', G)
 

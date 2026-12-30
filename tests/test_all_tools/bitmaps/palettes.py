@@ -27,7 +27,7 @@ STRIP: tuple[tuple[int, int, int], ...] = (
     (51, 153, 204),
 )
 # px: the side of each of the strip's swatches, so that the strip is 64x8: a bitmap node of an image whose sides aren't
-# powers of 2 stretches it (GUIDE.md's scripting part, Bitmaps)
+# powers of 2 stretches it (GUIDE.md's scripting part, Images)
 SWATCH = 8
 # the photo's colours at its left edge, its middle and its right edge. The mean of R, G and B rises from one to the next,
 # and Rec.709's luma rises too, by other steps: keys placed by another grey than Designer's land elsewhere

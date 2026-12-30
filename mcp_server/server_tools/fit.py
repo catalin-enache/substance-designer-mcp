@@ -53,7 +53,8 @@ from .tone_search import MOST_PARAMETERS, Point, Quantiles, first_points, next_p
 BATCH = 10  # the tries of one job
 FINE_STEPS = 1000  # the even steps a float's range is tried at, so that its values are short to read and to set
 LOST_COLOUR = 0.05  # how much less colourful than the reference an output is that has lost its colour, at least
-HUE_TURN = 0.5  # an HSL node's hue goes round once over this much of its values (GUIDE.md, Library node facts)
+# an HSL node's hue goes round once over this much of its values (GUIDE.md, What goes wrong without an error)
+HUE_TURN = 0.5
 Kind = Literal['float', 'int', 'hue']  # what the helpers say a parameter is: 'hue', a float, is that of an HSL node
 
 

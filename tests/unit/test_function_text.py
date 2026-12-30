@@ -9,6 +9,7 @@ import json
 import pytest
 from test_function_compiler import CALLS, CONSTRUCTS, FX_MAP_GRAPH, INPUTS, PACKAGE, SAMPLED, compiled, tree
 
+from conftest import BY_A_SCRIPT
 from function_compiler import DEFINITIONS, Constant, Function, Kind, Node, Resource
 from function_text import FORMS, FunctionTextError, function_text, same_function
 
@@ -274,9 +275,12 @@ def refusal(
     return str(e.value)
 
 
-NO_FORM = "set_function's grammar has no form for this node"
+NO_FORM = "set_function's grammar has no form for this node" + BY_A_SCRIPT % 'build one'
 # `for` builds these, with a while (REVIEW.md SRV-424, SRV-425)
-LOOP_NODES = "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
+LOOP_NODES = (
+    "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
+    + BY_A_SCRIPT % 'build a loop that ends on a test'
+)
 NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongly'
 
 
@@ -337,7 +341,7 @@ NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongl
         (
             function(0, node('instance', 'float', 'other')),
             "node 0 (instance): it calls `other`, which isn't one of the package's function graphs, nor of the functions of "
-            "functions.sbs, functions_hash.sbs and 3d_functions.sbs in Designer's library",
+            "functions.sbs, functions_hash.sbs and 3d_functions.sbs in Designer's library" + BY_A_SCRIPT % 'call it',
         ),
         (
             function(1, V2, node('instance', 'float4', 'paint', uv=0)),
@@ -403,10 +407,11 @@ def test_a_name_an_expression_cant_write_is_refused() -> None:
     )
     assert refusal(function(0, node('get_float1', 'float', 'a-b')), {'a-b': 'float'}) == (
         'node 0 (get_float1): `a-b` is not a name an expression can write: write letters, digits and _, not starting '
-        'with a digit'
+        'with a digit' + BY_A_SCRIPT % 'read it'
     )
     assert refusal(function(0, node('instance', 'float', 'abs')), functions={'abs': Resource({}, 'float', ())}) == (
         'node 0 (instance): `abs` is a function of the grammar, which a call by that name would build'
+        + BY_A_SCRIPT % 'call it'
     )
 
 

@@ -28,7 +28,7 @@ from .core import (
     _with_undo,
 )
 from .functions import NO_PARAMETER
-from .image_reading import REFERENCE_ORIENTATION, _open_image
+from .image_reading import _open_image
 from .measure import _crop_box, _labelled, _sheet, _to_display
 from .output import _load_8bit
 
@@ -198,23 +198,22 @@ class _SetUp(TypedDict):
     tessellation: int | None
 
 
-# a 3D shot that may be the view's last frame (the docstring): ROADMAP item 83's case of about 20 s, not targeted
+# a 3D shot that may be the view's last frame (GUIDE.md, The 3D view): ROADMAP item 83's case of about 20 s, not targeted
 @_tool(read_only=False, destructive=False, idempotent=False, open_world=False)
 def screenshot_designer(
     panel: Annotated[
         str,
         Field(
             description="window, graph, 2d, 3d, explorer, parameters, library or console. 'graph' is the node view "
-            "alone (no title bar or toolbars). '3d' returns the 3D view's own render (material on the mesh). Inside "
-            "'window' the 3D area doesn't show the render. 'parameters' shows the Properties panel, titled PARAMETERS "
-            'while nothing is in it.'
+            "alone. 'parameters' is the Properties panel. In 'window' the 3D view's area doesn't show the render: use "
+            "'3d'."
         ),
     ] = 'window',
     max_size: Annotated[
         int,
         Field(
-            description="The image's longest side in pixels, at most (a larger image is scaled down). With "
-            "reference_path, each side's, so the image is up to twice as wide."
+            description="The image's longest side in pixels, at most. With reference_path, each half's, so the image "
+            'is up to twice as wide.'
         ),
     ] = 1000,
     crop: Annotated[
@@ -224,60 +223,45 @@ def screenshot_designer(
     graph: Annotated[
         str | None,
         Field(
-            description="Puts that graph's outputs on the mesh, on each of its materials, selecting it in the Explorer "
-            "(outputs added to the graph open in the editor don't reach it by themselves); the channels they don't "
-            "feed show as a material at rest. A graph of one output goes in the material's channel named after its "
-            'usage; with no usage, or one the shader model has no channel for, it is refused, naming the usages.'
+            description="Puts that graph's outputs on the mesh. A graph of one output needs a usage that the shader "
+            'model has, such as baseColor.'
         ),
     ] = None,
     mesh: Annotated[
         str | None,
         Field(
             description="One of the 3D view's Scene menu (Plane, Sphere, Rounded cube...) or the path of a mesh file "
-            "(%s), framed as Designer's Frame frames it, unless the view shows it already. Plane (hi-res) shows the "
-            "graph's height output as relief (not under UsdPreviewSurface), and Plane stays flat at tessellation 1."
-            % ', '.join(MESH_FORMATS)
+            '(usd, fbx, obj, gltf...). Plane (hi-res) shows the height output as relief. Plane stays flat at '
+            'tessellation 1.'
         ),
     ] = None,
     view: Annotated[
         str | None,
         Field(
-            description="Default, Front, Right, Back, Left, Top or Bottom, framed as Designer's Frame frames the mesh."
+            description='Default, Front, Right, Back, Left, Top or Bottom, framed on the mesh. Without it, or a new '
+            "mesh, the shot starts from the user's camera."
         ),
     ] = None,
     zoom: Annotated[
         int,
-        Field(
-            description="Steps closer, -%d to %d, x1.11 each (negative: away, x1.1 each), from view's framing, a new "
-            "mesh's framing, or else the user's view; after pan it comes closer to what is in the middle."
-            % (ZOOM_STEPS, ZOOM_STEPS)
-        ),
+        Field(description='Steps closer, -30 to 30, about x1.1 each (negative: away).'),
     ] = 0,
     tiling: Annotated[
         float | None,
-        Field(
-            description='How often the material repeats on the mesh (refused for a mesh using more than one '
-            "material). It shows only with the material's Override Material on: one off is turned on for the render, "
-            "which says so, and the user's view comes back after."
-        ),
+        Field(description='How often the material repeats on the mesh.'),
     ] = None,
     height_scale: Annotated[
         float | None,
         Field(
-            description="How strong the relief of the graph's height output is: the 3D view's Height scale, 0 to 10000 "
-            '(Designer starts at 1). Cube and Plane, of few polygons, stay flat at tessellation 1 and show it coarsely '
-            'at 16; UsdPreviewSurface shows none. As with tiling, a mesh using more than one material is refused, '
-            "Override Material is turned on for the render, and the user's view comes back after."
+            description='How strong the relief of the height output is, 0 to 10000 (Designer starts at 1). '
+            'UsdPreviewSurface shows none, and Cube and Plane show it coarsely: judge relief on Plane (hi-res).'
         ),
     ] = None,
     tessellation: Annotated[
         int | None,
         Field(
-            description="How finely the mesh's polygons are split, which cleans the edges of the relief: the 3D view's "
-            'Tessellation factor, a whole number, 1 to 16 (Designer starts at 1). A shot with height_scale alone takes '
-            '16. Refused on a mesh file, and with the GPU path tracer for the memory it takes there: height_scale alone '
-            "then sets none, which the result says. It changes nothing with the OpenGL renderer. The user's "
-            'comes back after. The result says when Designer showed another level than the one set.'
+            description="How finely the mesh's polygons are split, 1 to 16 (Designer starts at 1), which cleans the "
+            "relief's edges. height_scale alone takes 16. Refused on a mesh file and with the GPU path tracer."
         ),
     ] = None,
     orbit: Annotated[
@@ -289,118 +273,78 @@ def screenshot_designer(
     ] = None,
     pan: Annotated[
         NoneIfEmpty[XY],
-        Field(
-            description='[right, up] the camera moves sideways, in fractions of the view at that point, each -1 to 1 '
-            '(nearer parts move more).'
-        ),
+        Field(description='[right, up] the camera moves sideways, in fractions of the view, each -1 to 1.'),
     ] = None,
     environment: Annotated[
         str | None,
         Field(
-            description="One of Designer's environment maps (its Library's HDRI environments, such as "
-            'studio_white_soft_light or studio_black_soft_light; an unknown name lists them).'
+            description="One of Designer's environment maps, such as studio_white_soft_light (an unknown name lists "
+            'them).'
         ),
     ] = None,
     environment_rotation: Annotated[
         float | None,
         Field(
-            description='The angle in degrees the environment is set to around the mesh, -180 to 180 (not added to '
-            'the angle before, unlike orbit). Set it to see relief lit from the side.'
+            description='The angle in degrees the environment is set to, -180 to 180. Set it to see relief lit from '
+            'the side.'
         ),
     ] = None,
     environment_exposure: Annotated[
         float | None,
-        Field(description="The environment's Exposure, -10 to 10, higher brighter (Designer starts at 0)."),
+        Field(description="The environment's exposure, -10 to 10, higher brighter (Designer starts at 0)."),
     ] = None,
     shader_model: Annotated[
         str | None,
         Field(
-            description="The shader model of the mesh's material, as Materials > the material lists it: "
-            "AdobeStandardMaterial, OpenPBR Surface (Designer's default) or UsdPreviewSurface. Refused for a mesh "
-            "using more than one material. The model shows only with the material's Override Material on: one off "
-            "is turned on for the render, which says so, and the user's view comes back after. Since Blender 4.0, its "
-            'Principled BSDF is based on OpenPBR Surface.'
+            description="AdobeStandardMaterial, OpenPBR Surface (Designer's default, and what Blender's Principled "
+            'BSDF is based on since 4.0) or UsdPreviewSurface.'
         ),
     ] = None,
     aov: Annotated[
         str | None,
         Field(
-            description="One of the 3D view's AOVs, by the name its AOV menu gives it (Designer 16's Rasterizer: Beauty, "
-            'Material albedo, Material IOR, Material metalness, Material roughness, Material transmission, Shading '
-            "normal, World position): the render shows that channel, and the user's AOV comes back after. An unknown "
-            'name lists them. Refused under the OpenGL renderer, which lists none.'
+            description="Shows one channel of the render, by the name the 3D view's AOV menu gives it, such as "
+            'Material roughness (an unknown name lists them).'
         ),
     ] = None,
     as_text: Annotated[
         bool,
         Field(
-            description="With panel='3d': what the 3D view shows, as text, with no render, a line each. The lines "
-            'mesh, tiling, environment, environment_rotation, environment_exposure, shader_model, height_scale, '
-            'tessellation and aov give each value as that option takes it: given back to it, the value reads as shown '
-            'already, but a tiling, a shader model or a height scale on a material whose Override Material is off, '
-            "which the shot turns on, and a tessellation where it is refused. Where it isn't refused, give height_scale "
-            "back with tessellation, or the tessellation becomes 16. A map not of Designer's own is said by its URL "
-            'instead, and a shader model the Materials menu lacks by its name in the state file, which shader_model '
-            "refuses. A field that can't be read says why. Also the camera, the "
-            'renderer and the Override Material of each material the mesh uses, by name (`Override Material: Body on, '
-            'Joints off`). The aov, renderer and Override Material lines are left out where Designer gives none. Takes '
-            'no set-up option, no crop and no reference.'
+            description="With panel='3d': what the 3D view shows, as text, with no render: mesh, camera, light, shader "
+            "model, and the values that tiling, the environment's options, height_scale, tessellation and aov take. It "
+            'uses no clipboard. Where it says that Override Material is off, the tiling, the shader model and the '
+            "height scale it gives don't show."
         ),
     ] = False,
     reference_path: Annotated[
         str | None,
         Field(
-            description="With panel='3d': the image file of a picture to match. The result is then one image, the shot "
-            'on the left and the picture on the right, at one height, each side at most max_size.'
+            description="With panel='3d': the image file of a picture to match, shown at the right of the shot, at one "
+            'height.'
         ),
     ] = None,
     reference_region: Annotated[
         NoneIfEmpty[Box],
         Field(
-            description='[x0, y0, x1, y1] in pixels: the part of the picture to show, e.g. the area that crop shows of '
-            'the shot, for a close-up of both. ' + REFERENCE_ORIENTATION
+            description="[x0, y0, x1, y1] in the picture's pixels, a JPEG turned by its EXIF orientation: the part of "
+            'it to show.'
         ),
     ] = None,
 ) -> list[str | Image]:
-    """Capture Designer's own UI (never other apps). Shows what the user sees (node layout, 2D view, properties).
-    open_graph(frame=... / node_ids=...) zooms the graph panel to a section first. A 'window', 'graph', '2d' or
-    'parameters' shot says which graph is in the editor.
-    '3d' goes through the clipboard: its text is put back, anything else on it may be lost. The 3D view draws only while Designer's window is on screen: on macOS '3d'
-    puts a minimized, covered or hidden window there for the shot, transparent so the user doesn't see it, never
-    taking focus, then puts it back as it was, and says so. It is left up if the user switched to Designer during
-    the shot and Designer is still the app in front as it ends. Tell the user when the result says it left Designer's
-    window up or in front, that a backup of their default 3D state it couldn't put back was removed, or that their 3D
-    view no longer follows a graph. Tell them too when an aborted call (a cancel, or the time limit) names 3D view steps
-    it began: their 3D view stays as the call left it, and Scene > Reset Scene then loads the default 3D state, not the
-    view they had. After a set-up that moved the camera, switched the
-    mesh, or changed the tiling, the height scale, the tessellation, the light, the shader model or the AOV, a render
-    identical to the one before is said. If the 3D view redrew after the set-up, the change may show nothing: shoot
-    again only if a difference was expected. Otherwise the view may not have been drawn: shoot again with the same
-    set-up, as when the result says the 3D view hadn't settled within 3 s. A mesh file that didn't import within 30 s is
-    said so: shooting again won't help, and read_designer_log says if Designer failed to import it.
-    A '2d', '3d', 'graph' or 'window' shot that finds Designer computing, as after an edit, waits until Designer's
-    render is done, and says so: at most 30 s (60 s with a set-up), then it says Designer was still computing, and the
-    next shot waits for it again. Once the render is done, a '2d', 'graph' or 'window' shot waits 2 s more, for the
-    panels' changes after it.
-    With graph=, a 3D shot says when it shows the graph's outputs as they are now: until an edit, the same shot looks the
-    same. Without graph=, it shows the 3D view's material, which an edit may not have reached: pass graph=. A 3D shot
-    lacking the mesh or view the call set may be an old frame: shoot again with the same set-up.
-    '3d' can set up the view first with graph, mesh, view, orbit, pan, zoom, tiling, height_scale, tessellation,
-    the light, shader_model and aov, and says what it set (stopped partway, the steps it began). After the render it
-    puts the user's 3D view back and says so, so each call starts from the view the user left. A view that showed a
-    graph's outputs gets the editor's graph's back after each load, on the materials that showed them, through the
-    Explorer: this selects that graph there, expanding its package, and turns the Properties panel to it. The camera,
-    the mesh, the tiling, the height scale, the tessellation, the light and the shader model go through Designer's
-    default 3D state file, which the call writes and puts back. When the view hadn't settled within 3 s after a step,
-    or hadn't by the render since the window came back with no step restarting it, the result also gives the view's
-    count if below 8 (off screen, as last drawn) and what may hold it there: still refining, or the Rasterizer's
-    Samples below 8 or its accumulation antialiasing off (Renderer > Edit settings). A shot where nothing of this happens says nothing of the count.
-    An image costs about width x height / 750 tokens (1000 x 700 is about 930), so keep
-    max_size small and crop to what you need.
-
-    With as_text, '3d' renders nothing and uses no clipboard: it says what the 3D view shows, a line each, and leaves
-    Designer's window as it is. It saves the session's state to the default 3D state file to read it, then puts the
-    user's file back. A backup an earlier call left is put back, or removed, before the Save, and said first."""
+    """Capture Designer's own UI (never other apps): what the user sees, such as the node layout, the 2D view or the
+    properties. open_graph(frame=... / node_ids=...) zooms the graph panel to a section first.
+    '3d' renders the material on a mesh, in the 3D view's own renderer. Pass graph=, or it shows what the 3D view held,
+    which an edit may not have reached. mesh, view, orbit, pan, zoom, tiling, height_scale, tessellation, the
+    environment, shader_model and aov set up the view for this shot, and the user's view comes back after it. Two things
+    don't: a view that showed a graph's outputs then shows those of the graph in the editor, and the Explorer and the
+    Properties panel may show another graph than before. It takes the clipboard for a moment: its text is put back,
+    anything else on it may be lost.
+    Shoot again with the same set-up when the result says so or says that the view hadn't settled, or when the mesh or
+    view you set is missing, but not when it says that a mesh file didn't import: that won't help. Tell the user what
+    the result says was left changed. After a cancel or a time limit whose error names 3D view steps, their view stays
+    as the call left it: tell them that too. Off macOS, '3d' needs Designer's window on screen.
+    An image costs about width x height / 750 tokens, so keep max_size small and crop to what you need.
+    More on 3D shots: get_guide('The 3D view')."""
     _check_crop(crop)
     options: _SetUp = {
         'graph': graph,

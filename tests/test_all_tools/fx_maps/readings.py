@@ -96,8 +96,7 @@ RETURNS: dict[Reader, dict[str, dict[FxVariable, Verdict]]] = {
 }
 # what a seed's function drew by $number, on each copy's strip: with seed 0 held, with seed 3 held, then the function
 # giving copies 2 and 3 seed 3. Each copy draws its own: the function's strips are those of the seed each copy gets. A
-# Quadrant's and a Switch's draw alike. int($number), a seed per copy, is unsettled (designer_helpers/fx_maps.py, What
-# each function returns)
+# Quadrant's and a Switch's draw alike. What int($number) gives instead: draws.py, OF_COPIES
 SEEDED_LEAF = '0.671 0.215 0.628 0.954; 0.320 0.863 0.276 0.603; 0.671 0.215 0.276 0.603'
 SEED_STRIPS: dict[Reader, str] = {
     'a Quadrant': SEEDED_LEAF,

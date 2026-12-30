@@ -11,12 +11,14 @@ import pytest
 from describe_fakes import Body, Function, Graph, InFolder, Node, Package, Parameter, calling
 from test_function_text import function, node
 
+from conftest import BY_A_SCRIPT
 from function_compiler import ExpressionError, Resource, compile_expression
 from function_text import FunctionTextError, function_text
 
 SHARED = 'the package has 2 function graphs named shade: pkg:///shade, pkg:///fold/shade. '
 REFUSAL = SHARED + 'Pass the address of the one you mean instead of the name'
-CALL_REFUSAL = SHARED + 'Ask the user to delete or rename one in Designer'  # an expression can't write an address
+# an expression can't write an address
+CALL_REFUSAL = SHARED + 'Ask the user to delete or rename one in Designer' + BY_A_SCRIPT % 'call any of them'
 TAKES_X = Resource({'x': 'float'}, 'float', ())
 # as the read gives a package's function graphs: one that shares its identifier by its address
 FUNCTIONS = {'pkg:///shade': TAKES_X, 'pkg:///fold/shade': TAKES_X, 'helper': TAKES_X, 'myshade': TAKES_X}

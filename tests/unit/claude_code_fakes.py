@@ -85,14 +85,17 @@ class Transcript:
         self.call('read_designer_log', 'a line', {'guide_code': code, 'lines': lines}, message=message)
         return code
 
-    def sections(self, names: Sequence[str] | None = None) -> None:
-        """Adds a reading of each section of the scripting part, and its receipt handed back."""
-        given = iter(codes_in(server.get_guide()))  # the server's own calls need codes too
-        for name in names or [*server._scripting_part()[1]]:
-            text = server.get_guide('scripting', section=name, guide_code=next(given))
-            self.call('get_guide', text, {'part': 'scripting', 'section': name, 'guide_code': self.codes.pop(0)})
-        if not names:
-            self.call('get_guide', 'Confirmed', {'receipt': receipt_in(text), 'guide_code': self.codes.pop(0)})
+    def part(self, name: str) -> str:
+        """Adds a reading of a part of the guide other than its core, and returns its text."""
+        # the server's own call needs a code too
+        text: str = server.get_guide(name, guide_code=codes_in(server.get_guide())[0])
+        self.call('get_guide', text, {'part': name, 'guide_code': self.codes.pop(0)})
+        return text
+
+    def page(self) -> None:
+        """Adds a reading of the page before a first script, and its receipt handed back."""
+        receipt = receipt_in(self.part('scripting'))
+        self.call('get_guide', 'Confirmed', {'receipt': receipt, 'guide_code': self.codes.pop(0)})
 
     def raw_code(self, word: str = 'one') -> str:
         """Adds a run of raw code that prints `word`, and returns its code."""

@@ -6,8 +6,6 @@ import types
 
 import pytest
 from describe_fakes import Frame, Graph, Node
-from docs_text import flat
-from test_server import _tools
 
 
 @pytest.fixture
@@ -36,7 +34,7 @@ def listed(
 ) -> dict[str, str]:
     """What each node listed feeds outside the listing, by its id: of the frame titled `how`, or as describe_graph lists
     the graph with the arguments `how`."""
-    vars(helpers)['find_graph'] = lambda identifier: graph
+    vars(helpers)['find_graph'] = lambda identifier, library: graph
     if isinstance(how, str):
         helpers.describe_frame('G', how)
     else:
@@ -129,8 +127,3 @@ def test_a_node_in_several_frames_is_said_to_be_in_the_smallest_with_a_title(
     assert listed(helpers, capsys, Graph([shape, tint], [PLANKS, *around]), 'Planks') == {
         'shape': "tint blend (frame 'Colour')"
     }
-
-
-def test_the_tools_text_gives_the_cap_a_listing_keeps(helpers: types.ModuleType) -> None:
-    said = flat(_tools()[1]['describe_graph'])
-    assert '%d at most, but every one with node_ids' % helpers.FEEDS_SHOWN in said

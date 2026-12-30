@@ -278,6 +278,11 @@ DESIGNER_BINARY = 'Adobe Substance 3D Designer'  # macOS: in the app's Contents/
 STAY_BEHIND = 'QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM'
 
 
+def _designer_app() -> str | None:
+    """The Designer that launch_designer starts: SD_DESIGNER_APP, or the default location, None where none is known."""
+    return os.environ.get('SD_DESIGNER_APP') or DESIGNER_APP.get(sys.platform)
+
+
 def _designer_pids() -> list[int]:
     """Designer's processes, where one may be ended. None on Windows: ending one there hasn't been tried. Raises
     _NoListing when pgrep fails (exit code 2 or 3; 1 is nothing found)."""
@@ -1125,7 +1130,7 @@ def launch_designer(
     # A Designer process without an answering bridge (still starting, a dialog, the plugin didn't
     # load) is waited for, not started again (Windows would open a second instance). If it exits
     # while we wait (it was shutting down, or hung after a crash), a new one is started then.
-    app = os.environ.get('SD_DESIGNER_APP') or DESIGNER_APP.get(sys.platform)
+    app = _designer_app()
 
     ended_note = 'Ended a Designer an agent started, which was not answering.%s\n'
     ended_sample = _end_if_past_startup(port)

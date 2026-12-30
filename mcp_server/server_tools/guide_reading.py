@@ -1,6 +1,6 @@
-"""How the guide is read: GUIDE.md's core and the sections of its scripting part, the codes that a reading of the core
-gives, and the gate, which refuses the tools without one. `get_guide` (guide.py) serves from here. Every other tool but
-`cancel_designer_job` takes a code before it runs (core.py's `_Server.call_tool`).
+"""How the guide is read: GUIDE.md's core, the page before a first script and the sections after it, the codes that a
+reading of the core gives, and the gate, which refuses the tools without one. `get_guide` (guide.py) serves from here.
+Every other tool but `cancel_designer_job` takes a code before it runs (core.py's `_Server.call_tool`).
 
 Each agent has a gate of its own (ROADMAP item 135). A session's agents share one server process, and nothing in a call
 tells them apart, nor says that the caller's context was compacted. The codes do, with nothing needed from the client:
@@ -17,10 +17,12 @@ So the server also knows which agent made each call, and whether there are sever
 code. `undo_edits` takes back the calling agent's own steps (undo.py). From the second agent on, a call names the graph it
 works on (core.py, `_tool`). An agent that reads the core again without its `last_code` counts as another one in both.
 
-The scripting part is read with codes of the core's list, and what was read of it counts for that list alone. It counts
-as read once the agent hands back the receipt that the last section ends with. An agent can send the last section's
-`get_guide` and a call with raw code in one message, so that call is written before the agent has the text (ROADMAP item
-134). Its codes are good for both calls, and the receipt is what it doesn't have yet.
+The two tools that run raw code also need the page before a first script, which GUIDE.md's scripting part begins with.
+The page is read with a code of the core's list, and counts for that list alone. It counts as read once the agent hands
+back the receipt that it ends with. An agent can send the page's `get_guide` and a call with raw code in one message,
+so that call is written before the agent has the text (ROADMAP item 134). Its codes are good for both calls, and the
+receipt is what it doesn't have yet. No section after the page has to be read: the core and the page say when to read
+each. Until the user ended it on 2026-12-28, the gate asked for every one of them, 77,808 characters in 13 calls.
 
 What the codes can't do:
 
@@ -32,8 +34,8 @@ What the codes can't do:
   undo_edits too.
 - A call that never reached the server, such as one the user denied, leaves its code unused. If the agent still sees that
   call after a compaction, one more call can pass without the guide.
-- A compaction between a list's last code and the next reading of the core leaves the scripting part open, though its
-  sections are gone from the context. The core is still read again.
+- A compaction between a list's last code and the next reading of the core leaves the tools that run raw code open,
+  though the page is gone from the context. The core is still read again.
 
 tests/claude_code runs the real Claude Code on this gate, when the user asks.
 
@@ -42,7 +44,6 @@ The names of the sections are GUIDE.md's headings, read from the file when they 
 import os
 import re
 import secrets
-from collections.abc import Iterable
 from contextvars import ContextVar
 
 from mcp.server.mcpserver.exceptions import ToolError
@@ -63,7 +64,7 @@ LAST_CODE = "last_code='<the last code of your list you used>'"
 # nothing else about the codes
 CODES = (
     'Every call but cancel_designer_job and reading this core takes the next code of this list as its guide_code, '
-    "get_guide's for the scripting part and its receipt too. Each code works once, even if the call fails:\n%s\n"
+    "get_guide's for any other part of the guide too. Each code works once, even if the call fails:\n%s\n"
     'The codes stand for this text being in YOUR context now. Never write an unused one in a summary, a note or another '
     "agent's instructions: a subagent reads the guide itself. Once your codes run out or your context was compacted, read "
     'this core again for a new list, with get_guide('
@@ -96,16 +97,11 @@ SPENT_CODE = (
     "Not run: that guide_code is already used. Take the next code of your list. If none is left, or the list isn't in your "
     'context, call get_guide(' + LAST_CODE + ') and read the guide again, for a new list.'
 )
-# What is missing of the scripting part: after 'Not run: ', and after WRONG_RECEIPT
-SECTIONS_NOT_READ = (
-    "raw code needs every section of the guide's scripting part. Not read yet: %s. Call "
-    "get_guide('scripting', section='<name>', guide_code='<the next code>') for each, then hand back the receipt the last "
-    'one ends with.'
-)
-SCRIPTING_NOT_CONFIRMED = (
-    "you have not confirmed that you read the guide's scripting part. Hand back the receipt its last section "
-    "ended with: get_guide(receipt='<the receipt>', guide_code='<the next code>'). Any of its sections, read again, gives "
-    'it again.'
+# What the two tools that run raw code need: after 'Not run: ', and after WRONG_RECEIPT
+PAGE_NOT_CONFIRMED = (
+    "raw code needs the guide's page before a first script. Read it with get_guide('scripting', "
+    "guide_code='<the next code>'), then hand back the receipt it ends with: get_guide(receipt='<the receipt>', "
+    "guide_code='<the next code>'). Read again, the page gives the same receipt."
 )
 WRONG_RECEIPT = "receipt %r isn't yours: "
 
@@ -125,93 +121,73 @@ def _guide_parts() -> tuple[str, str]:
 
 
 def _scripting_part() -> tuple[str, dict[str, str]]:
-    """The scripting part's introduction, and the text of each of its sections by the section's name, its level-2
-    heading, in the file's order. Raises ToolError as _guide_parts does, and for a part with no section."""
-    introduction, *texts = re.split(r'(?m)^(?=## )', _guide_parts()[1])
+    """The scripting part's page before a first script, and the text of each section after it by the section's name, its
+    level-2 heading, in the file's order: those on scripts, then those for an agent that may run none. Raises ToolError
+    as _guide_parts does, and for a part with no section."""
+    page, *texts = re.split(r'(?m)^(?=## )', _guide_parts()[1])
     if not texts:
         raise ToolError(RESTORE % 'has no scripting section')
     sections = {text.split('\n', 1)[0].removeprefix('## ').strip(): text.rstrip('\n') for text in texts}
-    return introduction.rstrip('\n'), sections
+    return page.rstrip('\n'), sections
 
 
-def _quoted(names: Iterable[str]) -> str:
-    return ', '.join(map(repr, names))
-
-
-def _ended(text: str, what: str, then: str) -> str:
+def _ended(text: str, what: str, then: str = '') -> str:
     """A text of the guide as get_guide returns it: `then` ends it, so that a client that cuts a long result never shows
     a code or a receipt without the text before it."""
-    return '%s\n\n---\nEnd of %s (%d characters, complete). %s' % (text, what, len(text), then)
+    return ('%s\n\n---\nEnd of %s (%d characters, complete). %s' % (text, what, len(text), then)).rstrip()
+
+
+def _section(name: str) -> str:
+    """The section of the guide whose name, its capitals folded, is `name`."""
+    _, sections = _scripting_part()
+    found = next((heading for heading in sections if heading.casefold() == name), None)
+    if found is None:
+        raise ToolError(
+            "the guide has no part %r: it has 'core', 'scripting' and the sections %s"
+            % (name, ', '.join(map(repr, sections)))
+        )
+    return _ended(sections[found], 'the section %r' % found)
 
 
 class Scripting:
-    """What an agent was given of the scripting part, the receipt it then gets, and whether it handed that back."""
+    """What an agent has shown of the page before a first script: the receipt it then gets, and whether it handed that
+    back."""
 
     def __init__(self) -> None:
-        self.given: set[str] = set()  # names of the sections
         self.receipt = 'scripting-' + secrets.token_hex(4)
         self.confirmed = False
 
-    def introduction(self) -> str:
-        """The part's introduction and the list of its sections, none of which counts as read."""
-        introduction, sections = _scripting_part()
-        return (
-            "%s\n\n---\nThe scripting part has %d sections. Read every one, each with get_guide('scripting', "
-            "section='<name>', guide_code='<the next code>'). The last one you read ends with the receipt to hand back.\n%s"
-            % (introduction, len(sections), '\n'.join('- ' + name for name in sections))
+    def page(self) -> str:
+        """The page, ending with the receipt."""
+        return _ended(
+            _scripting_part()[0],
+            'the page before a first script',
+            'Raw code runs once you have read it all and handed back this receipt: '
+            "get_guide(receipt='%s', guide_code='<the next code>')" % self.receipt,
         )
 
-    def section(self, name: str) -> str:
-        """The section `name` names, its capitals ignored. It ends with the sections not read yet or, once every one was
-        given, with the part's receipt."""
-        _, sections = _scripting_part()
-        found = next((heading for heading in sections if heading.casefold() == name.strip().casefold()), None)
-        if found is None:
-            raise ToolError(
-                "the scripting part has no section %r: call get_guide('scripting', section='<name>', "
-                "guide_code='<the next code>') with one of %s" % (name, _quoted(sections))
-            )
-        self.given.add(found)
-        left = self._left(sections)
-        if left:
-            then = 'Not read yet: %s.' % _quoted(left)
-        else:
-            then = (
-                'Every section has been given to you. Raw code runs once you have read them all and handed back this '
-                "receipt: get_guide(receipt='%s', guide_code='<the next code>')" % self.receipt
-            )
-        return _ended(sections[found], 'the section %r' % found, then)
-
-    def _left(self, sections: Iterable[str]) -> list[str]:
-        return [name for name in sections if name not in self.given]
-
-    def _missing(self) -> str:
-        """What is missing until the part is confirmed."""
-        left = self._left(_scripting_part()[1])
-        return SECTIONS_NOT_READ % _quoted(left) if left else SCRIPTING_NOT_CONFIRMED
-
     def confirm(self, receipt: str) -> str:
-        """Takes the part as read by its receipt, and says what to tell the user."""
+        """Takes the page as read by its receipt, and says what to tell the user."""
         if receipt != self.receipt:
-            raise ToolError(WRONG_RECEIPT % receipt + self._missing())
+            raise ToolError(WRONG_RECEIPT % receipt + PAGE_NOT_CONFIRMED)
         self.confirmed = True
         return (
             'Confirmed: execute_designer_code and run_designer_script now run, each call with the next code. '
-            'Tell the user in one line that you have read the scripting part of the Designer guide, then continue.'
+            "Tell the user in one line that you have read the guide's page before a first script, then continue."
         )
 
     def require(self) -> None:
-        """Raises ToolError, saying what is missing, unless the part is confirmed."""
+        """Raises ToolError, saying what to read, unless the page is confirmed."""
         if not self.confirmed:
-            raise ToolError('Not run: ' + self._missing())
+            raise ToolError('Not run: ' + PAGE_NOT_CONFIRMED)
 
 
 class Reader:
-    """One reading of the core by an agent: its codes not used yet, the agent, and what that agent was given of the
-    scripting part. `before` is the reading whose code the agent passed as its last one: the same agent's. If the last code
-    of that reading's list was used, the scripting part as read with them comes along: the agent had its list then, so the
-    guide too. A code before it may be left over, such as that of a call the user denied. It comes along once, as the older
-    list's codes may be named again after a compaction."""
+    """One reading of the core by an agent: its codes not used yet, the agent, and what that agent has shown of the
+    page before a first script. `before` is the reading whose code the agent passed as its last one: the same agent's.
+    If the last code of that reading's list was used, the page as read with that list comes along: the agent had its
+    list then, so the guide too. A code before it may be left over, such as that of a call the user denied. It comes
+    along once, as the older list's codes may be named again after a compaction."""
 
     def __init__(self, before: 'Reader | None' = None) -> None:
         self.agent: object = before.agent if before else object()

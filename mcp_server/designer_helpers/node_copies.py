@@ -138,7 +138,7 @@ def copy_node(
         said.append(_said_of(constants))
     said.append(_copy_inputs(node, copy, links))
     if comments := len(_comments_on(g, [node])):
-        undone.append('%s on its node' % _counted(comments, 'comment'))
+        undone.append('%s on its node (add_comment makes one)' % _counted(comments, 'comment'))
     if undone:
         said.append('not copied: ' + ', '.join(undone))
     print('; '.join(said))

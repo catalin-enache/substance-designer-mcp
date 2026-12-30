@@ -9,9 +9,9 @@ from typing import NoReturn
 from unittest import mock
 
 import pytest
-from describe_fakes import Comment, Frame, Node, Pin, fake_graph_objects
+from describe_fakes import Body, Comment, Frame, Function, Node, Package, Pin, fake_graph_objects
 
-from conftest import FakeGraph
+from conftest import BY_A_SCRIPT, FakeGraph
 
 SHAPE = Frame('Shape', (-100, -50.6), (300, 200))
 WOOD = Frame('Wood', (500, 0), (100, 100), (1, 0, 0, 1))
@@ -60,7 +60,7 @@ EDITOR = FakeGraph('G', mock.MagicMock())
 @pytest.fixture
 def selection_helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     """The helpers, sd's graph classes the fakes above."""
-    vars(faked_helpers)['SDSBSCompGraph'] = FakeGraph
+    vars(faked_helpers).update(SDSBSCompGraph=FakeGraph, SDSBSFunctionGraph=Function)
     fake_graph_objects(monkeypatch)
     return faked_helpers
 
@@ -148,7 +148,7 @@ def test_another_graph_is_refused_naming_the_one_in_the_editor(helpers: types.Mo
         helpers.describe_selected('H', False, 400)
     assert str(raised.value) == (
         "selected reads the selection of the graph in Designer's editor, which is 'G', not 'H'. To read one in 'H', "
-        'open it there with open_graph and have the user select in it.'
+        'have the user open it there and select in it.'
     )
 
 
@@ -163,7 +163,7 @@ def test_an_address_is_that_of_the_graph_in_the_editor_or_refused(
         helpers.describe_selected('pkg:///G', False, 400)
     assert str(raised.value) == (
         "selected reads the selection of the graph in Designer's editor, which is 'pkg:///mats/G', not 'pkg:///G'. To "
-        "read one in 'pkg:///G', open it there with open_graph and have the user select in it."
+        "read one in 'pkg:///G', have the user open it there and select in it."
     )
 
 
@@ -174,13 +174,24 @@ def test_no_graph_in_the_editor_is_refused_before_the_getters(helpers: types.Mod
     assert str(raised.value) == "No graph is open in Designer's editor, so nothing is selected there."
 
 
-def test_a_function_graph_in_the_editor_is_refused_before_the_getters(helpers: types.ModuleType) -> None:
-    in_editor(helpers, SimpleNamespace(getIdentifier=lambda: 'paint', getPackage=mock.MagicMock()))
+@pytest.mark.parametrize(
+    ('graph', 'named', 'hint'),
+    [
+        (Function('paint', Package()), 'paint', BY_A_SCRIPT % "read a function graph's"),
+        # no live check opens one in the editor, as no call does (the fx_maps check of openResourceInEditor)
+        (Body([]), "a node's own", ''),
+    ],
+    ids=['a function graph', "an FX-Map's graph"],
+)
+def test_another_kind_of_graph_in_the_editor_is_refused_before_the_getters(
+    helpers: types.ModuleType, graph: Function | Body, named: str, hint: str
+) -> None:
+    in_editor(helpers, graph)
     with pytest.raises(RuntimeError) as raised:
         helpers.describe_selected(None, False, 400)
     assert str(raised.value) == (
-        "The graph open in Designer's editor (paint) is not a compositing graph: selected reads a compositing graph's "
-        'selection only.'
+        "The graph open in Designer's editor (%s) is not a compositing graph: selected reads a compositing graph's "
+        'selection only%s.' % (named, hint)
     )
 
 

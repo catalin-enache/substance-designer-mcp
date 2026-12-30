@@ -89,6 +89,8 @@ def check(tool: str, name: str, ok: bool, detail: str = '') -> None:
     print('%s  %-22s %s | %s' % ('PASS' if ok else 'FAIL', tool, name, shown))
 
 
+# how a refusal ends where Designer can do the thing and only the tool can't
+BY_A_SCRIPT = '; a script can %s (search_api finds the calls)'
 NO_LINE = 'no line '  # how said()'s note on a missing line starts
 
 
@@ -740,7 +742,7 @@ def codes_in(t: str) -> list[str]:
 
 
 def receipt_in(t: str) -> str:
-    """The receipt that the last section of the scripting part read ends with."""
+    """The receipt that the guide's page before a first script ends with."""
     found = re.search(r"get_guide\(receipt='([^']+)', guide_code='<the next code>'\)\Z", t)
     if found is None:
         raise ValueError("get_guide's text holds no receipt: %r" % t[-200:])
@@ -748,19 +750,18 @@ def receipt_in(t: str) -> str:
 
 
 def sections_in(t: str) -> list[str]:
-    """The sections of the scripting part, as get_guide('scripting') lists them."""
-    return re.findall(r'(?m)^- (.*)$', t.rsplit(GUIDE_END, 1)[-1])
+    """The sections of the guide that `t` lists under its last heading: its core, or its page before a first script. A line
+    may name several, as the core's does for the sections that tools' descriptions name."""
+    return [n for names in re.findall(r'(?m)^- \*\*(.+?):\*\*', re.split(r'\n##+ ', t)[-1]) for n in names.split(', ')]
 
 
 async def read_guide(c: Call, scripting: bool = True) -> list[str]:
     """The guide read as an agent reads it, so that the tools run: the core, which gives the codes that `c` then takes
-    (calls). With `scripting`, also every section of the scripting part, and its receipt handed back, without which the
-    code tools refuse. The texts read: the core, then the scripting part's list, then each section."""
+    (calls). With `scripting`, also the page before a first script, and its receipt handed back, without which the code
+    tools refuse. The texts read: the core, then the page."""
     texts = [text(await c('get_guide'))]
     if scripting:
         texts.append(text(await c('get_guide', {'part': 'scripting'})))
-        for section in sections_in(texts[1]):
-            texts.append(text(await c('get_guide', {'part': 'scripting', 'section': section})))
         await c('get_guide', {'receipt': receipt_in(texts[-1])})
     return texts
 

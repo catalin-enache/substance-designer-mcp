@@ -72,10 +72,10 @@ dump goes in the watch's `later()`, so a dump written late isn't deleted with it
 seen failing and passing):
 
 - **The run's start checks** (`--first`; which category runs them: `workers.py`'s docstring): the `get_guide` checks
-  (instructions' length, the refusal before it is called and the tool working after, the core and the scripting part's
-  sections returned), Designer started, and the Home screen check (no panel visible while it shows), which reads the Home
-  screen Designer shows as it starts. Help > "Home screen..." shows it again in a running Designer, as
-  `editor_open_and_zoom`'s check of a frame's fit behind it does.
+  (instructions' length, the refusal before it is called and the tool working after, the core, the page before a first
+  script and the sections it lists returned), Designer started, and the Home screen check (no panel visible while it
+  shows), which reads the Home screen Designer shows as it starts. Help > "Home screen..." shows it again in a running
+  Designer, as `editor_open_and_zoom`'s check of a frame's fit behind it does.
 - **What the pool's parent checks** (`workers.py`): every worker's quit and the crash dumps (`check_the_quits`), every
   tool exercised over all the workers (and which were all skipped), the `unit tests` check, Designer's preferences
   plist as before the run (`check_the_preferences`: `--only` runs it too, through the pool); and its scheduling: the
@@ -174,7 +174,7 @@ lead tells the user it must run again. Fixes only elsewhere (`tests/unit/`, `ins
 configs) need only the unit suite again.
 
 **When a Designer crashed or hung:** a crash leaves a dump in that Designer's `Sentry-Crashpad/completed` (`pending`
-while its upload waits; GUIDE.md, Environment facts). The next start on that port may delete a large or an old one, so
+while its upload waits; GUIDE.md, When something breaks). The next start on that port may delete a large or an old one, so
 on macOS `launch_designer` first copies each report of an agent's Designer into `Crashpad-kept`, beside
 `Sentry-Crashpad`, and its result names the copies. `mcp_server/venv/bin/python scripts/read_crash_dump.py [dump]` reads
 one (macOS arm64; with no dump, the newest of any Designer's, the kept copies included): the crash handler's database

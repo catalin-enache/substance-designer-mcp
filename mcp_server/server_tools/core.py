@@ -87,14 +87,13 @@ INSTRUCTIONS = (
     'tool from this server unless the user asks for work in Designer. Right before your first '
     'Designer tool call in this session, call get_guide() and read the whole result: it is the core '
     "of the guide, with the rules that protect the user's work (Undo, the bridge token, "
-    'quitting Designer, snapshots) and the first sd pitfalls. Then tell the user in one line that you have read the '
-    'Designer guide, and continue (if Designer is not running, ask the user to open it). Every later call but '
+    'quitting Designer, snapshots) and the list of its other sections. Then tell the user in one line that you have '
+    'read the Designer guide, and continue (if Designer is not running, ask the user to open it). Every later call but '
     'cancel_designer_job takes the next code of the list it ends with, as its guide_code. Each agent reads the guide '
     'itself, a subagent too, and you again after your context was compacted: never write an unused code in a summary, a '
     "note or a subagent's brief. "
-    "Before writing raw sd or Qt code, also read the scripting part: get_guide('scripting') lists its sections. Read "
-    'every one, hand back the receipt the last one ends with, then tell the user in one line that you have read the '
-    'scripting part. Undo your own work with undo_edits, and only with it.'
+    "Before your first script, also read the page that get_guide('scripting') gives, hand back the receipt it ends with, "
+    'then tell the user in one line that you have read it. Undo your own work with undo_edits, and only with it.'
 )
 
 
@@ -147,9 +146,9 @@ class _Server(MCPServer[object]):
     """The MCP server. Before a tool runs, it refuses two kinds of call, so that nothing reaches Designer first:
 
     - a call of a gated tool without an unused `guide_code` or, for a tool that runs code the caller wrote, by an agent
-      that hasn't confirmed the guide's scripting part (guide_reading.py). The code is spent before the arguments are
-      looked at: a call refused for them stays in the agent's context, and a code it left unused would still work from
-      there once the guide is gone;
+      that hasn't confirmed the guide's page before a first script (guide_reading.py). The code is spent before the
+      arguments are looked at: a call refused for them stays in the agent's context, and a code it left unused would
+      still work from there once the guide is gone;
     - a call that gives an argument its tool doesn't have. The refusal, in the SDK's form for a tool's error, names each
       such argument, with its close match among the tool's parameters when there is one. Then it lists the tool's
       parameters. Without it, the SDK's validation of the arguments drops a key no parameter has: a misspelled option
@@ -161,7 +160,8 @@ class _Server(MCPServer[object]):
     def __init__(self, name: str, instructions: str) -> None:
         super().__init__(name=name, instructions=instructions)
         self.parameters: dict[str, list[str]] = {}  # each tool's parameters in order, as _tool() registers the tool
-        # the tools that need a guide_code, as _tool() registers them, and whether each needs the scripting part read too
+        # the tools that need a guide_code, as _tool() registers them, and whether each needs the page before a first
+        # script read too
         self.gated: dict[str, bool] = {}
 
     async def call_tool(
@@ -248,11 +248,19 @@ NoneIfEmpty = Annotated[T | None, BeforeValidator(_empty_is_none)]  # an optiona
 OPEN_GRAPH = 'left out, the open graph'
 
 # The parameters that mean one thing in several tools, with the description their schema shows
-Graph = Annotated[
+_GRAPH = (
+    "The graph's identifier, or its address, such as pkg:///mats/wall (default: the graph open in Designer's UI, while "
+    'you are the only agent).'
+)
+Graph = Annotated[str | None, Field(description=_GRAPH), OPEN_GRAPH]
+# For a tool that only reads, whose calls go through _read_step: find_graph(library=True) finds the library's graphs too.
+# describe_graph says this in fewer words of its own, the rest being in GUIDE.md, Reading graphs
+GraphToRead = Annotated[
     str | None,
     Field(
-        description="The graph's identifier, or its address, such as pkg:///mats/wall (default: the graph open in "
-        "Designer's UI, while you are the only agent)."
+        description=_GRAPH + " Or a graph of Designer's library, to see how Adobe built it: its definition, as "
+        "search_nodes gives it ('bevel', 'invert.sbs/invert_grayscale'), or an instance of it, as describe_graph lists "
+        "it ('instance:bevel'). A graph of the user's with that name comes first."
     ),
     OPEN_GRAPH,
 ]
@@ -325,8 +333,8 @@ def _tool(
     call without an unused code before the tool runs (`_Server`). The tool's function has no such parameter, so it is
     called from Python without one. Once several agents have used a code, a gated tool's call that leaves out a
     parameter marked OPEN_GRAPH is refused too (NO_GRAPH). `scripting`: for a tool that runs code the caller wrote, the
-    server also refuses the call until the agent confirmed the guide's scripting part. `gated=False` for a tool that must
-    work without a code.
+    server also refuses the call until the agent confirmed the guide's page before a first script. `gated=False` for a
+    tool that must work without a code.
     `finite`: a number that isn't (JSON's
     1e999, Infinity, NaN, which the arguments' validation turns into inf and nan) is refused by where it is. No
     parameter is meant to take one, and a nan written into a helper call with %r would be a name Designer doesn't know
@@ -433,7 +441,8 @@ NOT_RUN = "The call's rollback couldn't run (%s)."  # why, after what a helper s
 class SessionStep(NamedTuple):
     """The undo step of one call this session wrapped (_with_undo): its name, the call's label and tag, whether it is an
     edit's, whether undo_edits undid it, the agent that made the call (guide_reading.py, Reader.agent), and whether it is
-    a read's that works only in a package it makes and unloads, apart from the user's. undo_edits counts edits alone. A
+    a read's that changes nothing in the user's packages: it works in a package it makes and unloads, or only opens one
+    of Designer's library (_read_step). undo_edits counts edits alone. A
     read's step (a temporary node added and removed, a value set and put back) changes nothing once the call ends, so
     undo_edits undoes it on the way. A step undone counts again once a Redo lists it (designer_rollback.undo_session)."""
 
@@ -453,8 +462,8 @@ STEPS_LOCK = threading.Lock()  # held to change STEPS, as two agents' calls run 
 
 def _with_undo(code: str, label: str, edit: bool = True, apart: bool = False) -> str:
     """The script that runs `code` in Designer as one undo step, named `label` and a tag of its own (new_tag), the
-    name remembered in STEPS with the calling agent (`edit` False for a read's call, `apart` True for one in a package
-    of its own: SessionStep). If `code` raises, once the step has committed (an undo inside its group does nothing), the
+    name remembered in STEPS with the calling agent (`edit` False for a read's call, `apart` True for one apart from the
+    user's packages: SessionStep). If `code` raises, once the step has committed (an undo inside its group does nothing), the
     script runs the rollback (designer_rollback.py) in a scope of its own, prints what it did on a ROLLBACK_LINE of its
     own, after a newline, and raises the error again. The SystemExit of sys.exit(), sys.exit(0) or sys.exit(None) is a
     normal end, as the plugin's _run ends it too: it is raised again with no rollback. Any other exit is rolled back. How
@@ -736,6 +745,15 @@ def _edit(call: str, label: str) -> str:
     # Quick edits run inside one undo step, like execute_designer_code. The limit only stops a
     # hang: a big apply_edits batch or a first use of many library packages can take minutes
     return _checked(_bridge(_with_undo(_helpers_call(call), label), '<quick edit>', 300))
+
+
+def _read_step(call: str, label: str) -> str:
+    """The answer of a call that changes nothing in the user's packages, but may open one of Designer's library or make
+    one it unloads. It runs in one undo step of its own, a read's: Designer's own steps of it, 8 or 9 for describe_node,
+    were taken for someone else's by undo_edits (REVIEW.md SRV-265). A call that opens and makes none leaves no step, and
+    the Redo list as it was (measured 2026-12-28; the undo checks, which describe a graph between an Undo and its
+    Redo)."""
+    return _checked(_bridge(_with_undo(_helpers_call(call), label, edit=False, apart=True), timeout=60))
 
 
 def _sentence(text: str) -> str:

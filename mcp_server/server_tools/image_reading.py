@@ -42,7 +42,7 @@ def _open_image(path: str) -> PILImage.Image:
     - a PNG and a TIFF are read as stored, whatever their orientation, as Designer keeps them (REVIEW.md SRV-238);
     - another format is read as stored, its bitmap node's orientation unmeasured.
     A bitmap node also rounds each side up to a power of 2 and stretches the image, which the opener doesn't (GUIDE.md's
-    scripting part, Bitmaps). An embedded ICC profile is ignored, and the stored values are read as they are: the user,
+    scripting part, Images). An embedded ICC profile is ignored, and the stored values are read as they are: the user,
     2026-11-23, "ok leave the icc profile as it is" (test_image_reading.py). Pillow turns a TIFF as it loads it, so a TIFF it turned is turned back
     (test_pil_facts.py). A JPEG's EXIF block Pillow can't read leaves it as loaded, and one it can't write back after
     turning the pixels leaves it turned. A file Pillow can't read is an error naming it and the reason: a broken or

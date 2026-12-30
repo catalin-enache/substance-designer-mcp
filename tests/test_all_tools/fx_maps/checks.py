@@ -13,6 +13,7 @@ from textwrap import dedent
 from function_compiler import VARIABLES, getter_of
 from project_constants import Json
 from test_all_tools.common import (
+    BY_A_SCRIPT,
     Ctx,
     ToolArgs,
     call_failed,
@@ -27,6 +28,13 @@ from test_all_tools.common import (
     script_path,
     shown_by_output,
     text,
+)
+from test_all_tools.fx_maps.draws import (
+    check_rand_in_an_fx_maps_copies,
+    check_the_unit_of_patternrotation,
+    check_what_a_function_on_a_nodes_seed_gives,
+    check_what_a_seeds_function_gives,
+    check_where_rand_gives_0_in_an_fx_map,
 )
 from test_all_tools.fx_maps.node_lists import (
     AT_POS,
@@ -165,6 +173,11 @@ async def run(ctx: Ctx) -> None:
     await check_a_function_on_patterntype(ctx)
     await check_what_each_parameters_function_returns(ctx)
     await check_what_an_fx_map_draws(ctx)
+    await check_what_a_seeds_function_gives(ctx)
+    await check_what_a_function_on_a_nodes_seed_gives(ctx)
+    await check_rand_in_an_fx_maps_copies(ctx)
+    await check_where_rand_gives_0_in_an_fx_map(ctx)
+    await check_the_unit_of_patternrotation(ctx)
     await check_one_undo_takes_back_edits_in_an_fx_maps_graph(ctx)
     await check_an_fx_maps_graph_after_a_save_and_a_reload(ctx)
     await check_describe_graph_shows_an_fx_maps_graph_as_a_node_list(ctx)
@@ -572,8 +585,8 @@ async def check_describe_graph_shows_an_fx_maps_graph_as_a_node_list(ctx: Ctx) -
         '%s, an FX-Map, in graph %s: 7 nodes, root %s\n'
         % (fx, graph['graph'], it)
         + "%s.opacity: the nodes of its function are kept as Designer holds them, as set_function's expression can't "
-        "write node %s (sequence): set_function's grammar has no form for this node.\n"
-        % (q, ids['sequence'])
+        "write node %s (sequence): set_function's grammar has no form for this node%s.\n"
+        % (q, ids['sequence'], BY_A_SCRIPT % 'build one')
         + '%s.frameoffset: built from its expression, as set_fx_map builds a changed one, it makes one get node of '
         'each name (1 fewer) and '
         'drops 1 node that feeds nothing the output reads.\n'
@@ -1093,6 +1106,10 @@ async def check_set_fx_map_refuses_before_changing_anything(ctx: Ctx) -> None:
         "a function giving another type than its parameter's": (
             with_leaf(functions={'patternrotation': 'float2(1, 2)'}),
             '.patternrotation takes a float, and the expression gives a float2',
+        ),
+        "a float for a seed, where int() doesn't give its number": (
+            with_leaf(functions={'randomseed': '$number'}),
+            '.randomseed takes an int, and the expression gives a float: in a seed, Designer computes int() of a float',
         ),
         'a loop where it gives no value': (
             with_leaf(functions={'randominherited': LOOPED}),

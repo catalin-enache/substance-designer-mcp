@@ -175,6 +175,7 @@ def sweep_param(
         note = _output_note_in(text)
         if note:
             lines.append(note)
+        lines += re.findall(r'^WARNING: .*$', text, re.M)  # the helpers', on the values given (_warn_above_1)
         scored: list[tuple[float, Json]] = []
         if reference:
             tiles.append(reference.tile)

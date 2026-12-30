@@ -35,12 +35,12 @@ from .core import (
     SDSBSFunctionGraph,
     _annotation_text,
     _feeding,
-    _graph_name,
     _instanced_name,
     _is_library_package,
     _nodes,
     _output_nodes,
     _package_name,
+    _read_name,
     _same_graph,
     _shared_by_instances,
     _usage_names,
@@ -61,11 +61,11 @@ INPUTS_SHOWN = 50  # the most graph inputs the summary names; list_graph_inputs 
 def describe_summary(identifier: str | None, limit: int = 400) -> None:
     """describe_graph(summary=True): the graph's overview, a line each (the module's docstring). `limit` caps the nodes
     feeding nothing that are listed."""
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     nodes = _nodes(g)
     pkg = g.getPackage()
     read, called, elsewhere = _summary_reads(g, nodes)
-    print('graph %s: %d nodes' % (_graph_name(g), len(nodes)))
+    print('graph %s: %d nodes' % (_read_name(g), len(nodes)))
     _print_size(g)
     shared = _shared_by_instances(nodes)
     for line in (

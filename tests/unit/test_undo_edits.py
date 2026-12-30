@@ -120,6 +120,10 @@ def test_each_wrapped_call_adds_its_steps_name_in_order(steps: list[SessionStep]
         ('check_tiling', {'node_id': '1'}, 'Claude: check tiling', False),
         # its temporary package and node, and the library package it opens (REVIEW.md SRV-265)
         ('describe_node', {'definition': 'blend'}, 'Claude: describe node', False),
+        # the library package they open, for a graph of Designer's library
+        ('describe_graph', {'graph': 'bevel'}, 'Claude: describe graph', False),
+        ('describe_graph', {'graph': 'bevel', 'node_id': '1'}, 'Claude: describe graph', False),
+        ('list_graph_inputs', {'graph': 'bevel'}, 'Claude: list graph inputs', False),
         ('sweep_param', {'node_id': '1', 'param': 'x', 'values': [1]}, 'Claude: sweep x', False),
     ],
 )
@@ -171,12 +175,12 @@ def test_a_reads_failure_says_only_its_own_step_was_taken_back(
     assert said == 'RuntimeError: no such node. ' + getattr(server, says)
 
 
-@pytest.mark.parametrize('tool', ['describe_node', 'search_nodes'])
+@pytest.mark.parametrize('tool', ['describe_node', 'search_nodes', 'describe_graph', 'list_graph_inputs'])
 def test_a_read_in_a_package_of_its_own_fails_with_its_error_alone(
     steps: list[SessionStep], monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
     # a refused describe_node said that "the package it worked in may still show as modified": it works in one it makes
-    # and unloads, never in the user's
+    # and unloads, never in the user's. describe_graph and list_graph_inputs only open a package of the library
     patch_server(monkeypatch, '_LIBRARY_CACHE', {})
     _failing(monkeypatch, 'undone')
     assert _error(lambda: getattr(server, tool)('nope')) == 'RuntimeError: no such node'

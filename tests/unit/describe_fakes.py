@@ -101,6 +101,9 @@ class Body:
     def getNodes(self) -> list['Node']:
         return self.nodes
 
+    def getPackage(self) -> Package:
+        return Package()
+
 
 class Function(Body):
     """Stands for SDSBSFunctionGraph, a function graph of a package, calling `calls`. The summary's fixture sets the
@@ -147,7 +150,7 @@ class InFolder(Function):
 
 
 class Resource:
-    """Stands for a resource a node refers to that is no graph: a bitmap's or an SVG's."""
+    """Stands for a resource a node refers to that is no graph: a bitmap's, an SVG's or a text's font."""
 
     def __init__(self, identifier: str) -> None:
         self.identifier = identifier

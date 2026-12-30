@@ -24,7 +24,8 @@ come from this one.
 The agents are defined in [.claude/agents/](../.claude/agents/). Each agent file holds its tools, its model, its
 effort and its rules. Each agent loads AGENTS.md and the user's memory index, but never the conversation: its brief
 is all it knows about the task. Only the developer starts other agents, and only analysts, one level deep. A subagent
-never talks to the user: where a rule says to ask the user, it reports to the lead, which asks.
+never talks to the user: where a rule says to ask the user, it reports to the lead, which asks. The folder's
+`analyst-for-maker.md` is no part of this setup: it serves agents that make materials with this project's product.
 
 ## The flow, as a story
 

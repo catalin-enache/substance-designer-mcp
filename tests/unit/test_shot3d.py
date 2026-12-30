@@ -16,7 +16,7 @@ import pytest
 from aborts import Tracer
 from appkit_fakes import Notices
 
-from conftest import FakeOutput, View3dOptions, server, server_source
+from conftest import FakeOutput, View3dOptions, server_source
 
 if TYPE_CHECKING:  # for the checker only: the types the faked helpers take; PySide6 is faked at run time
     from PySide6 import QtCore, QtWidgets
@@ -1439,17 +1439,6 @@ def test_the_waits_for_designers_render_stay_within_half_the_bridges_limit(helpe
     assert len(limits) == 1, limits
     with_set_up, plain = map(float, limits[0])
     assert plain / 2 >= helpers.ENGINE_LIMIT and with_set_up / 2 >= helpers.ENGINE_LIMIT_SET_UP
-    # and screenshot_designer's docstring says them
-    assert re.search(
-        r'at most %g s \(%g s\s+with a set-up\)' % (helpers.ENGINE_LIMIT, helpers.ENGINE_LIMIT_SET_UP), views
-    )
-
-
-def test_the_shot_tool_says_the_panels_wait_after_designers_render(helpers: types.ModuleType) -> None:
-    # screenshot_designer's docstring says the time a '2d', 'graph' or 'window' shot lets Designer run its events once
-    # the run it waited for has ended: LATE_CHANGES (screenshots.py; REVIEW.md SRV-287)
-    said = ' '.join((server.screenshot_designer.__doc__ or '').split())
-    assert "'window' shot waits %g s more" % helpers.LATE_CHANGES in said
 
 
 @pytest.mark.parametrize(

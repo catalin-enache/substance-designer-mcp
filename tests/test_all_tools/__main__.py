@@ -81,6 +81,7 @@ from test_all_tools.common import (  # noqa: E402
     remove_test_snapshots,
     restore_library_packages,
     results,
+    sections_in,
     skip,
     skipped,
     summarize,
@@ -172,11 +173,14 @@ async def check_the_guide(c: Call, instructions: str) -> None:
     with open(os.path.join(BUNDLE, 'mcp_server', 'GUIDE.md'), encoding='utf-8') as f:
         core, _, scripting = f.read().partition('\n# Scripting')
     texts = await read_guide(c)
+    # in the file's order: the page's sections, then those that the core alone lists
+    names = dict.fromkeys(name for t in reversed(texts) for name in sections_in(t))
+    texts += [text(await c('get_guide', {'part': name})) for name in names]
     read, *parts = [t.rsplit(GUIDE_END, 1)[0].rstrip('\n') for t in texts]
     check('get_guide', 'returns the core of GUIDE.md', read == core.rstrip('\n'), '%d chars' % len(texts[0]))
     check(
         'get_guide',
-        'returns the scripting part of GUIDE.md section by section',
+        'returns the rest of GUIDE.md: the page, then each section that the page or the core lists',
         '\n\n'.join(parts) == '# Scripting' + scripting.rstrip('\n'),
         '%d sections, %s chars' % (len(parts) - 1, ', '.join(str(len(t)) for t in texts[1:])),
     )

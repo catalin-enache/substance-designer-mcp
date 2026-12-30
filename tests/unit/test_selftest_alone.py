@@ -4,6 +4,7 @@ replaced by a fake that answers each tool by name."""
 
 import asyncio
 import glob
+import importlib
 import os
 import shutil
 import subprocess
@@ -90,13 +91,13 @@ def _run_own_designer(alone: ModuleType, c: FakeDesigner, *checks: 'Step') -> in
     return int(asyncio.run(alone.run_with(c, list(checks), None, 'scratch', own_designer=True)))
 
 
-def _in_category(category: str, name: str, body: 'Step') -> 'Step':
-    """A check of the category <category> (test_all_tools.<category>.checks), running body(ctx)."""
+def _in_category(category: str, name: str, body: 'Step', module: str = 'checks') -> 'Step':
+    """A check of the category <category> (test_all_tools.<category>.<module>), running body(ctx)."""
 
     async def check(ctx: 'Ctx') -> None:
         await body(ctx)
 
-    check.__module__, check.__qualname__ = 'test_all_tools.%s.checks' % category, name
+    check.__module__, check.__qualname__ = 'test_all_tools.%s.%s' % (category, module), name
     return check
 
 
@@ -247,9 +248,36 @@ def test_checks_of_one_category_share_one_preparation_and_two_categories_get_one
         order.append('check in ' + os.path.basename(ctx.scratch))
 
     monkeypatch.setitem(vars(run), 'preparation', preparation)
-    checks = [_in_category('params', 'a', body), _in_category('params', 'b', body), _in_category('facts', 'c', body)]
-    assert _run(alone, FakeDesigner(AGENTS), *checks, scratch=str(tmp_path)) == 0
+    # `b` in a module beside checks.py, of the same category (REVIEW.md TST-1575)
+    beside = _in_category('params', 'b', body, module='curves')
+    c = FakeDesigner(AGENTS)
+    checks = [_in_category('params', 'a', body), beside, _in_category('facts', 'c', body)]
+    assert _run(alone, c, *checks, scratch=str(tmp_path)) == 0
     assert order == ['prepare params', 'check in params', 'check in params', 'prepare facts', 'check in facts']
+    assert c.calls.count(('execute_designer_code', {'code': run.common.CLEAN})) == 3  # before, then once a category
+
+
+@pytest.mark.parametrize(
+    ('module', 'category', 'prepared'),
+    [
+        ('test_all_tools.functions.checks', 'functions', True),
+        ('test_all_tools.functions.texts', 'functions', True),
+        ('test_all_tools.common', 'common', False),
+        ('functions', 'functions', False),  # a scratch script's, though a category has its name
+    ],
+)
+def test_a_step_is_of_the_category_whose_folder_holds_its_module(module: str, category: str, prepared: bool) -> None:
+    """With that category's preparation. One of a module outside the categories' folders has none, and its module's name
+    (REVIEW.md TST-1575)."""
+    _alone()
+    run = sys.modules['test_all_tools.category_run']
+
+    async def step(ctx: 'Ctx') -> None:
+        """Never run."""
+
+    step.__module__ = module
+    prepare = importlib.import_module('test_all_tools.functions.preparations').prepare if prepared else None
+    assert (run.category_of(step), run.preparation(step)) == (category, prepare)
 
 
 def test_a_preparation_that_fails_gives_exit_code_2_and_runs_no_check(monkeypatch: pytest.MonkeyPatch) -> None:

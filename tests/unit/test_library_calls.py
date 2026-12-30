@@ -3,8 +3,9 @@ How they are read from Designer's files is test_library_functions.py's, and what
 category's (check_a_formula_calls_library_functions)."""
 
 import pytest
-from test_function_compiler import FUNCTIONS, compiled, refused, tree
+from test_function_compiler import ELSEWHERE, FUNCTIONS, compiled, refused, tree
 
+from conftest import BY_A_SCRIPT
 from function_compiler import (
     Event,
     ExpressionError,
@@ -87,8 +88,8 @@ NEAREST = "; the nearest of the 9 functions of Designer's library are "
 # of a call of `oneminu`, whatever its arguments
 UNKNOWN = (
     'column 1: unknown function `oneminu`; the functions are %s; the package has located, moved, oneplus, '
-    'pkg:///a/near, pkg:///b/near, rocky%soneminus, library("oneplus", ...) and library("near", ...)'
-    % (FUNCTIONS, NEAREST)
+    'pkg:///a/near, pkg:///b/near, rocky%soneminus, library("oneplus", ...) and library("near", ...)%s'
+    % (FUNCTIONS, NEAREST, ELSEWHERE)
 )
 NO_NAME = 'column 1: `%s` names no function: write library("oneminus", ...), its name in quotes'
 
@@ -102,7 +103,7 @@ NO_NAME = 'column 1: `%s` names no function: write library("oneminus", ...), its
             (
                 'library("Sphere"%s)' % given,
                 'column 1: unknown function `Sphere` of Designer\'s library%slibrary("3d_sphere", ...), '
-                'library("near", ...) and pixel' % NEAREST,
+                'library("near", ...) and pixel%s' % (NEAREST, ELSEWHERE),
             )
             for given in ('', ', at=v3')
         ),
@@ -141,7 +142,7 @@ NO_NAME = 'column 1: `%s` names no function: write library("oneminus", ...), its
             (
                 call,
                 'column 1: the package has 2 function graphs named near: pkg:///a/near, pkg:///b/near. Ask the user to '
-                'delete or rename one in Designer',
+                'delete or rename one in Designer' + BY_A_SCRIPT % 'call any of them',
             )
             for call in ('near()', 'near(x=f)')
         ),
@@ -201,6 +202,7 @@ def test_a_name_no_expression_can_write_is_the_packages_function_graph_first(
     functions = {**FUNCTIONS_READ, **dict.fromkeys(own, PLAIN)}
     assert refused(expression, INPUTS, functions, kind='perpixel') == (
         '%s; the package has a function graph %s, but `%s` %s' % (where, name, name, NOT_A_NAME)
+        + BY_A_SCRIPT % 'call it'
     )
 
 
@@ -233,8 +235,9 @@ def test_a_near_name_is_written_as_the_formula_can_call_it() -> None:
     functions = {'pkg:///a/near': PLAIN, 'pkg:///b/near': PLAIN, 'x.sbs/near': PLAIN, 'x.sbs/rock': PLAIN}
     assert refused('nearr()', {}, functions, 'rock').endswith(
         'the nearest of the 2 functions of Designer\'s library are library("near", ...) and library("rock", ...)'
+        + ELSEWHERE
     )
-    assert refused('nearr()', {}, functions).endswith(' are library("near", ...) and rock')
+    assert refused('nearr()', {}, functions).endswith(' are library("near", ...) and rock' + ELSEWHERE)
 
 
 def test_a_function_graph_calls_the_library_function_of_its_own_name_in_full() -> None:
@@ -340,5 +343,7 @@ def test_a_constant_of_an_overwritten_name_is_read_as_the_constant() -> None:
 
 
 def test_a_formula_without_the_library_names_no_function_of_it() -> None:
-    with pytest.raises(ExpressionError, match=r'column 1: unknown function `nope`; the functions are [^;]*$'):
+    with pytest.raises(
+        ExpressionError, match=r'column 1: unknown function `nope`; the functions are [^;]*; a script [^;]*$'
+    ):
         compile_expression('nope(1)', {})

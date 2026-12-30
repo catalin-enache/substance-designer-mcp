@@ -84,6 +84,9 @@ CATEGORIES: list[Step] = [
     bridge.run,
     safeguards.run,  # 23 s: refusals and failure paths
     graph_edit_wire.run,  # 21 s: connect/move/disconnect/delete ops, execute_designer_code, describe_graph, preview_node
+    # 18 s (2026-12-28, two scratch runs, with their server's start: 17.8 s, 18.0 s): run_designer_script, what the
+    # guide's page before a first script claims of the sd API
+    script_runner.run,
     # 16 s (2026-11-23, two scratch runs, with their server's start: 15.5 s, 16.7 s): open_graph,
     # screenshot_designer('graph') and crops, describe_graph(selected=True), the Designer facts of the Properties panel,
     # the selection getters and parentItem
@@ -94,13 +97,12 @@ CATEGORIES: list[Step] = [
     # 15 s (2026-12-11, two scratch runs, each in a Designer just started, its preparation, checks and clean-up: 15.3 s,
     # 15.2 s): snapshot_graph, list_snapshots, diff_graph, arrange_graph, frame and comment ops
     layout.run,
+    undo.run,  # 13 s (2026-11-22, two scratch runs: 14.2 s, 12.1 s): one tool call = one undo step
     example.run,  # 10 s: examples/build_dwarf_trimsheet.py
     lookup.run,  # 6 s: same-named and library graphs; a node with several outputs
-    discovery.run,  # 5 s: search_nodes, describe_node
+    discovery.run,  # 5 s: search_nodes, describe_node, search_api
     graph_edit_create.run,  # 3 s: create_graph, add ops
     graph_edit_output_fields.run,  # 2 s: naming and tagging output nodes, on a graph of their own
-    undo.run,  # 13 s (2026-11-22, two scratch runs: 14.2 s, 12.1 s): one tool call = one undo step
-    script_runner.run,  # 1 s: run_designer_script
 ]
 # never two at once in a pool (workers.py): they use the machine's one clipboard (the 3D capture goes through it), and
 # only they do (tests/unit/test_selftest_categories.py)

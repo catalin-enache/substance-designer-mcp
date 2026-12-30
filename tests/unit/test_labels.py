@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 from describe_fakes import Body, Graph, GraphInput, Node, Parameter
-from test_server import _described
 
 
 @pytest.fixture
@@ -99,7 +98,7 @@ def test_a_listing_with_the_parameters_names_each_by_its_label_too(
     count = [Parameter('numberadded', 'Number Added')]
     inner = Node('9', kind='fxmap::addnode', functions={'numberadded': Reading('seed')}, parameters=count)
     fx = Node('3', kind='fxmaps', resource=Body([inner]))
-    vars(helpers)['find_graph'] = lambda identifier: Graph([node, driven, fx], inputs=INPUTS)
+    vars(helpers)['find_graph'] = lambda identifier, library: Graph([node, driven, fx], inputs=INPUTS)
     helpers.describe_graph('G', include_params=True)
     assert capsys.readouterr().out.splitlines()[1:] == [
         '1 levels @(0,0)',
@@ -146,7 +145,6 @@ def test_the_summary_counts_the_inputs_past_its_cap_and_names_the_tool_for_them(
     assert line.startswith('graph inputs (%d), ' % (shown + 2))
     assert line.endswith("'i%d'; ... 2 more (list_graph_inputs)" % (shown - 1))
     assert '"B"' not in line
-    assert '%d at most' % shown in _described('describe_graph', 'summary')
 
 
 def holding(prop: Parameter) -> SimpleNamespace:

@@ -35,15 +35,16 @@ class Ran(NamedTuple):
 
 
 def category_of(step: Step) -> str:
-    """The folder of the category a step belongs to (test_all_tools.<category>.checks), or its module's name."""
+    """The folder of the category a step belongs to, that of its module (test_all_tools.<category>.<module>), or the
+    module's name when it is in no category's folder."""
     parts = step.__module__.split('.')
-    return parts[1] if len(parts) == 3 and parts[0] == 'test_all_tools' and parts[2] == 'checks' else parts[-1]
+    return parts[1] if len(parts) == 3 and parts[0] == 'test_all_tools' else parts[-1]
 
 
 def preparation(step: Step) -> Step | None:
     """The prepare(ctx) of the step's category (<category>/preparations.py), or None if it has none."""
     parts = step.__module__.split('.')
-    if not (len(parts) == 3 and parts[0] == 'test_all_tools' and parts[2] == 'checks'):
+    if not (len(parts) == 3 and parts[0] == 'test_all_tools'):
         return None
     name = 'test_all_tools.%s.preparations' % parts[1]
     try:

@@ -61,8 +61,8 @@ def guide_answer(args: ToolArgs | None) -> SimpleNamespace:
 
 
 def guide_read() -> bool:
-    """Whether the guide was read since the test began, its scripting part confirmed too. Raises IndexError when the core
-    wasn't."""
+    """Whether the guide was read since the test began, its page before a first script confirmed too. Raises IndexError
+    when the core wasn't."""
     return bool([*server._CODES.values()][-1].scripting.confirmed)
 
 

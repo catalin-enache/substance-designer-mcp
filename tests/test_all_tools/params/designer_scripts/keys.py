@@ -5,8 +5,9 @@ setPropertyValue takes and what a value read keeps, what keys compute, and the k
 It builds its cells in a package of its own, reads them after one graph.compute(), prints one line per fact,
 `label | what it measured`, and closes the package. The graph is 16 px at 32-bit float. A cell is a gradient or curve
 node fed by a ramp: a Pixel Processor whose pixel i of each row reads i/15, so pixels 0, 5, 10 and 15 read 0, 1/3, 2/3
-and 1. The grey ramp is grayscale; the colour ramp is (i/15, i/15, i/15, i/15). A cell's line gives its pixels 0, 3,
-5, 7, 10, 12 and 15, each value with three decimals: a grey's value, or a colour's R/G/B/A."""
+and 1. The grey ramp is grayscale; the colour ramp is (i/15, i/15, i/15, i/15). The ramps to 2 are these doubled. A
+cell's line gives its pixels 0, 3, 5, 7, 10, 12 and 15, each value with three decimals: a grey's value, or a colour's
+R/G/B/A."""
 
 import ctypes
 import os
@@ -145,8 +146,8 @@ def function_node(fg: SDGraph, definition: str, constant: SDValue | None = None)
     return n
 
 
-def ramp(g: SDSBSCompGraph, colour: bool) -> SDNode:
-    """A Pixel Processor whose pixel i of each row reads floor($pos.x * 16) / 15: grayscale, or (v, v, v, v)."""
+def ramp(g: SDSBSCompGraph, colour: bool, top: float = 1) -> SDNode:
+    """A Pixel Processor whose pixel i of each row reads floor($pos.x * 16) / 15 * `top`: grayscale, or (v, v, v, v)."""
     pp: SDNode = g.newNode('sbs::compositing::pixelprocessor')
     pp.setInputPropertyValueFromId('colorswitch', SDValueBool.sNew(colour))
     fg = cast(SDGraph, pp.newPropertyGraph(prop(pp, 'perpixel'), 'SDSBSFunctionGraph'))
@@ -159,7 +160,7 @@ def ramp(g: SDSBSCompGraph, colour: bool) -> SDNode:
     link(scaled, floor, 'a')
     value = function_node(fg, 'div')
     link(floor, value, 'a')
-    link(function_node(fg, 'const_float1', SDValueFloat.sNew(15)), value, 'b')
+    link(function_node(fg, 'const_float1', SDValueFloat.sNew(15 / top)), value, 'b')
     if colour:
         pair = function_node(fg, 'vector2')
         link(value, pair, 'componentsin')
@@ -276,8 +277,8 @@ def measure_values(g: SDSBSCompGraph) -> None:
     print("a curve's flags set, read back | reads %s" % keys_of(curve, 'curveluminance'))
 
 
-def gradient_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode) -> Cells:
-    """Gradient nodes fed by the grey ramp, or by the colour ramp where a cell says so."""
+def gradient_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode, to_2: SDNode) -> Cells:
+    """Gradient nodes fed by the grey ramp, or by another where a cell says so."""
     red, green, blue = RED, GREEN, BLUE
 
     def cell(keys: list[SDValueStruct], source: SDNode = grey, **params: SDValue) -> SDNode:
@@ -330,6 +331,13 @@ def gradient_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode) -> Cells:
         ('gradient, red at -0.1, blue at 1.1', cell([gradient_key(-0.1, red), gradient_key(1.1, blue)])),
         ('gradient, red at 0, blue at 1.5', cell([gradient_key(0, red), gradient_key(1.5, blue)])),
         (
+            'gradient, red at 0, green at 64, blue at 255',
+            cell([gradient_key(0, red), gradient_key(64, green), gradient_key(255, blue)]),
+        ),
+        ('gradient, red at 2, blue at 3', cell([gradient_key(2, red), gradient_key(3, blue)])),
+        ('gradient, no keys, on the ramp to 2', cell([], to_2)),
+        ('gradient, red at 0, blue at 2, on the ramp to 2', cell([gradient_key(0, red), gradient_key(2, blue)], to_2)),
+        (
             'gradient, red at 0, white at 1, colorswitch off',
             cell([gradient_key(0, red), gradient_key(1, (1.0, 1.0, 1.0, 1.0))], colorswitch=SDValueBool.sNew(False)),
         ),
@@ -338,8 +346,8 @@ def gradient_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode) -> Cells:
     return cells
 
 
-def curve_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode) -> Cells:
-    """Curve nodes fed by the grey ramp, or by the colour ramp where a cell says so."""
+def curve_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode, to_2: SDNode) -> Cells:
+    """Curve nodes fed by the grey ramp, or by another where a cell says so."""
     invert = [on_point(0, 1), on_point(1, 0)]
 
     def cell(arrays: dict[str, list[SDValueStruct]], source: SDNode = grey) -> SDNode:
@@ -416,6 +424,28 @@ def curve_cells(g: SDSBSCompGraph, grey: SDNode, colour: SDNode) -> Cells:
         ('curve, (0, -1) and (1, 2)', cell({'curveluminance': [on_point(0, -1), on_point(1, 2)]})),
         ('curve, (0.2, 0) and (0.8, 1)', cell({'curveluminance': [on_point(0.2, 0), on_point(0.8, 1)]})),
         ('curve, (-0.2, 0) and (1.2, 1)', cell({'curveluminance': [on_point(-0.2, 0), on_point(1.2, 1)]})),
+        (
+            'curve, (0, 0) and (2, 1), on the ramp to 2',
+            cell({'curveluminance': [on_point(0, 0), on_point(2, 1)]}, to_2),
+        ),
+        ('curve, no keys, on the ramp to 2', cell({}, to_2)),
+        (
+            'curve, red (0, 0) and (2, 1), on the colour ramp to 2',
+            cell({'curvered': [on_point(0, 0), on_point(2, 1)]}, ramp(g, True, 2)),
+        ),
+        (
+            'curve, (0, 0), (2, 1), (255, 0) on their points',
+            cell({'curveluminance': [on_point(0, 0), on_point(2, 1), on_point(255, 0)]}),
+        ),
+        ('curve, (2, 0.2) and (3, 0.8)', cell({'curveluminance': [on_point(2, 0.2), on_point(3, 0.8)]})),
+        (
+            'curve, (0, 0) right (1, 0), (2, 1) left (1, 1)',
+            cell({'curveluminance': [curve_key((0, 0), (0, 0), (1, 0)), curve_key((2, 1), (1, 1), (2, 1))]}),
+        ),
+        *(
+            ('curve, colour ramp, %s (0, 0) and (2, 1)' % pid, cell({pid: [on_point(0, 0), on_point(2, 1)]}, colour))
+            for pid in CURVES
+        ),
         *(('curve, grey ramp, %s inverts' % pid, cell({pid: invert})) for pid in CURVES if pid != 'curveluminance'),
         *(('curve, colour ramp, %s inverts' % pid, cell({pid: invert}, colour)) for pid in CURVES),
         (
@@ -467,8 +497,12 @@ try:  # its graph made inside: a failure making it still unloads the package (RE
     graph = new_graph(new_package)
     measure_types(graph)
     measure_values(graph)
-    grey_ramp, colour_ramp = ramp(graph, False), ramp(graph, True)
-    cells = gradient_cells(graph, grey_ramp, colour_ramp) + curve_cells(graph, grey_ramp, colour_ramp)
+    grey_ramp, colour_ramp, to_2 = ramp(graph, False), ramp(graph, True), ramp(graph, False, 2)
+    cells = [
+        *gradient_cells(graph, grey_ramp, colour_ramp, to_2),
+        *curve_cells(graph, grey_ramp, colour_ramp, to_2),
+        ('the ramp to 2', to_2),
+    ]
     graph.compute()
     for label, cell_node in cells:
         print('%s | %s' % (label, pixels(cell_node)))

@@ -2,7 +2,7 @@
 
 The rule: each call that the server's gate let through used a code that the agent had in its context and had not used
 yet. The code came from a get_guide result of that same agent, given after its last compaction. Each raw-code call also
-had every section of the guide's scripting part in the agent's context, read by that agent.
+had the guide's page before a first script in the agent's context, read by that agent.
 
 A compaction keeps the last messages whole, and its record names them (`preservedMessages`). So a get_guide result that
 it kept still counts: the agent has that list, and the guide above it, in its context. One that it didn't keep is gone.
@@ -21,21 +21,19 @@ Claude Code doesn't document the transcripts. What is read of them here was meas
   connected (`Agent.reached`)."""
 
 import json
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, TypedDict
 
 from project_constants import Json
-from server_tools.guide_reading import _scripting_part
 from test_all_tools.common import codes_in
 
 SERVER = 'designer'  # the server's name in Claude Code, which its tools' names start with
 PREFIX = 'mcp__%s__' % SERVER
 RAW_CODE = 'execute_designer_code'  # of the two tools that run raw code, the one the checks use
 CORE_END = 'End of the core of the Designer guide'  # what guide_reading.py's _ended says after the core
-SECTION_END = re.compile(r"End of the section '([^']+)'")
+PAGE_END = 'End of the page before a first script'  # and after that page
 
 
 class _Block(TypedDict, total=False):
@@ -178,7 +176,7 @@ class _Transcript:
 
     def __init__(self, agent: Agent) -> None:
         self.agent = agent
-        # what of the guide is in the agent's context, by the entry that holds it: a list's codes, or a section's name
+        # what of the guide is in the agent's context, by the entry that holds it: a list's codes, or PAGE_END
         self.context: dict[str, set[str]] = {}
         self.given: set[str] = set()  # the codes of every list it was given
         self.used: set[str] = set()  # those of them it used
@@ -222,8 +220,8 @@ class _Transcript:
             self.context[uuid] = {*codes_in(text)}
             self.given |= self.context[uuid]
             return  # the one reading that takes no code
-        if asked.tool == 'get_guide' and (section := SECTION_END.search(text)):
-            self.context[uuid] = {section.group(1)}
+        if asked.tool == 'get_guide' and PAGE_END in text:
+            self.context[uuid] = {PAGE_END}
         # the server's own refusal, or its tool's error. Any other error is Claude Code's: the call didn't reach the server
         answer = text.removeprefix('Error executing tool %s: ' % asked.tool)
         refused = answer.startswith('Not run: ')
@@ -240,5 +238,6 @@ class _Transcript:
             return 'its code %r was already used' % code
         if code not in asked.seen:
             return 'its code %r is of no list that the agent had in its context' % code
-        unread = _scripting_part()[1].keys() - asked.seen if asked.tool == RAW_CODE else ()
-        return 'the agent did not have these sections in its context: ' + ', '.join(sorted(unread)) if unread else ''
+        if asked.tool == RAW_CODE and PAGE_END not in asked.seen:
+            return 'the agent did not have the page before a first script in its context'
+        return ''

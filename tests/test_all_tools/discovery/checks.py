@@ -1,11 +1,13 @@
-"""Finding nodes: search_nodes and describe_node."""
+"""Finding nodes: search_nodes and describe_node. Finding what Designer's Python API does: search_api."""
 
 import os
 import re
 from textwrap import dedent
 
+from api_map import NEEDS
 from mcp.types import CallToolResult
 
+from server_tools.api_lookup import CLASSES, IN_MAP
 from test_all_tools.common import (
     ABORT_AT,
     IN_A_FOLDER,
@@ -13,8 +15,11 @@ from test_all_tools.common import (
     Ctx,
     Ops,
     check,
+    designer_script,
+    expect,
     helper_lines,
     line_starting,
+    refs,
     refused,
     text,
 )
@@ -47,7 +52,7 @@ async def check_a_package_made_has_a_uid_of_its_own_and_no_file_and_goes_once_un
 
 
 # a new node of each atomic definition, in a graph of a package made and unloaded: how many definitions, and the class of
-# the resource each node refers to, of those that refer to one (GUIDE.md, Which tool for what)
+# the resource each node refers to, of those that refer to one (GUIDE.md, Node facts)
 ATOMIC_REFERENCES = dedent("""
     from sd.api.sbs.sdsbscompgraph import SDSBSCompGraph
     package = _PM.newUserPackage()
@@ -66,7 +71,7 @@ ATOMIC_REFERENCES = dedent("""
 
 async def check_an_atomic_node_has_no_graph_behind_it(ctx: Ctx) -> None:
     """A new node of each of Designer's atomic definitions refers to no graph, but the FX-Map's, which refers to its
-    own graph from the start: most atomic nodes have no graph of their own to open (GUIDE.md, Which tool for what). A
+    own graph from the start: most atomic nodes have no graph of their own to open (GUIDE.md, Node facts). A
     Pixel or Value Processor given a function refers to that function: facts' check of what a pass over a graph's nodes
     reads."""
     t = text(await ctx.c('execute_designer_code', {'code': ctx.helper_source + ATOMIC_REFERENCES}))
@@ -413,6 +418,122 @@ async def check_a_library_function_is_found_described_and_refused_as_a_node(ctx:
         await c('close_package', {'graph_or_path': graph['graph']})
 
 
+# the names of search_api's map that the running Designer's API lacks, and the folder of the `sd` package it runs
+MAP_NAMES = dedent("""
+    import os, sys
+    import sd.api
+    modules = [m for name, m in list(sys.modules.items()) if name.startswith('sd.api')]
+    def has(name):
+        owner, _, member = name.partition('.')
+        found = next((getattr(m, owner) for m in modules if hasattr(m, owner)), None)
+        return found is not None and hasattr(found, member or '__name__')
+    print('MISSING=%%r API=%%s' %% ([n for n in %r if not has(n)], os.path.dirname(sd.__file__)))
+""")
+
+
+async def check_designer_has_every_name_of_the_api_map(ctx: Ctx) -> None:
+    """The running Designer's API has every class, method and value that search_api's map names, so that a new version
+    can't make the map wrong unseen. search_api reads the files of that same API. It finds a method by its name,
+    or by a class that inherits it; what is in `sd` outside `sd.api`; what the map names by the need's words, each with its
+    signature; and what a page of Adobe's says. `limit` caps the matches in the API. A word said nowhere, and no word, give
+    the classes and the functions, but for what Adobe keeps for itself."""
+
+    async def said(query: str, limit: int = 30) -> str:
+        return text(await ctx.c('search_api', {'query': query, 'limit': limit}))
+
+    names = sorted({name for need in NEEDS for name in need.names})
+    t = text(await ctx.c('execute_designer_code', {'code': MAP_NAMES % names}))
+    missing, _, folder = t.strip().partition(' API=')
+    check('designer facts', "search_api's map names only what Designer's API has", missing == 'MISSING=[]', t)
+
+    t = await said('newPreset')
+    first = t.splitlines()[0]
+    check('search_api', "reads the running Designer's API", bool(folder) and first.endswith(' %s:' % folder), first)
+    method = r'(?m)^class SDSBSCompGraph\(SDGraph\), in sd\.api\.sbs\.sdsbscompgraph  .+\n  newPreset\(.+\) -> \w+  '
+    check('search_api', 'a method by its name, under its class', bool(re.search(method, t)), t)
+    module = 'sd.api.sbs.sdsbscompgraph.'
+    for query in (
+        'SDSBSCompGraph newNode',
+        'SDSBSCompGraph.newNode(sdDefinitionId)',
+        module + 'SDSBSCompGraph.newNode',
+    ):
+        t = await said(query)
+        inherited = re.search(r'(?m)^class SDGraph\(.+\n(  .+\n)*  newNode\(', t)
+        check('search_api', 'a method by a class that inherits it: ' + query, bool(inherited), t)
+    for query, line in (
+        ('sd.getContext()', 'def sd.getContext()'),
+        ('getSDApplication', '  getSDApplication()'),
+        ('exportSDGraphOutputs', 'def sd.tools.export.exportSDGraphOutputs('),
+        ('alignSDNodes', 'def sd.tools.graphlayout.alignSDNodes('),
+    ):
+        t = await said(query)
+        check('search_api', 'what is outside sd.api: ' + query, bool(line_starting(t, line)), t)
+    t = await said('SDNode', limit=2)
+    counted = re.match(r'.+:\nclass SDNode\(.+\n  .+\n\.\.\. \d+ more \(', t)
+    check('search_api', 'limit caps the matches in the API and counts the rest', bool(counted), t)
+    for need in NEEDS:
+        t = await said(need.need)
+        parted = [name.partition('.') for name in need.names]
+        listed = [
+            'class %s' % owner in t and bool(re.search(r'(?m)^  (@staticmethod )?%s\b' % member, t))
+            for owner, _, member in parted
+        ]
+        check('search_api', 'the map by the words of a need, with its signatures: ' + need.need, all(listed), t)
+    t = await said('preset changed')
+    named = 'SDGraphPresetInput.setValue' in t and '\n  setValue(sdValue: SDValue) -> None  ' in t
+    check('search_api', 'the map names what changes a preset, setValue', named, t)
+    t = await said('sbs::compositing::blend')
+    page = '\n%s:' % os.path.join('pythonapi', 'modules', 'sbs_compositing.rst.txt')
+    check('search_api', "a page of Adobe's by what it says", page in t, t)
+    for query, start in (('zzzz', "'zzzz' is said nowhere "), ('', IN_MAP)):
+        t = await said(query)
+        classes = t.partition(CLASSES + '\n')[2].split('\n')[0].split(', ')
+        every = t.startswith(start) and len(classes) > 100 and {'SDNode', 'sd.getContext'} <= set(classes)
+        check('search_api', 'the classes and functions, for %r' % query, every, t)
+        internal = {'sd.setRuntimeBinary', 'sd.capi.getCAPI', 'CAPI', 'SDRuntimeLogHandler'} & set(classes)
+        check('search_api', 'nothing that Adobe keeps for itself, for %r' % query, not internal, repr(internal))
+
+
+# what doing each line of search_api's map gives (designer_scripts/api_map_lines.py)
+MAP_LINES = {
+    'a preset changed with setValue': "[('blue', [('tint', 'x: 0.000000, y: 1.000000, z: 0.000000, w: 1.000000')])]",
+    'addInput on an input the preset has': "['tint', 'tint']",
+    'a float set on a float4 input of the preset': '0.5',
+    'a float added for a float4 input that the preset lacks': "['tint']",
+    'the presets deleted': '0 left',
+    'methods that apply a preset': '[]',
+    'annotations': "{'editor': 'color', 'min': 0.25, 'max': 0.75, 'clamp': True, 'label': 'Its tint'}",
+    'copy': 'written True, the package on its own file True',
+    'image': 'written True',
+    'deleted': ('1 added and gone True, its node kept True, referring to it True then False, the image file kept True'),
+}
+
+
+async def check_the_api_maps_lines_do_what_they_say(ctx: Ctx) -> None:
+    """What each line of search_api's map says, done with the names it gives, in a graph of a package saved to a file."""
+    c, graph = ctx.c, 'mcp_selftest_api_map'
+    folder = os.path.join(ctx.scratch, 'api_map')
+    os.makedirs(folder, exist_ok=True)
+    file = os.path.join(folder, graph + '.sbs')
+    if refused(await c('create_graph', {'name': graph, 'size_log2': 4, 'save_path': file})):
+        return
+    try:
+        ops: Ops = [
+            {'op': 'add', 'definition': 'uniform', 'ref': 'u'},
+            {'op': 'add', 'definition': 'output', 'ref': 'o'},
+            {'op': 'connect', 'from': 'u', 'to': 'o', 'input': 'inputNodeOutput'},
+        ]
+        r = await c('apply_edits', {'graph': graph, 'ops': ops})
+        if refused(r):
+            return
+        files = {'copy': os.path.join(folder, 'copy.sbs'), 'image': os.path.join(folder, 'image.png')}
+        node = refs(text(r))['u']
+        t = text(await designer_script(c, 'discovery/api_map_lines', graph=graph, node=node, **files))
+        expect(t, "search_api's map", MAP_LINES)
+    finally:
+        await c('close_package', {'graph_or_path': graph})
+
+
 async def run(ctx: Ctx) -> None:
     c = ctx.c
     # --- discovery
@@ -493,3 +614,5 @@ async def run(ctx: Ctx) -> None:
     await check_a_name_that_the_users_graph_has_too_is_refused(ctx)
     await check_a_library_graphs_name_in_a_listing_gives_that_graph_again(ctx)
     await check_a_library_function_is_found_described_and_refused_as_a_node(ctx)
+    await check_designer_has_every_name_of_the_api_map(ctx)
+    await check_the_api_maps_lines_do_what_they_say(ctx)

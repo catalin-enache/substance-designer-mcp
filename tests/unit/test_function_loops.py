@@ -9,6 +9,7 @@ import pytest
 import test_function_compiler
 from test_function_compiler import STATEMENT, refused, tree, unmarked
 
+from conftest import BY_A_SCRIPT
 from function_compiler import INT_MAX, Function, Node, Resource, compile_expression
 
 # the graph inputs the loops read, by id: none named as a loop's counter
@@ -284,6 +285,7 @@ def test_a_function_says_whether_it_holds_a_loop_or_calls_a_function_graph_that_
 SUM = 'x = 0.0\nfor i in range(3):\n    %s\nx'  # a loop over one statement, on line 3
 ONCE = 'a name is bound once, and a loop gives a new value only to one bound before it'
 PASSES = 'the number of passes: write a whole number, 0 or more'
+LOOP_BY_A_SCRIPT = BY_A_SCRIPT % 'build a loop that ends on a test'
 
 
 @pytest.mark.parametrize(
@@ -311,13 +313,13 @@ PASSES = 'the number of passes: write a whole number, 0 or more'
             'x = f\nfor k in range(m):\n    x = x + 1\nx',
             'line 2, column 16: `m` is an int computed as the function runs, and range takes a number written in the '
             'expression: write the most passes there, and leave a name as it is in the passes past `m`, as in `name = '
-            'name if done else value`',
+            'name if done else value`' + LOOP_BY_A_SCRIPT,
         ),
         (
             'x = f\nfor k in range(16 / 2):\n    x = x + 1\nx',
             'line 2, column 16: `16 / 2` is a float computed as the function runs, and range takes a number written in '
             'the expression: write the most passes there, and leave a name as it is in the passes past `16 / 2`, as in '
-            '`name = name if done else value`',
+            '`name = name if done else value`' + LOOP_BY_A_SCRIPT,
         ),
         (
             'x = f\nfor i in range(2147483648):\n    x = x + 1\nx',
@@ -337,12 +339,12 @@ PASSES = 'the number of passes: write a whole number, 0 or more'
         (
             'x = f\nwhile x < 1:\n    x = x + 1\nx',
             'line 2, column 1: `while x < 1:` is not part of the grammar: write `for i in range(N):`, N the most '
-            'passes, and leave a name as it is once done, as in `name = name if done else value`',
+            'passes, and leave a name as it is once done, as in `name = name if done else value`' + LOOP_BY_A_SCRIPT,
         ),
         (
             SUM % 'break',
             'line 3, column 5: `break` is not part of the grammar: a loop makes all its passes, so leave a name as it is '
-            'once done, as in `name = name if done else value`',
+            'once done, as in `name = name if done else value`' + LOOP_BY_A_SCRIPT,
         ),
         (
             SUM % 'if f > 0: x = x + 1',

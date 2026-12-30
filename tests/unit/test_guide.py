@@ -1,5 +1,6 @@
 """The guide reaches every session: short instructions (MCP clients cut long ones; Claude Code at 4,096 characters) that
-point to get_guide(), which returns the core of mcp_server/GUIDE.md, and the sections of its scripting part one by one.
+point to get_guide(), which returns the core of mcp_server/GUIDE.md, the page to read before a first script, and the
+sections after that page one by one.
 What the tools refuse until an agent has read it is in test_guide_codes.py. AGENTS.md holds what contributors need; each
 file has its own size limit."""
 
@@ -7,7 +8,8 @@ import functools
 import os
 import posixpath
 import re
-from collections.abc import Callable, Iterable
+import types
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -30,25 +32,34 @@ from docs_text import (
     story_md,
     without_code,
 )
+from left_descriptions import LEFT_APPLY_EDITS, LEFT_DESCRIPTIONS
 from mcp.server.mcpserver.exceptions import ToolError
-from test_server import CLAUDE_CODE_LIMIT, _described, _tools
+from selftest_fakes import fresh
+from test_server import CLAUDE_CODE_LIMIT, TOOL_BUDGETS, _described, _helpers_table, _tools, unnamed_functions
 
 import server_tools
 from conftest import ROOT, codes_in, patch_server, receipt_in, server
+from function_compiler import compile_expression
+from server_tools.fx_maps import WARNED
+from server_tools.views import MESH_FORMATS
 
 AGENTS_MD_BUDGET = 15_000  # bytes (test_agents_md_stays_within_its_budget)
-GUIDE_CORE_BUDGET = 14_000  # characters (test_the_core_of_the_guide_stays_within_its_budget)
+GUIDE_CORE_BUDGET = 5_500  # characters (test_the_core_of_the_guide_stays_within_its_budget)
+GUIDE_PAGE_BUDGET = 5_700  # characters (test_the_page_before_a_first_script_stays_within_its_budget)
 GUIDE_SECTION_BUDGET = 15_000  # characters (test_each_section_of_the_guide_stays_within_its_budget)
 # the sections of each file, by the audience that reads it
 GUIDE_SECTIONS = (
     "## Rules that protect the user's work",
-    '## Which tool for what',
-    '## Splitting Designer work across agents',
-    '## Environment facts',
-    '## First sd pitfalls',
-    '## Library node facts (Designer 16)',
+    '## How to work',
+    '## What goes wrong without an error',
+    '## Read when you need it',
 )
 SCRIPTING_SECTIONS = (
+    "### A script's first lines",
+    '### What crashes or blocks Designer',
+    '### What loses work without an error',
+    '### Undo',
+    '### The sections',
     '## Nodes and graphs',
     '## Packages and files',
     '## Values',
@@ -60,6 +71,16 @@ SCRIPTING_SECTIONS = (
     '## FX-Maps',
     '## Designer UI (Qt)',
     '## Example',
+    # for an agent that may run no script: the core lists them, not the page
+    '## Edit ops',
+    '## The 3D view',
+    '## Expressions',
+    '## Reading graphs',
+    '## FX-Map node lists',
+    '## Readable graphs',
+    '## Several agents',
+    '## Node facts',
+    '## When something breaks',
 )
 AGENTS_SECTIONS = (
     '## Working on this project',
@@ -67,10 +88,10 @@ AGENTS_SECTIONS = (
     '### Delegating to subagents',
     '### Deploying and diagnosing',
 )
-# what the guide holds, as a link to it names it: its sections, one it had until 2026-12-03 (sd API) included, and the
-# bold paragraphs other files point to
+# what the guide holds, as a link to it names it: its sections, those it had until 2026-12-03 (sd API) and 2026-12-28
+# (Which tool, Environment facts, Library node) included, and the bold paragraphs other files point to
 MOVED = (
-    r'Rules|rules|Which tool|Undo|Environment facts|sd API|Designer UI|Library node|Example'
+    r'Rules|rules|Which tool|Undo|Environment facts|sd API|Designer UI|Library node|Node facts|Example'
     r'|Portals|Output nodes|Graph size|Screenshots|Quitting'
 )
 
@@ -90,16 +111,25 @@ def _parts() -> tuple[str, str]:
 
 
 def _scripting_sections() -> dict[str, str]:
-    """The sections of the guide's scripting part, as GUIDE.md's headings name them, each with its text."""
+    """The sections after the page before a first script, as GUIDE.md's headings name them, each with its text."""
     texts: list[str] = re.split(r'(?m)^(?=## )', _parts()[1])[1:]
     return {text.split('\n', 1)[0].removeprefix('## '): text for text in texts}
 
 
-def _reading_sections() -> Callable[[str | None], str]:
-    """get_guide('scripting', section=...) as an agent that has just read the core calls it, each time with the next code
-    of its list. None for the section gives the part's introduction."""
+def _page() -> str:
+    """The page to read before a first script: the scripting part up to its first section."""
+    return _parts()[1].split('\n## ', 1)[0].rstrip('\n')
+
+
+def _lists() -> tuple[str, str]:
+    """The guide's two lists of its sections: the core's, then the page's."""
+    return section(_parts()[0], '## Read when you need it'), _page().rpartition('\n### ')[2]
+
+
+def _reading() -> Callable[[str], str]:
+    """get_guide(<part>) as an agent that has just read the core calls it, each time with the next code of its list."""
     codes = iter(codes_in(server.get_guide()))
-    return lambda name: cast(str, server.get_guide('scripting', section=name, guide_code=next(codes)))
+    return lambda part: cast(str, server.get_guide(part, guide_code=next(codes)))
 
 
 def _refusal(call: Callable[[], object]) -> str:
@@ -111,29 +141,15 @@ def _refusal(call: Callable[[], object]) -> str:
 
 # Calls of get_guide that are wrong but for their code, and what each is refused with
 BAD_CALLS: dict[str, tuple[dict[str, str], list[str]]] = {
-    'an unknown part': ({'part': 'nope'}, ["'core' or 'scripting'"]),
-    'an unknown section': (
-        {'part': 'scripting', 'section': 'no such section'},
-        ["no section 'no such section'", "get_guide('scripting', section='<name>', guide_code=", "'Nodes and graphs'"],
-    ),
-    'a section without the part': (
-        {'section': 'Images'},
-        ["call get_guide('scripting', section='Images', guide_code="],
+    'an unknown part': (
+        {'part': 'no such part'},
+        ["no part 'no such part'", "'core', 'scripting'", "'Nodes and graphs'"],
     ),
     'a receipt with a section': (
-        {'part': 'scripting', 'section': 'Images', 'receipt': 'x'},
+        {'part': 'Images', 'receipt': 'x'},
         ["get_guide(receipt='<the receipt>', guide_code=", 'a call of its own'],
     ),
-    'a receipt never given': (
-        {'receipt': 'scripting-0'},
-        ["'scripting-0'", "Not read yet: 'Nodes and graphs', ", "get_guide('scripting', section='<name>', guide_code="],
-    ),
 }
-
-
-def _quoted(names: Iterable[str]) -> str:
-    """Names as get_guide and the gate list them."""
-    return ', '.join(map(repr, names))
 
 
 def test_instructions_fit_and_ask_for_the_guide_on_first_use() -> None:
@@ -147,8 +163,8 @@ def test_instructions_fit_and_ask_for_the_guide_on_first_use() -> None:
     assert 'Every later call but cancel_designer_job takes the next code of the list it ends with, as its' in text
     assert 'tell the user' in text
     assert 'AGENTS.md' not in text, 'the guide is GUIDE.md now'
-    assert "get_guide('scripting') lists its sections. Read every one" in text
-    assert 'tell the user in one line that you have read the scripting part' in text
+    assert "Before your first script, also read the page that get_guide('scripting') gives" in text
+    assert 'hand back the receipt it ends with, then tell the user in one line that you have read it' in text
 
 
 def test_get_guide_returns_the_core_of_the_guide_file_ending_with_its_codes() -> None:
@@ -177,7 +193,7 @@ def test_the_texts_about_the_codes_say_who_reads_the_guide_and_where_no_code_goe
     'rule',
     [
         'Every call but cancel_designer_job and reading this core takes the next code of this list as its guide_code, '
-        "get_guide's for the scripting part and its receipt too",  # REVIEW.md SRV-329
+        "get_guide's for any other part of the guide too",  # REVIEW.md SRV-329
         'Each code works once, even if the call fails',  # REVIEW.md SRV-330
         'Once your codes run out or your context was compacted, read this core again for a new list, with get_guide('
         "last_code='<the last code of your list you used>')",
@@ -189,118 +205,356 @@ def test_the_core_ends_with_the_rules_of_its_codes(rule: str) -> None:
     assert rule in flat(server.get_guide().rsplit('\n---\n', 1)[1])
 
 
-def test_the_scripting_part_alone_gives_its_introduction_and_lists_its_sections() -> None:
-    introduction = _parts()[1].split('\n## ', 1)[0].rstrip('\n')
-    text = _reading_sections()(None)
-    assert text.startswith(introduction + '\n\n---\n')
-    listed = text.removeprefix(introduction)
-    assert re.findall(r'(?m)^- (.*)$', listed) == list(_scripting_sections())
-    assert "get_guide('scripting', section='<name>', guide_code='<the next code>')" in listed
-    assert 'receipt=' not in text and not headings(text), "no section's text"
+def test_the_page_is_served_as_it_stands_and_ends_with_the_receipt() -> None:
+    read = _reading()
+    text = read('scripting')
+    page, _, end = text.rpartition('\n\n---\n')
+    assert page == _page()
+    assert 'End of the page before a first script (%d characters, complete)' % len(page) in end
+    # read again, as after its call was cut, it gives the same one
+    assert receipt_in(text) == receipt_in(read('scripting'))
+    assert 'receipt=' not in page and '## ' + next(iter(_scripting_sections())) not in text, "no section's text"
+
+
+def test_each_call_of_get_guide_in_the_lists_reads_what_it_names() -> None:
+    # REVIEW.md TST-1545: an agent copies the call, a section's name and its code put in
+    codes = iter(codes_in(server.get_guide()))
+    for listing in _lists():
+        calls: list[str] = re.findall(r'`(get_guide\([^`]+\))`', flat(listing))
+        for call in calls:
+            filled = call.replace('<its name>', 'Images').replace('<the next code>', next(codes))
+            assert eval(filled, {'get_guide': server.get_guide}).startswith('## Images\n'), call
+        assert calls, listing[:80]
+
+
+def test_the_core_and_the_page_list_every_section_with_when_to_read_it() -> None:
+    # the only lists of them that an agent gets: a section left out would never be read, and one that is gone is refused.
+    # The core lists what an agent needs with the tools alone, the page what a script needs. A line may name several
+    when = r"\*\*(.+?):\*\* (?:before you|to see|the cases|where|when a tool's description) \w"
+    in_core, on_page = ([re.match(when, line) for line in text.split('\n- ')[1:]] for text in _lists())
+    core, page = (
+        [name for found in listed for name in (found.group(1).split(', ') if found else [None])]
+        for listed in (in_core, on_page)
+    )
+    assert [*page, *(name for name in core if name not in page)] == list(_scripting_sections())
+    assert {*page} & {*core} == {'Loops and lists', 'Images'}
+
+
+def test_both_lists_say_that_no_section_is_required() -> None:
+    # REVIEW.md TST-1555: "when the list at the end says" alone sounds like a duty to read all eleven
+    assert not [listing[:80] for listing in _lists() if 'None is required.' not in listing]
 
 
 def test_the_sections_served_are_the_scripting_part_whole() -> None:
     # none is lost or cut, whatever the headings: two of one name, or one in a code block, would lose text
-    read = _reading_sections()
+    read = _reading()
     served = {name: read(name) for name in _scripting_sections()}
     assert ['## ' + name for name in served] == re.findall(r'(?m)^## .*$', without_code(_parts()[1]))
-    texts = [text.rsplit('\n\n---\n', 1)[0] for text in (read(None), *served.values())]
+    texts = [text.rsplit('\n\n---\n', 1)[0] for text in (read('scripting'), *served.values())]
     assert '\n\n'.join(texts) == _parts()[1].rstrip('\n')
 
 
 def test_a_section_is_served_by_its_heading_whatever_the_capitals() -> None:
-    read = _reading_sections()
+    read = _reading()
     for name, body in _scripting_sections().items():
         for asked in (name, name.lower(), name.upper()):
             text = read(asked)
             assert text.startswith(body.rstrip('\n')), asked
-            assert 'End of the section %r (%d characters, complete)' % (name, len(body.rstrip('\n'))) in text
-            assert 'tell the user' not in text.splitlines()[-1].lower(), 'once for the part, not for each section'
-
-
-def test_a_section_ends_with_those_not_read_yet_and_the_last_one_with_the_receipt() -> None:
-    read = _reading_sections()
-    names = list(_scripting_sections())
-    assert len(names) > 2
-    left = names[:]
-    receipts = set()
-    # from the last to the first, each read twice
-    for name in names[::-1]:
-        left.remove(name)
-        for _ in range(2):
-            text = read(name)
-            if left:
-                end = text.splitlines()[-1]
-                assert 'Not read yet: %s.' % _quoted(left) in end and 'receipt=' not in text
-            else:
-                receipts.add(receipt_in(text))
-    assert len(receipts) == 1, 'read again, it gives the same receipt'
-    # REVIEW.md SRV-326: what the agent was given, not what it still has in its context
-    assert 'Every section has been given to you.' in text
+            assert text.endswith('End of the section %r (%d characters, complete).' % (name, len(body.rstrip('\n'))))
 
 
 def test_the_receipt_handed_back_opens_the_tools_and_asks_to_tell_the_user() -> None:
-    codes = codes_in(server.get_guide())
-    texts = [server.get_guide('scripting', section=name, guide_code=codes.pop(0)) for name in _scripting_sections()]
-    answer = server.get_guide(receipt=receipt_in(texts[-1]), guide_code=codes.pop(0))
+    page, code, *_ = codes_in(server.get_guide())
+    answer = server.get_guide(receipt=receipt_in(server.get_guide('scripting', guide_code=page)), guide_code=code)
     # REVIEW.md SRV-331: the other tools ran before, and every call still takes a code
     assert 'Every tool now runs' not in answer
     assert 'execute_designer_code and run_designer_script now run, each call with the next code' in answer
-    assert 'Tell the user in one line that you have read the scripting part' in answer
+    assert "Tell the user in one line that you have read the guide's page before a first script" in answer
 
 
 @pytest.mark.parametrize('arguments, says', BAD_CALLS.values(), ids=BAD_CALLS)
-def test_a_wrong_call_for_the_scripting_part_is_refused_saying_the_right_one(
-    arguments: dict[str, str], says: list[str]
-) -> None:
+def test_a_wrong_call_of_get_guide_is_refused_saying_the_right_one(arguments: dict[str, str], says: list[str]) -> None:
     codes = codes_in(server.get_guide())
     refused = _refusal(lambda: server.get_guide(guide_code=codes[0], **arguments))
     assert not [words for words in says if words not in refused], refused
     (reader,) = {*server._CODES.values()}
-    assert not reader.scripting.given and not reader.scripting.confirmed
+    assert not reader.scripting.confirmed
 
 
 def test_an_empty_option_is_not_given() -> None:
     # a client filling optional fields with empty values (REVIEW.md SRV-147)
-    empty = dict.fromkeys(('section', 'receipt', 'last_code'), '')
+    empty = dict.fromkeys(('receipt', 'last_code'), '')
     assert codes_in(server.get_guide('core', **empty, guide_code=''))
     code, again, *_ = codes_in(server.get_guide())
-    listed = server.get_guide('scripting', **empty, guide_code=code)
-    assert listed == server.get_guide('scripting', guide_code=again)
+    page = server.get_guide('scripting', **empty, guide_code=code)
+    assert page == server.get_guide('scripting', guide_code=again)
 
 
-def test_the_pitfalls_everyone_hits_are_in_the_core() -> None:
-    core, scripting = map(flat, _parts())
-    for fact in ('derives from `BaseException`', 'graph.getNodeDefinitions()', 'Blend modes: copy 0'):
-        assert fact in core and fact not in scripting, fact
+# what the core held until 2026-12-28, by the section that holds it now: every session paid for it, and few needed it (the
+# user, with the shorter core: "ok i approve"). Each fact is in one place
+LEFT_THE_CORE = {
+    'Readable graphs': (
+        'every graph you build or restructure',
+        '`arrange_graph` (positions only)',
+        "whose `nodes` fit takes in those nodes' comments",
+        "`edit_frame`'s `nodes` refits a frame after a re-arrange",
+        'a `spacing` of [200, 200] when nodes 96 units high carry comments',
+        '**Portals when the wires get cluttered.**',
+        "`set_link_display(mode='portal')`, typically `fanout_at_least=4` plus `longer_than=1000`",
+        # REVIEW.md TST-1558
+        'A subagent leaves `set_link_display` to the agent that started it, unless told to use it',
+    ),
+    # what only the agent that starts the others can act on, then what the core's rules on several agents leave out
+    'Several agents': (
+        '**Split only big work.**',
+        'Designer runs their calls one at a time',
+        'A brief holds no code of yours',
+        'targets of its own',
+        'Give each graph a name that no other open graph has',
+        "'s report says what it undid",
+        'once the others have stopped',
+        'The main session takes those back',  # not a subagent that started its own child
+        'A call that would work on the open graph is refused',
+        '`designer_status` names the open one.',
+        # REVIEW.md SRV-340, TST-1222
+        'A screenshot is not refused: one of the window, the graph, the 2D view or the Properties panel names the',
+        "A '3d' one shows the material of the graph opened last, so pass it `graph`",
+    ),
+    'Node facts': (
+        '`gradient_linear_1` with `rotation` 0: **1.0 at the top row, 0.0 at the bottom**',
+        '`Offset` is the row offset',
+        # REVIEW.md TST-832: the seed and the per-tile values the line means, as the example's planks use them
+        # (examples/build_dwarf_trimsheet.py, plank_layout)
+        'The same layout and `Offset_Random_Seed` twice give a matching per-tile random mask, with '
+        '`Luminance_Variation-Contrast` on the second.',
+        '0.08 for small chamfers',
+        'outputs start with `diffuse`, which is black on a metal',
+        'default streaks run horizontally',
+        "a raised band's top chamfer is above 0.5",
+        # REVIEW.md TST-213: `expose` of a value read as log2 computed 8192 px on a 512 px graph
+        'while inherited it is a log2 offset, and so is a graph input bound to it',  # REVIEW.md HLP-90
+        '`0 x 0` for an overridable graph',
+        # REVIEW.md TST-221: a Pixel Processor computed the graph's 2048 px from a 512 px input
+        'Generators inherit the graph size; filters inherit from their input, a Pixel Processor from the graph',
+        'only an FX-Map holds one from the start, and a Pixel or Value Processor once given a function',
+        "also read a graph of Designer's library",
+        'a Designer starts with the environment panorama_map at rotation 0',
+        'in front of a camera at yaw about -104',
+        "`screenshot_designer('3d', as_text=True)`",
+    ),
+    'When something breaks': (
+        "Designer's `Sentry-Crashpad/completed`",  # REVIEW.md TST-226
+        '`/tmp/sd_mcp_<uid>_<port>/home`',
+        '`client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`',
+        'It has no undo grouping and no `ARGS`',
+        'takes back its own step itself',
+        'a Redo at once restored it',
+    ),
+    'Nodes and graphs': (
+        '`graph.getNodeDefinitions()`',
+        'reportedly hangs Designer 15',
+        'node **centres**; a node is 96',
+    ),
+    'Images': ('as `node_stats` names its format',),
+    'Loops and lists': ('every pixel makes all N passes, which costs little on the GPU and far more on the CPU',),
+}
 
 
-def test_the_core_says_what_a_blend_of_a_grey_image_and_a_colour_one_gives() -> None:
-    # ROADMAP item 127: a grey source over a colour destination gave the destination, black, with no error
-    facts = flat(section(_parts()[0], '## Library node facts (Designer 16)'))
-    assert "gives its `destination`'s type" in facts
-    assert 'a `source` of the other type blends as a zero of that type' in facts
+@pytest.mark.parametrize('name, fact', [(name, fact) for name, facts in LEFT_THE_CORE.items() for fact in facts])
+def test_what_left_the_core_is_served_by_its_section(name: str, fact: str) -> None:
+    assert fact in flat(_reading()(name)) and flat(guide_md()).count(fact) == 1
+
+
+# the cases that send an agent to the section, as the tool's description and the core's list name them
+RARER_EDITS = (
+    'constants',
+    "a Gradient Map's or a Curve's keys",
+    'parameter other than',
+    "in a graph that isn't open in the editor",
+)
+
+
+@functools.cache  # read by the test of each fact
+def _entries(tool: str) -> dict[str, str]:
+    """The entries of the section that the tool's description names, as get_guide serves it: each one's label, then its
+    text, both without backticks."""
+    named: list[str] = re.findall(r"get_guide\('([^']+)'\)", _tools()[1][tool])
+    assert named == [TOOL_BUDGETS[tool].section], 'the description names the section'
+    served = _reading()(named[0]).rsplit('\n\n---\n', 1)[0].replace('`', '')
+    found: list[tuple[str, str]] = re.findall(r'(?ms)^- \*\*(.+?):\*\* (.+?)(?=^- |\Z)', served)
+    return {flat(label): flat(entry) for label, entry in found}
+
+
+@pytest.mark.parametrize(
+    'tool, label, fact',
+    [
+        (tool, label, fact)
+        for tool, entries in LEFT_DESCRIPTIONS.items()
+        for label, facts in entries.items()
+        for fact in facts
+    ],
+)
+def test_what_left_a_tools_description_is_served_by_its_section(tool: str, label: str, fact: str) -> None:
+    assert fact in _entries(tool)[label] and flat(guide_md()).replace('`', '').count(fact) == 1
+
+
+@pytest.mark.parametrize('tool', LEFT_DESCRIPTIONS)
+def test_each_entry_of_a_tools_section_holds_what_left_its_description(tool: str) -> None:
+    assert list(_entries(tool)) == list(LEFT_DESCRIPTIONS[tool])
+
+
+def test_the_section_of_the_ops_has_an_entry_for_each() -> None:
+    # `move` has nothing beyond its form
+    ops = {op for label in LEFT_APPLY_EDITS for op in label.split(', ')}
+    assert set(_helpers_table('_OP_FIELDS')) - ops == {'move'}
+
+
+def test_the_description_of_apply_edits_and_the_core_send_the_same_edits_to_the_section() -> None:
+    listed = re.search(r'- \*\*Edit ops:\*\* (.+?)(?= - \*\*)', flat(_lists()[0]).replace('`', ''))
+    assert listed, 'the core lists the section'
+    for text in (flat(server.apply_edits.__doc__ or ''), listed.group(1)):
+        assert not [case for case in (*RARER_EDITS, '$outputsize') if case not in text], text
+
+
+def test_the_guide_sends_no_reader_to_the_ops_own_text() -> None:
+    # REVIEW.md TST-1562: what an op doesn't see left its text for the section Edit ops
+    assert not re.search(r"\bops?'s? (?:text|description)|`ops`, its", flat(guide_md()))
+    calls = flat(section(_parts()[1], '## Input values and function graphs'))
+    assert "is refused while it finds a caller: the section Edit ops says which it doesn't see." in calls
+
+
+def test_the_section_of_the_ops_says_which_outputs_an_input_value_takes() -> None:
+    # REVIEW.md SRV-525: any output that is a value, as connect checks its type alone (edits.py, _input_value)
+    assert "the output must be a value, such as a Value Processor's, of its type" in _entries('apply_edits')['connect']
+
+
+@pytest.mark.parametrize(
+    'tool, label, said, constants',
+    [
+        ('apply_edits', 'set', 'past %d keys', ('KEYS_SHOWN',)),
+        ('describe_graph', 'include_params', "a Curve's points past %d show as their count", ('KEYS_SHOWN',)),
+        ('describe_graph', "A node's line", '%d at most, but every one with node_ids', ('FEEDS_SHOWN',)),
+        (
+            'describe_graph',
+            'summary',
+            "the graph's inputs by group, each with its label, %d at most",
+            ('INPUTS_SHOWN',),
+        ),
+        # the waits of screenshots.py (REVIEW.md SRV-287) and the set-up's of frames3d.py and scene3d.py
+        (
+            'screenshot_designer',
+            'Designer computing',
+            'at most %g s (%g s with a set-up)',
+            ('ENGINE_LIMIT', 'ENGINE_LIMIT_SET_UP'),
+        ),
+        ('screenshot_designer', 'Designer computing', "'window' shot waits %g s more", ('LATE_CHANGES',)),
+        ('screenshot_designer', 'When to shoot again', "hadn't settled within %g s", ('SETTLE_LIMIT',)),
+        ('screenshot_designer', 'When to shoot again', "didn't import within %g s", ('IMPORT_LIMIT',)),
+        ('screenshot_designer', 'tessellation', 'with height_scale alone takes %d.', ('TESSELLATION_BY_DEFAULT',)),
+    ],
+)
+def test_a_tools_section_gives_the_figures_of_the_helpers(
+    faked_helpers: types.ModuleType, tool: str, label: str, said: str, constants: tuple[str, ...]
+) -> None:
+    assert said % tuple(getattr(faked_helpers, name) for name in constants) in _entries(tool)[label]
+
+
+def test_the_section_of_the_3d_view_names_each_aov_and_mesh_format() -> None:
+    # aov= takes Designer's names, as its AOV menu lists them (facts' aov_menu.AOVS, measured live): the entry agents
+    # read names each one, so a list measured again reaches it
+    entries = _entries('screenshot_designer')
+    assert [name for name in fresh('facts.aov_menu').AOVS if name not in entries['aov']] == []
+    formats = entries['mesh'].removeprefix('a mesh file is a ').split('.', 1)[0]
+    assert re.split(', | or ', formats) == list(MESH_FORMATS)
+
+
+def test_the_section_of_the_grammar_holds_it_whole() -> None:
+    # as set_function's description says of it
+    entries = _entries('set_function')
+    assert unnamed_functions({**entries, 'Types': entries['Casts and swizzles']}) == []
+    # number literals compile as floats where nothing says otherwise: `7 / 2` gave 3.5 (REVIEW.md SRV-216)
+    found = re.search(r'/ of two ints truncates \((.+?) is 3\)', entries['Operators'])
+    assert found is not None, 'the grammar gives no truncating example'
+    function = compile_expression(found.group(1), {})
+    assert function['type'] == 'int' and function['nodes'][function['output']]['definition'] == 'div'
+
+
+def test_the_section_of_the_node_lists_names_each_parameter_warned_of() -> None:
+    # beside fx_map's description (test_set_fx_map.py), it is WARNED's one other place (REVIEW.md SRV-313)
+    entry = _entries('set_fx_map')["Where a function doesn't vary"]
+    assert {pid for by_pid in WARNED.values() for pid in by_pid if pid not in entry} == set()
+
+
+def test_the_sections_for_scripts_send_the_reader_to_the_tools_sections() -> None:
+    # what they said of the tools' texts, or held of what the tools' sections say
+    for name, said in (
+        ('Functions', '`describe_graph` shows it, or says why not: the section Reading graphs;'),
+        ('Loops and lists', 'Those of the nodes inside an FX-Map are in the section FX-Map node lists.'),
+        ('FX-Maps', 'Its description and the section FX-Map node lists say what the nodes draw.'),
+    ):
+        assert said in flat(section(_parts()[1], '## ' + name)), name
+
+
+def test_the_helpers_docstring_sends_the_reader_of_hursts_figures_to_its_rule() -> None:
+    # REVIEW.md HLP-483: it named the description, which holds the rule at a hurst of 1 and 0 only
+    said = flat(read('mcp_server', 'designer_helpers', 'fx_maps.py'))
+    assert 'the weight of each pattern by `hurst` (the rule: GUIDE.md, FX-Map node lists)' in said
+    assert 'draws h^d / (1 + h + ... + h^D)' in _entries('set_fx_map')['hurst']
+
+
+def test_the_page_says_what_an_api_error_derives_from() -> None:
+    page = flat(_page())
+    assert 'derives from `BaseException`' in page and '`except (Exception, APIException)`' in page
+    assert 'derives from `BaseException`' not in flat(_parts()[0])
+
+
+def test_the_page_says_that_a_long_script_goes_on_disk() -> None:
+    assert re.search(r'long script goes on disk\b[^.]*`run_designer_script`', flat(_page()))
+
+
+@pytest.mark.parametrize(
+    'fact',
+    [
+        'A blend whose `opacity` input is a colour image gives its `destination`, as if the opacity were 0.',
+        'An RGB PNG is a colour image, however grey it looks.',  # REVIEW.md TST-1559
+        # ROADMAP item 127: a grey source over a colour destination gave the destination, black, with no error
+        "In a blend of a grey image and a colour one, the `source` counts as zero, and the result has the `destination`'s"
+        ' type.',
+        "The atomic `hsl`'s `hue` goes round once every 0.5",
+        "The atomic `normal` gives OpenGL normals, Blender's, with `inversedy=True`.",
+        # REVIEW.md TST-1560: a vertical ridge reads the same with both values
+        "`curvature_smooth`'s `normal_format` has to match: 1 for OpenGL, 0 for DirectX. The other value reads a "
+        'horizontal ridge as concave.',
+    ],
+)
+def test_the_core_keeps_what_goes_wrong_without_an_error(fact: str) -> None:
+    assert fact in flat(section(_parts()[0], '## What goes wrong without an error'))
 
 
 @pytest.mark.parametrize('label', ["A blend's opacity", 'A blend of a grey image and a colour one'])
 def test_the_core_names_the_section_holding_the_cases_measured_of_a_blend(label: str) -> None:
-    # the cases, with their check, stay in the scripting part. An agent that only uses the tools can read that section
-    # alone, by the call the core gives
-    core, scripting = _parts()
-    facts = flat(section(core, '## Library node facts (Designer 16)'))
-    assert "The cases measured: %s, in `get_guide('scripting', section='Images')`." % label in facts
-    assert '**%s** ("designer facts"' % label in flat(section(scripting, '## Images'))
+    # the cases, with their check, stay in that section, which an agent that only uses the tools can read alone
+    assert '**Images:** the cases measured on blends of grey and colour images' in flat(_lists()[0])
+    assert '**%s** ("designer facts"' % label in flat(section(_parts()[1], '## Images'))
 
 
 def test_every_section_a_doc_names_is_one_the_guide_has() -> None:
-    # a doc names a section by the call that reads it ("section='Images'"), where its capitals are ignored. The sections
-    # of the scripting part name each other in words ("the section Functions")
+    # a doc names a section by the call that reads it ("get_guide('Images')"), where its capitals are ignored. The guide
+    # names one in words ("the section Functions"), and the code names them too ("the scripting part, Images")
+    call = r"get_guide\('(\w[^']*)'(?:\)|, guide_code=)"
     sections = tuple(_scripting_sections())
-    asked = [(doc, name) for doc, text in repo_docs() for name in re.findall(r"section='(\w[^']*)'", flat(text))]
-    assert 'mcp_server/GUIDE.md' in dict(asked)
-    assert not [(doc, name) for doc, name in asked if name.casefold() not in map(str.casefold, sections)]
-    in_words: list[str] = re.findall(r'\bthe section ([A-Z].{,60})', flat(_parts()[1]))
+    parts = ['core', 'scripting', *map(str.casefold, sections)]
+    asked = [(doc, name) for doc, text in repo_docs() for name in re.findall(call, flat(text))]
+    assert ('mcp_server/GUIDE.md', 'scripting') in asked
+    assert not [(doc, name) for doc, name in asked if name.casefold() not in parts]
+    in_words: list[str] = re.findall(r'\bthe section ([A-Z].{,60})', flat(guide_md()))
     assert in_words and not [words for words in in_words if not words.startswith(sections)]
+    code = [(name, flat(text)) for name, text in repo_texts() if name.endswith(('.py', 'GUIDE.md'))]
+    cited = [
+        (name, words) for name, text in code for words in re.findall(r'scripting part, (?:# )?([A-Z].{,60})', text)
+    ]
+    assert 'mcp_server/server_tools/reference.py' in {name for name, _ in cited}
+    assert not [(name, words) for name, words in cited if not words.startswith(sections)]
 
 
 def test_the_servers_code_names_no_section_of_the_scripting_part() -> None:
@@ -317,30 +571,38 @@ def test_the_resource_serves_the_guide_file() -> None:
     assert server.agents_guide() == guide_md()
 
 
+def test_the_page_before_a_first_script_stays_within_its_budget() -> None:
+    # every agent that runs a script reads it first. Until 2026-12-28, it read every section: 77,808 characters in 13
+    # calls (the user: "they shuld not stay in the way of an agent to use plain designer api if he wants")
+    size = len(_page())
+    assert size <= GUIDE_PAGE_BUDGET, (
+        "The page before a first script, at the start of GUIDE.md's scripting part, is %d characters, over its budget of "
+        '%d: move what no first script needs to the section of its topic' % (size, GUIDE_PAGE_BUDGET)
+    )
+
+
 def test_each_section_of_the_guide_stays_within_its_budget() -> None:
-    # agents are told to read every section before writing code, each in a call of its own, and a client may not give a
-    # long result whole. Past 50,000 characters, Claude Code saves it to a file and gives the agent the file's path (its
-    # docs, https://code.claude.com/docs/en/mcp.md, "MCP output limits and warnings"). On 2026-12-03, after ROADMAP item
-    # 134's split by topic, the largest section was Functions, 10,362 characters
-    read = _reading_sections()
-    for name in (None, *_scripting_sections()):
+    # an agent reads a section in one call, and a client may not give a long result whole. Past 50,000 characters, Claude
+    # Code saves it to a file and gives the agent the file's path (its docs, https://code.claude.com/docs/en/mcp.md, "MCP
+    # output limits and warnings"). On 2026-12-03, after ROADMAP item 134's split by topic, the largest section was
+    # Functions, 10,362 characters
+    read = _reading()
+    for name in _scripting_sections():
         size = len(read(name))
         assert size <= GUIDE_SECTION_BUDGET, (
-            '%s of the scripting part of GUIDE.md is %d characters as get_guide returns it, over its budget of %d: '
-            'split it by subtopic, each with a heading of its own'
-            % ('The introduction' if name is None else 'The section %r' % name, size, GUIDE_SECTION_BUDGET)
+            'The section %r of the scripting part of GUIDE.md is %d characters as get_guide returns it, over its budget '
+            'of %d: split it by subtopic, each with a heading of its own' % (name, size, GUIDE_SECTION_BUDGET)
         )
 
 
 def test_the_core_of_the_guide_stays_within_its_budget() -> None:
     # every Designer session reads the core whole (get_guide()) before any other tool works, so each character costs
-    # all of them. The budget leaves room for about 30 lines of 200 characters (7,667 characters on 2026-11-24, after
-    # ROADMAP item 126 trimmed it from 19,981; 7,885 with REVIEW.md INS-47's line)
+    # all of them. It was 13,837 characters when the user approved the shorter core, 4,473, on 2026-12-28. The budget
+    # leaves room for about 5 lines of 200 characters, so that it can't grow back unseen
     core, _ = _parts()
     assert len(core) <= GUIDE_CORE_BUDGET, (
-        'The core of GUIDE.md is %d characters, over its budget of %d: move what an agent using only the tools '
-        "doesn't need on its first try to where the table of `.claude/rules/docs.md` puts it"
-        % (len(core), GUIDE_CORE_BUDGET)
+        'The core of GUIDE.md is %d characters, over its budget of %d: move what not every agent needs before it works '
+        'to where the table of `.claude/rules/docs.md` puts it' % (len(core), GUIDE_CORE_BUDGET)
     )
 
 
@@ -921,41 +1183,23 @@ def test_agents_md_asks_for_the_rules_before_touching_the_bridge() -> None:
 
 
 def test_a_tools_only_agent_is_told_the_units() -> None:
-    # REVIEW.md TST-205: the core is all it reads, and pixels passed as log2 were taken silently
-    core, scripting = map(flat, _parts())
-    assert '`$outputsize` is log2' in core and 'node **centres**' in core
-    assert '**Graph size** is log2' not in scripting and 'node **centres**' not in scripting, 'one place'
+    # REVIEW.md TST-205: the tools' descriptions are all it reads of them, and pixels passed as log2 were taken silently
     ops = flat(_described('apply_edits', 'ops'))
-    assert 'log2' in ops and 'centre' in ops
+    assert '$outputsize is log2 of the pixels (11 is 2048)' in ops and 'position is its centre' in ops
 
 
 def test_the_core_names_the_tool_that_gives_the_slider_range_it_asks_for() -> None:
     # REVIEW.md TST-827: the core asks for values inside the slider range, so it says which tool gives one
-    tools = flat(section(_parts()[0], '## Which tool for what'))
-    assert 'pick values inside the slider range' in tools
-    assert re.search(r'`describe_node` for [^.]*slider ranges', tools), tools
-
-
-def test_apply_edits_says_which_of_two_gradient_keys_at_one_position_shows() -> None:
-    # REVIEW.md SRV-245: an agent setting a hard edge with apply_edits reads its ops, not the scripting part. The
-    # `params` check of keys measures it at the default interpmode alone (tests/test_all_tools/params/checks.py), so
-    # the sentence names that mode, and so does the one on a colour input, measured there too (REVIEW.md SRV-246)
-    ops = flat(_described('apply_edits', 'ops'))
-    assert 'At interpmode 0, of two keys at one position, the first listed shows.' in ops
-    assert 'At interpmode 0, a colour input gave every pixel the colour of the key at position 0' in ops
-    assert 'first listed' not in flat(_parts()[1]), 'one place'
-
-
-def test_the_core_names_every_tool() -> None:
-    # REVIEW.md TST-1482: an agent that uses only the tools reads the core alone, and open_package was missing there
-    core = _parts()[0]
-    assert sorted(tool for tool in _tools()[1] if not re.search(r'`%s\b' % tool, core)) == []
+    work = flat(section(_parts()[0], '## How to work'))
+    assert '`search_nodes`, then `describe_node`, give them. Pick values inside the slider range it shows.' in work
 
 
 def test_the_core_routes_a_misbehaving_bridge_to_the_log() -> None:
     # REVIEW.md TST-835: no error message points to the log, and an agent reads read_designer_log's docstring only once
     # it has picked the tool
-    assert '**Diagnose:** `read_designer_log`' in flat(section(_parts()[0], '## Which tool for what'))
+    assert (
+        '**When the bridge misbehaves,** call `read_designer_log`, then read the section When something breaks.'
+    ) in flat(section(_parts()[0], '## How to work'))
 
 
 def test_the_cores_rules_ask_to_say_of_each_change_suggested_whether_it_was_tried() -> None:
@@ -972,9 +1216,9 @@ def test_our_texts_name_the_panel_as_designers_window_does() -> None:
     assert len(repo_texts()) > 200, 'only %d files scanned' % len(repo_texts())
     # ROADMAP.md's entries quote the old name
     assert [name for name, text in repo_texts() if name != 'ROADMAP.md' and old.search(text)] == []
-    # the one place that explains the value `parameters`, and the title of the panel with nothing in it
-    said = _described('screenshot_designer', 'panel')
-    assert "'parameters' shows the Properties panel, titled PARAMETERS while nothing is in it" in said
+    # the two places that explain the value `parameters`. The title of the panel with nothing in it: left_descriptions.py
+    assert "'parameters' is the Properties panel." in flat(_described('screenshot_designer', 'panel'))
+    assert "'parameters' shows the Properties panel" in _entries('screenshot_designer')['panel']
 
 
 def test_export_outputs_says_which_map_was_measured_against_the_cooked_render() -> None:
@@ -1010,13 +1254,6 @@ def test_the_core_says_to_name_the_graph_once_several_agents_work() -> None:
     # the server refuses the other calls (test_graph_named.py) and can't read raw code
     rules = flat(section(_parts()[0], "## Rules that protect the user's work"))
     assert '**Name the graph in every call once another agent works here too,** in raw code as well' in rules
-    assert '`designer_status` names the open one.' in rules
-    # REVIEW.md SRV-340, TST-1222
-    assert (
-        'A screenshot is not refused: one of the window, the graph, the 2D view or the Properties panel names the'
-        in rules
-    )
-    assert "A '3d' one shows the material of the graph opened last, so pass it `graph`" in rules
 
 
 def test_the_texts_on_a_second_agent_say_that_it_counts_once_it_used_a_code() -> None:
@@ -1025,23 +1262,19 @@ def test_the_texts_on_a_second_agent_say_that_it_counts_once_it_used_a_code() ->
     assert 'once a second agent has used a code, a call' in flat(read('ROADMAP.md'))
 
 
-def test_the_core_says_how_to_split_designer_work_across_agents() -> None:
-    # what only the agent that starts the others can act on. The rules say the rest, to every agent: the graph named, whose
-    # step an undo takes back
-    split = flat(section(_parts()[0], '## Splitting Designer work across agents'))
-    for said in (
-        'Designer runs their calls one at a time',
-        'A brief holds no code of yours',
-        'targets of its own',
-        'Give each graph a name that no other open graph has',
-        "'s report says what it undid",
-        'once the others have stopped',
-        'The main session takes those back',  # not a subagent that started its own child
-    ):
-        assert said in split, said
-    kept = split.partition('**Keep for yourself**')[2]
-    for tool in ('cancel_designer_job', 'set_link_display', 'save_package', 'launch_designer', 'quit_designer'):
-        assert '`%s`' % tool in kept, tool
+def test_the_agent_that_starts_others_keeps_what_reaches_their_work() -> None:
+    # REVIEW.md TST-1558: said to the subagent too, in the core, as it has no reason to read Several agents
+    told = '**As a subagent, leave these to the agent that started you:**'
+    kept = {}
+    for text, label in ((_parts()[0], told), (_parts()[1], '**Keep for yourself**')):
+        bullet = flat(text).partition(label)[2].partition(' - **')[0]
+        kept[label] = set(re.findall(r'`(\w+)`', bullet))
+    five = {'cancel_designer_job', 'set_link_display', 'save_package', 'launch_designer', 'quit_designer'}
+    assert kept == {told: five, '**Keep for yourself**': five}
+    # The user, 2026-12-28, "Yes, add it": qa-reviewer.md tells a subagent to start and close a Designer of its own
+    exception = '`launch_designer` and `quit_designer`, unless it told you to use them. They reach the other agents'
+    assert exception in flat(_parts()[0])
+    assert 'A subagent uses one of these only when you tell it to.' in flat(section(_parts()[1], '## Several agents'))
 
 
 def test_the_readme_says_what_a_person_meets_when_claude_counts_as_another_agent() -> None:
@@ -1090,22 +1323,6 @@ def test_designer_status_says_the_library_packages_the_tools_loaded_are_listed()
     )
 
 
-def test_the_core_says_when_outputsize_is_an_offset() -> None:
-    # REVIEW.md TST-213: `expose` of a value read as log2 computed 8192 px on a 512 px graph
-    core, scripting = map(flat, _parts())
-    assert 'while inherited it is a log2 offset, and so is a graph input bound to it' in core  # REVIEW.md HLP-90
-    # REVIEW.md TST-221: a Pixel Processor computed the graph's 2048 px from a 512 px input
-    assert (
-        'Generators inherit the graph size; filters inherit from their input, a Pixel Processor from the graph' in core
-    )
-    assert 'is a log2 offset' not in scripting and 'Generators inherit' not in scripting, 'one place'
-
-
-def test_the_core_names_the_tools_that_refuse_too_large_a_size() -> None:
-    # REVIEW.md HLP-84
-    assert '`apply_edits`, `sweep_param`, `create_graph` and `set_graph_size` refuse more' in flat(_parts()[0])
-
-
 @pytest.mark.parametrize('tool', ['create_graph', 'set_graph_size'])
 def test_the_size_tools_state_the_largest_size(tool: str) -> None:
     # REVIEW.md HLP-84
@@ -1135,7 +1352,17 @@ def test_the_core_gives_the_rules_the_servers_instructions_promise() -> None:
         assert promised in rules, promised
 
 
-# The rule the user approved, word for word (2026-11-25: "all agnets will use it exclusively for undoing work")
+# The rule in the core, word for word as the user approved it with the shorter core (2026-12-28: "ok i approve"). Its
+# exception, from REVIEW.md TST-1561, the same day ("Yes, all four"): the main session asks nobody about its subagents'
+# steps
+CORE_UNDO_RULE = (
+    '**Undo your own work with `undo_edits`, and only with it.** Designer keeps one Undo history, shared by all packages, '
+    "so any other Undo can hit the user's step. `undo_edits` takes back your calls, newest first. If steps that aren't "
+    'yours sit on top, it stops and names them: ask the user before you call it again with `include_others`, unless '
+    'your own subagents made them. A subagent stops and reports it instead.'
+)
+# The rule in undo_edits' description, as the user approved it (2026-11-25: "all agnets will use it exclusively for
+# undoing work")
 UNDO_RULE = (
     '**Undo your own work with `undo_edits`, and only with it.** It takes back your calls, newest first. If steps that '
     "aren't yours sit on top of them (the user's, or another session's), it stops and names them: ask the user whether "
@@ -1144,8 +1371,8 @@ UNDO_RULE = (
 )
 # with several agents in one session (the user, 2026-12-04, with the plan of ROADMAP item 135)
 AGENTS_UNDO = (
-    "With no such steps on top, undo as you need. A step of another agent of this session isn't yours either: only the "
-    'main session takes it back, with `include_others`. A subagent stops and reports it to the agent that started it.'
+    "A step of another agent of this session isn't yours either: only the main session takes it back, with "
+    '`include_others`. A subagent stops and reports it to the agent that started it.'
 )
 CODE_TOOLS_UNDO = "To undo, use `undo_edits`; don't trigger Undo in your code."  # the code tools' line of the rule
 
@@ -1162,13 +1389,14 @@ def test_the_scripting_part_says_redo_may_be_triggered_from_code() -> None:
 
 
 def test_the_rules_say_to_undo_with_undo_edits_only() -> None:
-    assert UNDO_RULE in flat(section(_parts()[0], "## Rules that protect the user's work"))
+    assert CORE_UNDO_RULE in flat(section(_parts()[0], "## Rules that protect the user's work"))
 
 
 def test_every_agent_is_told_to_undo_with_undo_edits_in_four_places() -> None:
-    # the guide's core, the server's instructions, undo_edits' description and the code tools' descriptions
+    # the guide's core (the test above), the server's instructions, undo_edits' description and the code tools'
+    # descriptions. The section Several agents holds the rule on another agent's step
     _, tools = _tools()
-    assert UNDO_RULE in flat(_parts()[0]) and AGENTS_UNDO in flat(_parts()[0])
+    assert AGENTS_UNDO in flat(section(_parts()[1], '## Several agents'))
     assert 'Undo your own work with undo_edits, and only with it.' in server.INSTRUCTIONS
     for rule_ in (UNDO_RULE, AGENTS_UNDO):
         assert rule_.replace('**', '').replace('`', '') in flat(tools['undo_edits']).replace('`', '')
@@ -1210,19 +1438,9 @@ def test_no_part_of_the_guide_describes_triggering_undo_another_way() -> None:
 def test_the_scripting_part_says_where_library_graphs_are_and_how_loaded_ones_count() -> None:
     # REVIEW.md TST-828: some of Designer's library packages are in subfolders of `packages`, and a loaded one is among
     # the user packages, as the API has no flag for it (`_is_library_package`, designer_helpers/core.py)
+    assert "`app.getPath(SDApplicationPath.DefaultResourcesDir) + '/packages'` and its subfolders" in flat(_page())
     facts = flat(section(_parts()[1], '## Nodes and graphs'))
-    assert '`app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its subfolders' in facts
     assert 'A loaded library package is among `getUserPackages()` too' in facts
-
-
-def test_the_core_names_the_seed_and_the_values_of_matching_tile_masks() -> None:
-    # REVIEW.md TST-832: the seed and the per-tile values the line means, as the example's planks use them
-    # (examples/build_dwarf_trimsheet.py, plank_layout)
-    facts = flat(section(_parts()[0], '## Library node facts (Designer 16)'))
-    assert (
-        'The same layout and `Offset_Random_Seed` twice give a matching per-tile random mask, with '
-        '`Luminance_Variation-Contrast` on the second.' in facts
-    )
 
 
 def test_the_file_level_pattern_comes_with_the_inheritance_numbers() -> None:
@@ -1237,17 +1455,6 @@ def test_the_file_level_pattern_comes_with_the_inheritance_numbers() -> None:
     assert 'relative to input on a blur, relative to parent on an instance with no input' in scripting
 
 
-def test_a_tools_only_agent_is_told_where_the_crash_dumps_are() -> None:
-    # REVIEW.md TST-226
-    core, scripting = map(flat, _parts())
-    assert 'Sentry-Crashpad/completed' in core and 'Sentry-Crashpad/completed' not in scripting
-
-
-def test_apply_edits_says_what_it_refuses_for_a_size() -> None:
-    # REVIEW.md HLP-87
-    assert 'above 13 or below 0 is refused' in flat(_described('apply_edits', 'ops'))
-
-
 def test_the_skill_doesnt_call_a_guide_only_fix_code() -> None:
     # REVIEW.md TST-223: docs changed alone need no live run (`.claude/rules/docs-tests.md`)
     assert '`mcp_server/` (not GUIDE.md alone, which is docs: `.claude/rules/docs-tests.md`)' in flat(
@@ -1258,12 +1465,15 @@ def test_the_skill_doesnt_call_a_guide_only_fix_code() -> None:
 def test_the_texts_say_which_part_of_the_guide_a_call_returns() -> None:
     # REVIEW.md SRV-101
     text = flat(server.INSTRUCTIONS)
-    assert 'core of the guide' in text and 'first sd pitfalls' in text and 'full guide' not in text
+    assert 'core of the guide' in text and 'the list of its other sections' in text and 'full guide' not in text
+    described = flat(_described('get_guide', 'part'))
+    assert "'core': rules that protect the user's work, how to work, what goes wrong without an error" in described
+    assert 'and the sections to read when needed' in described
     # REVIEW.md SRV-329: which calls take a code
     assert 'Every call but cancel_designer_job and the reading of the core takes the next one' in flat(
         server.get_guide.__doc__ or ''
     )
-    assert 'until then those two refuse' in flat(guide_md())
+    assert 'those two refuse until you have' in flat(server.get_guide.__doc__ or '')
     assert "`get_guide('scripting')`" in agents_md()[:600]
     # REVIEW.md TST-1193
     assert 'ending with the codes that later calls take' in flat(agents_md())[:700]
@@ -1424,10 +1634,13 @@ def test_no_doc_says_every_measured_fact_is_in_the_guide() -> None:
 
 def test_the_docs_rule_says_which_part_of_the_guide_a_fact_goes_in() -> None:
     # REVIEW.md TST-220: facts in the wrong part are how TST-203 and TST-205 came about
+    said = flat(rule('docs.md'))
+    assert 'The core holds only what every agent needs before it works' in said
     assert (
-        'the core if an agent using only the tools needs it or every script hits it on the first try, otherwise under '
-        '`# Scripting`, in the section of its topic, or in a new `##` section when none fits' in flat(rule('docs.md'))
+        'Any other fact goes after `# Scripting`, in the section of its topic, or in a new `##` section when none fits'
+        in said
     )
+    assert 'The core lists the sections that an agent needs with the tools alone' in said
 
 
 def _broken_guide(monkeypatch: pytest.MonkeyPatch, path: Path, content: bytes | None) -> None:
@@ -1444,15 +1657,12 @@ def test_a_guide_that_cant_be_read_is_refused_and_opens_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes | None
 ) -> None:
     # REVIEW.md SRV-102, SRV-104
-    read = _reading_sections()
+    read = _reading()
     (reader,) = {*server._CODES.values()}
     _broken_guide(monkeypatch, tmp_path / 'GUIDE.md', content)
-    for refused in (_refusal(server.get_guide), _refusal(lambda: read(None)), _refusal(lambda: read('Images'))):
+    for refused in (_refusal(server.get_guide), _refusal(lambda: read('scripting')), _refusal(lambda: read('Images'))):
         assert "GUIDE.md can't be read" in refused
     assert {*server._CODES.values()} == {reader}, 'no list of codes'
-    assert "GUIDE.md can't be read" in _refusal(reader.scripting.require), (
-        'the sections missing are unknown: never none'
-    )
     assert 'GUIDE.md' in server.agents_guide(), 'the resource only says so'
 
 
@@ -1469,14 +1679,10 @@ def test_a_guide_with_no_section_for_raw_code_opens_nothing(
 ) -> None:
     # REVIEW.md SRV-102, SRV-104
     _broken_guide(monkeypatch, tmp_path / 'GUIDE.md', content.encode())
-    read = _reading_sections()  # the core is still served
-    (reader,) = {*server._CODES.values()}
-    for refused in (_refusal(lambda: read(None)), _refusal(lambda: read('Images'))):
+    read = _reading()  # the core is still served
+    for refused in (_refusal(lambda: read('scripting')), _refusal(lambda: read('Images'))):
         assert 'GUIDE.md has no scripting section' in refused
         assert 'the tools refuse' not in refused, 'the other tools still work here'  # REVIEW.md SRV-105
-    assert 'GUIDE.md has no scripting section' in _refusal(reader.scripting.require), (
-        'no section left to read is not every section read'
-    )
 
 
 @pytest.mark.parametrize('content', ['', '\n \n', '\n# Scripting: only this part\n', '# Scripting: only this part\n'])
@@ -1493,7 +1699,7 @@ def test_a_guide_without_its_core_opens_nothing(monkeypatch: pytest.MonkeyPatch,
     [
         'float4 and enum parameters of atomic nodes, float4 of an instance node',
         'relative to input on a levels node, all six; relative to parent on an instance node, `$outputsize` measured',
-        "on a node's `$outputsize` and the graph's `$randomseed`, both directions",
+        "on a node's `$outputsize` and `$format`, and the graph's `$randomseed`, both directions",
     ],
 )
 def test_a_claim_keeps_the_scope_it_was_measured_on(scope: str) -> None:
@@ -1526,8 +1732,7 @@ def test_address_review_sends_a_measured_fact_where_the_table_says() -> None:
 
 def test_small_text_defects_stay_fixed() -> None:
     # REVIEW.md TST-210
-    core, _ = _parts()
-    assert '\n\n## First sd pitfalls' in core
+    assert not re.findall(r'(?<!\n)\n#+ .*', without_code(guide_md())), 'an empty line before each heading'
     guide = flat(guide_md())
     assert 'in its home)' not in guide and '`/tmp/sd_mcp_<uid>_<port>/home`' in guide
     assert 'It ends only a Designer an agent started' not in guide
@@ -1720,9 +1925,17 @@ def test_these_docs_have_none_of_these_phrasings_of_four_at_once_or_by_default(n
     assert not re.search(pattern, text, re.I)
 
 
-def test_the_code_tools_and_the_scripting_part_say_not_to_open_an_undo_group() -> None:
+def test_the_code_tools_and_the_page_before_a_first_script_say_not_to_open_an_undo_group() -> None:
     # REVIEW.md SRV-275: the call is one undo step already, and a timeout inside a group of the code's own can leave it
     # open
     tools = _tools()[1]
     for text in (tools['execute_designer_code'], tools['run_designer_script'], _parts()[1]):
         assert 'undo group of your own' in flat(text), text[:80]
+    assert "Don't undo in a script, and don't open an undo group." in flat(_page())
+
+
+@pytest.mark.parametrize('tool', ['execute_designer_code', 'run_designer_script'])
+def test_the_code_tools_say_that_a_script_may_do_what_a_tool_does(tool: str) -> None:
+    # the user, 2026-12-28: a tool helps, and never stands in the way of an agent that would rather use Designer's API
+    said = "may do anything Designer's Python API offers, whether or not a tool does it too"
+    assert said in flat(_tools()[1][tool])

@@ -173,7 +173,8 @@ async def check_a_graph_is_found_by_its_address(ctx: Ctx) -> None:
         check('open_graph', 'an instance of one of them, focused: named by its address', ok, t)
 
         r = await c('describe_graph', {'graph': 'gone/' + NAME})
-        ok = r.is_error and "No graph of the open user packages has the address 'gone/%s'." % NAME in text(r)
+        said = "No graph of the open user packages or Designer's library has the address 'gone/%s'." % NAME
+        ok = r.is_error and said in text(r)
         check('describe_graph', 'an address no open graph has', ok, text(r))
 
         t = text(await c('save_package', {'graph_or_path': address['mats/']}))

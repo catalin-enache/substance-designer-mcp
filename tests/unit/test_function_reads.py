@@ -151,7 +151,7 @@ def _describe(helpers: types.ModuleType, listed: object, node_ids: list[str] | N
     graph.getIdentifier.return_value = 'G'
     graph.getNodes.return_value = []
     graph.getPackage.return_value.getFilePath.return_value = ''  # never saved
-    vars(helpers).update(find_graph=lambda identifier: graph, _function_graphs_line=listed)
+    vars(helpers).update(find_graph=lambda identifier, library: graph, _function_graphs_line=listed)
     helpers.describe_graph('G', node_ids)
     # raises once closed: a package's path left a mock is opened as the file descriptor 1 (REVIEW.md TST-1457)
     os.fstat(1)
@@ -181,7 +181,7 @@ def test_a_description_focused_on_nodes_leaves_the_function_graphs_out(
 def test_describing_a_node_with_no_function_of_its_own_names_node_ids(helpers: types.ModuleType) -> None:
     # describe_graph(node_id=<a blend>) said only "name the parameter": node_ids describes the node in its graph
     vars(helpers).update(
-        find_graph=lambda identifier: mock.MagicMock(),
+        find_graph=lambda identifier, library: mock.MagicMock(),
         _node=lambda g, node_id: mock.MagicMock(),
         _definition_id=lambda n: 'sbs::compositing::blend',
     )
@@ -208,7 +208,7 @@ def test_a_nodes_function_that_cant_be_read_says_so(
     prop.getId.return_value, prop.getLabel.return_value = 'opacitymult', 'Opacity'
     node.getPropertyGraph.side_effect = held
     vars(helpers).update(
-        find_graph=lambda identifier: mock.MagicMock(),
+        find_graph=lambda identifier, library: mock.MagicMock(),
         _function_parameter=lambda g, n, p, other_way: (node, prop, 'parameter'),
     )
     helpers.describe_function('G', '7', 'opacitymult', None)
@@ -448,7 +448,7 @@ def test_an_empty_function_graph_is_described_by_its_first_lines_alone(
         print(first, end='')
         return function, fg
 
-    vars(reading).update(find_graph=lambda identifier: g, _function_graph_read=first_lines)
+    vars(reading).update(find_graph=lambda identifier, library: g, _function_graph_read=first_lines)
     reading.describe_function('G', None, None, 'empty')
     assert discovery._function_described(capsys.readouterr().out, False) == first
 

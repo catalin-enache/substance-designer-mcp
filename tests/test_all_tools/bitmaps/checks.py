@@ -237,7 +237,7 @@ async def check_a_bitmap_computes_at_sides_of_powers_of_2(ctx: Ctx) -> None:
     bilinear filter: the halves meet at x 32, and pixels 31 and 32 blend them as their centres fall between the
     image's pixels 24 and 25. A 9000x10 image: $outputsize (14, 4), the result saying a side computes 8192 px at most,
     and it computes 8192x16, the image shrunk to it: the halves meet at x 4096, pixels 4095 and 4096 blended
-    (GUIDE.md's scripting part, Bitmaps; REVIEW.md SRV-237, SRV-239)."""
+    (GUIDE.md's scripting part, Images; REVIEW.md SRV-237, SRV-239)."""
     from PIL import Image
 
     c, G = ctx.c, ctx.G
@@ -292,7 +292,7 @@ async def check_a_bitmap_turns_a_jpeg_by_its_orientation_and_no_other_format(ctx
     corner, saved with an EXIF orientation. The mark tells a turn from its mirror (6 from 5, 8 from 7, 3 from 2).
     Designer turns a JPEG, and an MPO, as its orientation says, and computes a PNG and a TIFF as stored:
     compare_to_reference(aligned=True) of each node against the image so turned by hand, a JPEG's own decode turned,
-    finds them equal (GUIDE.md's scripting part, Bitmaps; REVIEW.md SRV-238, TST-787). That the tools read each file
+    finds them equal (GUIDE.md's scripting part, Images; REVIEW.md SRV-238, TST-787). That the tools read each file
     so, image_reading.py's _open_image, the unit tests of test_image_reading.py check against the same turns."""
     from PIL import ExifTags, Image
 

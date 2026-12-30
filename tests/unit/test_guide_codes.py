@@ -60,19 +60,9 @@ class Agent:
     async def works(self) -> bool:
         return not (await self.call(ASKS_DESIGNER, {'graph': 'g'})).is_error
 
-    async def sections(self) -> list[str]:
-        listed = said(await self.call('get_guide', {'part': 'scripting'}))
-        return [
-            line.removeprefix('- ') for line in listed.rsplit('\n---\n', 1)[1].splitlines() if line.startswith('- ')
-        ]
-
-    async def section(self, name: str) -> str:
-        return said(await self.call('get_guide', {'part': 'scripting', 'section': name}))
-
-    async def read_scripting(self) -> str:
-        """Every section of the scripting part read, and the receipt the last one ends with."""
-        texts = [await self.section(name) for name in await self.sections()]
-        return receipt_in(texts[-1])
+    async def read_page(self) -> str:
+        """The page before a first script read, and the receipt it ends with."""
+        return receipt_in(said(await self.call('get_guide', {'part': 'scripting'})))
 
     async def confirm(self, receipt: str) -> CallToolResult:
         return await self.call('get_guide', {'receipt': receipt})
@@ -153,8 +143,13 @@ AGAIN = 'call get_guide(%s) and read the guide again' % server.LAST_CODE
             ['Not run: ', 'never gave', 'restarted', "isn't in your context", AGAIN, 'Leave last_code out'],
         ),
         ('SPENT_CODE', ['Not run: ', 'already used', 'Take the next code of your list. If none is left', AGAIN]),
-        ('SECTIONS_NOT_READ', ["get_guide('scripting', section='<name>', guide_code='<the next code>')"]),
-        ('SCRIPTING_NOT_CONFIRMED', ["get_guide(receipt='<the receipt>', guide_code='<the next code>')"]),
+        (
+            'PAGE_NOT_CONFIRMED',
+            [
+                "get_guide('scripting', guide_code='<the next code>')",
+                "get_guide(receipt='<the receipt>', guide_code='<the next code>')",
+            ],
+        ),
     ],
 )
 def test_each_refusal_says_the_call_to_make(refusal: str, says: list[str]) -> None:
@@ -282,7 +277,7 @@ def test_a_child_and_its_child_each_need_a_reading_of_their_own(agents: list[obj
     async def job(client: Client) -> None:
         parent = Agent(client)
         await parent.read()
-        await parent.confirm(await parent.read_scripting())
+        await parent.confirm(await parent.read_page())
         assert not (await parent.call('execute_designer_code', RAW)).is_error
         for _ in range(2):
             child = Agent(client)
@@ -291,23 +286,18 @@ def test_a_child_and_its_child_each_need_a_reading_of_their_own(agents: list[obj
             await child.read()
             assert await child.works()
             refused = await child.call('execute_designer_code', RAW)
-            assert refused.is_error and 'Not read yet' in said(refused)
+            assert refused.is_error and server.PAGE_NOT_CONFIRMED in said(refused)
             parent = child
         assert len(agents) == len(set(agents)) == 3
 
     with_client(job)
 
 
-def test_a_section_read_with_one_list_does_not_count_for_another(agents: list[object]) -> None:
+def test_the_page_read_with_one_list_does_not_count_for_another(agents: list[object]) -> None:
     async def job(client: Client) -> None:
         one, other = Agent(client), Agent(client)
         await asyncio.gather(one.read(), other.read())
-        names = await one.sections()
-        for name in names[1:]:
-            await one.section(name)
-        assert 'Not read yet: %r.' % names[0] in said(await one.call('execute_designer_code', RAW))
-        assert 'Not read yet: %s.' % ', '.join(map(repr, names)) in said(await other.call('execute_designer_code', RAW))
-        receipt = receipt_in(await one.section(names[0]))
+        receipt = await one.read_page()
         refused = await other.confirm(receipt)
         assert refused.is_error and repr(receipt) in said(refused)
         assert (await other.call('execute_designer_code', RAW)).is_error
@@ -318,33 +308,38 @@ def test_a_section_read_with_one_list_does_not_count_for_another(agents: list[ob
     with_client(job)
 
 
-def test_a_wrong_receipt_is_refused_saying_what_is_missing() -> None:
-    # REVIEW.md SRV-333: the refusal asked for every section again, about 23,000 tokens, and named a call without a code
-    call = "get_guide('scripting', section='<name>', guide_code='<the next code>')"
-
+def test_a_wrong_receipt_is_refused_saying_how_to_get_the_right_one() -> None:
+    # REVIEW.md SRV-333: a typing error in the receipt, answered with the two calls to make
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        names = await agent.sections()
-        for name in names[1:]:
-            await agent.section(name)
-        refused = said(await agent.confirm('scripting-typo'))
-        assert "receipt 'scripting-typo' isn't yours" in refused and call in refused
-        assert 'Not read yet: %r.' % names[0] in refused
-        receipt = receipt_in(await agent.section(names[0]))
-        refused = said(await agent.confirm('scripting-typo'))
-        assert "receipt 'scripting-typo' isn't yours" in refused and 'Not read yet' not in refused
-        assert 'Any of its sections, read again, gives it again' in refused
-        assert "get_guide(receipt='<the receipt>', guide_code='<the next code>')" in refused
+        receipt = await agent.read_page()
+        refused = await agent.confirm('scripting-typo')
+        assert refused.is_error
+        assert "receipt 'scripting-typo' isn't yours: " + server.PAGE_NOT_CONFIRMED in said(refused)
         assert not (await agent.confirm(receipt)).is_error
 
     with_client(job)
 
 
+def test_no_section_has_to_be_read_and_each_is_read_with_a_code_alone(agents: list[object]) -> None:
+    # until 2026-12-28, raw code was refused until every section was read
+    async def job(client: Client) -> None:
+        agent = Agent(client)
+        await agent.read()
+        text = said(await agent.call('get_guide', {'part': 'Images'}))
+        assert text.startswith('## Images\n') and 'receipt=' not in text
+        assert (await agent.call('execute_designer_code', RAW)).is_error, 'a section is not the page'
+        await agent.confirm(await agent.read_page())
+        assert not (await agent.call('execute_designer_code', RAW)).is_error and len(agents) == 1
+
+    with_client(job)
+
+
 @pytest.mark.parametrize('tool', ['execute_designer_code', 'run_designer_script'])
-def test_raw_code_sent_with_the_last_section_is_refused(agents: list[object], tmp_path: Path, tool: str) -> None:
-    # ROADMAP item 134: both calls are in one message, so the agent wrote the code before it had the section. Its codes
-    # are good for both, and the receipt is what it can't have yet
+def test_raw_code_sent_with_the_page_is_refused(agents: list[object], tmp_path: Path, tool: str) -> None:
+    # ROADMAP item 134: both calls are in one message, so the agent wrote the code before it had the page. Its codes are
+    # good for both, and the receipt is what it can't have yet
     script = tmp_path / 'a.py'
     script.write_text('print(1)')
     raw: dict[str, Json] = RAW if tool == 'execute_designer_code' else {'path': str(script)}
@@ -352,35 +347,32 @@ def test_raw_code_sent_with_the_last_section_is_refused(agents: list[object], tm
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        *names, last = await agent.sections()
-        for name in names:
-            await agent.section(name)
-        text, refused = await asyncio.gather(agent.section(last), agent.call(tool, raw))
+        receipt, refused = await asyncio.gather(agent.read_page(), agent.call(tool, raw))
         assert refused.is_error and 'Not run: ' in said(refused)
         refused = await agent.call(tool, raw)  # after it, the receipt not handed back
-        assert refused.is_error and server.SCRIPTING_NOT_CONFIRMED in said(refused)
+        assert refused.is_error and server.PAGE_NOT_CONFIRMED in said(refused)
         assert not agents
-        await agent.confirm(receipt_in(text))
+        await agent.confirm(receipt)
         assert not (await agent.call(tool, raw)).is_error and len(agents) == 1
 
     with_client(job)
 
 
-def test_after_a_compaction_the_agent_is_known_and_reads_the_scripting_part_again(agents: list[object]) -> None:
-    # its list still had unused codes, so nothing says that the sections are still in its context
+def test_after_a_compaction_the_agent_is_known_and_reads_the_page_again(agents: list[object]) -> None:
+    # its list still had unused codes, so nothing says that the page is still in its context
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        receipt = await agent.read_scripting()
+        receipt = await agent.read_page()
         await agent.confirm(receipt)
         assert not (await agent.call('execute_designer_code', RAW)).is_error
         spent = agent.last
         assert said(await agent.send(ASKS_DESIGNER, {'guide_code': spent})) == server.SPENT_CODE
         await agent.read(last_code=spent)
         refused = await agent.call('execute_designer_code', RAW)
-        assert refused.is_error and 'Not read yet' in said(refused)
-        assert (await agent.confirm(receipt)).is_error, 'the last section may still be in its context'
-        await agent.confirm(await agent.read_scripting())
+        assert refused.is_error and server.PAGE_NOT_CONFIRMED in said(refused)
+        assert (await agent.confirm(receipt)).is_error, 'the receipt alone may still be in its context'
+        await agent.confirm(await agent.read_page())
         assert not (await agent.call('execute_designer_code', RAW)).is_error
         before, after = agents
         assert before is after
@@ -388,24 +380,22 @@ def test_after_a_compaction_the_agent_is_known_and_reads_the_scripting_part_agai
     with_client(job)
 
 
-def test_a_list_used_up_hands_on_what_was_read_of_the_scripting_part(agents: list[object]) -> None:
+def test_a_list_used_up_hands_on_the_page_and_its_receipt(agents: list[object]) -> None:
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        names = await agent.sections()
-        for name in names[1:]:
-            await agent.section(name)
+        receipt = await agent.read_page()
         await agent.spend_the_rest()
         await agent.read(last_code=agent.last)
-        assert 'Not read yet: %r.' % names[0] in said(await agent.call('execute_designer_code', RAW)), 'one was left'
-        await agent.confirm(receipt_in(await agent.section(names[0])))
+        assert (await agent.call('execute_designer_code', RAW)).is_error, 'not handed back yet'
+        await agent.confirm(receipt)
         assert not (await agent.call('execute_designer_code', RAW)).is_error
         await agent.spend_the_rest()
         used_up = agent.last
         await agent.read(last_code=used_up)
         assert not (await agent.call('execute_designer_code', RAW)).is_error, 'the confirmation too'
         assert len(set(agents)) == 1
-        # once: a reading after a compaction may name a code of the older list, and its sections are gone by then
+        # once: a reading after a compaction may name a code of the older list, and the page is gone by then
         await agent.read(last_code=used_up)
         assert (await agent.call('execute_designer_code', RAW)).is_error
 
@@ -413,15 +403,15 @@ def test_a_list_used_up_hands_on_what_was_read_of_the_scripting_part(agents: lis
 
 
 @pytest.mark.parametrize('left, comes_along', [(5, True), (-1, False)], ids=['one in the middle', 'the last one'])
-def test_a_code_left_over_costs_the_scripting_part_only_when_it_is_the_last(
+def test_a_code_left_over_costs_the_page_only_when_it_is_the_last(
     agents: list[object], left: int, comes_along: bool
 ) -> None:
-    # REVIEW.md SRV-341: a call that the user denied leaves its code unused, and the 24,000 tokens were read again. The
+    # REVIEW.md SRV-341: a call that the user denied leaves its code unused, and the scripting part was read again. The
     # last code spent is what says that the agent still had its list, and so the guide
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        await agent.confirm(await agent.read_scripting())
+        await agent.confirm(await agent.read_page())
         agent.codes.pop(left)
         await agent.spend_the_rest()
         await agent.read(last_code=agent.last)
@@ -471,9 +461,7 @@ def test_an_empty_last_code_is_none_given(agents: list[object]) -> None:
     with_client(job)
 
 
-@pytest.mark.parametrize(
-    'arguments', [{'part': 'scripting'}, {'part': 'scripting', 'section': 'Images'}, {'receipt': 'x'}]
-)
+@pytest.mark.parametrize('arguments', [{'part': 'scripting'}, {'part': 'Images'}, {'receipt': 'x'}])
 def test_the_scripting_part_takes_a_code_as_any_other_call(arguments: dict[str, Json]) -> None:
     async def job(client: Client) -> None:
         agent = Agent(client)
@@ -503,7 +491,7 @@ def test_no_refusal_gives_a_code_or_the_receipt(agents: list[object]) -> None:
     async def job(client: Client) -> None:
         agent = Agent(client)
         await agent.read()
-        receipt = await agent.read_scripting()
+        receipt = await agent.read_page()
         refusals = [
             await agent.send(ASKS_DESIGNER),
             await agent.send(ASKS_DESIGNER, {'guide_code': 'zzzz9'}),
@@ -511,9 +499,7 @@ def test_no_refusal_gives_a_code_or_the_receipt(agents: list[object]) -> None:
             await agent.call('execute_designer_code', RAW),
             await agent.call('describe_graph', {'sumary': True}),
             await agent.call('get_guide', {'part': 'nope'}),
-            await agent.call('get_guide', {'section': 'x'}),
-            await agent.call('get_guide', {'part': 'scripting', 'section': 'x'}),
-            await agent.call('get_guide', {'part': 'scripting', 'section': 'x', 'receipt': 'y'}),
+            await agent.call('get_guide', {'part': 'Images', 'receipt': 'y'}),
             await agent.call('get_guide', {'receipt': 'y'}),
         ]
         assert all(refused.is_error for refused in refusals) and not agents

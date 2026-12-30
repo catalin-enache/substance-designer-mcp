@@ -57,9 +57,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 
 from function_compiler import (
     ARITY,
+    BY_A_SCRIPT,
     COMPARISONS,
     DEFINITIONS,
     FLOATS,
+    LOOP_BY_A_SCRIPT,
     SAMPLE_MODES,
     SAMPLES,
     VALUE_NAME,
@@ -69,10 +71,10 @@ from function_compiler import (
     Node,
     Resource,
     called_bare,
+    existing_name_refusal,
     is_library,
     joined_with,
     library_call,
-    name_refusal,
     shared_refusal,
     variable_refusal,
 )
@@ -106,13 +108,16 @@ MODES = {
     )
 }
 
-NO_FORM = "set_function's grammar has no form for this node"
-LOOP_NODES = "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
+NO_FORM = "set_function's grammar has no form for this node" + BY_A_SCRIPT % 'build one'
+LOOP_NODES = (
+    "sequence, set and while nodes, which a loop is built of, aren't written back: write a new loop with `for`"
+    + LOOP_BY_A_SCRIPT
+)
 NEGATIVE = 'which the grammar refuses, as Designer computes negative ints wrongly'
 NOT_CALLED = (
     "it calls `%%s`, which isn't one of the package's function graphs, nor of the functions of %s in Designer's library"
     % joined_with(FILES, 'and')
-)
+) + BY_A_SCRIPT % 'call it'
 ATAN2 = 'its input is fed by %s, and atan2(y, x) builds a vector2 or a const_float2 of its own there'
 
 
@@ -356,7 +361,7 @@ class _Writer:
         elif name not in self.inputs:
             refusal = "it reads `%s`, which isn't one of the inputs" % name
         elif not name.startswith('#'):
-            refusal = name_refusal(name, False)
+            refusal = existing_name_refusal(name, False)
         elif not VALUE_NAME.fullmatch(name):  # REVIEW.md SRV-298
             refusal = (
                 "`%s` is not an input value's name an expression can write: write # and a letter, then letters, "
@@ -484,7 +489,9 @@ class _Writer:
             raise self._refused(k, NOT_CALLED % name)
         if resource.unread:
             raise self._refused(k, "it calls %s, which can't be read: %s" % (name, resource.unread))
-        refusal = None if is_library(name) else shared_refusal(name, self.functions) or name_refusal(name, True)
+        refusal = (
+            None if is_library(name) else shared_refusal(name, self.functions) or existing_name_refusal(name, True)
+        )
         if refusal:
             raise self._refused(k, refusal)
         return resource

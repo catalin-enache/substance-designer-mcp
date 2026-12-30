@@ -1,8 +1,9 @@
 """The project's subagents (`.claude/agents/`, ROADMAP item 102): each one parses and names only tools and skills that
 exist, and only the developer starts agents. The agents that only read get no tool that writes or drives Designer, and
-their Bash is for reading by their instructions alone (DECISIONS.md, No agent has a write guard). Every agent with Bash
-can stop a command moved to the background. The review skill starts its reviewers as the `code-reviewer` agent, and
-the `delegate` skill's routing names every agent."""
+their Bash is for reading by their instructions alone (DECISIONS.md, No agent has a write guard). `analyst-for-maker`,
+which serves an agent that makes a material, has no Bash, and of Designer's tools only some that read. Every agent with
+Bash can stop a command moved to the background. The review skill starts its reviewers as the `code-reviewer` agent,
+and the `delegate` skill's routing names every agent."""
 
 import asyncio
 import functools
@@ -42,8 +43,16 @@ DESIGNER = 'mcp__substance-designer__'
 WHOLE_SERVERS = {'mcp__pycharm__*', DESIGNER + '*'}
 
 # Every agent, and whether it only reads. A new agent file fails here until its job is decided.
-ONLY_READS = {'analyst': True, 'code-reviewer': True, 'developer': False, 'qa-reviewer': False, 'runner': False}
-READING_AGENTS = sorted(name for name, reads in ONLY_READS.items() if reads)
+ONLY_READS = {
+    'analyst': True,
+    'analyst-for-maker': True,
+    'code-reviewer': True,
+    'developer': False,
+    'qa-reviewer': False,
+    'runner': False,
+}
+FOR_MAKER = 'analyst-for-maker'  # reads Designer, not this repository: its tools have a test of their own
+READING_AGENTS = sorted(name for name, reads in ONLY_READS.items() if reads and name != FOR_MAKER)
 
 Fields = dict[str, str | list[str]]
 
@@ -86,10 +95,12 @@ def _tools(fields: Fields) -> list[str]:
     return [tool.strip() for tool in tools.split(',')]
 
 
-def _designer_tools() -> set[str]:
+def _designer_tools() -> dict[str, bool]:
+    """The server's tools, each with whether it says that it only reads."""
     from server_tools.core import server
 
-    return {DESIGNER + tool.name for tool in asyncio.run(server.list_tools())}
+    tools = asyncio.run(server.list_tools())
+    return {DESIGNER + tool.name: bool(tool.annotations and tool.annotations.read_only_hint) for tool in tools}
 
 
 def test_every_agent_has_its_job_decided() -> None:
@@ -106,8 +117,9 @@ def test_an_agent_parses_and_lists_its_tools(name: str) -> None:
         assert ': ' not in value, "%s: a ': ' in %s would end the plain YAML value" % (name, key)
     # the user's choice (ROADMAP item 102): the runner moved from xhigh to high, the analyst, the developer and the
     # code-reviewer at xhigh (the user, 2026-11-26, who moved the analyst back to xhigh). A model without the level
-    # "falls back to the highest supported level at or below the one you set" (Claude Code's docs, model-config)
-    assert fields['effort'] == ('high' if name == 'runner' else 'xhigh'), fields['effort']
+    # "falls back to the highest supported level at or below the one you set" (Claude Code's docs, model-config).
+    # analyst-for-maker at high: the user approved its file so, 2026-12-28
+    assert fields['effort'] == ('high' if name in ('runner', FOR_MAKER) else 'xhigh'), fields['effort']
 
 
 @pytest.mark.parametrize('name', sorted(ONLY_READS))
@@ -129,6 +141,17 @@ def test_an_agent_that_only_reads_gets_only_tools_that_read(name: str) -> None:
     # no hook limits its Bash: its instructions are the rule (DECISIONS.md, No agent has a write guard)
     assert 'hooks' not in fields, '%s has a hook' % name
     assert 'Nothing enforces it' in _body(name), name
+
+
+def test_the_makers_analyst_gets_only_tools_that_read_designer_or_the_web() -> None:
+    # neither the IDE's tools nor Bash, which only instructions keep to reading. Without Bash it has Grep and Glob
+    fields = _agents()[FOR_MAKER]
+    tools = set(_tools(fields))
+    reads = {name for name, only_reads in _designer_tools().items() if only_reads}
+    assert tools <= BUILT_IN_READS | reads, sorted(tools - BUILT_IN_READS - reads)
+    # the guide, whose codes the other Designer tools take
+    assert {'Grep', 'Glob', DESIGNER + 'get_guide'} <= tools
+    assert fields['model'] == 'sonnet'  # the user, 2026-12-28
 
 
 @pytest.mark.parametrize('name', sorted(ONLY_READS))
@@ -363,7 +386,7 @@ def test_an_agent_with_bash_can_stop_a_command_moved_to_the_background(name: str
 def test_every_tool_an_agent_names_exists() -> None:
     # the name the installer registers the server under
     assert 'mcp__%s__' % load_script(Path(ROOT, 'install.py')).SERVER_NAME == DESIGNER
-    known = BUILT_IN | PYCHARM_READS | WHOLE_SERVERS | _designer_tools()
+    known = BUILT_IN | PYCHARM_READS | WHOLE_SERVERS | set(_designer_tools())
     unknown = {name: sorted(set(_tools(fields)) - known) for name, fields in _agents().items()}
     assert {name: tools for name, tools in unknown.items() if tools} == {}
 

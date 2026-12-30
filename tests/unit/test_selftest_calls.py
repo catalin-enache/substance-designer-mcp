@@ -65,7 +65,7 @@ def test_each_call_that_needs_a_code_takes_one() -> None:
     asyncio.run(job())
 
 
-def test_a_list_used_up_is_replaced_and_the_scripting_part_stays_read(sent: list[str]) -> None:
+def test_a_list_used_up_is_replaced_and_the_page_stays_read(sent: list[str]) -> None:
     # a category makes more calls than a list has codes, some of them at once
     async def job(c: 'Call') -> None:
         await fresh('common').read_guide(c)

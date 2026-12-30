@@ -17,6 +17,11 @@ tool where it fits, else a new tool rather than an existing one complicated with
 "Fewer tools"); JSON results (they are compact text for agents); Pydantic input models (inputs are typed parameters).
 Its code is for mcp 1.x; this server runs mcp 2.x (the note at the top of its `SKILL.md`).
 
+**A tool is a shortcut, never a wall** (the user, 2026-12-28: "we build tools to help agenst but they shuld not stay in
+the way of an agent to use plain designer api if he wants"). A tool refuses only what can't work, crashes Designer or
+would harm the user's work. The rest gets a warning. A refusal says when Designer itself can do the thing, and that a
+script could.
+
 **A new tool declares its four MCP hints in its registration:** `_tool()`'s `read_only`, `destructive`, `idempotent`
 and `open_world`, chosen as `_tool()`'s docstring says. It also gets a row in `HINTS`, the table in
 `tests/unit/test_server.py`.

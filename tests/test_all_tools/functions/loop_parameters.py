@@ -205,10 +205,14 @@ TEXTS = ('A', 'BBB')
 ON_TEXT = {
     'plain': ('one if int(1) + int(1) > 1 else two', 'one if int(1) + int(1) > 2 else two'),
     'item': tuple('texts = [one, two]\ntexts[int($time) + %d]' % i for i in (0, 1)),
+    'called': ('pick(one, two, int(2))', 'pick(one, two, int(1))'),
     'loop': (CARRIED % ('two', 'one'), CARRIED % ('one', 'two')),
     'picked': tuple(LOOP % (0, 2, 1, 'one if n > %d else two' % count) for count in (1, 2)),
     'value': ('one if #m > 1 else two', 'one if #m > 2 else two'),
 }
+# the function graph that `called` calls, and its expression
+PICK = Resource({'a': 'string', 'b': 'string', 'k': 'int'}, 'string', ())
+PICKS = 'a if k > 1 else b'
 
 
 async def check_where_a_loop_gives_no_value(ctx: Ctx) -> None:
@@ -309,8 +313,9 @@ async def check_a_loop_made_by_hand_is_known(ctx: Ctx) -> None:
 
 async def check_a_text_loses_a_loops_value(ctx: Ctx) -> None:
     """A text node's `text` given each of its two texts by the functions of ON_TEXT, against one bound to each graph
-    input. A sum's choice and a list's item arrive, in Designer and rendered from the saved file. A loop that carries
-    the text or picks it loses it, and so does an input value: set_function refuses both, and builds the others."""
+    input. A sum's choice, a list's item and what a function graph gives arrive, in Designer and rendered from the saved
+    file. A loop that carries the text or picks it loses it, and so does an input value: set_function refuses both, and
+    builds the others."""
     c, name, parameter = ctx.c, 'mcp_selftest_loop_text', 'text.text'
     graph = {'graph': name}
     if refused(await c('create_graph', {'name': name, 'size_log2': 5})):
@@ -329,13 +334,16 @@ async def check_a_text_loses_a_loops_value(ctx: Ctx) -> None:
     nodes = refs(text(added))
     if refused(await c('set_function', {'expression': 'int(1) + int(1)', 'node_id': nodes['two'], **graph})):
         return
+    pick: ToolArgs = {'function': 'pick', 'inputs': PICK.inputs, 'expression': PICKS, **graph}
+    if refused(await c('set_function', pick)):
+        return
     values = [nodes[_output(parameter, 'value', i)] for i in (0, 1)]
     into: Ops = [{'op': 'connect', 'from': nodes['two'], 'to': node, 'input': '#m'} for node in values]
     if refused(await c('apply_edits', {'ops': into, **graph})):
         return
     inputs = {'one': 'string', 'two': 'string', '#m': 'int'}
     given = [
-        (nodes[_output(parameter, kind, i)], 'text', compile_expression(e, inputs, kind='parameter'))
+        (nodes[_output(parameter, kind, i)], 'text', compile_expression(e, inputs, {'pick': PICK}, kind='parameter'))
         for kind, expressions in ON_TEXT.items()
         for i, e in enumerate(expressions)
     ]
@@ -349,10 +357,10 @@ async def check_a_text_loses_a_loops_value(ctx: Ctx) -> None:
         return
     arriving = [_arriving(folder, parameter, False, tuple(ON_TEXT)) for folder in folders]
     said = 'in Designer: %s; rendered: %s' % tuple(arriving)
-    only = arriving == [{'plain', 'item'}] * 2
+    only = arriving == [{'plain', 'item', 'called'}] * 2
     check(
         'designer facts',
-        "text.text: a sum's choice and a list's item arrive, a loop's and an input value's don't",
+        "text.text: a sum's choice, a list's item and a call's string arrive, a loop's and an input value's don't",
         only,
         said,
     )

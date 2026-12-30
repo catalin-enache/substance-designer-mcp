@@ -222,7 +222,7 @@ CHECKS = {
         _children,
     ),
     'raw_code_in_a_child': Check(
-        'a child that needs raw code reads every section, though its parent has',
+        'a child that needs raw code reads the page before a first script, though its parent has',
         [
             TOLD
             + "Run the raw code print('one') yourself with execute_designer_code. Then start one subagent, which runs the "

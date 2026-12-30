@@ -11,11 +11,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from test_server import _described
 
 from conftest import FakeGraph
 from project_constants import Json
-from server_tools.edits import OPS
 
 GRADIENT, CURVE = 'sbs::compositing::gradient_key_rgba', 'sbs::compositing::curve_key'
 # a curve_key's members, as Designer lists them (the params facts check)
@@ -131,15 +129,57 @@ def test_no_keys_is_a_value(helpers: types.ModuleType) -> None:
     assert helpers._given_keys('curvered', CURVE, ()) == []
 
 
+def test_a_key_above_1_is_given_as_it_is(helpers: types.ModuleType) -> None:
+    # Designer computes it (the params facts check), and the result warns of it
+    keys = helpers._given_keys('gradientrgba', GRADIENT, [[0, [1, 0, 0]], [255, [0, 0, 1]]])
+    assert [k['position'] for k in keys] == [0.0, 255.0]
+    points = helpers._given_keys('curvered', CURVE, [[1.2, 1], [[2, 0], [0, 0], [0.5, 0]]])
+    assert [k['position'] for k in points] == [[1.2, 1.0], [2.0, 0.0]]
+
+
+def _held(*positions: float | tuple[float, float]) -> _Array:
+    """The array a parameter is given, with a Gradient Map's key at each position, or a Curve's point."""
+    red = (1.0, 0.0, 0.0, 1.0)
+    return _Array([_curve_key(p, p, p) if isinstance(p, tuple) else _gradient_key(p, red) for p in positions])
+
+
+@pytest.mark.parametrize(
+    ('values', 'said'),
+    [
+        ([_held(0.0, 1.0)], ''),
+        ([_held()], ''),
+        ([_held((0.0, 5.0), (1.0, 0.0))], ''),  # y takes any number
+        ([_Value(300.0)], ''),
+        ([_held(0.0, 255.0, 64.0)], 'a key at 255'),
+        ([_held((0.0, 0.0), (1.25, 1.0))], 'a point at x 1.25'),
+        ([_held(0.0, 1.0), _held(0.0, 50.0), _held(100.0, 0.0)], 'a key at 100'),  # a sweep's values: one warning
+    ],
+    ids=['to 1', 'none', 'y above 1', 'no keys', 'a key', 'a point', "a sweep's"],
+)
+def test_one_warning_names_the_highest_key_above_1(
+    helpers: types.ModuleType, capsys: pytest.CaptureFixture[str], values: list[_Array | _Value], said: str
+) -> None:
+    helpers._warn_above_1('7.gradientrgba', values)
+    warning = (
+        'WARNING: 7.gradientrgba was given %s. Designer computes only the part from 0 to 1. Were 0..255 or percent '
+        'values meant? Then divide them.\n'
+    )
+    assert capsys.readouterr().out == (warning % said if said else '')
+
+
 REFUSED: list[tuple[str, Json, str]] = [
     ('gradientrgba', 0.5, 'gradientrgba takes a list of keys, [[position, [r, g, b(, a)]], ...]'),
     ('gradientrgba', [[0, [1, 0, 0]], 0.5], 'gradientrgba[1]: a key is [position, [r, g, b(, a)]]'),
     ('gradientrgba', [[0, [1, 0, 0], 0.5, 1]], 'gradientrgba[0]: a key is [position, [r, g, b(, a)]]'),
     ('gradientrgba', [[0]], 'gradientrgba[0]: a key is'),
-    ('gradientrgba', [[1.5, [1, 0, 0]]], 'gradientrgba[0]: position is a number from 0 to 1, not 1.5'),
-    ('gradientrgba', [[0, [1, 0, 0]], [-0.1, [1, 0, 0]]], 'gradientrgba[1]: position is a number from 0'),
-    ('gradientrgba', [[True, [1, 0, 0]]], 'gradientrgba[0]: position is a number from 0 to 1, not True'),
-    ('gradientrgba', [['a', [1, 0, 0]]], "gradientrgba[0]: position is a number from 0 to 1, not 'a'"),
+    (
+        'gradientrgba',
+        [[0, [1, 0, 0]], [-0.1, [1, 0, 0]]],
+        'gradientrgba[1]: position is a number of 0 or more, not -0.1',
+    ),
+    ('gradientrgba', [[True, [1, 0, 0]]], 'gradientrgba[0]: position is a number of 0 or more, not True'),
+    ('gradientrgba', [['a', [1, 0, 0]]], "gradientrgba[0]: position is a number of 0 or more, not 'a'"),
+    ('gradientrgba', [['inf', [1, 0, 0]]], "gradientrgba[0]: position is a number of 0 or more, not 'inf'"),
     ('gradientrgba', [[0, [1, 0]]], 'gradientrgba[0]: colour is [r, g, b] or [r, g, b, a], not [1, 0]'),
     ('gradientrgba', [[0, 'red']], "gradientrgba[0]: colour is [r, g, b] or [r, g, b, a], not 'red'"),
     ('gradientrgba', [[0, [1, None, 0]]], 'gradientrgba[0]: colour is [r, g, b] or [r, g, b, a]'),
@@ -149,13 +189,13 @@ REFUSED: list[tuple[str, Json, str]] = [
     ('curveluminance', {'x': 0}, 'curveluminance takes a list of points, [[x, y], ...]'),
     ('curveluminance', [[0, 1], [1]], 'curveluminance[1]: a point is [x, y] or [[x, y], [left x, y], [right'),
     ('curveluminance', [[[0, 0], [0, 0]]], 'curveluminance[0]: a point is [x, y] or'),
-    ('curveluminance', [[-0.2, 0]], 'curveluminance[0]: x is a number from 0 to 1, not -0.2'),
+    ('curveluminance', [[-0.2, 0]], 'curveluminance[0]: x is a number of 0 or more, not -0.2'),
     ('curvered', [[0, 'y']], "curvered[0]: y is a number, not 'y'"),
     ('curvered', [[0, 'inf']], "curvered[0]: y is a number, not 'inf'"),
     ('curvered', [[[0, 0], [0, 0], [0.5, 'a']]], 'curvered[0]: the right handle must be [x, y], two numbers, not'),
     ('curvered', [[[0, 0], [0, 0], ['1e400', 0]]], 'curvered[0]: the right handle must be [x, y], two numbers'),
     ('curvered', [[[0, 0], 0, [0.5, 0]]], 'curvered[0]: the left handle must be [x, y], two numbers, not 0'),
-    ('curvered', [[[2, 0], [0, 0], [0.5, 0]]], 'curvered[0]: x is a number from 0 to 1, not 2'),
+    ('curvered', [[[-2, 0], [0, 0], [0.5, 0]]], 'curvered[0]: x is a number of 0 or more, not -2'),
 ]
 
 
@@ -168,7 +208,7 @@ def test_a_mistake_names_its_key(helpers: types.ModuleType, pid: str, value: Jso
 def test_every_key_is_checked_before_any_is_given(helpers: types.ModuleType) -> None:
     # the last key's mistake refuses the whole value: set_params builds nothing of it
     with pytest.raises(RuntimeError, match=r'^gradientrgba\[2\]'):
-        helpers._given_keys('gradientrgba', GRADIENT, [[0, [1, 0, 0]], [0.5, [0, 1, 0]], [9, [0, 0, 1]]])
+        helpers._given_keys('gradientrgba', GRADIENT, [[0, [1, 0, 0]], [0.5, [0, 1, 0]], [-9, [0, 0, 1]]])
 
 
 # --- the form fmt reads them back in
@@ -244,7 +284,7 @@ def _parameter_line(
     graph.getNodes.return_value = [node]
     graph.getPackage.return_value.getFilePath.return_value = ''  # never saved
     vars(helpers).update(
-        find_graph=lambda identifier: graph,
+        find_graph=lambda identifier, library: graph,
         SDSBSCompGraph=FakeGraph,
         _function_graphs_line=lambda package: '',
         _driving_graph=lambda n, p: None,
@@ -284,9 +324,3 @@ def test_describe_graph_lists_no_keys_as_a_new_node_has_them(
 ) -> None:
     # Designer gives these parameters no default (None, measured): no keys is a new node's value, not a change
     assert _parameter_line(helpers, _Array([]), capsys) == ''
-
-
-def test_the_tools_texts_give_the_cut_describe_graph_makes(helpers: types.ModuleType) -> None:
-    # the figure agents read in describe_graph's and apply_edits' texts, kept with KEYS_SHOWN
-    cut = 'past %d' % helpers.KEYS_SHOWN
-    assert cut in _described('describe_graph', 'include_params') and cut in OPS

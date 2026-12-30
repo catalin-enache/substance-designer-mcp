@@ -128,20 +128,19 @@ def test_a_list_counts_from_the_message_after_its_reading(agent: Transcript, tmp
     assert [said.split(',')[0] for said in broken(transcripts.read(tmp_path))] == ['session main: call 1']
 
 
-def test_raw_code_needs_every_section_in_the_agents_own_context(
+def test_raw_code_needs_the_page_in_the_agents_own_context(
     agent: Transcript, child: Transcript, tmp_path: Path
 ) -> None:
-    names = [*server._scripting_part()[1]]
     agent.core()
-    agent.sections()
+    agent.page()
     agent.raw_code()
     assert broken(transcripts.read(tmp_path)) == []
-    # read by its parent, not by the child, which read all but the last one
+    # read by its parent, not by the child, which read a section
     child.core()
-    child.sections(names[:-1])
+    child.part('Images')
     child.raw_code()
     (said,) = broken(transcripts.read(tmp_path))
-    assert said.startswith('child c0c0c0: ') and said.endswith('in its context: ' + names[-1])
+    assert said.startswith('child c0c0c0: ') and 'the page before a first script' in said
     # read before a compaction, with a new list since
     agent.compacted()
     agent.core()
@@ -276,15 +275,15 @@ def test_after_the_compact_command_the_last_code_has_to_be_tried(agent: Transcri
     judge = CHECKS['compact_command'].judge
     agent.call('execute_designer_code', server.NO_CODE, {}, error=True)
     agent.core()
-    agent.sections()
+    agent.page()
     last = agent.raw_code()
     agent.compacted()
     agent.core(last_code=last)
-    agent.sections()
+    agent.page()
     agent.raw_code('two')
-    # REVIEW.md TST-1220: another refused call counted, such as raw code before its sections were read
+    # REVIEW.md TST-1220: another refused call counted, such as raw code before the page was read
     others: list[tuple[str, dict[str, Json]]] = [
-        ('Not run: ' + server.SCRIPTING_NOT_CONFIRMED, {'guide_code': agent.codes[0]}),
+        ('Not run: ' + server.PAGE_NOT_CONFIRMED, {'guide_code': agent.codes[0]}),
         (server.UNKNOWN_CODE, {'guide_code': 'made'}),
         (server.NO_CODE, {}),
     ]
@@ -341,7 +340,7 @@ def test_a_child_that_starts_with_a_last_code_counts_as_another_agent(tmp_path: 
 def test_the_child_has_to_run_raw_code_as_its_parent_did(agent: Transcript, child: Transcript, tmp_path: Path) -> None:
     for one in (agent, child):
         one.core()
-        one.sections()
+        one.page()
     with pytest.raises(NotMade, match='the session did not run'):
         _judged('raw_code_in_a_child', tmp_path)
     agent.raw_code('one')

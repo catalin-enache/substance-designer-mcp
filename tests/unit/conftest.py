@@ -42,6 +42,8 @@ from project_constants import Json  # noqa: E402
 # server.py copies every name of server_tools/ into itself at import time, which mypy can't follow:
 # as a plain module its attributes (server.describe_graph, server._bridge...) are Any to the checker.
 server: types.ModuleType = _server_module
+# how a refusal ends where Designer can do the thing and only the tool can't
+BY_A_SCRIPT = '; a script can %s (search_api finds the calls)'
 REAL_OWN_TEMP = server._own_temp  # the autouse fixture below replaces them
 REAL_OWN_HOME = server._own_home
 REAL_SHORT_TEMP = server.SHORT_TEMP
@@ -536,8 +538,8 @@ def codes_in(text: str) -> list[str]:
 
 
 def receipt_in(text: str) -> str:
-    """The receipt that the last section read of the guide's scripting part ends with: the last thing in it, so that a
-    client that cuts the text never shows the receipt without the rest."""
+    """The receipt that the guide's page before a first script ends with: the last thing in it, so that a client that
+    cuts the text never shows the receipt without the rest."""
     found = re.search(r"get_guide\(receipt='([^']+)', guide_code='<the next code>'\)\Z", text)
     assert found, text[-300:]
     return found.group(1)
@@ -576,7 +578,8 @@ def with_client(job: Callable[[Client], Awaitable[None]]) -> None:
 
 def call_tool(tool: str, arguments: dict[str, Json]) -> CallToolResult | InputRequiredResult:
     """What a client's call of a tool gives, sent, if the tool needs one, with a code of an agent that has read the
-    guide, its scripting part too: the same agent in each call of a test. Raises what the server refuses the call with."""
+    guide, the page before a first script too: the same agent in each call of a test. Raises what the server refuses
+    the call with."""
     if tool in server.server.gated:
         reader = server.Reader(next(iter(server._CODES.values()), None))
         reader.scripting.confirmed = True

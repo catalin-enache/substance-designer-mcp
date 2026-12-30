@@ -16,6 +16,7 @@ from function_compiler import (
     DEFINITIONS,
     NUMBERS,
     ONLY_PROCESSORS,
+    READABLE,
     Compiled,
     ExpressionError,
     Function,
@@ -35,67 +36,37 @@ from library_functions import library_functions, overwritten_by_callers, shared_
 
 from .core import Graph, _bridge, _checked, _edit, _helpers_call, _sentence, _tool
 
-# What goes in set_function's expression: the grammar function_compiler.py compiles
+# What goes in set_function's expression: the grammar function_compiler.py compiles, in short. A session loads the tool
+# whole, so the whole grammar is in GUIDE.md, Expressions
 EXPRESSION = """\
 The function, in Python's expression syntax: statements `name = value`, each on a line of its own or after `;`, then \
-the result. Example: `xy = $pos * 2 - 1; sqrt(max(0, 1 - dot(xy, xy)))`. A # not followed by a letter starts a comment.
-Loops: `for i in range(N):`, then its indented statements. N is a whole number known in advance, such as 8 or \
-len(points) - 1, and i an int from 0. The statements may give a name bound before the loop a new value of its type, \
-which the next pass and what follows the loop read. A name first bound inside lives for one pass. Start a float sum \
-at 0.0, as 0 is an int.
-Lists: `points = [float2(0.1, 0.2), float2(0.7, 0.4)]`, its items of one type (numbers all whole are ints), only read, \
-as points[i], i an int, or counted, as len(points). An index out of range gives the item at the nearest end, but \
-for an int graph input below 0 in a Pixel Processor.
-Values: numbers, int or float as their use needs (alone, a float); true, false; the graph's inputs by id (a colour is \
-a float4, an enum an int); the node's input values by #name, each a value connected into it (apply_edits' connect to \
-input "#name"), such as a Value Processor's; a function graph's own inputs by id, in its own expression; Designer's \
-variables $pos (float2: in a Pixel Processor's function and the function graphs it calls, the pixel's centre over \
-the size, so 0 to 1, y from the top row; in set_fx_map's functions, as its fx_map says; refused in a Value \
-Processor's or a parameter's function, where it isn't the pixel's), $size (float2: the size in pixels), $sizelog2 \
-(float2: its log2), $tiling (int), $time (float: reads 0), \
-$physicalsize (float3: the graph's physical size; refused in a function graph, where it reads (0, 0, 0)) and \
-$pixelratio (int: the node's own $pixelratio, 0 stretch, 1 square; in a function graph, the calling node's). $depth, \
-$depthpow2 and $number are an FX-Map's: only set_fx_map's functions read them. $normalformat, which reads 0 in \
-Designer, is refused. A call of a \
-function graph is refused when a variable it reads, directly or through its calls, is refused in the caller's \
-function or in a function graph's.
-Constants: first lines such as `k: const = float(0.5)` or `#x: const = float4(1, 0, 0, 1)`, one for each name, put a \
-constant in place of every read of an input. A copy op's constants write them.
-float(), int(), float2() to float4() and int2() to int4(): a cast of one value, or components that add up, such as \
-float4(xy, 0, 1). Swizzles: .x, .xy, .zyx, .rgba.
-Operators: + - * / %, unary -, == != < <= > >=, and, or, not, `a if condition else b`. A float times a float vector \
-scales it; in + - /, a float with a float vector acts on each component. Another mix of types is refused, the message \
-naming the cast or swizzle to write. / of two ints truncates (int(7) / 2 is 3). Designer computes negative ints wrongly: \
-keep ints at 0 or above, graph inputs too, and use floats for signed values (a negative int number is refused).
-Functions: abs, ceil, floor, sqrt, exp, log (natural), log2, sin, cos, tan (radians), min, max, pow, pow2(x) (2 to \
-the power x), lerp(a, b, x), dot, rand(max) (from 0 to max; in a Pixel Processor's function, varying from pixel to \
-pixel), cartesian(rho, theta), atan2(y, x), clamp(x, low, high), length, normalize; and the package's function graphs \
-by identifier, such as paint(uv, 0.5), their arguments of their inputs' types, in order. A function graph can't call \
-itself, directly or through others.
-The functions of Designer's library (its functions.sbs, functions_hash.sbs and 3d_functions.sbs), by name, such as \
-oneminus(x), or as library("3d_sdf_sphere", 0.3, p_input=float3($pos, 0)), which takes any name, one that can't be \
-written or that a function above has too. search_nodes finds them, and describe_node describes one. Their arguments go \
-in order, or by their inputs' names, and some inputs may be left out: a call that leaves out another, gives too many or \
-names none of them is refused with the list. The result names the variables these functions write, which one computed \
-later can read, and those they read, untested, that nothing in the expression wrote.
-Sampling, in a Pixel or Value Processor's function, in set_fx_map's, and in the function graphs they call: \
-sample(index, pos) reads the node's input image index (0 for input, 1 for input:1...; in set_fx_map's, the FX-Map \
-node's, 0 for inputpattern) at pos, a float2 from (0, 0) at the top-left to (1, 1), as a \
-float4; sample_lum(index, pos) gives its grey, the mean of R, G and B, a float. By name: filter='nearest' (the \
-default) or 'bilinear', wrap='repeat' (the default) or 'clamp'. index is a whole number, 0 or more.
-Every name and type is checked before anything is built, and a mistake names its column."""
+the result. Example: `xy = $pos * 2 - 1; sqrt(max(0, 1 - dot(xy, xy)))`. A # not followed by a letter starts a \
+comment.
+Names: the graph's inputs by id; the node's input values as #name; in a function graph's own expression, only that \
+function graph's inputs, by id. $pos is the pixel's centre, 0 to 1, y from the top row, in a Pixel Processor's \
+function and the function graphs it calls. $size is the size in pixels, $sizelog2 its log2.
+Loops: `for i in range(N):`, then indented statements, N a whole number known in advance. A pass can give a name bound \
+before the loop a new value of its type. Start a float sum at 0.0.
+Lists: `points = [float2(0.1, 0.2), float2(0.7, 0.4)]`, items of one type (numbers all whole are ints), read as \
+points[i], counted as len(points). An index out of range, below 0 too, gives the item at the nearest end, but for an \
+int graph input below 0 in a Pixel Processor.
+Types: float() to float4() and int() to int4() cast or put together, such as float4(xy, 0, 1). Swizzles: .x, .xy, \
+.rgba.
+Operators: + - * / %, == != < <= > >=, and, or, not, `a if condition else b`. In * + - /, a float works with a float \
+vector. Other mixes of types are refused. / of two ints truncates. Designer computes negative ints wrongly, an int \
+input's too: use floats for signed values.
+Functions: abs, ceil, floor, sqrt, exp, log, log2, sin, cos, tan (radians), min, max, pow, pow2(x) (2 to the power x), \
+lerp(a, b, x), dot, rand(max) (from 0 to max, another at each pixel of a Pixel Processor), cartesian(rho, theta), \
+atan2(y, x), clamp(x, low, high), length, normalize; the package's function graphs, by name; and those of Designer's \
+library, such as oneminus(x), which search_nodes finds.
+Sampling: sample(index, pos) reads input image index, 0 the first, at pos, 0 to 1 from the top-left, as a float4; \
+sample_lum(index, pos) reads its grey. filter='bilinear' smooths, wrap='clamp' stops the image repeating."""
 
 
-# What goes in set_function's changes, and in those of a function in set_fx_map's list
+# What goes in set_function's changes, and in those of a function in set_fx_map's list. The rest: GUIDE.md, Expressions
 CHANGES = """\
-Pieces of the function's text to replace, in place of expression, which gives it whole: [{"old": "k = 0.4", "new": \
-"k = 0.5"}]. They are made in order in the text the function was built from, which describe_graph shows, or for a \
-function that keeps none, in the one describe_graph writes from its nodes. The function is built again from what comes \
-out. Each old must be in the text exactly once, as the changes before it left the text. Refused where there is no such \
-text. Refused too where the text kept compiles to other nodes than the function's, as after a change by hand: \
-describe_graph may then show a text written from the nodes, so give expression, whole. A text the compiler refuses can \
-be corrected so, and one whose call lost its function graph changed, but a change by hand can't be told then, and is \
-lost. A change whose new holds its old is made again if sent again."""
+Pieces of the function's text to replace, instead of expression: [{"old": "k = 0.4", "new": "k = 0.5"}], made in \
+order. Each old must be in the text exactly once. describe_graph shows the text."""
 
 
 class _Typed(TypedDict):
@@ -193,12 +164,17 @@ NODE_OR_FUNCTION = "Give node_id, for a node's function, or function, for a func
 NO_PARAMETER = "parameter is a node's: a function graph has none."
 EXPRESSION_OR_CHANGES = 'Give expression, for the whole function, or changes, for pieces of the text it has'
 
+# what a call of a function graph does once its inputs or its output's type changed
+CALL_READS = 'a call reads 0, or no text, for an input it lost, and gives the new output'
+# what CALL_READS adds of an output of another type. A blend's opacitymult that gets a string draws as 1, and sbscooker
+# refuses the file, "Root node type mismatch" (the self-test's functions/texts.py; REVIEW.md SRV-537)
+RETYPED = ', of another type: its caller may then compute a wrong value, and the saved file may not render'
 # the results a Pixel Processor computes a value of: any other type computes black (GUIDE.md, Processors: perpixel)
 PIXEL = ('float', 'float4')
 # the results a Value Processor's function takes
 VALUE = ('bool', *NUMBERS)
 # how a Pixel Processor shows its result, by colorswitch and the result's type (GUIDE.md, Processors: perpixel;
-# a colour image into a blend's opacity: Library node facts)
+# a colour image into a blend's opacity: What goes wrong without an error)
 SHOWN = {
     (True, 'float'): 'colorswitch is on: the output is a colour image, the float in R, G and B. '
     "A blend's opacity reads a colour image as 0, so a mask needs colorswitch off.",
@@ -238,6 +214,22 @@ INPUT_VALUE_LOST_ON: dict[str, tuple[str, ...]] = {
     'sbs::compositing::transformation': ('filtering',),
 }
 LOST = '%s: its function %s, and %s is lost there: give it a value, or a function without %s.'
+# the operations measured to be computed in a seed's function with the numbers' bits, by their nodes' definition and
+# type, a vector's size left out. Of numbers written out, such as int(3) * int(4), they are right
+# (check_what_a_seeds_function_gives, tests/test_all_tools/fx_maps/draws.py; GUIDE.md, FX-Map node lists). Ints are
+# compared by their bits too, min and max included: right from 0 to 2139095040, and wrong above and below (a probe)
+IN_BITS = {
+    ('toint', 'int'): 'int() of a float',
+    ('tofloat', 'float'): 'float() of an int',
+    ('add', 'float'): '+ of two floats',
+    ('mul', 'int'): '* of an int',
+    ('div', 'int'): '/ of an int',
+    ('mod', 'int'): '% of an int',
+}
+SEED = (
+    "in a seed, Designer computes %s with the numbers' bits, not the numbers. Leave that out, in a condition too, and "
+    'choose between ints, such as int(1) if c < 2 else int(2), c being $number or a graph input'
+)
 
 
 def _function_type(typed: _Typed) -> str:
@@ -330,6 +322,8 @@ def _parameter_refusal(where: str, definition: str, parameter: str, value: _Type
     # a colour's alpha only the writer knows, as for a Pixel Processor (REVIEW.md SRV-193)
     fix = 'float4(c, 1)' if (result, need) == ('float3', 'float4') else converted('c', result, need)
     hint = ': write %s for its result c%s' % (fix, truncated(result, need, function['nodes'])) if fix else ''
+    if result.startswith('float') and _seeds(definition, parameter):
+        hint = ': ' + SEED % IN_BITS['toint', 'int']
     return '%s takes %s%s, and the expression gives %s%s.' % (
         where,
         with_article(need),
@@ -337,6 +331,30 @@ def _parameter_refusal(where: str, definition: str, parameter: str, value: _Type
         with_article(result),
         hint,
     )
+
+
+def _seeds(definition: str, parameter: str) -> bool:
+    """Whether `parameter`, of a node of `definition`, is the node's seed. A library node's input of that name isn't."""
+    return parameter == ('randomseed' if definition.startswith('sbs::fxmap::') else '$randomseed')
+
+
+def _in_bits(where: str, definition: str, parameter: str, function: Compiled) -> list[str]:
+    """A line warning of what `function`, on `where`, `parameter` of a node of `definition`, computes with the numbers'
+    bits (IN_BITS), or none: the user, 2026-12-29, warn, not refuse. What a function graph it calls computes isn't
+    looked at."""
+    if not _seeds(definition, parameter):
+        return []
+    nodes = function['nodes']
+    found = dict.fromkeys(  # each once
+        IN_BITS[operation]
+        for n in nodes
+        if (operation := (n['definition'].rstrip('1234'), n['type'].rstrip('1234'))) in IN_BITS
+        and not all(nodes[i]['definition'].startswith('const_') for i in n['inputs'].values())
+    )
+    if not found:
+        return []
+    computed = SEED % joined_with(list(found), 'and')
+    return ["Warning: %s: %s. What works: get_guide('FX-Map node lists')." % (where, computed)]
 
 
 def _lost(where: str, definition: str, parameter: str, function: Compiled) -> str | None:
@@ -513,9 +531,8 @@ def _resource_refusal(function: str, inputs: dict[str, str]) -> str | None:
         return refusal
     for input_id, type_ in inputs.items():
         why = name_refusal(input_id, False)
-        # what a Value Processor gives, as Designer's own function graphs use them
-        if why is None and type_ not in VALUE:
-            why = "%s is no type a function graph's input takes: give %s" % (type_, joined_with(VALUE, 'or'))
+        if why is None and type_ not in READABLE:
+            why = "%s is no type a function graph's input takes: give %s" % (type_, joined_with(READABLE, 'or'))
         if why:
             return 'input `%s`: %s' % (input_id, why)
     return None
@@ -549,36 +566,31 @@ def _set_resource(
         compiled = compile_expression(expression, given, resources, function, images=True)
     except ExpressionError as e:
         raise ToolError(_sentence(str(e)) + NOTHING) from e
-    if compiled['type'] not in VALUE:
-        raise ToolError(
-            '%s: the expression gives %s, and a function graph gives a bool, an int to int4 or a float to float4.%s'
-            % (function, with_article(compiled['type']), NOTHING)
-        )
     # left out, None: the build leaves them as Designer has them, a colour read as a float4 too (REVIEW.md HLP-233)
     call = 'set_function_resource(%r, %r, %r, %r)' % (graph, target, list(inputs.items()) if inputs else None, compiled)
     lines = [_edit(call, 'Claude: set function graph ' + function).rstrip(), *lines]
-    differs = before is not None and (list(given.items()) != list(kept.items()) or compiled['type'] != before.output)
+    retyped = before is not None and compiled['type'] != before.output
+    differs = retyped or (before is not None and list(given.items()) != list(kept.items()))
+    reads = CALL_READS + (RETYPED if retyped else '')
     callers, fx_map_callers, graph_callers = target['callers'], target['fx_map_callers'], target['graph_callers']
     if differs and callers:
         lines.append(
-            "%s's inputs or output changed, and %s call%s it: give each its function again with set_function, as a "
-            'call reads 0 for an input it lost, and gives the new output.'
-            % (function, joined_with(callers, 'and'), 's' if len(callers) == 1 else '')
+            "%s's inputs or output changed, and %s call%s it: give each its function again with set_function, as %s."
+            % (function, joined_with(callers, 'and'), 's' if len(callers) == 1 else '', reads)
         )
     # an FX-Map's inner node, which set_fx_map reaches, building only a changed expression (REVIEW.md HLP-239, SRV-315)
     if differs and fx_map_callers:
         lines.append(
-            "%s's inputs or output changed, and %s, in an FX-Map, call%s it: a call reads 0 for an input it lost, and "
-            "gives the new output. Read each FX-Map with describe_graph, its node_id the id after the graph's, and "
-            "give set_fx_map each call as a changed expression, as one given back unchanged isn't built again."
-            % (function, joined_with(fx_map_callers, 'and'), 's' if len(fx_map_callers) == 1 else '')
+            "%s's inputs or output changed, and %s, in an FX-Map, call%s it: %s. Read each FX-Map with describe_graph, "
+            "its node_id the id after the graph's, and give set_fx_map each call as a changed expression, as one given "
+            "back unchanged isn't built again."
+            % (function, joined_with(fx_map_callers, 'and'), 's' if len(fx_map_callers) == 1 else '', reads)
         )
     if differs and graph_callers:  # REVIEW.md SRV-441
         lines.append(
-            "%s's inputs or output changed, and %s call%s it, in the package's file as last saved: a call reads 0 for an "
-            "input it lost, and gives the new output. No tool can give a graph's own parameter its function again, so "
-            'ask the user to look at it in Designer.'
-            % (function, joined_with(graph_callers, 'and'), 's' if len(graph_callers) == 1 else '')
+            "%s's inputs or output changed, and %s call%s it, in the package's file as last saved: %s. No tool can give a "
+            "graph's own parameter its function again, so ask the user to look at it in Designer."
+            % (function, joined_with(graph_callers, 'and'), 's' if len(graph_callers) == 1 else '', reads)
         )
     lines += _unsampled_by_callers(function, target['reaching'], compiled['samples'])
     lines += _misread_by_callers(function, target['reaching'], compiled['variables'])
@@ -600,56 +612,35 @@ def set_function(
     parameter: Annotated[
         str | None,
         Field(
-            description="The node's parameter whose function is replaced (default: a Pixel Processor's perpixel, a "
-            "Value Processor's function)."
+            description="The parameter whose function is replaced (default: the Pixel or Value Processor's own "
+            'function).'
         ),
     ] = None,
     function: Annotated[
         str | None,
         Field(
-            description="A function graph of the graph's package, by identifier: made, or its nodes and inputs "
-            'replaced, the graph kept, so that the functions calling it still find it. An expression calls it by '
-            "this name, so it can't be one of the grammar's functions or casts. One already there is also taken by "
-            'its address, which makes none.'
+            description='The name of a function graph of the package, made or replaced; the functions that call it '
+            'still find it.'
         ),
     ] = None,
     inputs: Annotated[
         dict[str, str] | None,
         Field(
-            description="The function graph's inputs, {id: type} in a call's order, such as {'uv': 'float2', 'k': "
-            "'float'}: each a bool, int to int4 or float to float4. Its expression reads them by id. Left out or {}, "
-            'the function graph keeps the inputs it has, and a new one gets none: to have one with none, make it under '
-            'another identifier.'
+            description="The function graph's inputs in a call's order, {id: type}, such as {'uv': 'float2', 'k': "
+            "'float'}: bool, int to int4, float to float4 or string. Left out or {}, it keeps those it has."
         ),
     ] = None,
     changes: Annotated[list[Change] | None, Field(description=CHANGES)] = None,
     graph: Graph = None,
 ) -> str:
-    """Replace a node's function with an expression, compiled into Designer's function nodes: a Pixel Processor's
-    perpixel, a Value Processor's function, or any parameter's (such as a levels' leveloutlow from graph inputs). One
-    undo step. With `changes` instead of `expression`, the expression is the text the function has, with pieces of it
-    replaced: the function is built whole all the same, and the result gives the lines changed. The result must be a
-    float or a float4 for a Pixel Processor, as other types compute black; any number or bool for a Value Processor,
-    whose output takes its type, and one that drives input values must give their type (give it its function before
-    connecting it); the parameter's own type for a parameter. An input value read must have a value of its type
-    connected: a parameter's function refuses one with nothing, and a processor's result says it has nothing (a float
-    one reads 0). A sampled input image with nothing connected reads (0, 0, 0, 0): the result says so, of each node
-    calling a function graph too. A `$` parameter but $randomseed is made Absolute, as apply_edits' set makes it:
-    inherited, a function on $outputsize is an offset and one on $format is ignored. On $outputsize the function gives
-    log2 of the size, and a constant above 13 is refused. A loop, a called function graph's too, and an input value are
-    refused on the parameters where they are lost, such as a blend's blendingmode. Nothing is built when anything is
-    wrong: a name, a type, a change, the node or the parameter. A name the function's result doesn't use, or a loop
-    giving only such names, is no mistake: it gets no nodes, and a warning says which and where. The result says how
-    many nodes were built and the output's type, and how a Pixel Processor's colorswitch shows it. The expression is
-    kept in the file as given, its comments too, in a comment in the function's own graph: whoever opens the function
-    sees it, and describe_graph shows it again.
-
-    With `function` instead of `node_id`, it makes or replaces a function graph stored in the package, which any
-    expression of the package then calls by name: the result gives its name, inputs and output's type, and names
-    what calls it when its inputs or output changed, and each node's function calling it where a variable it reads
-    gives another value, such as `$pos` in a Value Processor's function, where its loop's value is lost, or where a
-    graph input has the name of a variable it now writes. If a function graph it replaces fails to take its new
-    inputs, Designer's Undo takes that step back while it is the newest, and the error says so."""
+    """Replace a node's function with an expression, in one undo step: a Pixel Processor's perpixel, a Value Processor's
+    function, or any parameter's. With `function` instead of `node_id`, it makes or replaces a function graph of the
+    package, which the package's expressions call by name. With `changes` instead of `expression`, it replaces pieces of
+    the text the function has. Nothing is built when a name, a type, a change, the node or the parameter is wrong, and
+    the message says what. The result must be a float or a float4 for a Pixel Processor, any number or bool for a Value
+    Processor, and the parameter's own type for a parameter. On $outputsize it is log2 of the size. Read the lines of
+    the result: they say what reads wrongly, what isn't used and what to give again. The whole grammar and the rare
+    cases: get_guide('Expressions')."""
     if bool(node_id) == bool(function):
         raise ToolError('%s%s.%s' % (NODE_OR_FUNCTION, ', not both' if node_id else '', NOTHING))
     if (expression is None) == (changes is None):
@@ -681,4 +672,5 @@ def set_function(
         lines.append("The Value Processor's output is %s now." % with_article(compiled['type']))
     sampled = _unsampled(target['node'], images or [], compiled['samples'])
     shared = shared_variables(compiled, types, functions, None)
-    return '\n'.join(lines + _unconnected(target, compiled) + sampled + shared + _unused(where, compiled))
+    in_bits = _in_bits(where, target['definition'], target['parameter'], compiled)
+    return '\n'.join(lines + _unconnected(target, compiled) + sampled + shared + in_bits + _unused(where, compiled))

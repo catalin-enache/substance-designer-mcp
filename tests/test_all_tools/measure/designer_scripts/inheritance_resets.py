@@ -11,6 +11,7 @@ from sd.api.sdbasetypes import int2
 from sd.api.sdpackagemgr import SDPackageMgr
 from sd.api.sdproperty import SDProperty, SDPropertyCategory, SDPropertyInheritanceMethod
 from sd.api.sdvalue import SDValue
+from sd.api.sdvalueenum import SDValueEnum
 from sd.api.sdvalueint import SDValueInt
 from sd.api.sdvalueint2 import SDValueInt2
 
@@ -58,4 +59,6 @@ print(
     'NODE_SIZE=%s'
     % resets(n, '$outputsize', SDValueInt2.sNew(int2(1, 1)), lambda v: ((s := v.get()).x, s.y), IM.RelativeToParent)
 )
+deep = SDValueEnum.sFromValueId('sbs::compositing::format', 'hdr_high_precision')
+print('NODE_FORMAT=%s; set: %d' % (resets(n, '$format', deep, lambda v: v.get(), IM.RelativeToParent), deep.get()))
 print('GRAPH_SEED=%s' % resets(g, '$randomseed', SDValueInt.sNew(5), lambda v: v.get(), IM.RelativeToParent))

@@ -13,6 +13,7 @@ chain of docked nodes by the host of the last docked node. The API doesn't say w
 counts by its own centre."""
 
 from .core import (
+    _BY_A_SCRIPT,
     _MORE_HINT,
     _PM,
     _RAISE_LIMIT,
@@ -22,6 +23,7 @@ from .core import (
     SDProperty,
     SDPropertyCategory,
     SDSBSCompGraph,
+    SDSBSFunctionGraph,
     SDTexture,
     SDTypeEnum,
     SDValue,
@@ -36,16 +38,16 @@ from .core import (
     _focused,
     _function_definitions,
     _FunctionDefinition,
-    _graph_name,
-    _is_named,
     _library_folder,
     _links_text,
     _more,
+    _names_shown,
     _new_instance,
     _new_node,
     _node_head,
     _nodes,
     _output_note,
+    _read_name,
     _shared_by_instances,
     _shown_as,
     _texture,
@@ -118,9 +120,9 @@ def describe_graph(
     nodes instead, in its order, its text closing the first line ("frame 'Arches': 40 nodes"). With `node_ids` or
     `part`, the frames, comments and function graphs aren't listed. A listing of fewer nodes than the graph's, one cut
     by `limit` too, says what each feeds outside it (_feeds_outside)."""
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     nodes = _nodes(g)
-    print('graph %s: %d nodes' % (_graph_name(g), len(nodes)) + ('; ' + part[0] if part else ''))
+    print('graph %s: %d nodes' % (_read_name(g), len(nodes)) + ('; ' + part[0] if part else ''))
     _print_size(g)
     try:
         frames, comments = graph_objects_summary(g)
@@ -207,14 +209,15 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
     if g is None:
         raise RuntimeError("No graph is open in Designer's editor, so nothing is selected there.")
     if not isinstance(g, SDSBSCompGraph):
+        by_a_script = _BY_A_SCRIPT % "read a function graph's" if isinstance(g, SDSBSFunctionGraph) else ''
         raise RuntimeError(
             "The graph open in Designer's editor (%s) is not a compositing graph: selected reads a compositing graph's "
-            'selection only.' % _shown_as(g)
+            'selection only%s.' % (_shown_as(g), by_a_script)
         )
-    if identifier and not _is_named(g, identifier):
+    if identifier and not _names_shown(g, identifier.removeprefix('instance:')):
         raise RuntimeError(
             "selected reads the selection of the graph in Designer's editor, which is %r, not %r. To read one in %r, "
-            'open it there with open_graph and have the user select in it.'
+            'have the user open it there and select in it.'
             % (_address(g) if '/' in identifier else g.getIdentifier(), identifier, identifier)
         )
     ui = _ui()
@@ -227,9 +230,9 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
             counts.append(_counted(count, label))
     if not node_ids:  # describe_graph lists every node for no node_ids
         if not counts:
-            print('graph %s: nothing selected in the editor' % _graph_name(g))
+            print('graph %s: nothing selected in the editor' % _read_name(g))
             return
-        print('graph %s: no node selected in the editor, only %s' % (_graph_name(g), ', '.join(counts)))
+        print('graph %s: no node selected in the editor, only %s' % (_read_name(g), ', '.join(counts)))
     else:
         describe_graph(g, node_ids, include_params, limit, hint=_RAISE_LIMIT)
         if counts:
@@ -241,7 +244,7 @@ def describe_selected(identifier: str | None = None, include_params: bool = Fals
 def describe_frame(identifier: str | None, title: str, include_params: bool = False, limit: int = 400) -> None:
     """describe_graph(frame=...): the nodes whose centre lies in the frame titled `title`, edges included, in the
     graph's order. The frame is found as _frame_area finds it. Why the centre: the module's docstring."""
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     x, y, w, h, found = _frame_area(g, title)
     inside = [n for n in _nodes(g) if _inside(_xy(n.getPosition()), (x, y, w, h))]
     part = 'frame %r: %s' % (found, _counted(len(inside), 'node'))
@@ -271,7 +274,7 @@ def describe_upstream(
 ) -> None:
     """describe_graph(upstream_of=...): the node `node_id`, then the nodes feeding it (_upstream), so that `limit`
     keeps the nearest. A node the graph lacks is refused."""
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     nodes, steps = _upstream(_node(g, node_id), depth)
     part = 'upstream of %s: %s, %s back' % (
         nodes[0].getIdentifier(),
@@ -434,8 +437,9 @@ def _describe_function_node(found: _FunctionDefinition) -> None:
 
 def _gives_a_value(prop: SDProperty) -> bool:
     """Whether an output gives one value instead of an image: a Value Processor's, a library graph's such as
-    constant_float's, or an output node's that a value feeds."""
-    return _type(prop).getId() in _VALUE_TYPES
+    constant_float's, or an output node's that a value feeds. A Value Processor whose function gives a string is one
+    too, holding 0, though no input value takes it (_VALUE_TYPES; REVIEW.md HLP-487)."""
+    return _type(prop).getId() in (*_VALUE_TYPES, 'string')
 
 
 def _output_shown(node: SDNode, prop: SDProperty) -> str:

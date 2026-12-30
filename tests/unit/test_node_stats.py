@@ -98,6 +98,7 @@ def _value_bridge(monkeypatch: pytest.MonkeyPatch, kind: str, value: object, not
         ('float2', [0.4999999701976776, 0.5], 'one value, a float2', '0.49999997, 0.5'),
         ('float3', [float(np.float32(1 / 3)), 0.0, -0.0], 'one value, a float3', '0.33333334, 0.0, -0.0'),
         ('float4', [1e20, 0.5, 0.25, 1.0], 'one value, a float4', '1e+20, 0.5, 0.25, 1.0'),
+        ('string', 0.0, 'one value, a string, for which Designer holds 0', '0.0'),  # REVIEW.md HLP-487
     ],
 )
 def test_an_output_giving_a_value_prints_it_by_its_type(
@@ -144,6 +145,7 @@ VALUES: dict[str, Held] = {
     'float': 0.5,
     'int2': SimpleNamespace(x=1, y=2),
     'float3': SimpleNamespace(x=0.10000000149011612, y=0.5, z=1.0),
+    'string': 0.0,  # a Value Processor's whose function gives one, as Designer holds it (REVIEW.md HLP-487)
 }
 
 

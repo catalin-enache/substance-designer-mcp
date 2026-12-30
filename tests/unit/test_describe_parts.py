@@ -35,7 +35,7 @@ def chain(helpers: types.ModuleType) -> None:
     f = Node('f')
     e = Node('e', {'input1': b, 'input2': f})
     graph = Graph([a, f, e, c, b, d])
-    vars(helpers)['find_graph'] = lambda identifier: graph
+    vars(helpers)['find_graph'] = lambda identifier, library: graph
 
 
 def test_a_walk_lists_the_node_then_what_feeds_it_nearest_first(
@@ -62,7 +62,7 @@ def test_the_nodes_of_two_graphs_of_a_name_are_told_apart_by_their_addresses(
         Node(uid, kind='sbscompgraph_instance', resource=Graph([], identifier=name, package=package, folder=folder))
         for uid, name, folder in (('1', 'wall', ''), ('2', 'wall', 'v2/'), ('3', 'floor', 'v2/'))
     ]
-    vars(helpers)['find_graph'] = lambda identifier: Graph(nodes)
+    vars(helpers)['find_graph'] = lambda identifier, library: Graph(nodes)
     helpers.describe_graph('G')
     listed = ['1 instance:pkg:///wall @(0,0)', '2 instance:pkg:///v2/wall @(0,0)', '3 instance:floor @(0,0)']
     assert capsys.readouterr().out.splitlines()[-3:] == listed
@@ -85,7 +85,7 @@ def test_an_instance_is_named_by_its_graphs_address_while_another_open_graph_has
     bitmap = Node('wall', kind='bitmap', resource=Resource('wall'))  # no graph: its name reaches none
     nodes = [*instances(in_v2, clouds, clouds_2), bitmap]
     g = Graph(nodes, package=walls)
-    vars(helpers)['find_graph'] = lambda identifier: g
+    vars(helpers)['find_graph'] = lambda identifier, library: g
 
     def listed(*packages: Package) -> list[str]:
         """What each node is called, `packages` the user packages: in the whole list, in a part, and on its own."""
@@ -113,7 +113,7 @@ def test_the_names_that_open_graphs_share_are_read_once_for_all_the_nodes(helper
     reads = []
     for nodes in ([Node('1')], instances(wall), instances(*[wall] * 9)):
         g = Graph(nodes, package=walls)
-        vars(helpers)['find_graph'] = lambda identifier, g=g: g
+        vars(helpers)['find_graph'] = lambda identifier, library, g=g: g
         helpers._PM.getUserPackages.reset_mock()
         helpers._PM.getUserPackages.return_value = [walls]
         helpers.describe_graph('G')
@@ -174,7 +174,7 @@ def framed(helpers: types.ModuleType) -> None:
         Node('far', x=900, y=900),
     ]
     graph = Graph(nodes, [Frame('Arches', (0, 0), (400, 300)), Frame('Pillars', (300, 200), (400, 300))])
-    vars(helpers)['find_graph'] = lambda identifier: graph
+    vars(helpers)['find_graph'] = lambda identifier, library: graph
 
 
 @pytest.mark.parametrize(
@@ -212,7 +212,7 @@ def test_an_exact_title_wins_over_one_in_another_case_which_alone_is_refused_as_
     # REVIEW.md HLP-358: open_graph(frame=) finds a frame so too (_frame_area)
     nodes = [Node('in_upper', x=10, y=10), Node('in_lower', x=1010, y=10)]
     frames = [Frame('Arches', (0, 0), (400, 300)), Frame('arches', (1000, 0), (400, 300))]
-    vars(helpers)['find_graph'] = lambda identifier: Graph(nodes, frames)
+    vars(helpers)['find_graph'] = lambda identifier, library: Graph(nodes, frames)
     helpers.describe_frame('G', 'Arches', False, 400)
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "graph G: 2 nodes; frame 'Arches': 1 node"

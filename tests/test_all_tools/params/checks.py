@@ -19,6 +19,7 @@ from test_all_tools.common import (
     designer_script,
     expect,
     near,
+    refs,
     text,
 )
 from test_all_tools.params.readings import (
@@ -28,6 +29,7 @@ from test_all_tools.params.readings import (
     GREY_INVERTED,
     GREY_RAMP,
     RAMP,
+    RAMP_HALVED,
     RED_TO_BLUE,
     as_json,
     band_values,
@@ -235,6 +237,7 @@ async def run(ctx: Ctx) -> None:
     await check_describe_node_shows_a_new_nodes_keys(ctx)
     await check_set_gradient_keys(ctx)
     await check_set_curve_points(ctx)
+    await check_keys_above_1_are_set_with_a_warning(ctx)
     await check_key_refusals_leave_the_graph_unchanged(ctx)
     await check_sweep_over_gradient_keys(ctx)
     await check_expose_refuses_gradient_keys(ctx)
@@ -324,6 +327,24 @@ async def check_gradient_and_curve_keys(ctx: Ctx) -> None:
             'gradient, red at 0, blue at 1.5': 'RGBA32F 1.000/0.000/0.000/1.000 0.867/0.000/0.133/1.000 '
             '0.778/0.000/0.222/1.000 0.689/0.000/0.311/1.000 0.556/0.000/0.444/1.000 0.467/0.000/0.533/1.000 '
             '0.333/0.000/0.667/1.000',
+            # keys far above 1: the part up to 1 of the line to the next; all of them above 1: the first one's colour
+            'gradient, red at 0, green at 64, blue at 255': 'RGBA32F 1.000/0.000/0.000/1.000 0.997/0.003/0.000/1.000 '
+            '0.995/0.005/0.000/1.000 0.993/0.007/0.000/1.000 0.990/0.010/0.000/1.000 0.988/0.012/0.000/1.000 '
+            '0.984/0.016/0.000/1.000',
+            'gradient, red at 2, blue at 3': ALL_RED,
+            # an input above 1 is read as 1, so that a key above 1 is never reached (_warn_above_1's words)
+            'the ramp to 2': 'LUM32F 0.000 0.400 0.667 0.933 1.333 1.600 2.000',
+            'gradient, no keys, on the ramp to 2': 'RGBA32F 0.000/0.000/0.000/1.000 '
+            '0.400/0.400/0.400/1.000 0.667/0.667/0.667/1.000 0.933/0.933/0.933/1.000 1.000/1.000/1.000/1.000 '
+            '1.000/1.000/1.000/1.000 1.000/1.000/1.000/1.000',
+            'gradient, red at 0, blue at 2, on the ramp to 2': 'RGBA32F 1.000/0.000/0.000/1.000 '
+            '0.800/0.000/0.200/1.000 0.667/0.000/0.333/1.000 0.533/0.000/0.467/1.000 0.500/0.000/0.500/1.000 '
+            '0.500/0.000/0.500/1.000 0.500/0.000/0.500/1.000',
+            'curve, (0, 0) and (2, 1), on the ramp to 2': 'LUM32F 0.000 0.200 0.333 0.467 0.500 0.500 0.500',
+            'curve, no keys, on the ramp to 2': 'LUM32F 0.000 0.400 0.667 0.933 1.000 1.000 1.000',
+            'curve, red (0, 0) and (2, 1), on the colour ramp to 2': 'RGBA32F 0.000/0.000/0.000/0.000 '
+            '0.200/0.400/0.400/0.400 0.333/0.667/0.667/0.667 0.467/0.933/0.933/0.933 0.500/1.000/1.000/1.000 '
+            '0.500/1.000/1.000/1.000 0.500/1.000/1.000/1.000',
             # grayscale: the mean of the colour's R, G and B; a colour input: everywhere the colour of the key at position
             # 0, which is listed first too
             'gradient, red at 0, white at 1, colorswitch off': 'LUM32F 0.333 0.467 0.556 0.644 0.778 0.867 1.000',
@@ -358,6 +379,14 @@ async def check_gradient_and_curve_keys(ctx: Ctx) -> None:
             'curve, (0.2, 0) and (0.8, 1)': 'LUM32F 0.000 0.000 0.222 0.444 0.778 1.000 1.000',
             # a point below x 0: pixel 0 computes 0, off the line through the points (0.143)
             'curve, (-0.2, 0) and (1.2, 1)': 'LUM32F 0.000 0.286 0.381 0.476 0.619 0.714 0.857',
+            # points above 1, as a gradient's keys: the part up to 1, whatever the array and the handles
+            'curve, (0, 0), (2, 1), (255, 0) on their points': 'LUM32F ' + ' '.join(RAMP_HALVED),
+            'curve, (2, 0.2) and (3, 0.8)': 'LUM32F ' + ' '.join(['0.200'] * 7),
+            'curve, (0, 0) right (1, 0), (2, 1) left (1, 1)': 'LUM32F 0.000 0.015 0.043 0.091 0.204 0.309 0.500',
+            **{
+                'curve, colour ramp, %s (0, 0) and (2, 1)' % pid: colour_ramp(*CHANNELS[pid], into=RAMP_HALVED)
+                for pid in CURVES
+            },
             # on a grey input only curveluminance acts, the four others not; on a colour one, each array on its
             # channels, and curvered before curveluminance (the order measured with it alone)
             **{'curve, grey ramp, %s inverts' % pid: GREY_RAMP for pid in CURVES if pid != 'curveluminance'},
@@ -451,10 +480,57 @@ async def check_set_curve_points(ctx: Ctx) -> None:
     check('apply_edits', "set: a Curve's handles, computed: absolute points", eased, str(ease))
 
 
+TO_255: Json = [[0, [1, 0, 0]], [128, [0, 1, 0]], [255, [0, 0, 1]]]
+ABOVE_1 = (
+    'WARNING: %s.%s was given a %s. Designer computes only the part from 0 to 1. Were 0..255 or percent values meant? '
+    'Then divide them.'
+)
+
+
+async def check_keys_above_1_are_set_with_a_warning(ctx: Ctx) -> None:
+    """set, add and sweep_param take a Gradient Map's key or a Curve's point above 1, and warn of it: one line for a
+    parameter, or for a sweep's values, naming the highest. Keys up to 1 get none. The keys read back as given."""
+    c, G = ctx.c, ctx.G
+
+    def warned(t: str) -> list[str]:
+        return [line for line in t.splitlines() if 'WARNING' in line]
+
+    ops: Ops = [
+        {'op': 'set', 'node': ctx.gradient, 'params': {'gradientrgba': TO_255}},
+        {'op': 'set', 'node': ctx.curve, 'params': {'curveluminance': [[0, 0], [1.25, 1]], 'curvered': INVERT}},
+        {
+            'op': 'add',
+            'definition': 'curve',
+            'ref': 'added',
+            'params': {'curvegreen': [[[0, 0], [0, 0], [1, 0]], [100, 1]]},
+        },
+    ]
+    t = text(await c('apply_edits', {'ops': ops, **G}))
+    added = refs(t).get('added', '')
+    await c('apply_edits', {'ops': [{'op': 'delete', 'node': added}], **G})  # before anything can fail
+    wanted = [
+        ABOVE_1 % (ctx.gradient, 'gradientrgba', 'key at 255'),
+        ABOVE_1 % (ctx.curve, 'curveluminance', 'point at x 1.25'),
+        ABOVE_1 % (added, 'curvegreen', 'point at x 100'),
+    ]
+    check('apply_edits', 'set and add: keys above 1, a warning for each parameter', warned(t) == wanted, t)
+    d = await described(ctx, [ctx.gradient])
+    held = '((0.0, (1.0, 0.0, 0.0, 1.0)), (128.0, (0.0, 1.0, 0.0, 1.0)), (255.0, (0.0, 0.0, 1.0, 1.0)))'
+    check('describe_graph', 'include_params: keys above 1, as given', read_back(d, 'gradientrgba') == held, d)
+    _, got = await band_values(ctx, ctx.curve)
+    line = len(got) == 5 and all(near(g, [band / 1.25]) for g, band in zip(got, BANDS, strict=True))
+    check('apply_edits', 'set: a point above 1, computed: the line up to 1', line, str(got))
+    sweep: ToolArgs = {'node_id': ctx.gradient, 'param': 'gradientrgba', 'values': [KEYS, TO_255], 'tile_size': 64, **G}
+    t = text(await c('sweep_param', sweep))
+    check('sweep_param', 'keys above 1 in one value: a warning', warned(t) == wanted[:1], t)
+    t = text(await c('sweep_param', {**sweep, 'values': [KEYS]}))
+    check('sweep_param', 'keys up to 1: no warning', 'gradientrgba = ' in t and not warned(t), t)
+
+
 # (what is refused, the params set, what the refusal starts with)
 REFUSALS: list[tuple[str, dict[str, Json], str]] = [
     ('not a list', {'gradientrgba': 0.5}, 'gradientrgba takes a list of keys'),
-    ('a position above 1', {'gradientrgba': [[0, [1, 0, 0]], [1.5, [0, 0, 1]]]}, 'gradientrgba[1]: position is'),
+    ('a position below 0', {'gradientrgba': [[0, [1, 0, 0]], [-0.1, [0, 0, 1]]]}, 'gradientrgba[1]: position is'),
     ('a colour of 2 numbers', {'gradientrgba': [[0, [1, 0]]]}, 'gradientrgba[0]: colour is'),
     ('a midpoint above 1', {'gradientrgba': [[0, [1, 0, 0], 2]]}, 'gradientrgba[0]: midpoint is'),
     ('a key of 4 items', {'gradientrgba': [[0, [1, 0, 0], 0.5, 1]]}, 'gradientrgba[0]: a key is'),

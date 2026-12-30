@@ -57,6 +57,8 @@ from sd.api.sdvaluearray import SDValueArray as SDValueArray
 from sd.api.sdvaluestruct import SDValueStruct as SDValueStruct
 from sd.api.sdvaluetexture import SDValueTexture
 
+from .library import _library_graph_to_read
+
 # Python writes an infinity as this name in the calls the server sends: a function's constant that no 32-bit float holds,
 # from its text or from the nodes Designer holds (REVIEW.md SRV-469)
 inf = math.inf
@@ -131,10 +133,13 @@ def _is_library_file(file: str) -> bool:
 
 def _library_refusal(reason: str) -> RuntimeError:
     """The one refusal for Designer's library packages, on every path, with what does work (ROADMAP item 27, REVIEW.md
-    HLP-58). find_graph takes the name of a library graph while that graph is open in the editor, and only then, so
-    open_graph can't open one. An edit is refused either way."""
+    HLP-58). find_graph takes a library graph for describe_graph and list_graph_inputs, and for the other tools only while
+    that graph is open in the editor, so open_graph can't open one. An edit is refused either way. A copy of its file
+    outside the library's folder is a package of the user's."""
     return RuntimeError(
-        "%s. While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
+        '%s. describe_graph and list_graph_inputs read a library graph, by the definition search_nodes gives. To change '
+        "one, copy its .sbs file out of Designer's library folder and open the copy with open_package. While the graph is "
+        "open in Designer's editor (the user opens it, open_graph can't), the other read tools take its name, and "
         'snapshot_graph keeps a copy' % reason
     )
 
@@ -220,6 +225,16 @@ def _is_named(g: SDGraph, name: str) -> bool:
     return g.getIdentifier() == name
 
 
+def _names_shown(g: SDSBSCompGraph, name: str) -> bool:
+    """Whether `name` names g, the graph in the editor: by _is_named, or for a graph of Designer's library by the
+    definition that _instanced_name gives while another graph has its identifier, whether or not one has now (REVIEW.md
+    HLP-479)."""
+    pkg = g.getPackage()
+    return _is_named(g, name) or (
+        _is_library_package(pkg) and name == _library_definition(pkg.getFilePath(), _address(g).removeprefix('pkg:///'))
+    )
+
+
 def _open_graphs(library: bool = False) -> list[SDSBSCompGraph]:
     """The graphs of the user's open packages, or of Designer's library packages open."""
     return [
@@ -270,12 +285,14 @@ def _names_at(pkg: SDPackage, addresses: Collection[str]) -> dict[str, str]:
     return {a: _graph_name(graphs[a], shared) if a in graphs else a.removeprefix('pkg:///') for a in addresses}
 
 
-def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph:
+def find_graph(identifier: str | SDSBSCompGraph | None = None, library: bool = False) -> SDSBSCompGraph:
     """Compositing graph by identifier or address (_is_named) among the user's open packages; default: the graph shown
-    in the UI. A library graph is found only while it is the one shown, and no graph of the user's has that name
-    (REVIEW.md HLP-371). A graph object is returned as is, so a batch keeps editing the graph it started on. Several open
-    graphs of one name (every new graph is "New_Graph", pkg:///New_Graph) are ambiguous unless one of them is open in
-    the UI."""
+    in the UI. A library graph is found only while it is the one shown (_names_shown), and no graph of the user's has
+    that name (REVIEW.md HLP-371). With `library`, for a helper that only reads and whose tool is wrapped as a read
+    (_read_step, server_tools/core.py), one that isn't shown is found too, by its definition, and its package loaded
+    (_library_graph_to_read). A name may then come after `instance:`, as a listing gives it. A graph object is returned
+    as is, so a batch keeps editing the graph it started on. Several open graphs of one name (every new graph is
+    "New_Graph", pkg:///New_Graph) are ambiguous unless one of them is open in the UI."""
     if isinstance(identifier, SDSBSCompGraph):
         return identifier
     current = _current_graph()
@@ -287,23 +304,28 @@ def find_graph(identifier: str | SDSBSCompGraph | None = None) -> SDSBSCompGraph
                 'The graph open in the UI (%s) is not a compositing graph; pass graph=<id>.' % _shown_as(current)
             )
         return current
-    matches = _graphs_named(identifier)
+    name = identifier.removeprefix('instance:') if library else identifier
+    matches = _graphs_named(name)
     if len(matches) == 1:
         return matches[0]
     by_address = '/' in identifier
     if not matches:
-        if isinstance(current, SDSBSCompGraph) and _is_named(current, identifier):
+        if isinstance(current, SDSBSCompGraph) and _names_shown(current, name):
             return current
+        if library and (found := _library_graph_to_read(identifier)) is not None:
+            return found
         if _graphs_named(identifier, library=True):
             called = 'has the address' if by_address else 'is named'
             raise _library_refusal("No user graph %s %r, only a graph of Designer's library" % (called, identifier))
-        if '.sbs/' in identifier:  # as a listing may name a library graph (_instanced_name; REVIEW.md HLP-476)
+        # as a listing may name a library graph (_instanced_name; REVIEW.md HLP-476)
+        if '.sbs/' in identifier and not library:
             form = "'<file>.sbs/<graph>' names a graph of Designer's library"
             raise _library_refusal('No user graph has the address %r: %s' % (identifier, form))
+        where = "open user packages or Designer's library" if library else 'open user packages'
         raise RuntimeError(
-            'No graph of the open user packages has the address %r.' % identifier
+            'No graph of the %s has the address %r.' % (where, identifier)
             if by_address
-            else 'Graph %r not found in open user packages.' % identifier
+            else 'Graph %r not found in %s.' % (identifier, where)
         )
     for g in matches:
         if _same_graph(g, current):
@@ -420,6 +442,9 @@ type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 type Shown = bool | int | float | str | tuple[Shown, ...] | None
 
 
+# how a refusal ends where Designer can do the thing and only the tool can't. Live checks do each: open a .sbsar
+# (node_copies' designer_scripts/sources.py), and read a function graph's selection (editor_open_and_zoom)
+_BY_A_SCRIPT = '; a script can %s (search_api finds the calls)'
 MAX_SIZE_LOG2 = 13  # 8192 px; 14 and 15 compute 8192 px too ("designer facts")
 _SIZE_UNIT = 'log2 of the size in pixels (0 is 1 px, 11 is 2048 px, 13 is 8192 px, the largest)'
 _OFFSET_UNIT = (
@@ -563,11 +588,12 @@ _FUNCTION_FILES = ('functions.sbs', 'functions_hash.sbs', '3d_functions.sbs')
 
 
 def _instanced_name(g: SDResource, shared: Collection[str] | None = None) -> str:
-    """The graph or the function graph that a node instances, as the tools print it. A graph of Designer's library by
-    its identifier, or by its definition while another graph of the library or one of the user's has that identifier:
-    both, after `instance:`, name it for describe_node and an add op (_library_path; REVIEW.md HLP-474). A function
-    graph of the library so too, but by its definition if any library graph has its identifier, or if its file isn't one
-    of _FUNCTION_FILES. Any other by _graph_name, given `shared`."""
+    """The graph or the function graph that a node instances, or the graph describe_graph shows, as the tools print it. A
+    graph of Designer's library by its identifier, or by its definition while another graph of the library or one of the
+    user's has that identifier: both name it for a read (find_graph's `library`), and after `instance:` for
+    describe_node and an add op too (_library_path; REVIEW.md HLP-474). A function graph of the library so too, but by its
+    definition if any library graph has its identifier, or if its file isn't one of _FUNCTION_FILES. Any other by
+    _graph_name, given `shared`."""
     if not isinstance(g, (SDSBSCompGraph, SDSBSFunctionGraph)) or not _is_library_package(g.getPackage()):
         return _graph_name(g, shared)
     name = g.getIdentifier()
@@ -578,6 +604,13 @@ def _instanced_name(g: SDResource, shared: Collection[str] | None = None) -> str
     return name if alone and name not in _users_names() else definition
 
 
+def _read_name(g: SDSBSCompGraph) -> str:
+    """The graph g as the first line of describe_graph's or list_graph_inputs' answer names it: _instanced_name, and
+    whose it is for one of Designer's library, which a name that the user's graph had finds once that is closed
+    (REVIEW.md HLP-480)."""
+    return _instanced_name(g) + (" (Designer's library)" if _is_library_package(g.getPackage()) else '')
+
+
 def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:
     """The _shared_names of the graphs that `nodes` instance: `shared` of node_kind, read once for all of them."""
     return _shared_names([g for n in nodes if isinstance(g := n.getReferencedResource(), SDSBSCompGraph)])
@@ -586,9 +619,9 @@ def _shared_by_instances(nodes: Sequence[SDNode]) -> set[str]:
 def node_kind(node: SDNode, shared: Collection[str] | None = None) -> str:
     """A node's kind, as the tools print it:
     - 'instance:<graph>' for an instance of a graph or a function graph, named by _instanced_name, given `shared`;
-    - 'bitmap:<resource>' or 'svg:<resource>' for a bitmap or an SVG node with its image, named by that image's
-      resource, which the node refers to as an instance refers to its graph ("designer facts", the facts check of what
-      a pass over a graph's nodes reads);
+    - '<definition>:<resource>' for another node that refers to a resource with an identifier: a bitmap or an SVG node
+      with its image, a text node with a font resource ("designer facts", the facts check of what a pass over a graph's
+      nodes reads);
     - else the node's definition without its module: 'levels' for sbs::compositing::levels, 'add' for
       sbs::function::add."""
     kind = _definition_id(node).removeprefix('sbs::compositing::').removeprefix('sbs::function::')
@@ -596,9 +629,9 @@ def node_kind(node: SDNode, shared: Collection[str] | None = None) -> str:
     # an FX-Map, and a processor with a function, refer to a graph of their own, which has no identifier (the same check)
     if ref is None or not ref.getIdentifier():
         return kind
-    if kind in ('bitmap', 'svg'):
-        return '%s:%s' % (kind, ref.getIdentifier())
-    return 'instance:' + _instanced_name(ref, shared)
+    if kind in ('sbscompgraph_instance', 'instance'):  # of a graph, a .sbsar's too, or of a function graph
+        return 'instance:' + _instanced_name(ref, shared)
+    return '%s:%s' % (kind, ref.getIdentifier())
 
 
 # _node_head, _links_text, _focused and _more: how describe_graph lists a graph's nodes, or a function's

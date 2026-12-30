@@ -17,8 +17,10 @@ from conftest import FakeGraph, fake_package
 
 LIBRARY = '/app/packages/bevel.sbs'
 WAY = (
-    "While it is open in Designer's editor (the user opens it, open_graph can't), read tools take its name, and "
-    'snapshot_graph keeps a copy'
+    'describe_graph and list_graph_inputs read a library graph, by the definition search_nodes gives. To change one, copy '
+    "its .sbs file out of Designer's library folder and open the copy with open_package. While the graph is open in "
+    "Designer's editor (the user opens it, open_graph can't), the other read tools take its name, and snapshot_graph "
+    'keeps a copy'
 )
 BY_NAME = "No user graph is named 'bevel', only a graph of Designer's library. "
 
@@ -78,6 +80,12 @@ REFUSALS = [
             "No user graph has the address %r: '<file>.sbs/<graph>' names a graph of Designer's library. " % name,
         )
         for name in ('materials/pbr/bevel.sbs/bevel', 'instance:bevel.sbs/bevel')
+    ),
+    (
+        # its address in its package is no definition: a tool that reads library graphs refuses it so too
+        "a library graph by its address, for a tool that reads the library's",
+        lambda h: closed(h).find_graph('pkg:///bevel', library=True),
+        "No user graph has the address 'pkg:///bevel', only a graph of Designer's library. ",
     ),
     ('saving by name', lambda h: closed(h)._package_of('bevel'), BY_NAME),
     ('saving the open one by name', lambda h: h._package_of('bevel'), LIBRARY + " belongs to Designer's library; not "),
@@ -242,6 +250,23 @@ def test_every_helper_either_edits_through_the_check_or_only_reads(helpers: type
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'find_graph'
     }
     assert uses == reads
+    # those that take a graph of Designer's library that isn't in the editor, loading its package: the helpers of
+    # describe_graph and list_graph_inputs, and no other
+    takes = {
+        f.name
+        for f in tree.body
+        if isinstance(f, ast.FunctionDef)
+        for n in ast.walk(f)
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == 'find_graph' and (len(n.args) > 1 or n.keywords)
+    }
+    assert takes == {
+        'describe_frame',
+        'describe_function',
+        'describe_graph',
+        'describe_summary',
+        'describe_upstream',
+        'list_graph_inputs',
+    }
 
 
 def test_a_library_graph_object_is_refused_too(helpers: types.ModuleType) -> None:

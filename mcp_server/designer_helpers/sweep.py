@@ -25,7 +25,7 @@ from .core import (
     os,
 )
 from .describe import _output_to_read, _with_node_texture, _write_pixels
-from .edits import _absolute_on_set, _make_value, _node, _target
+from .edits import _absolute_on_set, _make_value, _node, _target, _warn_above_1
 from .graph_inputs import (
     _READ_FROM_THE_FILE,
     _REPLACE,
@@ -178,7 +178,9 @@ def sweep_param(
         raise RuntimeError('sweeping a graph input needs view_node (the node to look at)')
     _output_to_read(view, output)  # what it refuses is refused before any value is set (REVIEW.md HLP-457)
     made = [[_make_value(prop, value)] for value in values]  # all of them before anything changes
-    tried = _before('%s.%s' % (node_id or 'graph', param), target, prop, param.startswith('$'))
+    where = '%s.%s' % (node_id or 'graph', param)
+    _warn_above_1(where, [value for [value] in made])
+    tried = _before(where, target, prop, param.startswith('$'))
     _try_values(g, [tried], made, view, output, out_dir)
 
 
@@ -204,8 +206,8 @@ def parameters_to_fit(
 ) -> None:
     """Prints CURRENT=, the graph's address, by which each batch of tries finds it again, and the kind and value of each
     of fit_to_reference's parameters, given as (node_id, param), a float as Designer holds it. The kind is its type, but
-    'hue' for the hue of an HSL node, whose values go round (GUIDE.md, Library node facts). A graph input that drives one
-    isn't told apart. Changes nothing, and refuses what try_values would."""
+    'hue' for the hue of an HSL node, whose values go round (GUIDE.md, What goes wrong without an error). A graph input
+    that drives one isn't told apart. Changes nothing, and refuses what try_values would."""
     g = _graph_to_edit(identifier)
     _output_to_read(_node(g, view_node), output)
     shown = []

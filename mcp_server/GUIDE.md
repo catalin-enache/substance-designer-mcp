@@ -3,168 +3,166 @@
 `get_guide()` serves this part, the core, and ends it with the codes that later calls take. Each agent that works in
 Designer reads it itself: a subagent too, and the same agent again after its context was compacted.
 
-The part for raw `sd` and Qt code, at the end, is served section by section: `get_guide('scripting')` lists them.
+These tools cover only part of what Designer offers. `search_api` looks up more, by a word, in its Python API, and a
+script does it. Before your first script, read the page that `get_guide('scripting')` gives.
 
 ## Rules that protect the user's work
 
 - **Never print, log or send the bridge token** (`~/.sd_claude_bridge_kve_token`): it gives code execution in Designer.
-- **Undo your own work with `undo_edits`, and only with it.** It takes back your calls, newest first. If steps
-  that aren't yours sit on top of them (the user's, or another session's), it stops and names them: ask the user
-  whether those may be undone too, and if they agree, call it again with `include_others`. With no such steps on top,
-  undo as you need. A step of another agent of this session isn't yours either: only the main session takes it back,
-  with `include_others`. A subagent stops and reports it to the agent that started it.
-  Designer keeps one Undo history, shared by all packages, so any other Undo can hit the user's
-  step (it happened once; a Redo at once restored it). A call that fails after it changed something takes back its
-  own step itself, only when that step, named with the call's tag, is on top (`_with_undo`, `server_tools/core.py`).
-- **Name the graph in every call once another agent works here too,** in raw code as well: each agent's `open_graph`
-  changes which graph is open. A call that would work on the open graph is then refused, and raw code isn't checked.
-  `designer_status` names the open one. A screenshot is not refused: one of the window, the graph, the 2D view or the
-  Properties panel names the open graph. A '3d' one shows the material of the graph opened last, so pass it `graph`.
+- **Undo your own work with `undo_edits`, and only with it.** Designer keeps one Undo history, shared by all packages,
+  so any other Undo can hit the user's step. `undo_edits` takes back your calls, newest first. If steps that aren't
+  yours sit on top, it stops and names them: ask the user before you call it again with `include_others`, unless your
+  own subagents made them. A subagent stops and reports it instead.
+- **Name the graph in every call once another agent works here too,** in raw code as well, which nothing checks. Each
+  agent's `open_graph` changes which graph is open.
+- **As a subagent, leave these to the agent that started you:** `set_link_display`, `save_package`,
+  `cancel_designer_job`, `launch_designer` and `quit_designer`, unless it told you to use them. They reach the other
+  agents' work.
 - **A Designer the user opened is theirs: never close it.** If a task needs it closed or restarted, or needs Designer
-  while it is closed, ask the user to save, close and reopen it, or to open it. Don't get around that with `kill` or a
-  script, even when the user asks: tell them to close it, as Designer then asks them about unsaved work itself. A
-  Designer an agent started is disposable: `quit_designer` ends it. Close yours when done, so the user doesn't start
-  working in it.
+  while it is closed, ask the user to do it. Don't use `kill` or a script, even when the user asks: when they close it
+  themselves, Designer asks them about unsaved work. A Designer an agent started is disposable: `quit_designer` ends it.
+  Close yours when done, so the user doesn't start working in it.
 - **`snapshot_graph` before risky or large edits** to a user's graph, then `diff_graph` and report the diff.
 - **Say of each change you suggest whether you tried it.**
-- **Never hot-reload the sd_claude_bridge_kve plugin** (`importlib.reload` inside Designer): the running server keeps
-  references to the old module and the bridge breaks until Designer restarts.
+- **Never hot-reload the sd_claude_bridge_kve plugin** (`importlib.reload` inside Designer): the bridge breaks until
+  Designer restarts.
 
-## Which tool for what
+## How to work
 
-Each tool's schema describes its parameters; this is when to reach for which.
+Each tool's description says what it does. This is how they work together.
 
-- **Start:** `designer_status`; `quit_designer` (the rules).
-- **Find and understand nodes:** `search_nodes`, then `describe_node` for connector ids, parameter types, **enum
-  values**, library slider ranges. Never guess ids or enum numbers; pick values inside the slider range. Most atomic
-  nodes, whose type `describe_graph` gives as an atomic name, have no graph of their own to open. Of the atomic nodes,
-  only an FX-Map holds one from the start, and a Pixel or Value Processor once given a function ("designer facts", the
-  `discovery` check of atomic nodes, and the `facts` check of what a pass over a graph's nodes reads).
-- **Inspect a graph:** `describe_graph`, `list_graph_inputs`. On a big graph, `describe_graph(summary=True)` first,
-  then `frame=` or `upstream_of=` for the part you need.
-- **Safety net:** `undo_edits`, `snapshot_graph`, `list_snapshots`, `diff_graph` (the rules).
-- **Look:** `preview_node` (any node, even one feeding no output), `screenshot_designer` (what the user sees),
-  `open_graph` (first, so the user and screenshots see it). `preview_node(tiled=True)` shows a map's
-  tiling seams, and `crop=` a detail at full resolution, up to `max_size`. A material on a mesh, in Designer's own
-  renderer: `screenshot_designer('3d', graph=...)`; `mesh='Plane'`, `view='Top'` and `tiling=2` show how it repeats.
-  A material made for one asset is judged on it: `mesh=` takes the path of the asset's mesh file.
-  `shader_model` renders the material under another shader model, and `aov` one of its channels alone, by the 3D
-  view's AOV names (`aov='Material roughness'`). What the 3D view shows, with no image:
-  `screenshot_designer('3d', as_text=True)`, which gives the camera's yaw. With no default 3D state of the user's
-  own, a Designer starts with the environment panorama_map at rotation 0. Its light stands in front of a camera at yaw about -104: a glossy surface seen low from
-  there comes out white ("designer facts", the `facts` check of the default light).
-- **Measure:** `node_stats` (exact numbers, a Value Processor's too; prefer them to eyeballing). Its `steps` gives
-  those inside a Pixel Processor's function, its `against` compares two outputs, of two nodes or one. `check_tiling`
-  (only horizontal for trim sheets); `preview_node(tiled=True, crop=...)` shows a seam it reports.
-  `compare_to_reference`: tones against an image.
-  `analyze_reference` reads a photo's palette as Gradient Map keys; its result says how to read its errors.
-- **Tune a value:** `sweep_param`, not edit-rebuild-look loops. To match a picture, give it a reference
-  (one parameter), or use `fit_to_reference` (up to four at once). Both match colours and how much of the image each
-  covers, not shapes, sizes or layout: look at the image too, not only at the number.
-- **Edit:** `apply_edits` for every node edit. Also `create_graph`, `remove_graph_input`,
-  `set_graph_size`.
-- **Write a function:** `set_function`. To change one, read it with `describe_graph(node_id=...)` or
-  `describe_graph(function=...)`, then give `set_function` `changes` to its text, or that text edited. The tools
-  keep the text they build a function from in the file, as a comment in its own graph. The read shows it whole. If it
-  no longer compiles, a line says why: correct it. After a change by hand, which a line says, `changes` is refused. The
-  text is then written from the nodes, as for a function without one, or they are listed if they hold a loop.
-  In a Pixel Processor, every pixel makes all N passes of a loop, which costs little on the GPU and far more on the CPU.
-  A long list costs more at each read, unless an image holds it (the scripting part, Loops and lists).
-- **Build or change an FX-Map's graph:** `set_fx_map`. To change one, read it with
-  `describe_graph(node_id=<the FX-Map node>)`, edit that node list, and give it back to `set_fx_map`.
-- **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then
-  `apply_edits` `add_comment` ops for non-obvious choices, then an `add_frame` op per logical section, whose `nodes`
-  fit takes in those nodes' comments. `edit_frame`'s `nodes` refits a frame after a re-arrange. `add_comment` puts a
-  node's comment 32 below its body by default, so give `arrange_graph` a `spacing` of [200, 200] when nodes 96 units
-  high carry comments: at its default 150, a comment of one line reaches into the node below, and 200 apart, comments
-  of one and two lines reach none. A taller node, such as a Tile Sampler, needs more room.
-  - **Portals when the wires get cluttered.** Check with `screenshot_designer('graph')` after `open_graph`. Signs: one
-    output fanning out to many nodes, wires crossing sections, a bundle you can't follow. Then
-    `set_link_display(mode='portal')`, typically `fanout_at_least=4` plus `longer_than=1000`, screenshot again, and keep
-    short local wires visible.
-- **Bigger logic:** `run_designer_script` (a script on disk, preferred for anything long) or `execute_designer_code`;
-  `cancel_designer_job` aborts. First read every section of the guide's scripting part, which `get_guide('scripting')`
-  lists, and hand back its receipt: until then those two refuse to run.
-- **Output:** `open_package` for a .sbs file; `save_package`; `close_package` for your scratch packages, as they are;
-  `export_outputs`; `sbsar_info` + `render_sbs` (exposed params, size, formats); `preview_maps` for rendered files.
-  After a change that should leave the output as it was, export again into a new folder and compare the two:
+- **Start** with `designer_status`.
+- **Never guess an id or an enum number:** `search_nodes`, then `describe_node`, give them. Pick values inside the
+  slider range it shows.
+- **On a big graph,** call `describe_graph(summary=True)` first, then `frame=` or `upstream_of=` for the part you need.
+- **Look and measure as you build,** at the nodes in between too: `preview_node`, then `node_stats` for exact numbers.
+- **Look at the material on a mesh** before telling the user it works: `screenshot_designer('3d', graph=...)`. A
+  material made for one asset is judged on that asset's mesh, with `mesh=`.
+- **To find a value, use `sweep_param`,** not one edit after another. Look at the image too, not only at the number.
+- **After a change that should leave the output as it was,** export again into a new folder and compare the two:
   `preview_maps(compare_to=...)`.
-- **Diagnose:** `read_designer_log` when the bridge misbehaves.
+- **When the bridge misbehaves,** call `read_designer_log`, then read the section When something breaks.
 
-**Loop:** search/describe → build (script or `apply_edits`) → `describe_graph` + `preview_node` on intermediate nodes →
-`sweep_param` → `node_stats` / `check_tiling` → render or export → `preview_maps` → fix → repeat. Look at the result,
-on a mesh too (`screenshot_designer('3d', graph=...)`), before telling the user it works.
+## What goes wrong without an error
 
-Fallback without MCP: `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`, run with the
-venv's Python 3.13, `mcp_server/venv/bin/python` (Windows: `mcp_server\venv\Scripts\python.exe`). It has no undo
-grouping and no `ARGS`.
+- A blend whose `opacity` input is a colour image gives its `destination`, as if the opacity were 0. An RGB PNG is a
+  colour image, however grey it looks. A mask has to be grey: turn off the `colorswitch` of a Pixel Processor that makes
+  one, or add a Grayscale Conversion.
+- In a blend of a grey image and a colour one, the `source` counts as zero, and the result has the `destination`'s type.
+- The atomic `hsl`'s `hue` goes round once every 0.5: 0, 0.5 and 1 give the same image.
+- The atomic `normal` gives OpenGL normals, Blender's, with `inversedy=True`. `curvature_smooth`'s `normal_format` has
+  to match: 1 for OpenGL, 0 for DirectX. The other value reads a horizontal ridge as concave.
 
-## Splitting Designer work across agents
+## Read when you need it
 
-For an agent that starts others. The rules above hold for each.
+None is required. Read one with `get_guide('<its name>', guide_code='<the next code>')`:
 
-- **Split only big work.** Each subagent reads the guide itself: about 6,000 tokens for this core, and 31,000 more if it
-  needs raw code. Designer runs their calls one at a time, so only the thinking runs in parallel.
-- **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
-- **Give each subagent targets of its own,** and name them in its brief: a graph, nodes of a graph, or function graphs.
-  Give each graph a name that no other open graph has. Given a name two have, a tool takes the one in the editor, else
-  refuses. The address, `pkg:///<folders>/<name>`, picks one within a package.
-- **Keep for yourself** what reaches the others' work: `cancel_designer_job` (it ends the job that runs and drops those
-  that wait, theirs too), `set_link_display` (it reloads the package under them), `save_package`, `launch_designer` and
-  `quit_designer`. Keep the last look at the result too.
-- **A subagent's report says what it undid,** and which steps it needs undone but may not take back itself. The main
-  session takes those back, once the others have stopped: `undo_edits` names them and refuses, then takes them back with
-  `include_others`. A step goes only with all the steps on top of it.
+- **Edit ops:** before you make a rarer edit with `apply_edits`: `copy` with `constants`, a Gradient Map's or a Curve's
+  keys, a `$` parameter other than `$outputsize`, or a frame in a graph that isn't open in the editor.
+- **The 3D view, Expressions, Reading graphs, FX-Map node lists:** when a tool's description sends you there.
+- **Readable graphs:** before you arrange a graph, or add comments, frames or portals. Every graph you build gets that
+  in the end.
+- **Several agents:** before you start another agent that works in Designer.
+- **Node facts:** before you use `gradient_linear_1`, `tile_generator`, `bevel`, `noise_anisotropic_noise` or a
+  ready-made material. Also when a node's size isn't the one you expect, or a glossy surface comes out white in the 3D
+  view.
+- **Loops and lists:** before you write a loop or a list with `set_function`.
+- **Images:** the cases measured on blends of grey and colour images.
+- **When something breaks:** where crash dumps are, and how to run code without these tools.
 
-## Environment facts
+# Scripting: before your first script
 
-- Crash dumps: Designer's `Sentry-Crashpad/completed` (`pending` while uploading); an agent's on macOS under
-  `/tmp/sd_mcp_<uid>_<port>/home` (older: `Crashpad-kept`). How: `server_tools/lifecycle.py`.
+The tools are shortcuts. They don't cover everything Designer offers, and you may use its Python API whenever you
+prefer: `search_api` finds what it offers, by a word. Read this page once, and the other sections when the
+list at the end says.
 
-## First sd pitfalls
+### A script's first lines
 
-- `$outputsize` is log2 of the size in pixels (11 is 2048 px, 13 is 8192 px, the largest; `apply_edits`, `sweep_param`,
-  `create_graph` and `set_graph_size` refuse more). That holds at Absolute, which is what `set` makes it; while
-  inherited it is a log2 offset, and so is a graph input bound to it (`describe_graph` shows `0 x 0` for an overridable
-  graph). Generators inherit the graph size; filters inherit from their input, a Pixel Processor from the graph. Node
-  positions are node **centres**; a node is 96×96 graph units.
-- **`sd.api.apiexception.APIException` derives from `BaseException`, not `Exception`:** `except Exception` won't catch
-  it. Use `except (Exception, APIException)`.
-- Valid atomic ids: `graph.getNodeDefinitions()` (29 in Designer 16; a function graph lists `sbs::function::*`). Check
-  an id is in that set **before** `graph.newNode(id)`: an unknown id reportedly hangs Designer 15 (16 raises).
-- Blend modes: copy 0, add 1, subtract 2 (enum id spelled `substract`), multiply 3, addsub 4, max 5, min 6, switch 7,
-  divide 8, overlay 9, screen 10, softlight 11.
+```python
+import sd
+from sd.api.sdbasetypes import float2, float4
+from sd.api.sdproperty import SDPropertyCategory
+from sd.api.sdvaluefloat4 import SDValueFloat4
 
-## Library node facts (Designer 16)
+app = sd.getContext().getSDApplication()
+graph = app.getQtForPythonUIMgr().getCurrentGraph()  # None if no graph is open
+for node in graph.getNodes():
+    print(node.getIdentifier(), node.getDefinition().getId())
 
-- `gradient_linear_1` with `rotation` 0: **1.0 at the top row, 0.0 at the bottom**, constant across x. With levels this
-  makes a vertical coordinate, handy for per-row height profiles (bands, chamfers) in trim sheets.
-- `tile_generator`: `Offset` is the row offset. The same layout and `Offset_Random_Seed` twice give a matching per-tile
-  random mask, with `Luminance_Variation-Contrast` on the second.
-- `bevel`: `distance` ~0.02–0.08 for small chamfers.
-- Ready-made materials (`materials/pbr/...`): outputs start with `diffuse`, which is black on a metal (`metal_003`).
-- `noise_anisotropic_noise`: default streaks run horizontally (`X_Amount`, `Y_Amount`).
-- Atomic `hsl`: its `hue` goes round once every 0.5: 0, 0.5 and 1 give the same image, and 0.3 gives
-  that of 0.8.
-- Atomic `normal`: `inversedy=True` gives **OpenGL** normals (Blender): where height rises towards the top of the image,
-  green is below 0.5 (a raised band's top chamfer is above 0.5).
-- `curvature_smooth`'s `normal_format` (DirectX 0, OpenGL 1) must match the normals fed: 1 after atomic `normal` with
-  `inversedy=True`, 0 after `inversedy=False`. The other value reads a horizontal ridge as concave.
-- Atomic `blend`'s `opacity` input, `opacitymult` at 1, its default, in every `blendingmode`: a grey image there is
-  the opacity. A colour one gave the `destination`, as opacity 0, also with R = G = B. Grey and colour are the image's
-  type, LUM or RGBA, as `node_stats` names its format. A Pixel Processor's float with `colorswitch` on, its default,
-  is RGBA, and so is the bitmap of an RGB PNG. The bitmap of an 8-bit grey PNG is LUM, a mask as it is. For a mask,
-  turn a Pixel Processor's `colorswitch` off, or add Grayscale Conversion. The cases measured: A blend's opacity, in
-  `get_guide('scripting', section='Images')`.
-- Atomic `blend` of a grey image and a colour one: it gives its `destination`'s type, and a `source` of the other type
-  blends as a zero of that type. So a grey `source` over a colour `destination` gives the `destination`, in every
-  `blendingmode` but switch. The cases measured: A blend of a grey image and a colour one, in
-  `get_guide('scripting', section='Images')`.
+uniform = graph.newNode('sbs::compositing::uniform')
+levels = graph.newNode('sbs::compositing::levels')
+levels.setPosition(float2(200, 0))
+uniform.newPropertyConnectionFromId('unique_filter_output', levels, 'input1')
+levels.setInputPropertyValueFromId('leveloutlow', SDValueFloat4.sNew(float4(0.2, 0.2, 0.2, 0.2)))
+for prop in levels.getProperties(SDPropertyCategory.Input):
+    print(prop.getId(), prop.getType().getId())
+```
 
-# Scripting: raw `sd` and Qt code
+- **A long script goes on disk,** with `run_designer_script`.
+- **`sd.api.apiexception.APIException` derives from `BaseException`:** `except Exception` won't catch it. Use
+  `except (Exception, APIException)`.
+- **Don't guess a name, print it:** the last loop gives a node's inputs and types, `print(dir(obj))` an object's
+  methods, `help(obj.method)` what one takes.
+- **A graph by its name:** `[r for p in app.getPackageMgr().getUserPackages() for r in p.getChildrenResources(True) if
+  r.getIdentifier() == '<name>']`. Several can have it, Designer's own too: check `r.getPackage().getFilePath()`.
+- **A library node, or a graph of another .sbs or .sbsar file:**
+  `pkg = app.getPackageMgr().loadUserPackage(path, reloadIfModified=False)`, then
+  `graph.newInstanceNode(pkg.findResourceFromUrl('<url>'))`. The urls are in
+  `[r.getUrl() for r in pkg.getChildrenResources(True)]`. Designer's own files are in
+  `app.getPath(SDApplicationPath.DefaultResourcesDir) + '/packages'` and its subfolders
+  (`from sd.api.sdapplication import SDApplicationPath`).
+- **A link between grey and colour raises nothing where the input takes only the other,** and the node computes as if
+  nothing were connected. A black, flat or unchanged result is the sign. A blend's `opacity` differs: the core says how.
+- **A node's size or format:** first `node.setInputPropertyInheritanceMethodFromId('$outputsize',
+  SDPropertyInheritanceMethod.Absolute)` (from `sd.api.sdproperty`), then the value, as the call resets it.
 
-Read every section of this part before writing code for `execute_designer_code` or `run_designer_script`. The rules and
-the first pitfalls are in the core, `get_guide()`. Changing this project itself: [AGENTS.md](../AGENTS.md).
+### What crashes or blocks Designer
+
+- A function graph that calls itself.
+- A cycle in an FX-Map: a node linked under one of its own descendants.
+- A function on a curve node's `exposecurve`.
+- A script that never ends: it runs on Designer's main thread. Never catch `BaseException`: that swallows the abort.
+- Quitting from a script. Use `quit_designer`.
+- These two open a dialog that waits for a person: renaming a function graph that something calls, and saving a package
+  that uses a package never saved (one of `pkg.getDependencies()` with an empty `getFilePath()`).
+
+### What loses work without an error
+
+- `loadUserPackage` without `reloadIfModified=False` drops an open package's unsaved changes.
+- The package manager's `savePackageAs(pkg, path)` moves the open package to the new file, and its
+  `saveCopyOfPackageAs(pkg, path)` writes a copy.
+- `setPropertyValue` and `setInputPropertyValueFromId` delete the function of the parameter they set.
+- A function on a parameter that held another value, or on a `$` parameter made Absolute, loses its calls of function
+  graphs when the file is saved. One that `set_function` makes where there was none keeps them.
+- Deleting an input empties the function nodes that read it. `undo_edits` mends them, making the input again doesn't.
+- Deleting a function graph turns its callers black later.
+- Renaming an output turns closed graphs that use it black.
+- Designer's own library graphs can be changed from a script, and every material that uses one sees it. Change a copy.
+- FX-Map nodes can share their settings: a value set on one is then set on the others too.
+
+### Undo
+
+Each call is one Undo step already. Don't undo in a script, and don't open an undo group. `undo_edits` takes your work
+back.
+
+### The sections
+
+None is required. Read one with `get_guide('<its name>', guide_code='<the next code>')`:
+
+- **Nodes and graphs:** before you place a node, read connections, name an output, set a size, format or inheritance,
+  use a library graph, add a frame or a comment, or want numpy or PIL, which scripts lack.
+- **Packages and files:** before you open, save, copy, close or edit a .sbs file.
+- **Values:** before you import a class, set an enum, a Gradient Map's keys or a Curve's points, or need a parameter's
+  type.
+- **Images:** before you add a bitmap, compute a graph, read pixels, or blend a grey image with a colour one.
+- **Functions:** before you expose a parameter, or build a function from nodes.
+- **Loops and lists:** before you write a loop or a list in an expression of `set_function`.
+- **Processors:** before you build a Pixel or Value Processor's function, or sample an image in one.
+- **Input values and function graphs:** before you give a function a graph input or another node's value, call one of
+  Designer's library, or make, change or delete a function graph.
+- **FX-Maps:** before you change an FX-Map's nodes.
+- **Designer UI (Qt):** before you touch the editor, the selection, the 3D view or any Qt object.
+- **Example:** to see a whole script, which builds a trim sheet.
 
 ## Nodes and graphs
 
@@ -179,20 +177,22 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   all until it ends, so Designer's window neither redraws nor answers meanwhile ("designer facts", the `script_runner`
   check of events). A call that runs code in Designer waits until the script ends, but `cancel_designer_job` still
   answers (the `bridge` checks of a queued job and of a running job's cancel). Its abort takes effect the next time
-  Python code runs, as its description says. Keep scripts finite.
-- **The abort of a timeout or `cancel_designer_job`** comes from a trace hook in the plugin. A script catching
-  `BaseException` swallows it: don't.
+  Python code runs, as its description says.
+- **The abort of a timeout or `cancel_designer_job`** comes from a trace hook in the plugin, as a `BaseException` that
+  `except Exception` lets through ("designer facts", the `script_runner` check of the abort).
 - **An abort landing where Python only reports an exception** (a finalizer such as every sd object's `__del__`, a
   weakref callback, a Qt slot) is raised again at the next traced event (in the script, a module it imports or a loop
   driven from C), also when the finalizer raises an error of its own or runs long.
-- Atomic nodes: `graph.newNode('sbs::compositing::<name>')`, output connector `unique_filter_output`. Common inputs:
-  `input1` (levels, blur, normal, warp, directionalwarp, transformation…), blend `source` / `destination` / `opacity`,
-  warp `inputgradient`, directionalwarp `inputintensity`, output node `inputNodeOutput`.
-- **Library graphs in a script:** they are in `app.getPath(SDApplicationPath.DefaultResourcesDir)/packages` and its
-  subfolders; `pkgMgr.loadUserPackage(path)` loads one (check `getPackages()` first to reuse an open one), then
-  `pkg.findResourceFromUrl('<graph id>')` and `graph.newInstanceNode(resource)`. A loaded library package is among
-  `getUserPackages()` too: the API has no flag for it. The tools refuse to change a library graph, but your own code
-  isn't checked: Designer takes an edit to a library graph, and a package using it sees it at once (seen by hand).
+- Valid atomic ids: `graph.getNodeDefinitions()` (29 in Designer 16; a function graph lists `sbs::function::*`). Check
+  an id is in that set **before** `graph.newNode(id)`: an unknown id reportedly hangs Designer 15 (16 raises).
+- Node positions are node **centres**; a node is 96×96 graph units.
+- Atomic nodes: output connector `unique_filter_output`. Common inputs: `input1` (levels, blur, normal, warp,
+  directionalwarp, transformation…), blend `source` / `destination` / `opacity`, warp `inputgradient`, directionalwarp
+  `inputintensity`, output node `inputNodeOutput`.
+- **Library graphs in a script:** check `getPackages()` first, to reuse a package loaded already. A loaded library
+  package is among `getUserPackages()` too: the API has no flag for it. The tools refuse to change a library graph. A
+  script's change is in memory: the graph using it computed otherwise at once, the library's file stayed as it was, and
+  `undo_edits` took the change back ("designer facts", the `script_runner` check of a library graph).
 - Instance (library) nodes: connector ids are the library graph's identifiers (bevel: in `input`, outs `height` /
   `normal`; tile_generator: out `TileGenerator`).
 - Slider ranges exist only for **library** node parameters, as annotations (`min`, `max`, `step`, `clamp`) on the
@@ -210,15 +210,16 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
   connector and computes black, with no error and not marked modified. A new instance wired from the new name computes
   right again, with default parameters. Renaming back with that graph open doesn't help: the connector and the link go
   too.
-- **Graph size** is set with `graph.setInputPropertyValueFromId('$outputsize', SDValueInt2.sNew(int2(11, 11)))`;
-  `setDefaultParentSize()` takes **pixels**. A node's `$format` and an absolute `$outputsize` only take effect with
-  inheritance set to Absolute. The graph's own `$format` too (a new graph's follows its parent: 16 bits
-  left a generator at RGBA8 until made Absolute). `apply_edits`' `set` op and `sweep_param` set Absolute for these. A
+- **Graph size** is set with `graph.setInputPropertyValueFromId('$outputsize', SDValueInt2.sNew(int2(11, 11)))`,
+  log2 of the pixels; `setDefaultParentSize()` takes **pixels**. A node's `$format` and an absolute `$outputsize` only
+  take effect with inheritance set to Absolute. The graph's own `$format` too (a new graph's follows its parent: 16 bits
+  left a generator at RGBA8 until made Absolute). `setPropertyInheritanceMethod(prop, method)` sets it, a graph's or a
+  node's. `apply_edits`' `set` op and `sweep_param` set Absolute for these. A
   `$randomseed` (graph or node) is the `set` op's exception, its inheritance left as it is: inherited, its value is
   added to its parent's seed (a render's, or the graph's), and only an inherited graph seed stays a control of the
   cooked .sbsar; made Absolute, it stops following its parent. **Changing a parameter's inheritance doesn't keep its
-  value** (on a node's `$outputsize` and the graph's `$randomseed`, both directions; back to inherited gave the
-  default): set the inheritance first, then the value. Compare computed pixels with a tolerance: two computes of one
+  value** (on a node's `$outputsize` and `$format`, and the graph's `$randomseed`, both directions; back to inherited
+  gave the default). Compare computed pixels with a tolerance: two computes of one
   setting differed by 2/65535, and raw buffers carry row padding.
 - Frames: `SDGraphObjectFrame.sNew(graph)` with `setTitle`, `setPosition` (top-left), `setSize`, `setColor`,
   `setDescription`; comments: `SDGraphObjectComment.sNew(graph)` or `sNewAsChild(node)` with `setPosition` (top-left)
@@ -247,30 +248,28 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
 
 ## Packages and files
 
-- **Opening a .sbs file:** `open_package` does it. In a script, `pkgMgr.loadUserPackage(path)` of a package open with
-  unsaved changes reads its file again and drops the changes, with no dialog: pass `reloadIfModified=False` to keep
-  them. For a file Designer can't read, such as a broken one or one of a newer format, it returns `None` and raises
-  nothing. A package whose dependency or linked image is gone opens with no dialog. A file of an older format opens
-  updated, with unsaved changes ("designer facts", `save`). Once an open package's own file is gone, Designer gives
-  that package for any path without a file (`getUserPackageFromFilePath`, a dependency's `getPackage()`): compare the
-  paths (the same facts).
+- **Opening a .sbs file:** `open_package` does it. For a file Designer can't read, such as a broken one or one of a
+  newer format, `pkgMgr.loadUserPackage(path)` returns `None` and raises nothing. A package whose dependency or linked
+  image is gone opens with no dialog. A file of an older format opens updated, with unsaved changes ("designer facts",
+  `save`). Once an open package's own file is gone, Designer gives that package for any path without a file
+  (`getUserPackageFromFilePath`, a dependency's `getPackage()`): compare the paths (the same facts).
 - **Saving a package that uses a graph of a never-saved package opens a modal "Save Dependency" file dialog**
   (`savePackage`, `savePackageAs`, `saveCopyOfPackageAs`, measured): the call waits for a person, a timer calling
-  `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first; in a script, check
-  `pkg.getDependencies()` for an empty `getFilePath()`. A saved dependency with unsaved changes opens none. A
-  never-saved package unloaded while in use (`unloadUserPackage`, as a script does) stays such a dependency until the
-  nodes using it are deleted; a package's own graphs aren't listed. A dependency whose file is gone has a path and
-  `getPackage()` `None`, and saves with no dialog.
+  `reject()` didn't close it, and cancelling raises `SDApiError.Undefined`. The tools refuse first. A saved dependency
+  with unsaved changes opens none. A never-saved package unloaded while in use (`unloadUserPackage`, as a script does)
+  stays such a dependency until the nodes using it are deleted; a package's own graphs aren't listed. A dependency whose
+  file is gone has a path and `getPackage()` `None`, and saves with no dialog.
 - **A package unloaded while another uses it stays loaded** (`unloadUserPackage`; "designer facts", the `save` check
   of a saved package unloaded while in use): it leaves `getUserPackages()` but stays in `getPackages()` until the
   package using it is closed. The nodes using it compute again as before. So `close_package` and
   `set_link_display`, which reloads the package, refuse a package another open package uses, directly or through
   others, saved or not: close the one using it first.
-- `pkgMgr.saveCopyOfPackageAs(pkg, path)` writes a copy without changing the package's path or saved state (what
-  snapshots use); `savePackageAs` changes both. `SDPackage.isModified()` tells whether a package has unsaved changes. To
-  close a build of a generated graph, `close_package` it before building the graph again under the same name: two open
-  builds sharing a graph name can't be told apart by name. Builds already sharing a name: close a saved one by its file
-  path, the one in the editor by name; any other needs a script that unloads those builds' packages.
+- After `saveCopyOfPackageAs` the open package still has its unsaved changes, and after `savePackageAs` it has none
+  ("designer facts", the `script_runner` check of the two ways to save). Snapshots use the first.
+  `SDPackage.isModified()` tells whether a package has unsaved changes. To close a build of a generated graph,
+  `close_package` it before building the graph again under the same name: two open builds sharing a graph name can't be
+  told apart by name. Builds already sharing a name: close a saved one by its file path, the one in the editor by name;
+  any other needs a script that unloads those builds' packages.
 - `SDPackage.getUID()` is the file's `<fileUID>`: unchanged by saving or Save As, and shared by a copy of the file
   loaded again and by a `saveCopyOfPackageAs` copy. A .sbs whose package-level `<fileUID>` (the first, before
   `<dependencies>`) is rewritten loads with the new UID. A package using another's graph stores the dependency by file
@@ -337,8 +336,7 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
     - a colour beyond 0..1 is kept in a float format, and alpha is interpolated too;
     - a key below position 0 (-0.1) made every pixel the last key's colour. One above 1 (1.5) is taken;
     - with `colorswitch` off, it gives the mean of the colour's R, G and B;
-    - the midpoints, the `interpmode`s, two keys at one position and a colour image fed: `apply_edits`' `ops`, its
-      `set` op.
+    - the midpoints, the `interpmode`s, two keys at one position and a colour image fed: Edit ops, `set`.
   - **A curve computes** its points sorted by x, joined by Bezier segments whose handles are absolute points:
     - with no points it gives its input as it is, and with one point, its handles on it, that y everywhere;
     - handles on their point give straight lines. A point made from its position alone keeps its handles at (0, 0),
@@ -351,7 +349,7 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
     - two points at one x make a step, each side of it the point given on that side;
     - outside the first and last points, the nearest point's y. A y beyond 0..1 is kept in a float format. A point at
       x -0.2 made the pixel at 0 compute 0, off the line through the points;
-    - which arrays act on a grey input and on a colour one: `apply_edits`' `ops`, its `set` op.
+    - which arrays act on a grey input and on a colour one: Edit ops, `set`.
 
   `apply_edits`' `set` builds these keys and points from plain lists.
 
@@ -392,14 +390,15 @@ the first pitfalls are in the core, `get_guide()`. Changing this project itself:
     Desaturation.
 - **A blend's opacity** ("designer facts", the `facts` check of a blend's opacity): an atomic blend, `blendingmode`
   copy, `opacitymult` at its default. Its sides are colour, a white `source` over a `destination` of (0.2, 0.4, 0.6,
-  1), or grey, white over 0.2, in 8-bit, 16-bit and 32-bit float graphs. Fed into its `opacity` input:
+  1), or grey, white over 0.2, in 8-bit, 16-bit and 32-bit float graphs. Grey and colour are the image's type, LUM or
+  RGBA, as `node_stats` names its format. Fed into its `opacity` input:
   - grey images (LUM) gave their value as the opacity: a `uniform` and a Pixel Processor's float, each with
     `colorswitch` off, the bitmap of an 8-bit grey PNG (mode L), and Grayscale Conversion of three colour images: a
     `uniform`, a Pixel Processor's float with `colorswitch` on, and the bitmap of an RGB PNG whose R, G and B are
     equal;
   - colour images (RGBA) gave the `destination`, as opacity 0: `uniform`s with `colorswitch` on of grey, white, red,
-    green and blue, white at alpha 0.5, a Pixel Processor's float with `colorswitch` on, and the bitmap of an RGB PNG
-    whose R, G and B are equal;
+    green and blue, white at alpha 0.5, a Pixel Processor's float with `colorswitch` on, its default, and the bitmap of
+    an RGB PNG whose R, G and B are equal;
   - with nothing connected, the blend gave its `source`.
 
   Every `blendingmode` was measured too, in a 32-bit float graph, a source of (0.7, 0.5, 0.3, 1) over that
@@ -503,13 +502,7 @@ Building a function graph, from The definitions on: "designer facts", the `funct
     Building the function again replaces it, in the same undo step. A comment made by hand there stays, except in a
     parameter's function without nodes. One on a node replaced becomes a free one at its place;
   - it survives a save and a reload. The cooked `.sbsar` doesn't hold it (a probe, not a check);
-  - `describe_graph` shows it while it compiles to the nodes there. Once it compiles to others, as after a change by
-    hand, a line says so, then a text written from the nodes, or their list, but for a lost call (Input values and
-    function graphs);
-  - a text the compiler refuses is shown too, to be corrected, under a line giving the reason: an input or a function
-    graph it names is gone or takes other inputs, or a graph input took a name it binds. The nodes may have been changed
-    by hand too: `list_nodes` lists them. An FX-Map's node list given back with such a text as it is leaves that
-    function as it is;
+  - `describe_graph` shows it, or says why not: the section Reading graphs;
   - `diff_graph` shows its changes. `describe_graph` of the whole graph omits it;
   - it also holds the names the function's result doesn't use, which the tool's result lists. They have no nodes, nor
     has a loop giving only such names. A name read only for its own next value, as in `total = total + x`, is one.
@@ -586,8 +579,8 @@ The facts of this section: the `functions` checks, against Python's arithmetic, 
     names of the other functions it shares variables with (Functions, A function's own variables);
   - a loop's nodes have no other text than the one kept with them (Functions). Without it, `describe_graph` lists them,
     and gives a function in an FX-Map as `{"kept": true}`;
-  - what one Pixel Processor costs at 2048 px, summing a `sin` per pass (a probe with `sbsrender` on an M1 Max, not
-    a check):
+  - in a Pixel Processor, every pixel makes all N passes, which costs little on the GPU and far more on the CPU. What
+    one costs at 2048 px, summing a `sin` per pass (a probe with `sbsrender` on an M1 Max, not a check):
 
     | | Loop, GPU | Written out, GPU | Loop, CPU | Written out, CPU |
     |---|---|---|---|---|
@@ -599,7 +592,7 @@ The facts of this section: the `functions` checks, against Python's arithmetic, 
 - **A loop's value and an input value's (`#name`) are lost on some parameters,** a called function graph's loop too,
   though the same value computed without them arrives. `set_function` and `set_fx_map` refuse both there. A
   function graph given a loop is built, and the result names each function calling it there. Those of the nodes inside
-  an FX-Map are in `set_fx_map`'s description. Each enum, int and bool parameter of the atomic nodes was measured, but a
+  an FX-Map are in the section FX-Map node lists. Each enum, int and bool parameter of the atomic nodes was measured, but a
   curve's `exposecurve` and an FX-Map node's `culling`. Of the 42 float and colour ones, both are lost on 3 and arrive
   on 38, and a Pixel Processor's `$pixelsize` showed nothing (a probe, not a check, but for the 3). On these, an input
   value never came, and a loop's value came in some runs only, in Designer and rendered:
@@ -609,7 +602,8 @@ The facts of this section: the `functions` checks, against Python's arithmetic, 
     dyngradient's `uvselector`;
   - a bitmap's `resizemode`, `resizealignment` and `paddingcolor`, and a transformation's `mipmapmode`;
   - a distance's `combinedistance`, a grayscaleconversion's `alphamult` and a levels' `clampinterm`;
-  - a text's `text`, the one string parameter measured, where a string picked from a list arrives;
+  - a text's `text`, the one string parameter measured. A string picked from a list arrives there, and so does the one
+    that a function graph gives. One that comes out of a `sequence` node doesn't: the text draws nothing;
   - an input value alone, a loop's arriving: `$randomseed` (a Pixel Processor's, and two library noises' in a probe, not
     a check), a bitmap's `resizemethod` and a transformation's `filtering`;
   - a loop on an instance's input that drives one of these in its graph (a probe with a `blendingmode`, not a check).
@@ -786,19 +780,20 @@ The facts of this section: "designer facts", the `functions` checks.
     int4, float to float4 and string. `getProperties` lists them in the order they were made, also after a save and
     a reload. Ids such as `Uv`, `_k`, `k_`, `a1` and `x_2` are kept as given, and `$x` becomes `_x`. Its body reads
     one with a `get_*` node whose `__constant__` is the input's id, as a graph input is read: measured with float,
-    float2, int and bool inputs. Read there in a 4 px graph, called from a Pixel Processor, a Value Processor's
+    float2, int, bool and string inputs. Read there in a 4 px graph, called from a Pixel Processor, a Value Processor's
     function or `opacitymult`, `$size`, `$sizelog2`, `$tiling` and `$pixelratio` read as in the caller's own function
     (`$pixelratio` at stretch only from a Pixel Processor), and `$physicalsize` reads (0, 0, 0). `$pos` reads as in a
     calling Pixel Processor, but (0, 0) called from a Value Processor's function, and not the pixel's from a parameter's
     (the section Functions, Variables);
-  - a function graph has no output of its own: a call gives its output node's type (a float, float4, bool and int
-    measured), which follows that node as it changes;
+  - a function graph has no output of its own: a call gives its output node's type (a float, float4, bool, int and
+    string measured), which follows that node as it changes;
   - `fg.newInstanceNode(fn)` makes an `sbs::function::instance` node: one input per input of `fn`, of the same id and
     type, in its order, and the output `unique_filter_output`. `getReferencedResource()` gives `fn`. It computes
     `fn` with the values connected in a Pixel Processor's `perpixel`, a Value Processor's `function`, a parameter's
     function (a blend's `opacitymult`) and another function graph. An input left unconnected reads 0, (0, 0, 0) for a
-    float3. **Never make one that calls itself:** `fn.newInstanceNode(fn)` is taken, but Designer 16.1.2 then crashed
-    as `fn` was deleted, as `set_function` replaced its nodes, or as its package was closed (probes, not checks);
+    float3, and no text for a string. **Never make one that calls itself:** `fn.newInstanceNode(fn)` is taken, but
+    Designer 16.1.2 then crashed as `fn` was deleted, as `set_function` replaced its nodes, or as its package was closed
+    (probes, not checks);
   - replacing `fn`'s nodes the way a node's function is replaced (built beside, the output moved, the old nodes
     deleted) after a compute, a call computes the new function. The call follows `fn`'s inputs at once: one added
     shows on it, and one deleted, or deleted and made again of another type, goes with the call's connection into
@@ -808,7 +803,7 @@ The facts of this section: "designer facts", the `functions` checks.
   - **deleting an input of `fn` empties the name in each `get_*` node of its body that reads it,** and making the input
     again doesn't give the name back: set the node's `__constant__` again, as `set_function` does. Deleting a
     compositing graph's input does the same in a Pixel Processor's function that reads it (and in a parameter's and an
-    FX-Map's: a probe, not a check);
+    FX-Map's: a probe, not a check). `undo_edits` gives the name back (the `script_runner` check of an input deleted);
   - the call survives a save with `savePackageAs` and a reload, unless its function was made on a parameter that wasn't
     as a new node has it: one holding another value, or a `$` parameter made Absolute. The call then computes until the
     package is closed (a probe, not a check). Opened again, it gives another value, and `sbscooker` can refuse the file.
@@ -823,13 +818,14 @@ The facts of this section: "designer facts", the `functions` checks.
     The line before the list gives the text, which does (the check of a lost call's text);
   - one Undo of `set_function`'s `function` removes the function graph it made, and one Undo of a replacement brings
     back its inputs and nodes before; Redo brings each back (the `undo` category);
-  - **deleting `fn` while something calls it** (`delete()`; probes, not checks): the call's `getReferencedResource()`
-    then gives None. The caller keeps its pixels until it is computed again, then it is black. `sbscooker` reports no
-    error for a caller in the same package, and refuses one in another package. One Undo brings `fn` back and its
-    callers compute again, but the call can list its output's type as `void` until the file is opened again.
+  - **deleting `fn` while something calls it** (`delete()`): the call's `getReferencedResource()` then gives None. The
+    caller keeps its pixels until it is computed again, then it is black ("designer facts", the `script_runner` check of
+    a deleted function graph). Probes, not checks, for the rest: `sbscooker` reports no error for a caller in the same
+    package, and refuses one in another package. One Undo brings `fn` back and its callers compute again, but the call
+    can list its output's type as `void` until the file is opened again.
 
   `set_function`'s `function` makes or replaces a function graph so. `apply_edits`' `delete_function` deletes one, and
-  is refused while it finds a caller: the op's text says which it doesn't see.
+  is refused while it finds a caller: the section Edit ops says which it doesn't see.
 
 - **Functions of Designer's library:** `functions.sbs`, `functions_hash.sbs` and `3d_functions.sbs` hold 278 function
   graphs. An expression of `set_function` or `set_fx_map` calls them by name, so that takes no code. `search_nodes` finds
@@ -857,9 +853,9 @@ The facts of this section: "designer facts", the `functions` checks.
 The facts of this section: "designer facts", the `fx_maps` checks, the part measuring each in brackets.
 
 - **First, `set_fx_map`:** it makes and changes an FX-Map's nodes, links, root, values and functions, refusing a cycle
-  or a wrong type. Its `fx_map` says what the nodes draw. Write code for what it can't: move a node
-  already there (`setPosition`), or make or change a function `set_function`'s grammar has no form for, such as one with
-  a `set` and a `sequence` that pass a value to the nodes below (A variable of its own).
+  or a wrong type. Its description and the section FX-Map node lists say what the nodes draw. Write code for what it
+  can't: move a node already there (`setPosition`), or make or change a function `set_function`'s grammar has no form
+  for, such as one with a `set` and a `sequence` that pass a value to the nodes below (A variable of its own).
 - **The graph** (`graph`) of an `sbs::compositing::fxmaps` node `fx` is `fg = fx.getReferencedResource()`. A new one's
   only node, `fg.getNodes()[0]`, is a quadrant and the root. `fg.newNode(definition)` makes a node. Its inputs take its
   children (`drawing`, `variables`):
@@ -934,9 +930,9 @@ The facts of this section: "designer facts", the `fx_maps` checks, the part meas
   unloads. The crash above didn't recur in 21 trials on macOS, in a Designer an agent started (2026-11-23), with the
   panel left on a graph, a Dot or a node of an unloaded package. Each trial went on with edits and computes in another
   graph through the tools, and a paint of the panel and a quit crashed nothing either.
-- Current graph: `getQtForPythonUIMgr().getCurrentGraph()`, None with none open. A Pixel Processor's own function
-  (an `SDSBSFunctionGraph`) and an FX-Map's own graph (an `SDSBSFxMapGraph`) have no identifier and no URL there, both
-  `''`, and `getPackage()` gives the node's package ("designer facts", the `bridge` check of a graph no tool takes).
+- **The current graph** (`getCurrentGraph()`) can be a Pixel Processor's own function (an `SDSBSFunctionGraph`) or an
+  FX-Map's own graph (an `SDSBSFxMapGraph`). Neither has an identifier or a URL there, both `''`, and `getPackage()`
+  gives the node's package ("designer facts", the `bridge` check of a graph no tool takes).
   Editor control via **`app.getUIMgr()`**:
   `openResourceInEditor(graph)`, `focusGraphNode(graphViewID, node)` (ids via `getGraphViewIDCount/At`,
   `getGraphFromGraphViewID`), `getGraphNodeBBox`, `setExplorerSelection`. `openResourceInEditor` opens a function
@@ -1015,4 +1011,561 @@ helpers, type-safe parameter setting, rebuild-safe package handling, and a reada
 as built, laid out by data flow inside each, one titled frame per section (its description carries the notes), portals
 for long links between sections, an overridable size (2048 by default). Re-running it closes the previous build (the
 package at `OUT_SBS`) and builds a fresh graph, so later edits are lost: change the script instead. It refuses while
-that build has unsaved changes (more, for whoever changes it: its docstring).
+that build has unsaved changes (more, for whoever changes it: its docstring). Changing this project itself:
+[AGENTS.md](../AGENTS.md).
+
+## Edit ops
+
+What `apply_edits`' description leaves out, by op. The forms of the ops are in the description of its `ops`. `move` has
+nothing beyond its form.
+
+- **The call:** a `ref` is optional, a string other than "graph". Every field's name, every node, frame and comment an
+  op names, and every position, is checked before any op runs. These refuse the whole batch, nothing changed:
+  - a field the op doesn't take, a field it needs left out, an unknown id, a ref not added by an earlier op, a node an
+    earlier `delete` op removes, "graph" anywhere but a `set` op, a position that isn't [x, y], a wrong identifier,
+    label or usage, a node no copy is made of, or constants its copy can't take;
+  - a frame or comment op's title, text or name that isn't text, `nodes` that isn't a non-empty list, a bad size, colour
+    or `at`, or an edit of nothing;
+  - a frame's or comment's name matching none, or several that differ, one an earlier op of the call deletes or whose
+    node it deletes, or identical copies all taken by earlier ops of the call (Frames and comments, below).
+
+  Other mistakes (a node, input or function op's bad value, a wrong connector or parameter id, a function graph still
+  called) show only when their op runs: ops run in order and stop at the first failing one. If the batch had changed
+  something, Designer's Undo takes it back and the error says so. If that Undo can't be made, the error says what stays
+  applied, with the nodes added; if it was sent but not seen landing, the error says to look first. An error saying none
+  of these: nothing before the failing op was applied.
+- **`add`:** `definition` is atomic ('levels', 'blend') or library ('tile_generator', 'hbao.sbs/hbao',
+  'materials/pbr/bricks_001', 'instance:arc_pavement', as `describe_node` takes it). `position` is by default to the
+  right of the existing nodes. `params` as in `set`, and a bad one refuses the whole add, so no node is left.
+- **`identifier`, `label`, `usage`:** an output node's, on `add` or `set`; a `set` op gives these or `params`.
+  - `identifier` is the exported file's name (letters, digits, _ and -), `label` its display name, `usage` its tag,
+    which replaces any tag it had (RGBA; sRGB for baseColor, diffuse, emissive and specular, otherwise Linear).
+    `describe_graph` shows them.
+  - On another node, with `params` on a `set` op, or badly formed, they refuse the whole batch. An identifier another
+    output has, in any case, is refused when its op runs, since `export_outputs` refuses two such outputs.
+  - Renaming an output that existed before this call can break a closed graph using it: the result says so, tell the
+    user.
+- **`set`:** the values are converted to the parameter's type: numbers, bools, lists for vectors/colors
+  ([r, g, b(, a)]), enums by id or number ('max', 5 or '5'). Every value is checked before any is set. The result gives
+  each as old -> new.
+  - **`node` "graph"** is the graph itself, e.g. for a fixed-size graph's `$outputsize` (an overridable graph's size is
+    refused: use `set_graph_size`).
+  - **A driven parameter:** one driven by a graph input (an `expose` op) or a function is refused: set the graph input
+    instead (node "graph"), or replace the function with `set_function`; so is one with a function that has no output
+    node, which drives nothing but would be deleted. On "graph" itself, a value replaces a function, unless it is the
+    one shown: the result says which, for a function in the package's file as last saved.
+  - **A `$` parameter** is made Absolute so its value takes effect (`$format` and `$outputsize` ignore theirs while
+    inherited). `$outputsize` is log2 of the size in pixels; above 13 or below 0 is refused.
+  - **`$randomseed`** is the exception, on a node or the graph: its inheritance is left as it is. While inherited, its
+    value counts (added to the parent's seed), and only an inherited seed follows the graph's seed and the cooked
+    .sbsar's Random Seed. To fix a seed on purpose, change its inheritance with `execute_designer_code`.
+  - **A Gradient Map's `gradientrgba`** takes keys [[position, [r, g, b(, a)]], ...], position 0 to 1, alpha 1 if left
+    out; an optional third item is the midpoint, 0 if left out. The Gradient Map's own `interpmode` is linear at 0, its
+    default, where midpoints change nothing, eases at 1, where they act, and at 3 holds each key's colour up to the
+    next. At `interpmode` 0, of two keys at one position, the first listed shows. At `interpmode` 0, a colour input gave
+    every pixel the colour of the key at position 0, also listed first.
+  - **A Curve's** `curveluminance`, `curvered`, `curvegreen`, `curveblue` and `curvealpha` take points [[x, y], ...],
+    x 0 to 1, joined by straight lines; [[x, y], [left x, y], [right x, y]] gives a point Bezier handles, as absolute
+    points, and `set` makes every point unlocked and unbroken. Only `curveluminance` acts on a grey input. On a colour
+    one it acts on R, G and B after `curvered`, and each other array on its own channel.
+  - A Gradient Map and a Curve read their input up to 1: what is above 1 counts as 1, so a Curve flattens a height that
+    goes above 1.
+  - **Keys and points, set and read:** the list replaces every key, [] removes them. The result and
+    `describe_graph(include_params)` read them back in this shape, a broken side with its handle on its point; past 16
+    keys, a whole graph's listing gives their count, and `node_ids` on the node gives every key.
+- **`connect`:** without `output`, it takes the output tagged base colour, else the first; the result says which.
+  - An input "#name" (a letter after the #) is an input value of the `to` node, which `set_function`'s expressions on
+    that node, and `set_fx_map`'s in an FX-Map node, read as #name. It is made with the output's type if missing; the
+    output must be a value, such as a Value Processor's, of its type.
+  - A Pixel or Value Processor's second and later input images are "input:1", "input:2"...: each appears once the one
+    before it has a connection, so connect them in order.
+- **`disconnect`:** removes the connection(s) going into the node's input connector.
+- **`delete`:** the node and its connections.
+- **`copy`:** another node like this one, in the same graph: its parameters with their inheritance, their functions with
+  the comments and frames in them, an FX-Map's own graph, its input values, and links from what feeds it, unless `links`
+  is false. Nothing reads the copy until a `connect` op links it to something. `position` as in `add`.
+  - **Not copied:** the result says what isn't, such as the comments on the node. It can't say what the API doesn't
+    tell: the copy isn't docked, its links show as wires, and each node of its FX-Map graph has a parameter set of its
+    own.
+  - **These refuse the whole batch:** an output or an input node, as each needs an identifier of its own, which an `add`
+    or an `add_input` op gives; an instance of a graph, or a node with a function calling a function graph, that
+    Designer no longer finds.
+  - **`constants`:** a value for each graph input, by its id, or input value, by its #name, put in place of every read
+    of it in the copy's functions, those inside an FX-Map too. The node's functions keep reading it. Values are
+    converted as `set` converts them, and a colour takes all 4 numbers. The text that a function keeps then starts with
+    a line for each of them it reads, such as `k: const = float(0.5)`, which `set_function`'s and `set_fx_map`'s
+    `changes` can edit. A function graph that the functions call is shared, so nothing is put in it.
+  - **`constants` refused:** a name that none of the functions reads, or that one of them, or a function graph they
+    call, sets itself; a value of another type; a negative int; a size in pixels that a function gives `$outputsize`,
+    which takes its log2. For a node that the call makes, or exposes a parameter of, these may show only as the copy op
+    runs.
+- **`bitmap`:** an image file (png, jpg, tga, exr, tif, psd...) as a Bitmap node (output connector
+  `unique_filter_output`), for references, masks and hand-painted maps.
+  - `embed`: "link", the default, references the file where it is (an existing link to the same file is reused); "copy"
+    copies it into `<package>.resources/` (into a temp folder until the package is saved). Embedding the image in the
+    .sbs is not available through the API.
+  - The node's size is each side rounded up to a power of 2, 8192 px at most, the image stretched or shrunk to it (50x10
+    computes 64x16); set its `$outputsize` to change it.
+  - `name`: resource identifier (default: the file name).
+- **`expose`:** a node parameter as a graph input (same type as the parameter; enums become ints), like Designer's own
+  "Expose" action. The input starts at the parameter's current value unless `default` is given; `min`, `max`, `step` and
+  `group` set the slider (an int's min, max and step are whole numbers; a bool or a string takes none of the three).
+  Once the node feeds an output, the input shows up in `sbsar_info` and can be set with `render_sbs(params=...)`.
+  Refuses a parameter that already has a function with nodes (replacing it would lose that logic).
+- **`add_input`:** a graph input that drives nothing, for functions to read by its id. `type` is float, float2, float3,
+  float4, ColorRGBA (Designer holds it as a float4), int, int2, int3, int4, bool or string. It starts at zero, false or
+  an empty text unless `default` is given (a list for a vector or a colour). `label`, `min`, `max`, `step` and `group`
+  are as in `expose`. An id the graph's inputs have is refused, and Designer changes some ids ("a b" to a_b): the result
+  gives the one to use. A .sbsar leaves the input out until a node feeding an output reads it.
+- **`delete_function`:** a function graph of the graph's package, by its identifier or address, as `set_function`'s
+  `function` takes it. While a node's function, one inside an FX-Map, one on a graph's own parameter or another function
+  graph of the package calls it, it is refused, naming each caller. It doesn't see a caller in another package. The op
+  looks for callers when it runs, so earlier ops of the call can delete them, but it reads the functions on graphs' own
+  parameters from the package's file, as last saved. Undo, or a failed call, brings the function graph back, but its
+  view in the editor stays closed.
+- **Frames and comments:** positions are the graph's, a frame's or comment's top-left corner, as `describe_graph` lists
+  them. An op names a frame by its exact title, a comment by its exact text, each as `describe_graph` prints it (a JSON
+  string); `on` narrows a comment to that node's, `at` to the one listed at [x, y], rounded as the listing rounds.
+  - Every name is matched against the graph as the call found it, before any op runs: no match, or several that differ,
+    refuses the call, listing each match where it is and what tells them apart.
+  - Several alike in all that `describe_graph` lists, and a frame's description, can't be told apart: an op takes one no
+    earlier op of the call took, and its line numbers that copy in the order `describe_graph` lists them, "copy 2 of 2
+    identical".
+  - A frame or comment added in a call can't be named in it: its add op gives every field. `nodes` and `add_comment`'s
+    `on` take refs and node ids; `edit_comment`'s and `delete_comment`'s `on` a node id, as a node the call adds has no
+    comment when the call starts.
+- **`add_frame`:** `nodes` fits the frame around them and their comments (40 out, 30 more on top); `position` and `size`
+  set it, over what `nodes` gave; it needs `nodes`, or both. A size must be at least 1, and Designer keeps whole units
+  of it. A colour's channels run 0 to 1, and its alpha is 1 if left out; without `color`, it is (0.1, 0.55, 1, 0.25).
+  The description is the text shown in the frame.
+  - Only the editor's graph view gives a node's height and a comment's size: for a graph not in the editor, the fit
+    takes each node as 96 units square and each comment as its top-left corner, so a taller node or a comment's text may
+    reach past the frame. It takes so too a comment the editor's graph view doesn't draw, as every comment while
+    Designer's Home screen hides the view.
+  - The line says what the fit set, with the comments it took, and names the 96-unit squares and counts the corners when
+    it took them.
+- **`edit_frame`:** the fields given, at least one; `nodes` refits the frame around them, as `add_frame` fits it.
+- **`add_comment`:** `on` attaches it to that node, which it moves and is deleted with. It goes below the node, its left
+  edge on the node's, unless `position` places it. For a graph not in the editor it goes below a 96-unit node, and a
+  taller one may hide its top. The line says which. Without `on`, `position` is needed.
+- **`edit_comment`:** its text, or its position; a node's comment stays that node's.
+- **`delete_frame`, `delete_comment`:** the one named.
+
+## The 3D view
+
+What `screenshot_designer`'s description leaves out: of a shot, then by parameter. `crop`, `orbit` and
+`environment_exposure` have nothing beyond their descriptions.
+
+- **The graph shown:** a 'window', 'graph', '2d' or 'parameters' shot says which graph is in the editor. With `graph`, a
+  3D shot says when it shows the graph's outputs as they are now: until an edit, the same shot looks the same.
+- **Designer's window:** the 3D view draws only while Designer's window is on screen. On macOS, '3d' puts a minimized,
+  covered or hidden window there for the shot, transparent so the user doesn't see it, never taking focus, then puts it
+  back as it was, and says so. It is left up if the user switched to Designer during the shot and Designer is still the
+  app in front as it ends.
+- **What to tell the user:** when the result says it left Designer's window up or in front, that a backup of their
+  default 3D state it couldn't put back was removed, or that their 3D view no longer follows a graph. Tell them too when
+  an aborted call (a cancel, or the time limit) names 3D view steps it began: their 3D view stays as the call left it,
+  and Scene > Reset Scene then loads the default 3D state, not the view they had.
+- **When to shoot again:** after a set-up that moved the camera, switched the mesh, or changed the tiling, the height
+  scale, the tessellation, the light, the shader model or the AOV, a render identical to the one before is said:
+  - if the 3D view redrew after the set-up, the change may show nothing: shoot again only if a difference was expected;
+  - otherwise the view may not have been drawn: shoot again with the same set-up, as when the result says the 3D view
+    hadn't settled within 3 s;
+  - a 3D shot lacking the mesh or view the call set may be an old frame: shoot again with the same set-up;
+  - a mesh file that didn't import within 30 s is said so: shooting again won't help, and `read_designer_log` says if
+    Designer failed to import it.
+- **The view's count:** when the view hadn't settled within 3 s after a step, or hadn't by the render since the window
+  came back with no step restarting it, the result also gives the view's count if below 8 (off screen, as last drawn)
+  and what may hold it there: still refining, or the Rasterizer's Samples below 8 or its accumulation antialiasing off
+  (Renderer > Edit settings). A shot where nothing of this happens says nothing of the count.
+- **Designer computing:** a '2d', '3d', 'graph' or 'window' shot that finds Designer computing, as after an edit, waits
+  until Designer's render is done, and says so: at most 30 s (60 s with a set-up), then it says Designer was still
+  computing, and the next shot waits for it again. Once the render is done, a '2d', 'graph' or 'window' shot waits 2 s
+  more, for the panels' changes after it.
+- **The set-up:** '3d' says what it set (stopped partway, the steps it began). After the render it puts the user's 3D
+  view back and says so, so each call starts from the view the user left:
+  - a view that showed a graph's outputs gets the editor's graph's back after each load, on the materials that showed
+    them, through the Explorer: this selects that graph there, expanding its package, and turns the Properties panel to
+    it;
+  - the camera, the mesh, the tiling, the height scale, the tessellation, the light and the shader model go through
+    Designer's default 3D state file, which the call writes and puts back.
+- **`panel`:** 'graph' is the node view alone (no title bar or toolbars). '3d' returns the 3D view's own render
+  (material on the mesh). 'parameters' shows the Properties panel, titled PARAMETERS while nothing is in it.
+- **`max_size`:** a larger image is scaled down. An image of 1000 x 700 is about 930 tokens.
+- **`graph`:** puts that graph's outputs on each of the mesh's materials, selecting it in the Explorer (outputs added to
+  the graph open in the editor don't reach it by themselves). The channels they don't feed show as a material at rest. A
+  graph of one output goes in the material's channel named after its usage; with no usage, or one the shader model has
+  no channel for, it is refused, naming the usages.
+- **`mesh`:** a mesh file is a usd, usda, usdz, fbx, obj, 3ds, dae, dxf, stl, ply, gltf or glb. The mesh is framed as
+  Designer's Frame frames it, unless the view shows it already. Plane (hi-res) shows the graph's height output as
+  relief, but not under UsdPreviewSurface.
+- **`view`:** framed as Designer's Frame frames the mesh.
+- **`zoom`:** a step is x1.11 closer, or x1.1 away, from `view`'s framing, a new mesh's framing, or else the user's
+  view. After `pan` it comes closer to what is in the middle.
+- **`pan`:** in fractions of the view at the point the camera looks at (nearer parts move more).
+- **`tiling`, `height_scale` and `shader_model`:** a mesh using more than one material is refused. Each shows only with
+  the material's Override Material on: one off is turned on for the render, which says so, and the user's view comes
+  back after.
+- **`height_scale`:** the 3D view's Height scale. Cube and Plane, of few polygons, stay flat at tessellation 1 and show
+  the relief coarsely at 16.
+- **`tessellation`:** the 3D view's Tessellation factor, a whole number. A shot with `height_scale` alone takes 16. It
+  is refused on a mesh file, and with the GPU path tracer for the memory it takes there: `height_scale` alone then sets
+  none, which the result says. It changes nothing with the OpenGL renderer. The user's comes back after. The result says
+  when Designer showed another level than the one set.
+- **`environment`:** its Library's HDRI environments, such as studio_white_soft_light or studio_black_soft_light.
+- **`environment_rotation`:** the angle around the mesh, not added to the angle before, unlike `orbit`.
+- **`shader_model`:** the shader model of the mesh's material, as Materials > the material lists it.
+- **`aov`:** Designer 16's Rasterizer has Beauty, Material albedo, Material IOR, Material metalness, Material roughness,
+  Material transmission, Shading normal and World position. The user's AOV comes back after the render. Refused under
+  the OpenGL renderer, which lists none.
+- **`as_text`:** says what the 3D view shows, a line each, and leaves Designer's window as it is. Takes no set-up
+  option, no crop and no reference:
+  - the lines mesh, tiling, environment, environment_rotation, environment_exposure, shader_model, height_scale,
+    tessellation and aov give each value as that option takes it. Given back to it, the value reads as shown already,
+    but a tiling, a shader model or a height scale on a material whose Override Material is off, which the shot turns
+    on, and a tessellation where it is refused. Where it isn't refused, give `height_scale` back with `tessellation`, or
+    the tessellation becomes 16;
+  - a map not of Designer's own is said by its URL instead, and a shader model the Materials menu lacks by its name in
+    the state file, which `shader_model` refuses. A field that can't be read says why;
+  - also the camera, the renderer and the Override Material of each material the mesh uses, by name
+    (`Override Material: Body on, Joints off`). The aov, renderer and Override Material lines are left out where
+    Designer gives none;
+  - it saves the session's state to the default 3D state file to read it, then puts the user's file back. A backup an
+    earlier call left is put back, or removed, before the Save, and said first.
+- **`reference_path`:** the result is one image, the shot on the left and the picture on the right, each side at most
+  `max_size`.
+- **`reference_region`:** e.g. the area that `crop` shows of the shot, for a close-up of both. The tool turns a JPEG (an
+  MPO too) by its EXIF orientation, as its bitmap node does. It reads any other format as stored, a PNG and a TIFF as
+  Designer keeps them. The box is in the image as the tool reads it, turned, at the file's own pixel size.
+
+## Expressions
+
+What `set_function`'s description leaves out: what a call does, the whole grammar by topic, then the other parameters.
+The functions in `set_fx_map`'s list take the same grammar.
+
+- **The call:** the expression is compiled into Designer's function nodes, such as those of a levels' `leveloutlow` from
+  graph inputs. The result says how many nodes were built and the output's type, and how a Pixel Processor's
+  `colorswitch` shows it.
+  - A name the function's result doesn't use, or a loop giving only such names, is no mistake: it gets no nodes, and a
+    warning says which and where.
+  - The expression is kept in the file as given, its comments too: whoever opens the function sees it, and
+    `describe_graph` shows it again (the section Functions, The text a function was built from).
+- **The result's type:** a Value Processor's output takes the type of its function's result, and one that drives input
+  values must give their type (give it its function before connecting it). A Pixel Processor computes types other than a
+  float or a float4 as black (the section Processors).
+- **Input values and images:** an input value read must have a value of its type connected. A parameter's function
+  refuses one with nothing, and a processor's result says it has nothing (a float one reads 0). A sampled input image
+  with nothing connected reads (0, 0, 0, 0): the result says so, of each node calling a function graph too.
+- **Where a value is lost:** a loop, a called function graph's too, and an input value are refused on the parameters
+  where they are lost, such as a blend's `blendingmode`. The section Loops and lists names them.
+- **A `$` parameter:** each but `$randomseed` is made Absolute, as `apply_edits`' `set` makes it. What a function on one
+  computes while it is inherited: the section Functions. On `$outputsize`, a constant above 13 is refused. What one on
+  `$randomseed` gets wrong: the section FX-Map node lists, `randomseed`.
+- **Statements:** `name = value`, each on a line of its own or after `;`, then the result. A `#` not followed by a
+  letter starts a comment. Every name and type is checked before anything is built, and a mistake names its column.
+- **Loops:** `for i in range(N):`, then its indented statements. N is a whole number known in advance, such as 8 or
+  `len(points) - 1`, and `i` an int from 0. The statements may give a name bound before the loop a new value of its
+  type, which the next pass and what follows the loop read. A name first bound inside lives for one pass. Start a float
+  sum at 0.0, as 0 is an int. More, and what a loop costs: the section Loops and lists.
+- **Lists:** `points = [float2(0.1, 0.2), float2(0.7, 0.4)]`, its items of one type (numbers all whole are ints), only
+  read, as `points[i]`, `i` an int, or counted, as `len(points)`. An index out of range gives the item at the nearest
+  end, but for an int graph input below 0 in a Pixel Processor (the section Loops and lists).
+- **Values:** numbers, int or float as their use needs (alone, a float); `true`, `false`; the graph's inputs by id (a
+  colour is a float4, an enum an int); the node's input values by `#name`, each a value connected into it
+  (`apply_edits`' `connect` to input "#name"), such as a Value Processor's; a function graph's own inputs by id, in its
+  own expression; Designer's variables.
+- **Variables:** a call of a function graph is refused when a variable it reads, directly or through its calls, is
+  refused in the caller's function or in a function graph's.
+  - `$pos`, a float2: in a Pixel Processor's function and the function graphs it calls, the pixel's centre over the
+    size, so 0 to 1, y from the top row; in `set_fx_map`'s functions, as its `fx_map` says; refused in a Value
+    Processor's or a parameter's function, where it isn't the pixel's.
+  - `$size`, a float2: the size in pixels. `$sizelog2`, a float2: its log2. `$tiling`, an int. `$time`, a float: reads
+    0.
+  - `$physicalsize`, a float3: the graph's physical size; refused in a function graph, where it reads (0, 0, 0).
+  - `$pixelratio`, an int: the node's own `$pixelratio`, 0 stretch, 1 square; in a function graph, the calling node's.
+  - `$depth`, `$depthpow2` and `$number` are an FX-Map's: only `set_fx_map`'s functions read them. `$normalformat`,
+    which reads 0 in Designer, is refused.
+- **Constants:** first lines such as `k: const = float(0.5)` or `#x: const = float4(1, 0, 0, 1)`, one for each name, put
+  a constant in place of every read of an input. A `copy` op's `constants` write them. A text is given so too:
+  `a: const = 'AB'`.
+- **Casts and swizzles:** `float()`, `int()`, `float2()` to `float4()` and `int2()` to `int4()`: a cast of one value, or
+  components that add up, such as `float4(xy, 0, 1)`. Swizzles: `.x`, `.xy`, `.zyx`, `.rgba`.
+- **Operators:** `+ - * / %`, unary `-`, `== != < <= > >=`, `and`, `or`, `not`, `a if condition else b`.
+  - A float times a float vector scales it; in `+ - /`, a float with a float vector acts on each component. Another mix
+    of types is refused, the message naming the cast or swizzle to write.
+  - `/` of two ints truncates (`int(7) / 2` is 3). Designer computes negative ints wrongly: keep ints at 0 or above,
+    graph inputs too, and use floats for signed values (a negative int number is refused).
+- **Functions:** `abs`, `ceil`, `floor`, `sqrt`, `exp`, `log` (natural), `log2`, `sin`, `cos`, `tan` (radians), `min`,
+  `max`, `pow`, `pow2(x)` (2 to the power x), `lerp(a, b, x)`, `dot`, `rand(max)` (from 0 to max; in a Pixel Processor's
+  function, varying from pixel to pixel; in an FX-Map's, as the section FX-Map node lists says), `cartesian(rho, theta)`,
+  `atan2(y, x)`, `clamp(x, low, high)`, `length`, `normalize`.
+- **The package's function graphs:** by identifier, such as `paint(uv, 0.5)`, their arguments of their inputs' types, in
+  order. A function graph can't call itself, directly or through others.
+  - One can also take strings and give one: a text's `text` that calls it gets that string.
+- **The functions of Designer's library:** by name, such as `oneminus(x)`, or as
+  `library("3d_sdf_sphere", 0.3, p_input=float3($pos, 0))`, which takes any name, one that can't be written or that a
+  function above has too.
+  - Their arguments go in order, or by their inputs' names, and some inputs may be left out: a call that leaves out
+    another, gives too many or names none of them is refused with the list. `describe_node` describes one.
+  - The result names the variables these functions write, which one computed later can read, and those they read,
+    untested, that nothing in the expression wrote. What was measured of them: the section Input values and function
+    graphs.
+- **Sampling:** in a Pixel or Value Processor's function, in `set_fx_map`'s, and in the function graphs they call.
+  `sample(index, pos)` reads the node's input image `index` (0 for `input`, 1 for `input:1`...; in `set_fx_map`'s, the
+  FX-Map node's, 0 for `inputpattern`) at `pos`, a float2 from (0, 0) at the top-left to (1, 1), as a float4.
+  `sample_lum(index, pos)` gives its grey, the mean of R, G and B, a float. By name: `filter='nearest'` (the default) or
+  `'bilinear'`, `wrap='repeat'` (the default) or `'clamp'`. `index` is a whole number, 0 or more.
+- **`function`:** a function graph of the graph's package, by identifier: made, or its nodes and inputs replaced, the
+  graph kept. An expression calls it by this name, so it can't be one of the grammar's functions or casts. One already
+  there is also taken by its address, which makes none.
+  - The result gives its name, inputs and output's type, and names what calls it when its inputs or output changed. It
+    names each node's function calling it where a variable it reads gives another value, such as `$pos` in a Value
+    Processor's function, where its loop's value is lost, or where a graph input has the name of a variable it now
+    writes.
+  - If a function graph it replaces fails to take its new inputs, Designer's Undo takes that step back while it is the
+    newest, and the error says so.
+- **`inputs`:** the function graph's expression reads them by id. Left out or {}, a new one gets none: to have one with
+  none, make it under another identifier.
+- **`changes`:** they are made in the text the function was built from, which `describe_graph` shows, or for a function
+  that keeps none, in the one `describe_graph` writes from its nodes. The function is built again, whole, from what
+  comes out, and the result gives the lines changed. Each `old` must be in the text exactly once, as the changes before
+  it left the text.
+  - Refused where there is no such text. Refused too where the text kept compiles to other nodes than the function's, as
+    after a change by hand: `describe_graph` may then show a text written from the nodes, so give `expression`, whole.
+  - A text the compiler refuses can be corrected so, and one whose call lost its function graph changed, but a change by
+    hand can't be told then, and is lost.
+  - A change whose `new` holds its `old` is made again if sent again.
+
+## Reading graphs
+
+What `describe_graph`'s description leaves out: what the lines mean, then by parameter. `depth` has nothing beyond its
+description.
+
+- **A node's line:** its type is an atomic name, `instance:<graph>`, `bitmap:<image>` or `svg:<image>`, or `text:<font>`
+  for a text node given a font resource. A graph sharing its name goes by its address if theirs differ, a library one by
+  its definition. In a listing of some of the graph's nodes, one cut by `limit` too, a line ends with the nodes outside
+  it that the node feeds, through Dots (`feeds outside: 1590417 blend (frame 'Base colour')`): 4 at most, but every one
+  with `node_ids`.
+- **Frames and comments:** a whole graph's listing gives a line per frame, then per comment. A frame's line gives its
+  title, top-left corner, size and colour (r, g, b, a). A comment's line gives its top-left corner, the node it is
+  attached to, if any, and its text. Titles and texts are JSON strings. Frames' and comments' positions are in the
+  graph's coordinates, rounded to whole units. Pins aren't listed.
+- **The package's function graphs:** a line each, with its inputs and its output's type.
+- **The graph's own parameters:** a line says when a function computes the graph's size, shown as stored, or another of
+  the graph's own parameters, as last saved.
+- **A function:** its node count and output node, then the text `set_function` or `set_fx_map` built it from, whole
+  (kept in the function's own graph: the section Functions).
+  - **A text that no longer compiles** is shown too, after a line giving the compiler's reason: correct it before giving
+    it back. An input or a function graph it names is gone or takes other inputs, or a graph input took a name it binds.
+    The nodes may have been changed by hand too: `list_nodes` lists them.
+  - **One whose call lost its function graph,** as a save can do, is shown too: given back, it calls what has that name
+    now (the section Input values and function graphs).
+  - **One that compiles to other nodes,** as after a change by hand, isn't shown, and a line says so.
+  - **Then, or with none kept,** a text is written from the nodes as `set_function`'s expression, when that text
+    compiles back to the same nodes. Set back, it builds one get node of each name and leaves out the nodes feeding
+    nothing the output reads, and a line says so when that changes the nodes.
+  - **Otherwise** a line says why, then the function's nodes follow in the graph's form, each with its constant and its
+    output's types.
+- **What a function reads:** a line gives the labels and groups of the graph's inputs that the function reads. Each
+  input value (`#name`) read by a node's function, or by an FX-Map's functions, has a line saying what feeds it, so that
+  one left reading another type, or nothing, shows.
+- **A function on a `$` parameter:** each but one on `$randomseed` says when the parameter isn't Absolute.
+  `set_function` makes it Absolute, which changes what a function on `$outputsize` or `$format` computes.
+- **An FX-Map:** its node count and root, then the graph as `set_fx_map`'s node list (its `fx_map`), each node by its
+  Designer id, a child under several inputs named at each.
+  - A function no text gives back is `{"kept": true}`, kept as Designer holds it, and a line before the list says why. A
+    text the compiler refuses, given back as it is, leaves that function as it is.
+  - A line there also says what building a function from its expression changes in its nodes, which `set_fx_map` does
+    only for a changed expression.
+  - Two nodes may share one parameter set: a change of one changes the other.
+- **`graph`:** also a library graph such as 'invert.sbs/invert_grayscale', or an instance of it, as `describe_graph`
+  lists it ('instance:bevel'). A graph of the user's with that name comes first.
+- **`node_ids`:** ids that name no node are listed as not found.
+- **`include_params`:** for a graph's nodes. A parameter that a graph input or a function drives shows as
+  `param <- graph input 'x'` or `param <- a function`.
+  - A function with no output node drives nothing and is noted beside the parameter's value. An FX-Map's inner functions
+    are listed too. A function's nodes always show their constant.
+  - A parameter whose identifier reads as its label has none after it. The parentheses hold an input's group too.
+  - A Gradient Map's keys or a Curve's points past 16 show as their count, unless `node_ids` focuses on the node.
+- **`limit`:** an FX-Map's node list holds every node: `limit` cuts only the graph's nodes that `list_nodes` adds after
+  it.
+- **`node_id`:** shows a Pixel or Value Processor's own function, or with `parameter` any parameter's. An FX-Map node
+  shows its node list with no `parameter`.
+- **`function`:** the function graph's inputs come before its nodes and text.
+- **`list_nodes`:** lists the nodes as Designer holds them, each with its id, position and links, and after an FX-Map's
+  node list, the nodes of each function its list keeps, or gives as a text to be corrected. A node's function or a
+  function graph shown with no text lists them anyway.
+- **`selected`:** lists the nodes as `node_ids` lists them. Then it counts the frames, comments and pins selected too,
+  and gives each frame and comment the line a whole graph's listing gives it; or it says nothing is selected. A graph
+  given must be the one in the editor. Opening another graph in the editor drops the selection.
+- **`frame`:** its title exactly, else in any case. The nodes are those Designer moves with the frame. A node in two
+  overlapping frames is in each. A docked node counts by its own centre: the API doesn't say which nodes are docked. The
+  first line names the frame and the nodes' count.
+- **`upstream_of`:** lists the nodes feeding it, directly or through others, so that `limit` keeps the nearest. The
+  first line says their count and how many steps back the walk went.
+- **`summary`:** a line each, in this order:
+  - the graph's inputs by group, each with its label, 50 at most;
+  - each output's identifier, node and usages, and the node feeding it;
+  - the count of each node type;
+  - each frame's node count, as `frame` lists them, and the nodes in none;
+  - the graphs instanced and their package;
+  - the functions of Designer's library that the nodes' functions call, directly or through the package's function
+    graphs, each with its file;
+  - the package's function graphs, naming those no node's function calls, directly or through others. A function graph
+    named so may still be used by a function on the graph's own parameter, whose calls aren't looked at;
+  - the nodes feeding nothing, output nodes left out, up to `limit`.
+- **What doesn't go together:** `selected`, `frame`, `upstream_of` and `summary` go neither with one another nor with
+  `node_ids`, `node_id`, `parameter` or `function`, and `summary` not with `include_params`. `function` doesn't go with
+  `node_id`, nor `list_nodes` with `node_ids`, which lists only the nodes asked for.
+
+## FX-Map node lists
+
+What `set_fx_map`'s description leaves out: what a call does, the node list, what a function reads, and what a pattern
+draws. How to change an FX-Map's graph in a script: the section FX-Maps.
+
+- **What a call changes:** the graph, in place. A node named by its Designer id is kept, and only what differs from the
+  list is set: its parameters, its functions, its children, and the root. A new name makes a node.
+  - The nodes' positions are kept, and new nodes are laid out in a row for each depth below the root.
+  - A function given as `describe_graph` lists it is kept, and so is one given `{"kept": true}`. A changed or new one is
+    compiled from its `set_function` expression, which is kept in the file as `set_function` keeps it.
+  - Of two nodes that share one parameter set (the section FX-Maps), the same list given again may undo the change of
+    one.
+  - A list of new names given to an existing FX-Map rebuilds it: its result keeps none. In a new FX-Map (`apply_edits`'
+    `add` of `fxmaps`), it deletes the one quadrant there unless it names its id.
+- **What is refused:** nothing is changed with any of these:
+  - an unknown type, parameter or child, or a child naming no node of the list;
+  - a cycle, or no root;
+  - a value of another type;
+  - a changed or new function the compiler refuses, one giving another type than its parameter takes, one reading an
+    input value with nothing or another type connected, or a loop or an input value where it gives no value (Where a
+    function doesn't vary, below, lists those parameters);
+  - `{"kept": true}` or `{"changes": [...]}` where no function is held, or a change `set_function` would refuse.
+- **The result:** it counts the nodes kept, made and deleted, gives each new node's id, and says how many functions were
+  built and how many deleted from the nodes that stay, with the comments made by hand in those and on the nodes deleted.
+  A deleted node's functions aren't counted, as a node that stays may share them.
+  - It warns of each changed or new function reading `$number`, `$depth`, `$depthpow2` or `$pos`, or calling
+    `rand(max)` itself, on a parameter where that doesn't give each copy or node its own, naming the node, the
+    parameter, what is read, what was measured and what to give instead.
+  - It gives the lines that `changes` changed in a function's text. It warns too of the names a function's result
+    doesn't use, which get no nodes, as `set_function` does.
+- **Children:** a switch's `if_false` is drawn while its `switch` parameter is false, its `if_true` while it is true. A
+  node under several inputs or parents is drawn under each.
+- **Parameters:** by Designer's ids, as constants, a list for a vector.
+- **`functions`:** an expression may hold loops and lists too. The value of the parameter it computes is left out. One
+  given `{"kept": true}` stays as Designer holds it. One that lost a call takes the text its line gives instead, which
+  calls what has that name now.
+- **What a function reads:** as measured on a quadrant's `opacity`, a switch's `switch` and an iterate's `numberadded`:
+  - `$depth`: 0 at the root; a switch and an iterate add none. `$depthpow2`: the section FX-Maps;
+  - `$number`: 0 to `numberadded` - 1, and 0 below none. An iterate's own function reads the copy of the iterate above
+    it;
+  - `$pos`: y from the top, (0.5, 0.5) at the root and in each copy, a quarter's centre at depth 1;
+  - on a quadrant's `opacity`, the other variables as a Pixel Processor's function reads them. `sample(0, pos)` reads
+    `inputpattern` also in a function graph the function calls.
+- **Where a function doesn't vary:** a function choosing between two values gives each copy its own `$number`, and each
+  node its own `$depth`, `$depthpow2` and `$pos`, as measured on every parameter of the three types, but on two sets of
+  parameters. A changed or new function reading one of the four there is built, and the result warns of it:
+  - on a quadrant's `patterntype`, those four read 0; the other variables weren't measured there;
+  - on its `blendingmode`, `imagepremul`, `imagefiltering` and `randominherited`, and a switch's and an iterate's
+    `randominherited`, every copy and every node gets the same value.
+
+  On both sets a loop, its own or a called function graph's, or an input value gives no value, and is refused.
+- **`rand(max)`:** draws anew in each copy and follows the graph's random seed, with `randominherited` on, as made. It
+  needs no `randomseed`. On the two sets of parameters above it gives 0. With a quadrant's `randominherited` off, its
+  copies with one seed draw alike, whatever the graph's seed.
+- **`randomseed`:** in its function, and in one on a node's `$randomseed`, Designer computes some operations with the
+  numbers' bits, not the numbers. These were measured wrong. `set_fx_map` and `set_function` build such a function and
+  warn, but don't look into a function graph it calls:
+  - `int()` of a float: `int($number)` gives copy 1 the seed 1065353216, the bits of 1.0. So `int($number) == 2` is
+    never true, and a list read at `int($number)` gives its last item past copy 0;
+  - `float()` of an int: 3 comes as nearly 0;
+  - `+` of two floats: `$number + 1 < 2.5` is false in copy 1;
+  - `*`, `/` and `%` of an int: a graph input of 3, times `int(3)`, gives 0.
+
+  Leave them out, in a condition too, and choose between ints, such as `int(13) if $number < 32 else int(7932)`.
+- **`patternsize` and `frameoffset`:** the section FX-Maps, Parameters.
+- **`patternrotation`:** in turns, clockwise: 0.125 is 45 degrees.
+- **Colour and grey:** in a colour FX-Map (the FX-Map node's `colorswitch` on), a pattern draws each channel of its
+  `opacity` times its fourth, its alpha. In a grey one, a stored `opacity` draws the mean of its first three components,
+  and one from a function its fourth.
+- **`blendingmode`:** `addsub` adds each pattern's colour times its alpha (in grey, the value it draws) to what is drawn
+  below it, and in colour its alpha goes over what is drawn. `max` and `alphablend` drew alike in every case measured:
+  in colour, the pattern over what is drawn, by its alpha; in grey, the larger.
+- **`hurst`:** the FX-Map node's hurst h, 1 as made, weights each pattern: one at `$depth` d draws h^d / (1 + h + ... +
+  h^D) of what its `opacity` gives, D being the greatest `$depth` of any quadrant reached from the root, drawn or not.
+  So at 1 every pattern draws 1 / (D + 1). At 0 this doesn't hold: each drew in full.
+
+## Readable graphs
+
+- **Make graphs readable** (every graph you build or restructure): `arrange_graph` (positions only), then
+  `apply_edits` `add_comment` ops for non-obvious choices, then an `add_frame` op per logical section, whose `nodes`
+  fit takes in those nodes' comments. `edit_frame`'s `nodes` refits a frame after a re-arrange. `add_comment` puts a
+  node's comment 32 below its body by default, so give `arrange_graph` a `spacing` of [200, 200] when nodes 96 units
+  high carry comments: at its default 150, a comment of one line reaches into the node below, and 200 apart, comments
+  of one and two lines reach none. A taller node, such as a Tile Sampler, needs more room.
+- **Portals when the wires get cluttered.** Check with `screenshot_designer('graph')` after `open_graph`. Signs: one
+  output fanning out to many nodes, wires crossing sections, a bundle you can't follow. Then
+  `set_link_display(mode='portal')`, typically `fanout_at_least=4` plus `longer_than=1000`, screenshot again, and keep
+  short local wires visible. A subagent leaves `set_link_display` to the agent that started it, unless told to use it,
+  and its report names the graph that needs portals.
+
+## Several agents
+
+For an agent that starts others. The core's rules hold for each.
+
+- **Split only big work.** Each subagent reads the guide itself: about 2,500 tokens for the core, and as many again if
+  it runs scripts. Designer runs their calls one at a time, so only the thinking runs in parallel.
+- **A brief holds no code of yours.** It says that the subagent calls `get_guide()` first.
+- **Give each subagent targets of its own,** and name them in its brief: a graph, nodes of a graph, or function graphs.
+  Give each graph a name that no other open graph has. Given a name two have, a tool takes the one in the editor, else
+  refuses. The address, `pkg:///<folders>/<name>`, picks one within a package.
+- **A call that names no graph:** once several agents work here, the core's rule is to name it in each. A call that
+  would work on the open graph is refused, and raw code isn't checked. `designer_status` names the open one. A
+  screenshot is not refused: one of the window, the graph, the 2D view or the Properties panel names the open graph. A
+  '3d' one shows the material of the graph opened last, so pass it `graph`.
+- **Keep for yourself** what reaches the others' work: `cancel_designer_job` (it ends the job that runs and drops those
+  that wait, theirs too), `set_link_display` (it reloads the package under them), `save_package`, `launch_designer` and
+  `quit_designer`. A subagent uses one of these only when you tell it to. Keep the last look at the result too.
+- **Whose step an undo takes back:** with no steps on top that aren't yours, undo as you need. A step of another agent
+  of this session isn't yours either: only the main session takes it back, with `include_others`. A subagent stops and
+  reports it to the agent that started it.
+- **A subagent's report says what it undid,** and which steps it needs undone but may not take back itself. The main
+  session takes those back, once the others have stopped: `undo_edits` names them and refuses, then takes them back with
+  `include_others`. A step goes only with all the steps on top of it.
+
+## Node facts
+
+Measured in Designer 16.
+
+- `gradient_linear_1` with `rotation` 0: **1.0 at the top row, 0.0 at the bottom**, constant across x. With levels this
+  makes a vertical coordinate, handy for per-row height profiles (bands, chamfers) in trim sheets.
+- `tile_generator`: `Offset` is the row offset. The same layout and `Offset_Random_Seed` twice give a matching per-tile
+  random mask, with `Luminance_Variation-Contrast` on the second.
+- `bevel`: `distance` ~0.02–0.08 for small chamfers.
+- Ready-made materials (`materials/pbr/...`): outputs start with `diffuse`, which is black on a metal (`metal_003`).
+- `noise_anisotropic_noise`: default streaks run horizontally (`X_Amount`, `Y_Amount`).
+- Atomic `normal` with `inversedy=True`: where height rises towards the top of the image, green is below 0.5 (a raised
+  band's top chamfer is above 0.5).
+- **A node's size:** `$outputsize` is log2 of the size in pixels at Absolute, which is what `set` makes it; while
+  inherited it is a log2 offset, and so is a graph input bound to it (`describe_graph` shows `0 x 0` for an overridable
+  graph). Generators inherit the graph size; filters inherit from their input, a Pixel Processor from the graph.
+- **A graph behind a node:** most atomic nodes, whose type `describe_graph` gives as an atomic name, have no graph of
+  their own to open. Of the atomic nodes, only an FX-Map holds one from the start, and a Pixel or Value Processor once
+  given a function ("designer facts", the `discovery` check of atomic nodes, and the `facts` check of what a pass over a
+  graph's nodes reads). `describe_graph` and `list_graph_inputs` also read a graph of Designer's library, by the
+  definition `search_nodes` gives, to see how Adobe built it.
+- **The 3D view's default light:** with no default 3D state of the user's own, a Designer starts with the environment
+  panorama_map at rotation 0. Its light stands in front of a camera at yaw about -104: a glossy surface seen low from
+  there comes out white ("designer facts", the `facts` check of the default light).
+  `screenshot_designer('3d', as_text=True)` gives the camera's yaw.
+
+## When something breaks
+
+- **Crash dumps:** Designer's `Sentry-Crashpad/completed` (`pending` while uploading); an agent's on macOS under
+  `/tmp/sd_mcp_<uid>_<port>/home` (older: `Crashpad-kept`). How: `server_tools/lifecycle.py`.
+- **A call that fails** after it changed something takes back its own step itself, only when that step, named with the
+  call's tag, is on top (`_with_undo`, `server_tools/core.py`).
+- **An Undo that hit the user's step:** a Redo at once restored it (it happened once).
+- **The plugin hot-reloaded:** the running server keeps references to the old module, which is why the bridge breaks.
+- **Without MCP:** `client/sd_run.py script.py [--timeout N]`, `-c CODE`, `--status`, `--cancel`, run with the venv's
+  Python 3.13, `mcp_server/venv/bin/python` (Windows: `mcp_server\venv\Scripts\python.exe`). It has no undo grouping
+  and no `ARGS`.

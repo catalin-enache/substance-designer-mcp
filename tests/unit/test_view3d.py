@@ -19,7 +19,6 @@ from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, InputRequiredResult, TextContent
 from PIL import Image as PILImage
-from selftest_fakes import fresh
 
 import designer_helpers
 from conftest import call_tool, fake_bridge, server
@@ -285,7 +284,7 @@ def test_the_tessellation_said_to_be_taken_by_default_is_the_one_the_set_up_take
 ) -> None:
     [tool] = [tool for tool in asyncio.run(server.server.list_tools()) if tool.name == 'screenshot_designer']
     said = tool.input_schema['properties']['tessellation']['description']
-    assert 'A shot with height_scale alone takes %d.' % faked_helpers.TESSELLATION_BY_DEFAULT in said
+    assert 'height_scale alone takes %d.' % faked_helpers.TESSELLATION_BY_DEFAULT in ' '.join(said.split())
 
 
 @pytest.mark.parametrize(
@@ -510,14 +509,6 @@ def test_as_text_that_failed_says_the_leftover_backup_put_back(monkeypatch: pyte
     assert str(raised.value).splitlines() == [error, LEFTOVER]
 
 
-def test_the_aov_description_names_each_entry_designer_lists() -> None:
-    # aov= takes Designer's names, as its AOV menu lists them (facts' aov_menu.AOVS, measured live): the description
-    # agents read names each one, so a list measured again reaches it
-    tool = next(t for t in asyncio.run(server.server.list_tools()) if t.name == 'screenshot_designer')
-    described = tool.input_schema['properties']['aov']['description']
-    assert [name for name in fresh('facts.aov_menu').AOVS if name not in described] == []
-
-
 # A reference picture beside the 3D shot (ROADMAP item 86)
 SIDES = 'Left: the 3D shot. Right: the reference, %s px.'
 GAP, BAR = 6, 18  # measure.py's: between two tiles, and the bar of a tile's label
@@ -636,7 +627,7 @@ def test_the_text_says_which_part_of_the_picture_is_shown_and_the_files_size(
 def test_max_size_says_it_is_each_sides_with_a_reference() -> None:
     # REVIEW.md SRV-388: it said the image's longest side, and the image with a picture is up to twice as wide
     tool = next(t for t in asyncio.run(server.server.list_tools()) if t.name == 'screenshot_designer')
-    assert "With reference_path, each side's" in tool.input_schema['properties']['max_size']['description']
+    assert "With reference_path, each half's" in tool.input_schema['properties']['max_size']['description']
 
 
 def test_a_reference_changes_nothing_in_the_call_sent_to_designer(

@@ -201,9 +201,9 @@ async def check_describe_graph_lists_frames_and_comments(ctx: Ctx) -> None:
     """describe_graph lists each frame, then each comment, a line each: a frame's title, top-left corner, size and
     colour, a comment's top-left corner and text. Positions are in the graph's coordinates, and they and sizes are
     rounded to whole units, the colour to 2 decimals. Titles and texts are written as JSON writes a string. A node's
-    comment shows at its node's centre plus its offset. A pin is listed nowhere (describe_graph's docstring: "Pins
-    aren't listed"). The frames, the comments and the pin are made by frames_and_comments.py, its docstring giving
-    where, on a blur added far from the chain."""
+    comment shows at its node's centre plus its offset. A pin is listed nowhere (GUIDE.md, Reading graphs). The frames,
+    the comments and the pin are made by frames_and_comments.py, its docstring giving where, on a blur added far from
+    the chain."""
     c, G = ctx.c, ctx.G
     blur = added_id(
         text(await c('apply_edits', {'ops': [{'op': 'add', 'definition': 'blur', 'position': [2000, -2000]}], **G}))

@@ -43,6 +43,7 @@ from test_all_tools.common import (
     shown_by_output,
     text,
 )
+from test_all_tools.functions.by_script import NO_FORM, check_a_script_builds_what_set_function_refuses
 from test_all_tools.functions.cases import compute_what_python_does, maps_are_pythons
 from test_all_tools.functions.changed_texts import (
     check_an_infinite_number_is_built_and_changed,
@@ -80,6 +81,7 @@ from test_all_tools.functions.library_calls import (
 )
 from test_all_tools.functions.lists import LIST_CASES, nearest_end, written
 from test_all_tools.functions.loop_parameters import (
+    FONT,
     check_a_function_graph_given_a_loop_names_where_it_is_lost,
     check_a_loop_made_by_hand_is_known,
     check_a_text_loses_a_loops_value,
@@ -139,6 +141,10 @@ from test_all_tools.functions.saved_calls import (
     saved_and_opened_again,
 )
 from test_all_tools.functions.shared_names import ALIKE, ALIKE_GRAPH, build_functions_alike
+from test_all_tools.functions.texts import (
+    check_a_function_graph_made_to_give_a_string_is_no_number,
+    check_a_text_goes_through_function_graphs,
+)
 from test_all_tools.functions.unused_names import check_a_name_the_result_doesnt_use
 
 F = 'designer facts'
@@ -235,7 +241,11 @@ async def run(ctx: Ctx) -> None:
     await check_a_function_graph_given_a_loop_names_where_it_is_lost(ctx)
     await check_a_loop_made_by_hand_is_known(ctx)
     await check_a_text_loses_a_loops_value(ctx)
+    await check_a_text_goes_through_function_graphs(ctx)
+    await check_a_function_graph_made_to_give_a_string_is_no_number(ctx)
     await check_a_name_the_result_doesnt_use(ctx)
+    await check_a_script_builds_what_set_function_refuses(ctx)
+    await check_a_text_node_is_named_by_its_font(ctx)
     await check_rand_in_a_loop_gives_each_pass_its_own_value(ctx)
     await check_a_loop_sharing_a_node_with_the_rest_is_refused_by_the_cooker(ctx)
     await check_set_function_refusals_leave_the_graph_unchanged(ctx)
@@ -1718,8 +1728,8 @@ async def check_function_graph_refusals_leave_the_package_unchanged(ctx: Ctx) ->
             ),
             (
                 'an input of a type no input takes',
-                {'function': 'shade', 'inputs': {'v': 'string'}},
-                "input `v`: string is no type a function graph's input takes",
+                {'function': 'shade', 'inputs': {'v': 'texture'}},
+                "input `v`: texture is no type a function graph's input takes",
             ),
             (
                 'a call with too few arguments',
@@ -3008,10 +3018,7 @@ async def check_set_function_takes_back_the_expression_describe_graph_shows(ctx:
         check('set_function', '%s: the expression describe_graph shows builds the same nodes again' % what, same, why)
 
 
-SEQUENCE_REASON = (
-    "Its nodes follow, as set_function's expression can't write node %s (sequence): set_function's grammar has no form "
-    'for this node.'
-)
+SEQUENCE_REASON = "Its nodes follow, as set_function's expression can't write node %s (sequence): " + NO_FORM + '.'
 MERGED = (
     'Setting the expression below back with set_function makes one get node of each name (1 fewer) and drops 1 node '
     'that feeds nothing the output reads.'
@@ -3204,6 +3211,39 @@ async def check_open_graph_opens_a_function_graph(ctx: Ctx) -> None:
 
 CALLED = ('sum_via', 'sum_outer', 'sum_pp', 'sum_vp', 'sum_fx', 'sum_other')  # each reached by a node's function
 UNCALLED = ('sum_orphan', 'sum_dead', 'sum_none')  # called only by an uncalled one, or by none
+
+
+async def check_a_text_node_is_named_by_its_font(ctx: Ctx) -> None:
+    """A text node whose `fontdata` names a font resource of its package, Designer's own cour.ttf here, is a text node
+    with a font, `text:cour`, not an instance of a graph (REVIEW.md HLP-485): in describe_graph's lines and its summary,
+    in node_stats' first line and in a copy's. The copy keeps the font, drawing the same text."""
+    c, name = ctx.c, 'mcp_selftest_font'
+    G = {'graph': name}
+    if refused(await c('create_graph', {'name': name, 'size_log2': 6})):
+        return
+    ops: Ops = [{'op': 'add', 'definition': 'text', 'ref': 'text', 'params': {'text': 'AB', 'fontsize': 0.5}}]
+    added = await c('apply_edits', {'ops': ops, **G})
+    if refused(added):
+        return
+    node = refs(text(added))['text']
+    if refused(await c('execute_designer_code', {'code': ctx.helper_source + FONT % (name, [node])})):
+        return
+    t = text(await c('apply_edits', {'ops': [{'op': 'copy', 'node': node, 'ref': 'copy'}], **G}))
+    copy = refs(t).get('copy', '')
+    check(
+        'apply_edits', "copy: a text node's font names the copy", 'copied %s as %s text:cour @(' % (node, copy) in t, t
+    )
+    t = text(await c('describe_graph', G))
+    ok = all('%s text:cour @(' % n in t for n in (node, copy))
+    check('describe_graph', 'a text node is named by its font', ok, t)
+    t = text(await c('describe_graph', {'summary': True, **G}))
+    check('describe_graph', 'summary: a text node is counted by its font', 'node types (1): 2 text:cour\n' in t, t)
+    t = text(await c('node_stats', {'node_id': node, 'against': copy, **G}))
+    first, _, compared = t.partition('against ')
+    ok = first.startswith('%s text:cour.' % node) and 'std 0.0000' not in first
+    check(
+        'node_stats', 'a text node is named by its font, and its copy draws the same', ok and 'max 0 at' in compared, t
+    )
 
 
 async def check_describe_graphs_summary_names_the_function_graphs_no_nodes_function_calls(ctx: Ctx) -> None:

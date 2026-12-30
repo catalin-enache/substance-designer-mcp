@@ -81,7 +81,8 @@ that measures it:
   Each copy gets its own `$number`, and each node its own `$depth`, `$depthpow2` and `$pos`, on every parameter of
   the three types but those server_tools/fx_maps.py's WARNED lists, as GUIDE.md does (FX-Maps: A function on a
   parameter). There every copy and every node gets the same value. A function Designer ignored, or one drawing nothing,
-  would read so too. set_fx_map warns of a changed or new function reading one of the four variables there.
+  would read so too. set_fx_map warns of a changed or new function reading one of the four variables there, or
+  rand(max), which gives 0 there (check_where_rand_gives_0_in_an_fx_map).
 
   A function computing one of the two values in a loop gives that value on every parameter but the same ones, WARNED's.
   There the draw isn't the computed value's: `patterntype` drew nothing, and `blendingmode` drew as `max` whatever the
@@ -91,9 +92,9 @@ that measures it:
   (REVIEW.md SRV-423).
 
   The check asserts the seeds' strips too: a `randomseed` function choosing between seeds 0 and 3 by `$number` gave
-  each copy its own seed. `int($number)`, a seed per copy, is unsettled, and set_fx_map doesn't warn of it. An earlier
-  probe held each of seeds 0 to 3, then gave each copy `toint1($number)` as its seed, on each of the three types:
-  copies 0 and 2 drew seed 0's draw, and copies 1 and 3 a draw no held seed gives.
+  each copy its own seed. What a seed's function computes with the numbers' bits: GUIDE.md, FX-Map node lists,
+  `randomseed` (check_what_a_seeds_function_gives). The seeds 0 and 1073741824, the bits of 2.0, draw alike, so copies 0
+  and 2 do with `int($number)`.
 - **The library's functions** (a scan, not a check: 2026-12-02, the 549 `.sbs` files under Designer 16.0.7's
   `Contents/Resources/packages`, read as XML). Their 306 FX-Maps hold 2,488 functions on their nodes' parameters. The
   functions reading a variable through a get node of their own, by parameter and variable (the files in brackets):
@@ -121,7 +122,7 @@ that measures it:
     `output1` is read in its copies (check_what_an_fx_maps_variables_read);
   - `patternsize` and `frameoffset` (GUIDE.md, FX-Maps: Parameters), by the pixels a square covers at the root, at
     depths 1 and 2, and under an Iterate at the root and at depth 1 (2026-12-03);
-  - the weight of each pattern by `hurst` (the rule: server_tools/fx_maps.py, FX_MAP). Patterns of opacity 1 at depths
+  - the weight of each pattern by `hurst` (the rule: GUIDE.md, FX-Map node lists). Patterns of opacity 1 at depths
     0, 1 and 2, each under the one before, and one more at depth 1 beside them drew 0.333 each at 1, with the deepest
     drawing nothing too; 0.571, 0.286, 0.143 and 0.286 at 0.5; and 1 each at 0, where the rule would give 1 to the root
     alone. A pattern alone drew 1 at the root and in an Iterate's copies, 0.5 at depth 1 and 0.333 at depth 2. What an

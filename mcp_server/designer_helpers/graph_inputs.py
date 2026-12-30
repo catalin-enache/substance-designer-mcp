@@ -22,10 +22,12 @@ from .core import (
     _definition_id,
     _feeding,
     _graph_to_edit,
+    _is_library_package,
     _names_at,
     _new_node,
     _nodes,
     _output_nodes,
+    _read_name,
     _refuse_bad_size,
     _size_property,
     _type,
@@ -719,14 +721,23 @@ def _refuse_bad_size_on_input(target: SDSBSCompNode | SDSBSCompGraph, prop: SDPr
             )
 
 
+def _default_size(g: SDSBSCompGraph) -> str:
+    """The end of an overridable graph's size line. Designer gives -2147483648 for a graph with no default size set, as
+    most graphs of its library (10 of 13 looked at, 2026-12-28)."""
+    x = g.getDefaultParentSize().x
+    return 'default %d px' % x if x > 0 else 'no default size set'
+
+
 def list_graph_inputs(identifier: str | SDSBSCompGraph | None = None) -> None:
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     size_prop = _size_property(g)
     method = g.getPropertyInheritanceMethod(size_prop)
     if method == method.__class__.RelativeToParent:
-        size = 'overridable, default %d px' % g.getDefaultParentSize().x
+        size = 'overridable, ' + _default_size(g)
     else:
         size = 'fixed, log2 %s' % (fmt(g.getPropertyValue(size_prop)),)
+    if _is_library_package(g.getPackage()):
+        print('graph ' + _read_name(g))
     _print_own_parameters(g, 'size: ' + size)
     users = _input_users(g, connected_only=True)
     inputs = _graph_inputs(g)

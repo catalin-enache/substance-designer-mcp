@@ -95,7 +95,7 @@ async def check_a_blend_opacity_fed_a_colour_image(ctx: Ctx) -> None:
         'Grayscale Conversion of a colour uniform (0.2, 0.4, 0.6, 1)': (0.4, (0.4,)),
         'a bitmap of an 8-bit grey PNG at 128': (0.5, (0.5,)),
         'a bitmap of an RGB PNG at (128, 128, 128)': (0, HALF),
-        # the two colour images GUIDE.md's core gives Grayscale Conversion for
+        # two colour images made a mask by a Grayscale Conversion, as GUIDE.md's core says
         "Grayscale Conversion of a Pixel Processor's float 0.5, colorswitch on": (0.5, (0.5,)),
         'Grayscale Conversion of a bitmap of an RGB PNG at (128, 128, 128)': (0.5, (0.5,)),
     }
@@ -160,7 +160,7 @@ async def check_curvature_smooth_takes_the_format_of_its_normals(ctx: Ctx) -> No
     a Pixel Processor's exp(-60 d²), d the distance along y to the middle of the 512 px graph. Its crest reads above
     0.5 where curvature_smooth takes it as convex, below where concave. normal_format 1 reads it convex from normals of
     inversedy True, and 0 from those of False. The other format reads it concave. The fact, as GUIDE.md states it:
-    Library node facts, curvature_smooth (REVIEW.md INS-47)."""
+    What goes wrong without an error, curvature_smooth (REVIEW.md INS-47)."""
     c, G = ctx.c, ctx.G
     F = 'designer facts'
     t = text(await c('describe_node', {'definition': 'curvature_smooth'}))
@@ -242,7 +242,7 @@ async def check_unsaved_bitmap_copies(ctx: Ctx) -> None:
 
 async def check_the_largest_output_size(ctx: Ctx) -> None:
     """An absolute $outputsize of 13 computes 8192 px, and a larger one no more: why apply_edits and sweep_param refuse
-    above 13 (GUIDE.md, First sd pitfalls)."""
+    above 13, the largest that the tools' descriptions give."""
     c = ctx.c
     t = text(await designer_script(c, 'facts/largest_output_size'))
     check(
@@ -257,20 +257,23 @@ async def check_what_a_pass_over_a_graphs_nodes_reads(ctx: Ctx) -> None:
     """What reading every node of a graph once gives, in a package of the script's own (graph_reads.py), for a graph's
     overview (ROADMAP item 128): getNodes() lists the Dots, and the node a Dot feeds reads the Dot, not the Dot's
     source. An input value (#v) is a connectable input, which reads the Value Processor feeding it. A bitmap node and an
-    SVG node, each of its own definition, refer to their image resource, which has an identifier (node_kind names them
-    by it). A Pixel Processor and a Value Processor once given a function graph (GUIDE.md), and an FX-Map, refer to a
-    graph of their own, which has none."""
+    SVG node refer to their image resource, and a text node to the font resource its `fontdata` names. Each node is of
+    its own definition, and its resource has an identifier (node_kind names the node by it). A Pixel Processor and a
+    Value Processor once given a function graph (GUIDE.md), and an FX-Map, refer to a graph of their own, which has
+    none."""
     c = ctx.c
     t = text(await designer_script(c, 'facts/graph_reads', png=ctx.png))
     expect(
         t,
         "what a pass over a graph's nodes reads",
         {
-            'nodes': 'A, B, C, bitmap, blend, dot1, dot2, fx-map, out1, out2, pixel processor, svg, value processor',
+            'nodes': 'A, B, C, bitmap, blend, dot1, dot2, fx-map, out1, out2, pixel processor, svg, text, '
+            'value processor',
             'reads': 'blend.#v<-value processor, dot1.input<-A, dot2.input<-B, out1.inputNodeOutput<-dot1, '
             'out2.inputNodeOutput<-blend',
             'bitmap': 'sbs::compositing::bitmap, SDResourceBitmap, identifier=True',
             'svg': 'sbs::compositing::svg, SDResourceSVG, identifier=True',
+            'text': 'sbs::compositing::text, SDResourceFont, identifier=True',
             'pixel processor': 'sbs::compositing::pixelprocessor, SDSBSFunctionGraph, identifier=False',
             'value processor': 'sbs::compositing::valueprocessor, SDSBSFunctionGraph, identifier=False',
             'fx-map': 'sbs::compositing::fxmaps, SDSBSFxMapGraph, identifier=False',
@@ -324,6 +327,8 @@ async def check_function_graph_states(ctx: Ctx) -> None:
         ),
     ):
         check(F, 'function graph on a parameter, state %s' % state, '%s | %s' % (state, cells) in t, t)
+    deleted = 'function none, output 0.60'
+    expect(t, 'a value set where a function is, which it deletes', {'setInputPropertyValueFromId': deleted})
     check(
         F,
         'an unconnected get node has no effect; removing an input a connected one reads changes the output',

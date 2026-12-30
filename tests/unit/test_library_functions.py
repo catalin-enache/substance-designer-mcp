@@ -13,7 +13,7 @@ import test_set_function
 import test_set_fx_map
 from test_function_compiler import refused
 
-from conftest import server
+from conftest import BY_A_SCRIPT, server
 from function_compiler import Event, Resource, compile_expression, compile_steps
 from library_functions import library_functions, shared_variables
 from server_tools.functions import _callable, _Resource, _Typed
@@ -128,6 +128,7 @@ def test_the_functions_that_can_be_read_are_called_whatever_others_and_files_can
         "column 1: unknown function `nope` of Designer's library; the nearest of the 2 functions of Designer's library are "
         "fine and good; files of Designer's library that can't be read: %s, %s: syntax error: line 1, column 0"
         % (NO_FILE % os.path.join(broken, 'functions.sbs'), os.path.join(broken, 'functions_hash.sbs'))
+        + BY_A_SCRIPT % 'call a function graph of another .sbs file'
     )
 
 

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from conftest import FakeGraph, fake_package, server, undone
+from conftest import BY_A_SCRIPT, FakeGraph, fake_package, server, undone
 
 READ_AGAIN = "Its file wasn't read again: to go back to what the file holds, close_package it, then open it again."
 UPDATED = ', with unsaved changes already, as when Designer updates a file of an older format'
@@ -179,10 +179,13 @@ def test_the_files_it_needs_and_designer_cant_find_are_named_once(
 
 
 def test_what_isnt_a_package_file_is_refused(helpers: types.ModuleType, tmp_path: Path) -> None:
-    folder, gone, archive = (str(tmp_path / name) for name in ('folder.sbs', 'gone.sbs', 'wall.sbsar'))
+    image = str(tmp_path / 'wall.png')
+    folder, gone, archive = (str(tmp_path / name) for name in ('folder.sbs', 'gone.sbs', 'wall.SBSAR'))
     os.mkdir(folder)
     Path(archive).touch()
-    assert _refused(helpers, archive) == "%s isn't a .sbs file, so nothing was opened." % archive
+    said = "%s isn't a .sbs file, so nothing was opened"
+    assert _refused(helpers, archive) == said % archive + BY_A_SCRIPT % 'open a .sbsar' + '.'
+    assert _refused(helpers, image) == said % image + '.'
     for path in (folder, gone):
         assert _refused(helpers, path) == 'There is no file %s, so nothing was opened.' % path
     helpers._PM.loadUserPackage.assert_not_called()

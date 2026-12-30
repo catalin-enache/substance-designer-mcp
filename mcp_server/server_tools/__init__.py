@@ -2,6 +2,7 @@
 core.server. server.py (the entry point) re-exports the names these modules define."""
 
 from . import (
+    api_lookup,
     compare,
     core,
     discovery,
@@ -35,6 +36,7 @@ MODULES = (
     lifecycle,
     scripting,
     discovery,
+    api_lookup,
     views,
     edits,
     undo,

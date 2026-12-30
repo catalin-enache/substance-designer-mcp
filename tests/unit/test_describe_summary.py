@@ -1,5 +1,5 @@
 """describe_summary (designer_helpers), what describe_graph(summary=True) runs, on a faked graph: each of its lines, the
-one pass over the graph's nodes they read, and node_kind's names for a bitmap and an SVG node. Designer's own reads, and
+one pass over the graph's nodes they read, and node_kind's names for a node with an image or a font. Designer's own reads, and
 the tool in Designer: the layout and functions checks."""
 
 import sys
@@ -25,8 +25,8 @@ def helpers(faked_helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch) ->
     return faked_helpers
 
 
-def test_a_bitmap_or_an_svg_node_is_named_by_its_resource_not_as_an_instance(helpers: types.ModuleType) -> None:
-    # each refers to its image resource, which has an identifier ("designer facts", the facts check of a pass over a
+def test_a_node_with_an_image_or_a_font_is_named_by_it_not_as_an_instance(helpers: types.ModuleType) -> None:
+    # each refers to its image or font resource, which has an identifier ("designer facts", the facts check of a pass over a
     # graph's nodes); "instance:" says a graph's instance
     pkg = Package()
     nodes = [
@@ -39,6 +39,8 @@ def test_a_bitmap_or_an_svg_node_is_named_by_its_resource_not_as_an_instance(hel
         ),
         (Node('5', kind='function::instance', resource=InFolder('paint', pkg)), 'instance:paint'),
         (Node('6', kind='fxmaps', resource=Body([])), 'fxmaps'),  # its own graph has no identifier
+        (Node('7', kind='text', resource=Resource('cour')), 'text:cour'),  # REVIEW.md HLP-485
+        (Node('8', kind='text'), 'text'),  # a font of the system's, or none
     ]
     assert [helpers.node_kind(n) for n, _ in nodes] == [kind for _, kind in nodes]
 
@@ -145,7 +147,7 @@ def test_two_graphs_of_a_name_instanced_are_told_apart_by_their_addresses(
 
     def said(nodes: list[Node], *packages: Package) -> list[str]:
         """The three lines, `packages` the user packages."""
-        vars(helpers)['find_graph'] = lambda identifier: Graph(nodes, identifier='host')
+        vars(helpers)['find_graph'] = lambda identifier, library: Graph(nodes, identifier='host')
         helpers._PM.getUserPackages.return_value = packages
         helpers.describe_summary('host')
         kept = ('node types', 'dependency graphs', 'nodes feeding nothing')
@@ -285,7 +287,7 @@ def test_a_summary_gives_its_lines_in_order(
     g = Graph([t, lv, out, lone, blur], frames, identifier='wall', package=pkg_of_g, size=(11, 10), inputs=inputs)
     calls_of_other = {'x': Body(calling(library[SPHERE])), 'y': Body(calling(f_elsewhere))}
     Graph([Node('6', functions=calls_of_other)], identifier='other', package=pkg_of_g)
-    vars(helpers)['find_graph'] = lambda identifier: g
+    vars(helpers)['find_graph'] = lambda identifier, library: g
     helpers.describe_summary('wall', 1)
     assert capsys.readouterr().out == (
         'graph wall: 5 nodes\n'

@@ -196,6 +196,8 @@ def _value_lines(text: str) -> list[str] | None:
         for v in (value if isinstance(value, list) else [value])
     ]
     first = '%s: one value, %s' % (held['node'], with_article(held['type']))
+    if held['type'] == 'string':  # a Value Processor's whose function gives one (REVIEW.md HLP-487)
+        first += ', for which Designer holds 0'
     return [first, *filter(None, [_output_note_in(text)]), 'value: %s' % ', '.join(parts)]
 
 

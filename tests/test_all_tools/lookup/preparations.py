@@ -1,5 +1,6 @@
-"""What lookup's checks read: bevel.sbs loaded (a loaded library graph is refused by name), the self-test graph with
-a clouds_2 instance (its scale changes what a bevel computes), and a PNG of at least 32x16 to compare a region of."""
+"""What lookup's checks read: bevel.sbs loaded (a loaded library graph is read by name, and refused to an edit), the
+self-test graph with a clouds_2 instance (its scale changes what a bevel computes), and a PNG of at least 32x16 to
+compare a region of."""
 
 import os
 

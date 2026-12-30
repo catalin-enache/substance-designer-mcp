@@ -87,6 +87,13 @@ def test_a_sweep_stopped_by_an_error_says_so(monkeypatch: pytest.MonkeyPatch, te
     assert 'RuntimeError: bad value for p' in text and 'stopped' in text
 
 
+def test_a_sweep_passes_the_helpers_warning_on(monkeypatch: pytest.MonkeyPatch, temp_folders: list[str]) -> None:
+    warning = 'WARNING: n.p was given a key at 255.'
+    _swept_by(monkeypatch, temp_folders, [(0.1, _flat(0.5))], warning + '\n' + RESTORED)
+    lines = text_of(server.sweep_param('n', 'p', [0.1])).splitlines()
+    assert lines[:2] == ['n.p sweep (%s):' % RESTORED, warning]
+
+
 @pytest.mark.parametrize(
     ('said', 'back'),
     [

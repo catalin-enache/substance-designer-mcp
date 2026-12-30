@@ -144,6 +144,8 @@ def states() -> None:
             if state != 'none':
                 deleted[0].deletePropertyGraph(deleted[1])
             rows.append((state, as_made, set_, exposed, deleted))
+        by_id = fresh(g, 'output')
+        by_id[0].setInputPropertyValueFromId(PARAM, grey(0.6))
         # a get node connected to nothing, then the input a connected one reads taken away
         levels, prop = fresh(g, 'output')
         add_get(cast(SDGraph, levels.getPropertyGraph(prop)), 'second')
@@ -156,6 +158,7 @@ def states() -> None:
                 'delete: stored %s, output %s' % (stored(*deleted), output_of(deleted[0])),
             ]
             print('%s | %s' % (state, ' | '.join(cells)))
+        print('setInputPropertyValueFromId | function %s, output %s' % (function_of(*by_id), output_of(by_id[0])))
         before = output_of(levels)
         g.setPropertyValue(property_of(g, 'second'), grey(0.1))
         changed = computed(g, levels)

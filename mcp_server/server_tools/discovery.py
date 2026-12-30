@@ -16,10 +16,11 @@ from library_functions import library_functions, library_texts
 from library_listing import HIDDEN, FunctionNamed, described, signature
 from sbs_xml import flat, graphs_in, text_at
 
-from .core import Graph, _bridge, _checked, _helpers_call, _tool, _with_undo
+from .core import _GRAPH, OPEN_GRAPH, _read_step, _tool
 from .functions import NO_PARAMETER, NODE_OR_FUNCTION, _Callable, _callable, _Typed, _types
 
 NAMED_NODES = ('node_ids', 'node_id', 'parameter', 'function')  # describe_graph's ways of naming the nodes to list
+LABEL = 'Claude: describe graph'  # its undo step's
 # its ways of choosing what to list that each refuse those and the others, checked in this order, and what each does
 WAYS_ALONE = {
     'frame': 'lists the nodes in one frame',
@@ -31,90 +32,72 @@ WAYS_ALONE = {
 
 @_tool(read_only=True, destructive=False, idempotent=True, open_world=False)
 def describe_graph(
-    graph: Graph = None,
+    graph: Annotated[
+        str | None,
+        Field(
+            description=_GRAPH + " Or a graph of Designer's library, to see how Adobe built it: its definition, as "
+            "search_nodes gives it ('bevel')."
+        ),
+        OPEN_GRAPH,
+    ] = None,
     node_ids: Annotated[
         list[str] | None,
         Field(
-            description="A few nodes to focus on, the graph's, or with node_id or function the function's or the "
-            "FX-Map's, listed as nodes instead of its expression or node list (ids that name no node are listed as not "
-            'found).'
+            description='Only these nodes. With node_id or function, those of the function or of the FX-Map, as lines '
+            'instead of its text or list.'
         ),
     ] = None,
     include_params: Annotated[
         bool,
         Field(
-            description="Adds, for a graph's nodes, every parameter that differs from its default, and each one driven "
-            "by a graph input or a function (`param <- graph input 'x'`, `param <- a function`); a function with no "
-            "output node drives nothing and is noted beside the parameter's value; an FX-Map's inner functions are "
-            "listed too. In parentheses after an identifier come the label, and an input's group, that the user sees "
-            "in Designer: tell the user those. A parameter whose identifier reads as its label has none. A function's "
-            "nodes always show their constant. A Gradient Map's keys or a Curve's points "
-            'past 16 show as their count, unless node_ids focuses on the node.'
+            description='Adds each parameter that differs from its default, or that a graph input or a function '
+            'drives, and says which. In parentheses come the label and the group that the user sees in Designer: tell '
+            'the user those.'
         ),
     ] = False,
     limit: Annotated[
         int,
         Field(
-            description="Caps how many nodes are listed (the rest are counted). An FX-Map's node list holds every "
-            "node: limit cuts only the graph's nodes that list_nodes adds after it."
+            description="How many nodes are listed at most (the rest are counted). An FX-Map's node list is always "
+            'whole.'
         ),
     ] = 400,
     node_id: Annotated[
         str | None,
         Field(
-            description="Shows this node's function instead of the graph: a Pixel or Value Processor's own, or with "
-            "parameter any parameter's. An FX-Map node with no parameter shows its graph as set_fx_map's node list."
+            description="Instead of the graph, shows this node's function, or an FX-Map node's node list. For another "
+            "parameter's function, give parameter too."
         ),
     ] = None,
     parameter: Annotated[
         str | None,
         Field(
-            description="With node_id, the parameter whose function is shown (default: a Pixel Processor's "
-            "perpixel, a Value Processor's function)."
+            description="With node_id, the parameter whose function is shown (default: the Pixel or Value Processor's "
+            'own function).'
         ),
     ] = None,
     function: Annotated[
         str | None,
-        Field(
-            description="Shows a function graph of the graph's package instead, by identifier or address, after its "
-            'inputs. Not with node_id.'
-        ),
+        Field(description="Shows a function graph of the graph's package instead, by identifier or address."),
     ] = None,
     list_nodes: Annotated[
         bool,
-        Field(
-            description="With node_id or function: after the function's text, or an FX-Map's node list, lists its "
-            "nodes as Designer holds them, each with its id, position and links, and after an FX-Map's, the nodes of "
-            "each function its list keeps, or gives as a text to be corrected. A node's function or a function graph shown with no text lists them "
-            'anyway. Not with node_ids, which lists only the nodes asked for.'
-        ),
+        Field(description="With node_id or function: lists the function's nodes after its text."),
     ] = False,
     selected: Annotated[
         bool,
         Field(
-            description="Lists only the nodes selected in Designer's editor, as node_ids lists them. Then it counts the "
-            "frames, comments and pins selected too, and gives each frame and comment the line a whole graph's listing "
-            "gives it; a selected link isn't read. A graph given must be the one in the editor. Not with node_ids, "
-            'node_id, parameter, function, frame, upstream_of or summary. Opening another graph in the editor drops the '
-            'selection.'
+            description="Only the nodes selected in Designer's editor, and the selected frames and comments. A "
+            "selected link isn't read."
         ),
     ] = False,
     frame: Annotated[
         str | None,
-        Field(
-            description='Lists only the nodes whose centre lies in the frame with this title (exactly, else in any '
-            'case), as Designer moves them with the frame. A node in two overlapping frames is in each. A docked node '
-            "counts by its own centre: the API doesn't say which nodes are docked. Not with node_ids, node_id, "
-            'parameter, function, upstream_of, selected or summary.'
-        ),
+        Field(description='Only the nodes whose centre lies in the frame with this title.'),
     ] = None,
     upstream_of: Annotated[
         str | None,
-        Field(
-            description='Lists only this node, then the nodes feeding it, directly or through others, nearest first, '
-            'so that limit keeps the nearest. Not with node_ids, node_id, parameter, function, frame, selected or '
-            'summary.'
-        ),
+        Field(description='Only this node and the nodes that feed it, nearest first.'),
     ] = None,
     depth: Annotated[
         int | None,
@@ -123,53 +106,20 @@ def describe_graph(
     summary: Annotated[
         bool,
         Field(
-            description="Gives an overview instead of the nodes, a line each: the graph's inputs by group, each with "
-            "its label, 50 at most; each output's identifier, node and usages, "
-            "and the node feeding it; the count of each node type; each frame's node count, as frame lists them, and "
-            "the nodes in none; the graphs instanced and their package; the functions of Designer's library that the "
-            "nodes' functions call, directly or through the package's function graphs, each with its file; the "
-            "package's function graphs, naming those "
-            "no node's function calls, directly or through others; and the nodes feeding nothing, output nodes left "
-            "out, up to limit. A function graph named so may still be used by a function on the graph's own "
-            "parameter, whose calls aren't looked at. Not with node_ids, node_id, parameter, function, include_params, "
-            'frame, upstream_of or selected.'
+            description="An overview instead of the nodes: the graph's inputs by group, its outputs, the count of each "
+            'node type, its frames, the graphs and functions it uses, and the nodes that feed nothing.'
         ),
     ] = False,
 ) -> str:
-    """List a graph's nodes: id, type (atomic name, instance:<graph>, bitmap:<image> or svg:<image>; a graph sharing
-    its name goes by its address if theirs differ, a library one by its definition), position, an output node's
-    identifier, label and usage, and incoming connections (`input<-sourceNodeId.output`). In a listing of some of the
-    graph's nodes, one cut by limit too, a line ends with the nodes outside it that the node feeds, through Dots (`feeds
-    outside: 1590417 blend (frame 'Base colour')`): 4 at most, but every one with node_ids. For a whole
-    graph, it also gives a line per frame, then per comment, and its package's function graphs, each with its inputs and
-    its output's type. A frame's line gives its title, top-left corner, size and colour (r, g, b, a). A comment's line
-    gives its top-left corner, the node it is attached to, if any, and its text. Titles and texts are JSON strings.
-    Frames' and comments' positions are in the graph's coordinates, rounded to whole units. Pins
-    aren't listed. It says when a function computes the graph's size, shown as stored, or another of the graph's own
-    parameters, as last saved. With node_id or function, it shows a function instead: its node count and output node,
-    then the text set_function or set_fx_map built it from, whole, kept in the function's own graph. A text that no
-    longer compiles is
-    shown too, after a line giving the compiler's reason: correct it before giving it back. So is one whose call lost
-    its function graph, as a save can do: given back, it calls what has that name now. Another that compiles to other
-    nodes, as after a change by hand, isn't shown, and a line says so. Then, or with none kept, a text is written from
-    the nodes as set_function's expression, when that text compiles back to the same nodes. Set back, it builds one get
-    node of each name and leaves out the nodes feeding nothing the output reads, and a line says so when that changes
-    the nodes. Otherwise a line says why, then the function's nodes follow in the graph's form, each with its constant
-    and its output's types. With list_nodes, they follow the text too. A line gives the labels and groups of the
-    graph's inputs that the function reads. Each input value (#name) read by a node's
-    function, or by an FX-Map's functions, has a line saying what feeds it, so that one left reading another type, or
-    nothing, shows. A function on a $ parameter, but $randomseed, says when the parameter isn't Absolute: set_function
-    makes it Absolute, which changes what a function on $outputsize or $format computes. With node_id an FX-Map node and
-    no parameter, it shows the FX-Map's graph instead: its node count and root, then the graph as set_fx_map's node list
-    (its fx_map), each node by its Designer id, a child under several inputs named at each: edit it and give it back to
-    set_fx_map. A function no text gives back is {"kept": true}, kept as Designer holds it, and a line before the list
-    says why. A line there also says what building a function from its expression changes in its nodes, which set_fx_map
-    does only for a changed expression. Two nodes may share one parameter set, which the list can't show: a change of
-    one changes the other. With selected, it lists the nodes the user selected in the editor, then counts the frames,
-    comments and pins selected and gives each frame and comment its line; or it says nothing is selected.
-    With frame, it lists the nodes in that frame, and its first line names the frame and their count.
-    With upstream_of, it lists that node and what feeds it, and its first line says their count and how many steps
-    back the walk went. With summary, it gives the graph's overview instead of its nodes."""
+    """List a graph's nodes: id, type, position, an output node's identifier, label and usage, and incoming connections
+    (`input<-sourceNodeId.output`). A whole graph's listing also gives its frames, its comments and its package's
+    function graphs. On a big graph, start with summary, then frame or upstream_of.
+    With node_id or function it shows a function instead, as the text that set_function takes: to change it, edit that
+    text, or give set_function changes to it. For an FX-Map node it shows the node list that set_fx_map takes. Two of
+    its nodes may share their parameters, which the list can't show: after a change, read the others again. A line
+    before the text says when it isn't what the function holds now, or why there is none: do what it says before you
+    give it back.
+    What each line means, and the rare cases: get_guide('Reading graphs')."""
     given: dict[str, object] = {
         'node_ids': node_ids,
         'node_id': node_id,
@@ -222,10 +172,10 @@ def describe_graph(
             node_ids,
             limit,
         )
-        return _function_described(_checked(_bridge(_helpers_call(call), timeout=60)), list_nodes)
+        return _function_described(_read_step(call, LABEL), list_nodes)
     else:
         call = 'describe_graph(%r, %r, %r, %d)' % (graph, node_ids, include_params, limit)
-    return _checked(_bridge(_helpers_call(call), timeout=60))
+    return _read_step(call, LABEL)
 
 
 class _FunctionRead(Held, _Callable):
@@ -312,10 +262,7 @@ def describe_node(
     node, their slider ranges and descriptions. For a function node, every type each input and its output take. For a
     function of Designer's library, which is no node, how a formula calls it, its inputs, which of them a call may leave
     out, its output, the variables it writes, and those it reads without testing them first."""
-    # one undo step of its own, a read's: its temporary package and node, and the library package it opens, made 8 or 9
-    # steps of Designer's own, which undo_edits took for someone else's (REVIEW.md SRV-265; core.py, SessionStep)
-    code = _with_undo(_helpers_call('describe_node(%r)' % definition), 'Claude: describe node', edit=False, apart=True)
-    answer = _checked(_bridge(code, '<describe_node>', 60))
+    answer = _read_step('describe_node(%r)' % definition, 'Claude: describe node')
     found = re.search(r'^LIBRARY_FUNCTION=(\{.*\})$', answer, re.M)
     if not found:
         return answer
@@ -364,10 +311,8 @@ def _library_index() -> _LibraryIndex:
     """Scan Designer's library packages once: graph id, label, category, description."""
     if 'entries' in _LIBRARY_CACHE:
         return _LIBRARY_CACHE
-    # one undo step of its own, a read's: with no compositing graph in the editor, list_atomic's temporary package made
-    # 7 steps of Designer's own (REVIEW.md SRV-265's pattern; core.py, SessionStep)
-    code = _with_undo(_helpers_call('list_atomic()'), 'Claude: search nodes', edit=False, apart=True)
-    lines = _checked(_bridge(code, '<search_nodes>', 60)).splitlines()
+    # with no compositing graph in the editor, list_atomic makes a temporary package
+    lines = _read_step('list_atomic()', 'Claude: search nodes').splitlines()
     resources = next(l.split('=', 1)[1] for l in lines if l.startswith('RESOURCES_DIR='))
     atomic = [l.split('=', 1)[1] for l in lines if l.startswith('ATOMIC=')]
     functions: list[_FunctionEntry] = [

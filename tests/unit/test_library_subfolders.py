@@ -1,16 +1,18 @@
 """How a definition names a graph of Designer's library: by its package's path, in subfolders of `packages` too (ROADMAP
-item 41), or by the graph's name, as describe_graph gives it. And search_nodes, which finds them. Real files in a
-temporary folder; the live self-test uses Designer's own."""
+item 41), or by the graph's name, as describe_graph gives it. And search_nodes, which finds them, and the two tools that
+read them. Real files in a temporary folder; the live self-test uses Designer's own."""
 
+import enum
 import json
 import os
 import sys
 import types
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 import pytest
-from describe_fakes import Function, Graph, InFolder, Node, Package
+from describe_fakes import Function, Graph, InFolder, Node, Package, Pin, fake_graph_objects
 from test_set_function import fields
 
 from conftest import fake_bridge, patch_server, server
@@ -363,6 +365,11 @@ LISTED = [
 ]
 
 
+def instance(of: Graph | InFolder | None) -> Node:
+    """An instance node of the function graph `of`, or of the graph `of`, None for one that is gone."""
+    return Node('1', kind='function::instance' if isinstance(of, InFolder) else 'sbscompgraph_instance', resource=of)
+
+
 @pytest.mark.usefixtures('users', 'twice')
 @pytest.mark.parametrize(('file', 'graph', 'listed', 'why'), LISTED, ids=[d[3] for d in LISTED])
 def test_a_library_graphs_name_in_a_listing_gives_that_graph_again(
@@ -372,7 +379,7 @@ def test_a_library_graphs_name_in_a_listing_gives_that_graph_again(
     # library package, and `instance:clouds_2` didn't say which of three it was
     path = os.path.join(str(resources), 'packages', *file.split('/'))
     folder, _, name = graph.rpartition('/')
-    node = Node('1', resource=Graph([], identifier=name, package=Package(path), folder=folder and folder + '/'))
+    node = instance(Graph([], identifier=name, package=Package(path), folder=folder and folder + '/'))
     for shared in (None, (), {name}):  # what the user's graphs are named by changes nothing here
         assert helpers.node_kind(node, shared) == 'instance:' + listed, why
     assert helpers._library_path('instance:' + listed) == (path, graph)
@@ -395,7 +402,7 @@ def test_a_library_functions_name_in_a_listing_is_its_own_or_its_definition(
     # never the address that _graph_name gives a graph of the user's, `pkg:///Functions/Math/oneminus`
     folder, _, name = function.rpartition('/')
     package = Package(os.path.join(str(resources), 'packages', file))
-    node = Node('1', kind='function::instance', resource=InFolder(name, package, folder=folder and folder + '/'))
+    node = instance(InFolder(name, package, folder=folder and folder + '/'))
     for shared in (None, (), {name}):
         assert helpers.node_kind(node, shared) == 'instance:' + listed, why
 
@@ -405,9 +412,9 @@ def test_the_users_own_graph_is_listed_by_its_name_or_its_address(helpers: types
     # whatever the library has, and a function graph's call by its name too
     own = Package('/work/mine.sbs')
     stains, in_mats = (Graph([], identifier='stains', package=own, folder=folder) for folder in ('', 'mats/'))
-    assert helpers.node_kind(Node('1', resource=stains), ()) == 'instance:stains'
-    assert helpers.node_kind(Node('1', resource=in_mats), {'stains'}) == 'instance:pkg:///mats/stains'
-    assert helpers.node_kind(Node('1', resource=InFolder('deeper', own)), ()) == 'instance:deeper'
+    assert helpers.node_kind(instance(stains), ()) == 'instance:stains'
+    assert helpers.node_kind(instance(in_mats), {'stains'}) == 'instance:pkg:///mats/stains'
+    assert helpers.node_kind(instance(InFolder('deeper', own)), ()) == 'instance:deeper'
 
 
 @pytest.mark.usefixtures('users', 'twice')
@@ -419,11 +426,11 @@ def test_a_listing_reads_the_librarys_names_once_and_only_for_an_instance_of_its
     monkeypatch.setattr(os, 'walk', walk)
     own = Graph([], identifier='wall', package=Package('/work/mine.sbs'))
     for resource in (None, own):
-        helpers.node_kind(Node('1', resource=resource), ())
+        helpers.node_kind(instance(resource), ())
     walk.assert_not_called()
     library = Package(str(resources / 'packages/noise_clouds.sbs'))
     for name in ('clouds', 'stars', 'clouds'):
-        helpers.node_kind(Node('1', resource=Graph([], identifier=name, package=library)), ())
+        helpers.node_kind(instance(Graph([], identifier=name, package=library)), ())
     walk.assert_called_once()
 
 
@@ -656,3 +663,241 @@ def test_a_definition_naming_a_graph_passes(helpers: types.ModuleType, monkeypat
     g = mock.MagicMock()
     helpers._resolve_definition(g, 'hbao')
     g.newInstanceNode.assert_called_once_with(found)
+
+
+class Loaded(Package):
+    """Stands for a package of the library as Designer loads it: the graphs, the function graphs and the groups of its
+    file, each found by its path there."""
+
+    def __init__(self, helpers: types.ModuleType, file: str) -> None:
+        super().__init__(file)
+        root = ElementTree.parse(file).getroot()
+        self.found: dict[str, Graph | InFolder | FakeFolder] = {}
+        for tag in ('graph', 'function'):
+            for path, _ in helpers._graphs_of(root, tag=tag):
+                folder, _, name = path.rpartition('/')
+                folder += '/' if folder else ''
+                self.found[path] = (
+                    Graph([], identifier=name, package=self, folder=folder)
+                    if tag == 'graph'
+                    else InFolder(name, self, folder=folder)
+                )
+                self.found.setdefault(path.rpartition('/')[0], FakeFolder())
+
+    def findResourceFromUrl(self, url: str) -> Graph | InFolder | FakeFolder | None:
+        return self.found.get(url)
+
+
+@pytest.fixture
+def loaded(helpers: types.ModuleType, resources: Path) -> list[str]:
+    """The files of the library's packages that a call loads. Designer holds none before it, only a package of the
+    user's, open, with a graph named stains. No graph is in the editor."""
+    files: list[str] = []
+    open_packages: list[Package] = [Package('/work/mine.sbs')]
+    Graph([], identifier='stains', package=open_packages[0])
+
+    def load(file: str) -> Package:
+        files.append(os.path.relpath(file, resources / 'packages').replace(os.sep, '/'))
+        open_packages.append(Loaded(helpers, file))
+        return open_packages[-1]
+
+    held = {'getPackages': lambda: [*open_packages], 'getUserPackages': lambda: [*open_packages]}
+    vars(helpers).update(
+        _PM=types.SimpleNamespace(**held, loadUserPackage=load),
+        _current_graph=lambda: None,
+        _function_definitions=dict,
+        SDSBSCompGraph=Graph,
+        SDSBSFunctionGraph=Function,
+        SDResourceFolder=FakeFolder,
+    )
+    return files
+
+
+# (what describe_graph and list_graph_inputs are given, its package's file, its path there, why)
+READ = [
+    ('hbao', 'hbao.sbs', 'hbao', 'its definition, as search_nodes gives it'),
+    ('hbao.sbs/hbao', 'hbao.sbs', 'hbao', 'its definition, whole'),
+    ('instance:hbao', 'hbao.sbs', 'hbao', 'an instance, as describe_graph lists it'),
+    ('constant_values.sbs/float/deep/deeper', 'constant_values.sbs', 'float/deep/deeper', 'in a group'),
+    ('deeper', 'constant_values.sbs', 'float/deep/deeper', 'by its name alone, in a group'),
+    ('materials/pbr/bricks_001', 'materials/pbr/bricks_001.sbs', 'bricks_001', 'in a subfolder'),
+    ('materials/pbr/fabric_002.sbs/Resources/stains', *STAINS, "the user's has its name, not its definition"),
+]
+
+
+@pytest.mark.parametrize(('name', 'file', 'path', 'why'), READ, ids=[r[3] for r in READ])
+def test_a_tool_that_only_reads_takes_a_library_graph_and_loads_its_package_once(
+    helpers: types.ModuleType, loaded: list[str], name: str, file: str, path: str, why: str
+) -> None:
+    # an agent told to see how Adobe built a node was refused: only a graph open in the editor could be read
+    found = helpers.find_graph(name, library=True)
+    assert (helpers._address(found), loaded) == ('pkg:///' + path, [file]), why
+    assert found.getPackage().getFilePath() == os.path.join(helpers._library_folder(), *file.split('/')), why
+    assert helpers.find_graph(name, library=True) is found and loaded == [file], why
+
+
+DEFINED = '/'.join(STAINS)  # what names the library's stains, as the user's graph has that name
+
+
+def _read(helpers: types.ModuleType, monkeypatch: pytest.MonkeyPatch, view: str, name: str) -> None:
+    """The answer that a call of describe_graph, whatever it lists, or of list_graph_inputs prints of the graph `name`:
+    the graph is in the editor for a selection, and a node of it, 7, is an FX-Map or has a function on intensity."""
+    if view in ('describe_graph', 'describe_summary'):
+        getattr(helpers, view)(name)
+        return
+    g = helpers.find_graph(name, library=True)
+
+    def nothing(*_: object) -> list[object]:
+        return []
+
+    vars(helpers).update(_graph_inputs_read=nothing, _input_values_read=nothing, _inherited_read=nothing)
+    if view.startswith('selected'):
+        fake_graph_objects(monkeypatch)
+        ui = types.SimpleNamespace(
+            getCurrentGraphSelectedNodes=list,
+            getCurrentGraphSelectedObjects=lambda: [Pin()] if view == 'selected, a pin' else [],
+        )
+        vars(helpers).update(_ui=lambda: ui, _current_graph=lambda: g)
+        helpers.describe_selected(name)
+    elif view == 'a function':
+        prop = mock.MagicMock(**{'getId.return_value': 'intensity', 'getLabel.return_value': 'intensity'})
+        vars(helpers).update(
+            _function_parameter=lambda *_: (mock.MagicMock(), prop, 'parameter'),
+            _nodes=lambda fg: [mock.MagicMock()],
+            _contents=lambda fg, package: '1 node',
+            _names_read=nothing,
+        )
+        helpers._node_function_read(g, '7', 'intensity')
+    elif view == 'an FX-Map':
+        vars(helpers).update(_nodes=nothing, _node=lambda g, node_id: None, _fx_map_root=lambda fx_graph: None)
+        vars(helpers)['_focused'] = nothing
+        helpers._describe_fx_map(g, '7', mock.MagicMock(), ['8'], 400)
+    else:
+        method = enum.Enum('method', ['RelativeToParent'])
+        monkeypatch.setattr(Graph, 'getPropertyInheritanceMethod', lambda g, p: method.RelativeToParent, raising=False)
+        vars(helpers).update(
+            _size_property=lambda g: None,
+            _default_size=lambda g: 'default 512 px',
+            _print_own_parameters=lambda g, size: print(size),
+            _input_users=lambda g, connected_only: {},
+            _graph_inputs=nothing,
+        )
+        helpers.list_graph_inputs(name)
+
+
+@pytest.mark.parametrize(
+    ('name', 'named'),
+    [('hbao', "hbao (Designer's library)"), (DEFINED, DEFINED + " (Designer's library)"), ('stains', 'stains')],
+    ids=['the library alone has the name', "the library's, the user has the name", "the user's"],
+)
+@pytest.mark.parametrize(
+    ('view', 'line'),
+    [
+        ('describe_graph', 'graph %s: 0 nodes'),
+        ('describe_summary', 'graph %s: 0 nodes'),
+        ('selected, nothing', 'graph %s: nothing selected in the editor'),
+        ('selected, a pin', 'graph %s: no node selected in the editor, only 1 pin'),
+        ('a function', "7.intensity, a parameter's function, in graph %s: 1 node"),
+        ('an FX-Map', '7, an FX-Map, in graph %s: 0 nodes, no root'),
+        ('list_graph_inputs', 'graph %s'),
+    ],
+)
+def test_the_first_line_of_a_read_names_the_graph_as_the_tools_take_it_and_says_whose_it_is(
+    helpers: types.ModuleType,
+    loaded: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    view: str,
+    line: str,
+    name: str,
+    named: str,
+) -> None:
+    # REVIEW.md HLP-480, TST-1557: Adobe's graph was taken for the user's, of whom one had that name before
+    _read(helpers, monkeypatch, view, name)
+    first = capsys.readouterr().out.splitlines()[0]
+    users = view == 'list_graph_inputs' and name == 'stains'  # no line names the user's there, as before
+    assert first == ('size: overridable, default 512 px' if users else line % named)
+    assert len(loaded) == (name != 'stains')
+
+
+@pytest.mark.parametrize(
+    ('file', 'names'),
+    [
+        ('noise_clouds.sbs', ['clouds', 'pkg:///clouds', 'noise_clouds.sbs/clouds']),
+        ('hbao.sbs', ['hbao', 'pkg:///hbao', 'hbao.sbs/hbao']),
+    ],
+    ids=['listed by its definition, as others have its name', 'listed by its name, which it alone has'],
+)
+@pytest.mark.usefixtures('twice')
+def test_the_library_graph_in_the_editor_is_found_by_each_of_its_names(
+    helpers: types.ModuleType, resources: Path, loaded: list[str], file: str, names: list[str]
+) -> None:
+    # REVIEW.md HLP-479: each tool of the open graph refused the definition that describe_graph gave
+    shown = Graph([], identifier=names[0], package=Package(str(resources / 'packages' / file)))
+    ui = types.SimpleNamespace(getCurrentGraphSelectedNodes=list, getCurrentGraphSelectedObjects=list)
+    vars(helpers).update(_current_graph=lambda: shown, _ui=lambda: ui)
+    for name in names:
+        assert helpers.find_graph(name) is helpers.find_graph(name, library=True) is shown, name
+        helpers.describe_selected(name)
+    assert loaded == []
+    for other in ('sky.sbs/Inside/clouds', 'nope'):
+        with pytest.raises(RuntimeError, match=r'^selected reads the selection of the graph in Designer'):
+            helpers.describe_selected(other)
+
+
+@pytest.mark.parametrize('name', [r[0] for r in READ])
+@pytest.mark.parametrize('call', ['find_graph', '_graph_to_edit'])
+def test_no_other_tool_finds_or_loads_a_library_graph(
+    helpers: types.ModuleType, loaded: list[str], call: str, name: str
+) -> None:
+    with pytest.raises(RuntimeError, match=r'^(Graph .* not found|No graph of|No user graph)'):
+        getattr(helpers, call)(name)
+    assert loaded == []
+
+
+@pytest.mark.usefixtures('twice')
+def test_the_users_graph_then_the_one_in_the_editor_come_before_the_librarys(
+    helpers: types.ModuleType, resources: Path, loaded: list[str]
+) -> None:
+    # an instance of the user's graph, as describe_graph lists it, was "not found", or ambiguous (REVIEW.md HLP-481)
+    for name in ('stains', 'pkg:///stains', 'instance:stains', 'instance:pkg:///stains'):
+        found = helpers.find_graph(name, library=True)
+        assert found.getPackage().getFilePath() == '/work/mine.sbs'
+        vars(helpers).update(_current_graph=lambda found=found: found, _ui=mock.MagicMock)
+        helpers.describe_selected(name)
+        vars(helpers)['_current_graph'] = lambda: None
+    shown = Graph([], identifier='clouds', package=Package(str(resources / 'packages/noise_clouds.sbs')))
+    vars(helpers)['_current_graph'] = lambda: shown
+    assert helpers.find_graph('clouds', library=True) is shown  # 'clouds' alone is clouds.sbs/clouds
+    assert loaded == []
+
+
+@pytest.mark.usefixtures('functions')
+@pytest.mark.parametrize(
+    ('name', 'said'),
+    [
+        ('nope', "Graph 'nope' not found in open user packages or Designer's library."),
+        ('instance:nope', "Graph 'instance:nope' not found in open user packages or Designer's library."),
+        *(
+            (name, "No graph of the open user packages or Designer's library has the address %r." % name)
+            for name in ('nope.sbs/nope', 'mats/nope', 'pkg:///nope', '{root}/secret.sbs')
+        ),
+        ('hbao.sbs/nope', "graph 'nope' not found in {root}/packages/hbao.sbs"),
+        ('constant_values.sbs/float', "'constant_values.sbs/float' names a group of its package, not a graph"),
+        *(
+            (
+                name,
+                "%r is no compositing graph of Designer's library, the kind read here. describe_node describes a function "
+                "that a formula calls, and a script can read any function's nodes" % name,
+            )
+            for name in ('oneminus', ONEMINUS, 'instance:oneminus', 'pbr_render.sbs/vec3_rotation')
+        ),
+    ],
+)
+def test_what_names_no_library_graph_is_refused_saying_what_it_is(
+    helpers: types.ModuleType, resources: Path, loaded: list[str], name: str, said: str
+) -> None:
+    root = str(resources).replace(os.sep, '/')
+    with pytest.raises(RuntimeError) as raised:
+        helpers.find_graph(name.replace('{root}', root), library=True)
+    assert str(raised.value).replace(os.sep, '/') == said.replace('{root}', root)

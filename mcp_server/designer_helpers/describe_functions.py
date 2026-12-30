@@ -39,7 +39,6 @@ from .core import (
     TypedDict,
     _definition_id,
     _focused,
-    _graph_name,
     _library_folder,
     _links_text,
     _more,
@@ -48,6 +47,7 @@ from .core import (
     _other_end,
     _output_nodes,
     _package_name,
+    _read_name,
     _type,
     cast,
     find_graph,
@@ -146,7 +146,7 @@ def describe_function(
     """describe_graph of a function: the function graph `function` of the graph's package, or else the function of
     node node_id on `parameter` (default: a processor's own). Then its nodes (_function_node_line), only `node_ids`'
     when given, `limit` at most. An FX-Map node with no `parameter`: its graph (_describe_fx_map)."""
-    g = find_graph(identifier)
+    g = find_graph(identifier, library=True)
     fx_graph = _fx_map_graph(_node(g, node_id)) if node_id and not (parameter or function) else None
     if fx_graph is not None:
         _describe_fx_map(g, str(node_id), fx_graph, node_ids, limit)
@@ -180,7 +180,7 @@ def _describe_fx_map(
     inner, root = _nodes(fx_graph), _fx_map_root(fx_graph)
     held = 'root %s' % root if root else 'no root'
     node = _node(g, node_id)
-    print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, _graph_name(g), _counted(len(inner), 'node'), held))
+    print('%s, an FX-Map, in graph %s: %s, %s' % (node_id, _read_name(g), _counted(len(inner), 'node'), held))
     read = {name for n in inner for _, fg in _functions_of(n) for name in _names_read(fg)}
     for line in [*_graph_inputs_read(g, read), *_input_values_read(read, node)]:
         print(line)
@@ -297,7 +297,7 @@ def _node_function_read(g: SDSBSCompGraph, node_id: str | None, parameter: str |
     if fg is None or not _nodes(fg):
         print('%s has %s' % (where, 'no function' if fg is None else 'an empty function'))
         return None
-    print('%s, %s, in graph %s: %s' % (where, _FUNCTION_OF[kind], _graph_name(g), _contents(fg, g.getPackage())))
+    print('%s, %s, in graph %s: %s' % (where, _FUNCTION_OF[kind], _read_name(g), _contents(fg, g.getPackage())))
     read = _names_read(fg)
     for line in [*_inherited_read(node, prop), *_graph_inputs_read(g, read), *_input_values_read(read, node)]:
         print(line)

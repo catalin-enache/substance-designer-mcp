@@ -252,11 +252,12 @@ FX_MAP_GRAPH = (
 # - FX_MAP's are read only in an FX-Map's function, as Adobe's page lists them under the FX-Map. There they read what
 #   the fx_maps category measured (check_what_an_fx_maps_variables_read). A function graph is refused them, even one an
 #   FX-Map's function calls: none of the 954 function graphs of Designer 16.0.7's library reads one (a scan of
-#   2026-12-02, run outside the repository), so that case isn't measured. On the parameters server_tools/fx_maps.py's
-#   WARNED lists, a function doesn't give each copy and each node its own. The kind doesn't tell the parameter, so it
-#   isn't refused them: set_fx_map warns of a changed or new one reading one there;
+#   2026-12-02, run outside the repository), so that case isn't measured. The user kept it a refusal, not a warning, on
+#   2026-12-29. On the parameters server_tools/fx_maps.py's WARNED lists, a function doesn't give each copy and each
+#   node its own. The kind doesn't tell the parameter, so it isn't refused them: set_fx_map warns of a changed or new
+#   one reading one there;
 # - READS_ZERO's are refused in every kind, as they were measured reading 0 in a node's function
-#   (check_system_variables);
+#   (check_system_variables). The user kept this a refusal, not a warning, on 2026-12-29;
 # - the kind fxmap is refused nothing more: `$size`, `$sizelog2`, `$tiling`, `$time`, `$physicalsize` and
 #   `$pixelratio` read in a Quadrant's function at depth 1 what they read in a Pixel Processor's of the graph
 #   (check_what_the_other_variables_read_in_an_fx_map; REVIEW.md SRV-300)
@@ -558,6 +559,9 @@ def written_by(name: str, functions: Mapping[str, Resource]) -> list[str]:
     return list(dict.fromkeys(e.name for trace in traces for e in trace if e.kind == 'write'))
 
 
+# how a refusal ends where Designer can do the thing and only set_function can't. The self-test's functions checks do
+# each by a script (by_script.py, and same_identifier.py for two function graphs of one name)
+BY_A_SCRIPT = '; a script can %s (search_api finds the calls)'
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')  # a name an expression writes: a function graph's, an input's
 VALUE_NAME = re.compile(r'#[A-Za-z][A-Za-z0-9_]*')  # an input value's name, `#` and a letter first
 # a line declaring a constant: its name, then the constant. A copy's come above a text that may be indented as a whole
@@ -583,6 +587,12 @@ def name_refusal(name: str, called: bool) -> str | None:
     return None
 
 
+def existing_name_refusal(name: str, called: bool) -> str | None:
+    """name_refusal, of a function graph or an input that is there already: a script can call or read it."""
+    refusal = name_refusal(name, called)
+    return refusal and refusal + BY_A_SCRIPT % ('call it' if called else 'read it')
+
+
 def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
     """Why a call can't name the function graph `name`, its identifier or its address, when several of the package's
     share that identifier, in different folders; None when one has it. `functions` are the names the read gives the
@@ -593,11 +603,8 @@ def shared_refusal(name: str, functions: Iterable[str]) -> str | None:
     same = [f for f in functions if f.endswith('/' + identifier) and not is_library(f)]
     if not same:
         return None
-    return 'the package has %d function graphs named %s: %s. Ask the user to delete or rename one in Designer' % (
-        len(same),
-        identifier,
-        ', '.join(same),
-    )
+    said = 'the package has %d function graphs named %s: %s. Ask the user to delete or rename one in Designer'
+    return said % (len(same), identifier, ', '.join(same)) + BY_A_SCRIPT % 'call any of them'
 
 
 def called_bare(name: str, functions: Iterable[str], defining: str | None) -> bool:
@@ -673,6 +680,7 @@ VALUE_HINTS: dict[type[ast.expr], str] = {
     ast.ListComp: ': write each item',
     ast.Tuple: ': write a vector with float2() to float4()',
 }
+NAMED_FIRST = ': name it in a first line, `a: const = %s`, and read that name'  # a text in quotes
 COMPARISONS: dict[type[ast.cmpop], tuple[str, str]] = {
     ast.Eq: ('eq', '=='),
     ast.NotEq: ('noteq', '!='),
@@ -702,7 +710,8 @@ STATEMENT = (
 # what to write instead of a loop the grammar doesn't have
 A_LOOP = 'write `for i in range(N):`, N the %s'
 AS_IT_IS = 'leave a name as it is %s, as in `name = %s`'
-ONCE_DONE = AS_IT_IS % ('once done', 'name if done else value')
+LOOP_BY_A_SCRIPT = BY_A_SCRIPT % 'build a loop that ends on a test'
+ONCE_DONE = AS_IT_IS % ('once done', 'name if done else value') + LOOP_BY_A_SCRIPT
 STATEMENT_HINTS: dict[type[ast.stmt], str] = {
     ast.For: A_LOOP % 'number of passes',
     ast.While: A_LOOP % 'most passes, and ' + ONCE_DONE,
@@ -713,7 +722,7 @@ STATEMENT_HINTS: dict[type[ast.stmt], str] = {
 PASSES = '`%s` must be the number of passes: write a whole number, 0 or more'
 COMPUTED_PASSES = (
     '`%s` is %s computed as the function runs, and range takes a number written in the expression: write the most '
-    'passes there, and ' + AS_IT_IS % ('in the passes past `%s`', 'name if done else value')
+    'passes there, and ' + AS_IT_IS % ('in the passes past `%s`', 'name if done else value') + LOOP_BY_A_SCRIPT
 )
 # a name read outside the pass that binds it, and a loop's counter after the loop
 PER_PASS = (
@@ -1435,7 +1444,7 @@ class _Compiler:
             return ''
         name = found[1]
         if called and name in own:
-            return '; the package has a function graph %s, but %s' % (name, name_refusal(name, True))
+            return '; the package has a function graph %s, but %s' % (name, existing_name_refusal(name, True))
         return '; no expression can write the name `%s`: call it as library("%s", ...)' % (name, name)
 
     def _for_after(self, e: SyntaxError) -> str:
@@ -1707,6 +1716,8 @@ class _Compiler:
         if isinstance(node, ast.List):
             raise self._error(node, LIST)
         hint = VALUE_HINTS.get(type(node), '')
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            hint = NAMED_FIRST % self._text(node)
         if isinstance(node, ast.BinOp) and type(node.op) in HINTS:
             # pow() takes its operands as arguments, and `/` binds them: `i + j / n` divides j alone (REVIEW.md SRV-419)
             written = self._operand if isinstance(node.op, ast.FloorDiv) else self._text
@@ -1971,7 +1982,7 @@ class _Compiler:
             callable_ = sorted(f for f in self.functions if f != self.defining and not is_library(f))
             package = '; the package has %s' % ', '.join(callable_) if callable_ else ''
             said = 'unknown function `%s`; the functions are %s%s%s'
-            raise self._error(node, said % (name, ', '.join(FUNCTIONS), package, self._nearest_in_the_library(name)))
+            raise self._error(node, said % (name, ', '.join(FUNCTIONS), package, self._for_unknown(name)))
         if node.keywords and name not in SAMPLES:
             raise self._error(node, '`%s` names an argument: arguments are given by position' % self._text(node))
         if called:
@@ -2027,13 +2038,14 @@ class _Compiler:
         name = self._quoted_name(node)
         if name is not None:
             unknown = "unknown function `%s` of Designer's library%s"
-            return self._error(node, unknown % (name, self._nearest_in_the_library(name)))
+            return self._error(node, unknown % (name, self._for_unknown(name)))
         example = '`%s` names no function: write library("oneminus", ...), its name in quotes'
         return self._error(node, example % self._text(node))
 
-    def _nearest_in_the_library(self, name: str) -> str:
-        """The library's three functions of the names nearest to `name`, as a call writes each, and the files that can't be
-        read, which may hold it. '' without a library."""
+    def _for_unknown(self, name: str) -> str:
+        """What the refusal of a call of `name`, an unknown function, adds: the library's three functions of the nearest
+        names, as a call writes each; the files that can't be read, which may hold it; and a script, which calls a function
+        graph of another .sbs file."""
         cased = {f.lower(): f for f, definition in self.library.items() if not self.functions[definition].unread}
         nearest = [cased[f] for f in difflib.get_close_matches(name.lower(), cased, cutoff=0)]
         written = [f if called_bare(f, self.functions, self.defining) else 'library("%s", ...)' % f for f in nearest]
@@ -2043,7 +2055,7 @@ class _Compiler:
             said = near % (len(cased), joined_with(written, 'and'))
         if files := unread_files(self.functions):
             said += "; files of Designer's library that can't be read: %s" % ', '.join(files)
-        return said
+        return said + BY_A_SCRIPT % 'call a function graph of another .sbs file'
 
     def _given(self, name: str, node: ast.Call) -> list[ast.expr | None]:
         """The arguments that `node`, a call of the library's function `name`, gives its inputs, in their order: by

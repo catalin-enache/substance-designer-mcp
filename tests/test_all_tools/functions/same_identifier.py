@@ -11,6 +11,7 @@ from typing import cast
 
 from project_constants import Json
 from test_all_tools.common import (
+    BY_A_SCRIPT,
     FUNCTION_IN_A_FOLDER,
     Ctx,
     Ops,
@@ -32,7 +33,8 @@ from test_all_tools.functions.results import all_near, at
 GRAPH = 'mcp_selftest_same_identifier'
 SHARED = 'the package has 2 function graphs named shade: pkg:///shade, pkg:///second/shade. '
 REFUSAL = SHARED + 'Pass the address of the one you mean instead of the name'
-CALL_REFUSAL = SHARED + 'Ask the user to delete or rename one in Designer'  # an expression can't write an address
+# an expression can't write an address
+CALL_REFUSAL = SHARED + 'Ask the user to delete or rename one in Designer' + BY_A_SCRIPT % 'call any of them'
 # each function graph, its nodes and the text it was built from
 HELD = dedent("""
     for r in find_graph(%r).getPackage().getChildrenResources(True):

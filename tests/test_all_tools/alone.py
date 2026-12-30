@@ -6,19 +6,18 @@ Running the tests). From a scratch script, with `tests` on sys.path:
     from test_all_tools.params import checks as params
     raise SystemExit(alone.run(params.check_<what>))  # or a whole category: params.run
 
-A check is a function of its category's checks.py (<category>/checks.py), `async def check_<what>(ctx: Ctx)`, that the
-category's `run(ctx)` calls: this calls the same function, never a copy. It runs in a Designer an agent started, never
-the user's: it starts one if none runs, hides it on macOS as the suite does (common.HIDE), keeps it open for the next
-runs, and `alone.close()` ends it, naming any crash dump its quit left (exit code 1). Each category's
-checks run as in the suite (category_run.py): on a Ctx of their own, after the category's own preparation
-(<category>/preparations.py), then cleaned up; checks of several categories run category by category, in the order
-given. `setup(ctx)` adds anything else, after the preparation, its graphs named starting `mcp_selftest`: the clean-up
-unloads every package holding one. Each check prints PASS or FAIL as in the suite. Exit code: 0 every check passed, 1
-a check failed, 2 the environment couldn't be built (the user's Designer, a launch, a preparation or a setup that
-failed) or cleaned up. `own_designer=True` is for checks that start and
-end their Designer themselves (`alone.run(lifecycle.run, own_designer=True)`): none is started for them or cleaned up,
-and they are refused when the Designer on the port is the user's, or none answers there and one no agent recorded
-runs.
+A check is a function of its category's checks.py (<category>/checks.py) or of a module beside it in that folder,
+`async def check_<what>(ctx: Ctx)`, that the category's `run(ctx)` calls: this calls the same function, never a copy.
+It runs in a Designer an agent started, never the user's: it starts one if none runs, hides it on macOS as the suite
+does (common.HIDE), keeps it open for the next runs, and `alone.close()` ends it, naming any crash dump its quit left
+(exit code 1). Each category's checks run as in the suite (category_run.py): on a Ctx of their own, after the category's
+own preparation (<category>/preparations.py), then cleaned up; checks of several categories run category by category, in
+the order given. `setup(ctx)` adds anything else, after the preparation, its graphs named starting `mcp_selftest`: the
+clean-up unloads every package holding one. Each check prints PASS or FAIL as in the suite. Exit code: 0 every check
+passed, 1 a check failed, 2 the environment couldn't be built (the user's Designer, a launch, a preparation or a setup
+that failed) or cleaned up. `own_designer=True` is for checks that start and end their Designer themselves
+(`alone.run(lifecycle.run, own_designer=True)`): none is started for them or cleaned up, and they are refused when the
+Designer on the port is the user's, or none answers there and one no agent recorded runs.
 
 `port=` runs it all on another bridge port (ROADMAP item 49): the fresh server, the Designer it starts there and its
 folders, the requests checks send themselves (`common.raw_request`, `common.sd_run`), the snapshots and the runs'

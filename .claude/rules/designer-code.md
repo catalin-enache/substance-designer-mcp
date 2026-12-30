@@ -35,9 +35,10 @@ points here). How they fit together: README.md, How it works.
   `cancel_designer_job` and the reading of the guide's core is refused without an unused code of the list that the core
   ends with. `_tool` adds that parameter, `guide_code`, to every tool but two: `get_guide` has it as a parameter of its
   own, and `cancel_designer_job` has none. `_Server.call_tool` takes the code before the tool runs. The two code tools
-  also refuse until the same agent has read every section of the scripting part, GUIDE.md's `##` headings after
-  `# Scripting`, and handed back that part's receipt. Unit tests check all of this. Why codes, what else the server
-  knows by them, and what they can't do: `guide_reading.py`'s docstring.
+  also refuse until the same agent has read the page before a first script and handed back its receipt. That page is
+  GUIDE.md's text from `# Scripting` to its first `##` heading. Each `##` section after it is read by its name, when the
+  core's list or the page's says. Unit tests check all of this. Why codes, what else the server knows by them, and what
+  they can't do: `guide_reading.py`'s docstring.
 - **A tool that works on the graph open in Designer's editor when its call names none** marks that parameter with
   `OPEN_GRAPH`, as the shared `Graph` does (`server_tools/core.py`): `_tool` then refuses a call without it once several
   agents work. `tests/unit/test_graph_named.py` finds a tool that lacks the mark.

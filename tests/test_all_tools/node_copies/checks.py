@@ -458,7 +458,7 @@ async def check_what_a_copys_line_says(ctx: Ctx) -> None:
     ]
     r = text(await c('apply_edits', {'ops': twice, **G}))
     copies = refs(r)
-    said = '; functions: opacitymult (3 nodes); no link to copy; not copied: 2 comments on its node'
+    said = '; functions: opacitymult (3 nodes); no link to copy; not copied: 2 comments on its node (add_comment makes one)'
     placed = 'copied %s as %s blend @(5010,500)%s' % (node, copies.get('placed'), said)
     check('apply_edits', "copy: a position given, a function, and the node's comments not copied", placed in r, r)
     aside = re.search(r'copied %s as %s blend @\((\d+),' % (node, copies.get('aside')), r)

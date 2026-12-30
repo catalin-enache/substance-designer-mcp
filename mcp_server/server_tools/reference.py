@@ -13,7 +13,7 @@ _palette reads it in four steps:
 3. The keys go on some of those points (_knots): the first and the last, and between them the ones whose straight
    lines miss the other points least, weighted by their pixels, chosen by dynamic programming.
 4. The keys' colours are the least squares fit over the pixels (_fit) of the keys' Gradient Map: linear between
-   keys, the nearest key's colour outside them (GUIDE.md's scripting part, Gradient Map keys and Curve points).
+   keys, the nearest key's colour outside them (GUIDE.md's scripting part, Values).
 
 The fit error is the RMS over R, G, B between the image and that Gradient Map on its luminance. The least error is the
 same with a key on every level held: the colour that varies at one luminance, which no keys remove. One key's error,
